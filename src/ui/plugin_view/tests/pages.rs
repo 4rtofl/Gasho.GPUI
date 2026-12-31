@@ -444,9 +444,7 @@ fn a_button_of_the_settings_asks_over_the_plugin_s_detail() {
     };
 
     press(cx);
-    let no = cx
-        .debug_bounds("plugin-button-cancel")
-        .expect("the button that says no");
+    let no = cx.debug_bounds("confirm-cancel").expect("the button that says no");
     cx.simulate_click(no.center(), Modifiers::none());
     assert!(in_detail(cx));
     assert_eq!(cleared(cx), 0);

@@ -121,3 +121,7 @@ conversation-subtask-stopped = Stopped
 # It failed, or was stopped.
 conversation-subtask-unfinished = Not completed
 conversation-subtask-not-started = Couldn’t start: { $error }
+# Before those a turn handed out or took the results of, under its reply, as the skills it used are listed.
+conversation-subtasks-used = Agents delegated to
+# The button at the end of them that lists the others too.
+conversation-subtasks-more = { $count } more

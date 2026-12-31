@@ -30,6 +30,7 @@ use gasho_gpui::folders::{
 };
 use gasho_gpui::i18n;
 use gasho_gpui::motion::{Tween, ease};
+use gasho_gpui::selectable_list::{Key, Outcome, SelectableList, Start};
 use gasho_gpui::state::{ClientToHub, CommandResult, MachineInfo, not_connected};
 use gpui::{
     AnyElement, App, Context, Entity, FocusHandle, FontWeight, KeyDownEvent, MouseButton, Pixels, Rgba, ScrollHandle,
@@ -219,10 +220,8 @@ impl Step {
 /// The dialog open.
 pub struct ClonePalette {
     pub(super) step: Step,
-    /// The row of those that do something that Enter runs.
-    pub(super) active: usize,
-    /// What the box held as the rows were last made: another text goes back to the first row.
-    pub(super) seen: String,
+    /// The rows of the step that do something, by what the box holds.
+    pub(super) list: SelectableList<String>,
     /// The working servers that could clone when their repositories were last asked for.
     pub(super) asked: Vec<String>,
     /// ↑↓ moved the row: the list scrolls it into view.
@@ -237,20 +236,25 @@ pub struct ClonePalette {
 }
 
 impl ClonePalette {
-    /// The box holds `query`: another text goes back to the first row.
-    pub(super) fn searched(&mut self, query: &str) {
-        if self.seen != query {
-            query.clone_into(&mut self.seen);
-            self.active = 0;
+    /// The box holds `query`, with which `rows` rows do something: another text goes back to the first row.
+    fn shows(&mut self, query: &str, rows: usize) {
+        if self.list.show(query.trim().to_owned(), rows) {
             self.scroll.set_offset(point(px(0.), px(0.)));
         }
+    }
+
+    /// Goes to `step`, the box holding `typed`, at its first row.
+    fn go(&mut self, step: Step, typed: &str) {
+        self.step = step;
+        // A new list, as the old one would keep its row where the box holds the same text at both steps.
+        self.list = SelectableList::new(Start::First, typed.to_owned(), 0);
+        self.scroll.set_offset(point(px(0.), px(0.)));
     }
 
     pub(super) fn new(cx: &mut App) -> Self {
         Self {
             step: Step::Repo,
-            active: 0,
-            seen: String::new(),
+            list: SelectableList::new(Start::First, String::new(), 0),
             asked: Vec::new(),
             follow: Cell::new(false),
             scroll: ScrollHandle::new(),
@@ -977,10 +981,7 @@ impl Root {
     fn clone_palette_go(&mut self, step: Step, typed: &str, window: &mut Window, cx: &mut Context<Self>) {
         let in_input = step.in_input();
         let Some(list) = self.change_clone_palette(cx, |d| {
-            d.step = step;
-            d.active = 0;
-            d.seen = typed.to_owned();
-            d.scroll.set_offset(point(px(0.), px(0.)));
+            d.go(step, typed);
             d.list_focus.clone()
         }) else {
             return;
@@ -1012,41 +1013,41 @@ impl Root {
         )
     }
 
-    /// ↑↓: the row before or after the one picked, round the ends.
-    pub(super) fn clone_palette_move(&mut self, by: isize, cx: &mut Context<Self>) {
-        let n = actions(&self.clone_palette_rows(cx)).len();
-        if n == 0 {
-            return;
-        }
+    /// What `key` does in the list of the rows `actions`.
+    fn clone_palette_press(&self, key: Key, actions: &[&Action], cx: &mut Context<Self>) -> Option<Outcome> {
+        let query = self.value(CLONE_QUERY, cx);
         self.change_clone_palette(cx, |d| {
-            let active = d.active.min(n - 1);
-            d.active = (active as isize + by).rem_euclid(n as isize) as usize;
-            d.follow.set(true);
-        });
+            d.shows(&query, actions.len());
+            d.list.press(key)
+        })
+    }
+
+    /// ↑↓: the row before or after the one picked, round the ends.
+    fn clone_palette_move(&mut self, key: Key, cx: &mut Context<Self>) {
+        let rows = self.clone_palette_rows(cx);
+        if let Some(Outcome::Moved(_)) = self.clone_palette_press(key, &actions(&rows), cx) {
+            self.change_clone_palette(cx, |d| d.follow.set(true));
+        }
     }
 
     /// The pointer over a row that does something picks it.
-    fn clone_palette_hover(&mut self, row: usize, cx: &mut Context<Self>) {
-        if matches!(&self.screen, Screen::Connected(live) if palette_of(live, cx).is_some_and(|d| d.active != row)) {
-            self.change_clone_palette(cx, |d| d.active = row);
-        }
+    fn clone_palette_hover(&self, row: usize, cx: &mut Context<Self>) {
+        self.overlay.update(cx, |overlay, cx| {
+            if let Some(Dialog::ClonePalette(d)) = &mut overlay.dialog
+                && palette::point_at(&mut d.list, row)
+            {
+                cx.notify();
+            }
+        });
     }
 
     /// Enter: runs the row picked.
     pub(super) fn clone_palette_enter(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let rows = self.clone_palette_rows(cx);
         let actions = actions(&rows);
-        let Some(active) = self.change_clone_palette(cx, |d| d.active) else {
-            return;
-        };
-        let Some(action) = actions
-            .get(active.min(actions.len().saturating_sub(1)))
-            .cloned()
-            .cloned()
-        else {
-            return;
-        };
-        self.clone_palette_run(action, window, cx);
+        if let Some(Outcome::Picked(row)) = self.clone_palette_press(Key::Enter, &actions, cx) {
+            self.clone_palette_run(actions[row].clone(), window, cx);
+        }
     }
 
     /// Backspace in the empty box: back to the place, or to the repository.
@@ -1249,11 +1250,7 @@ impl Root {
                 error: (result.error.clone()).unwrap_or_else(|| i18n::text("clone-not-registered-unknown").into()),
             }
         };
-        self.change_clone_palette(cx, |d| {
-            d.step = step;
-            d.active = 0;
-            d.scroll.set_offset(point(px(0.), px(0.)));
-        });
+        self.change_clone_palette(cx, |d| d.go(step, ""));
         self.clone_palette_frame(cx);
         cx.notify();
     }
@@ -1314,11 +1311,11 @@ impl Root {
         }
         let taken = match keystroke.key.as_str() {
             "up" => {
-                self.clone_palette_move(-1, cx);
+                self.clone_palette_move(Key::Up, cx);
                 true
             }
             "down" => {
-                self.clone_palette_move(1, cx);
+                self.clone_palette_move(Key::Down, cx);
                 true
             }
             "enter" => {
@@ -1346,7 +1343,7 @@ impl Root {
 /// The palette, its moving parts laid out `over` the layer deferred after it, in a window `viewport` in size.
 pub(super) fn render(
     live: &Live,
-    d: &ClonePalette,
+    d: &mut ClonePalette,
     input: &Entity<TextInput>,
     viewport: Size<Pixels>,
     over: &Slots,
@@ -1354,8 +1351,8 @@ pub(super) fn render(
 ) -> AnyElement {
     let query = input.read(cx).text().to_owned();
     let rows = rows(&live.machines.list, &repos_of(live), &d.step, &query);
-    let n = actions(&rows).len();
-    let active = d.active.min(n.saturating_sub(1));
+    d.shows(&query, actions(&rows).len());
+    let highlighted = d.list.highlighted();
     let in_input = d.step.in_input();
     let offline = !live.machines.list.iter().any(can_clone);
     let mark = SpotlightSearchMark::new();
@@ -1427,7 +1424,7 @@ pub(super) fn render(
                 action_index += 1;
                 action_index - 1
             });
-            render_row(row, index, index == Some(active), &mark, over, cx)
+            render_row(row, index, index.is_some() && index == highlighted, &mark, over, cx)
         })
         .collect();
     let list = div()
@@ -2366,7 +2363,7 @@ mod root_tests {
         let active = |root: &Entity<Root>, cx: &mut VisualTestContext| {
             root.read_with(cx, |root, cx| match &root.screen {
                 Screen::Connected(live) => match live.dialog(cx) {
-                    Some(Dialog::ClonePalette(d)) => d.active,
+                    Some(Dialog::ClonePalette(d)) => d.list.highlighted().unwrap_or(usize::MAX),
                     _ => usize::MAX,
                 },
                 _ => usize::MAX,

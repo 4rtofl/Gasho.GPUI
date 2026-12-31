@@ -31,6 +31,8 @@ composer-tools-heading = Инструменты
 composer-tools-both = Ultracode и Fast
 composer-tools-simplify = Упрощать ответы
 composer-tools-simplify-on = Упрощать ответы (вкл.)
+composer-tools-goal = Цель
+composer-tools-goal-about = Следующее сообщение станет целью
 
 ## The message box
 
@@ -138,6 +140,7 @@ composer-schedule-change = Изменить
 composer-schedule-cancel = Отменить
 composer-schedule-dismiss = Скрыть
 composer-schedule-no-files = Сообщение с вложениями нельзя запланировать. Уберите вложения или не планируйте отправку.
+composer-schedule-no-goal = Цель нельзя запланировать. Выключите «Цель» или не планируйте отправку.
 composer-schedule-past = Время отправки уже прошло. Выберите другое.
 composer-schedule-not-kept = Не удалось запланировать.
 composer-schedule-not-canceled = Не удалось отменить.

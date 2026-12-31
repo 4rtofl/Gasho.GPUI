@@ -27,6 +27,12 @@ viewer-not-text = कॉन्टेंट नहीं दिखाया ज�
 viewer-reader-stopped = फ़ाइल नहीं खोली जा सकी। कॉन्टेंट पढ़ने वाली प्रोसेस बीच में रुक गई।
 viewer-timed-out = फ़ाइल नहीं खोली जा सकी। 30 सेकंड में भी कॉन्टेंट पूरा नहीं पढ़ा गया, इसलिए पढ़ना रोक दिया गया।
 viewer-given-up = फ़ाइल पढ़ना रोक दिया गया।
+
+viewer-frames-play = चलाएँ
+viewer-frames-stop = रोकें
+viewer-frame-previous = पिछला फ़्रेम
+viewer-frame-next = अगला फ़्रेम
+
 viewer-play = चलाएँ
 viewer-pause = रोकें
 viewer-sound-not-played = आवाज़ नहीं चलाई जा सकती। { $why }

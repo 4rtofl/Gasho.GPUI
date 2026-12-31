@@ -78,3 +78,5 @@ conversation-subtask-done = Xong
 conversation-subtask-stopped = Đã dừng
 conversation-subtask-unfinished = Chưa hoàn thành
 conversation-subtask-not-started = Không thể bắt đầu: { $error }
+conversation-subtasks-used = Agent được giao việc
+conversation-subtasks-more = Thêm { $count } agent

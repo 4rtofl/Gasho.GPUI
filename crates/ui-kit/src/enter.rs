@@ -11,12 +11,12 @@
 //! holds: the face is drawn in from each side by the part of its size the zoom takes off, which puts its edges where
 //! gasho-web's are, and what it holds keeps its size and place, so that its text is not laid out again as it grows.
 
-use gasho_gpui::motion::{ENTER_SCALE, Tween};
+use gasho_gpui_primitives::motion::{ENTER_SCALE, Tween};
 use gpui::{AnimationExt as _, AnyElement, App, Div, ElementId, Hsla, RenderOnce, Window, prelude::*, relative};
 
 /// What an entrance shows `delta` of the way through its curve.
 #[derive(Clone, Copy, Debug, PartialEq)]
-pub(super) struct Entrance {
+pub struct Entrance {
     /// Of what enters, and of its backdrop's colour.
     pub opacity: f32,
     /// How far in from each side the face is drawn, as a part of its width and of its height.
@@ -24,7 +24,7 @@ pub(super) struct Entrance {
 }
 
 impl Entrance {
-    pub(super) fn at(delta: f32) -> Self {
+    pub fn at(delta: f32) -> Self {
         let scale = ENTER_SCALE + (1. - ENTER_SCALE) * delta;
         Self {
             opacity: delta,
@@ -35,7 +35,7 @@ impl Entrance {
 
 /// A dialog's, a menu's or a palette's panel coming in: `frame` places and sizes it, `face` is drawn behind `body`.
 /// `id` names this entrance: another id is another entrance, which runs from the start.
-pub(super) fn panel(id: impl Into<ElementId>, frame: Div, face: Div, body: impl IntoElement) -> impl IntoElement {
+pub fn panel(id: impl Into<ElementId>, frame: Div, face: Div, body: impl IntoElement) -> impl IntoElement {
     Panel {
         frame,
         face,
@@ -50,7 +50,7 @@ pub(super) fn panel(id: impl Into<ElementId>, frame: Div, face: Div, body: impl 
 
 /// The backdrop under a dialog or a palette coming in: its `color` fades in from transparent, as gasho-web's
 /// `DIALOG_OVERLAY` does.
-pub(super) fn backdrop<E>(id: impl Into<ElementId>, backdrop: E, color: impl Into<Hsla>) -> impl IntoElement
+pub fn backdrop<E>(id: impl Into<ElementId>, backdrop: E, color: impl Into<Hsla>) -> impl IntoElement
 where
     E: Styled + IntoElement + 'static,
 {
@@ -61,7 +61,7 @@ where
 }
 
 /// What a viewer over the whole window shows, coming in: `fade-in-0`, without a dialog's zoom.
-pub(super) fn fade_in<E>(id: impl Into<ElementId>, shown: E) -> impl IntoElement
+pub fn fade_in<E>(id: impl Into<ElementId>, shown: E) -> impl IntoElement
 where
     E: Styled + IntoElement + 'static,
 {

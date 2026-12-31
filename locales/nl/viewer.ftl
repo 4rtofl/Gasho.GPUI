@@ -27,6 +27,12 @@ viewer-not-text = Kan de inhoud niet tonen, omdat die niet als UTF-8-tekst te le
 viewer-reader-stopped = Kon het bestand niet openen. Het proces dat de inhoud leest, is onderweg gestopt.
 viewer-timed-out = Kon het bestand niet openen. De inhoud was na 30 seconden nog niet gelezen, dus het lezen is gestopt.
 viewer-given-up = Het lezen van het bestand is gestopt.
+
+viewer-frames-play = Afspelen
+viewer-frames-stop = Stoppen
+viewer-frame-previous = Vorig frame
+viewer-frame-next = Volgend frame
+
 viewer-play = Afspelen
 viewer-pause = Pauzeren
 viewer-sound-not-played = Kan het geluid niet afspelen. { $why }

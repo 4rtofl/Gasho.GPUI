@@ -180,9 +180,3 @@ path = [
 precedence = "override"
 SPDX-FileCopyrightText = "2026 0xff-ai and the AEL contributors (https://github.com/0xff-ai/ael)"
 SPDX-License-Identifier = "Apache-2.0"
-
-# The hashes `ael pin` writes (CONTRIBUTING.md, "AEL"), which cannot hold a comment.
-[[annotations]]
-path = ".ael/ael.pins"
-SPDX-FileCopyrightText = "2026 4rtofl"
-SPDX-License-Identifier = "MPL-2.0"

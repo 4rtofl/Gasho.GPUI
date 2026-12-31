@@ -30,16 +30,21 @@ use super::super::g2rusl;
 use super::super::input::TextInput;
 use super::super::launcher::{self, Drawn};
 use super::super::markdown_view::{Md, Paragraph, Reply};
-use super::super::pickers::Switch;
+use super::super::pickers::Tools;
 use super::super::plus_menu::PlusItem;
 use super::super::reply_card::NotSent;
 use super::super::settings::{self, Page, Settings, island, item_look, language, modal, themes};
 use super::super::sidebar::view::SidebarView;
 use super::super::sidebar::{add_repo, tiles};
-use super::super::simplify;
 use super::super::{
-    Detail, Launcher, Live, Root, Route, SidebarState, composer, dialogs, question_bubble, rerouted as rerouted_note,
-    scheduled, session_header as header, shortcuts, slash_commands, touch, week_pace,
+    Detail, Launcher, Live, Picks, Root, Route, SidebarState, agent_tools, composer, dialogs, question_bubble,
+    rerouted as rerouted_note, scheduled, session_header as header, shortcuts, slash_commands, touch, week_pace,
+};
+
+/// Where an image is among its frames (animated-images, 4rtofl/Gasho.Epic#1271, as are the four that follow): what
+/// shows it, an image sent in the conversation, the buttons under one, and what lies over the images of a page.
+pub(in crate::ui) use super::super::animated_image::{
+    Playback, controls as frame_controls, over_the_images, played, sent as sent_frames,
 };
 
 /// The header over a session, `width` wide: one row, with the buttons of the panels (header-toolbar), or, as picked in the
@@ -140,9 +145,9 @@ pub(in crate::ui) fn key_bindings() -> Vec<KeyBinding> {
 }
 
 /// The keys of a browser and an editor over the tabs, the launch form and the settings (tab-shortcuts,
-/// 4rtofl/Gasho.Epic#1097), taken before the field with the focus.
+/// 4rtofl/Gasho.Epic#1097), and those that play an image (animated-images), taken before the field with the focus.
 pub(in crate::ui) fn take_keys<E: InteractiveElement>(shell: E, root: &Entity<Root>, window: &Window) -> E {
-    shortcuts::take_keys(shell, root, window)
+    shortcuts::take_keys(shell, root, window).capture_key_down(window.listener_for(root, Root::frame_key_down))
 }
 
 /// Whether the message written is kept by gasho-daemon to send at the time picked, rather than sent at once.
@@ -434,14 +439,10 @@ pub(in crate::ui) fn card_answered(
     g2rusl::sent(root, session, card, error, cx);
 }
 
-/// 「回答を簡略化」 in the menu of the message box's tools (g2rusl), with what is `picked` for the next message, where the
-/// session's agent takes it.
-pub(in crate::ui) fn simplify_switch(
-    machine: &MachineInfo,
-    session: &SessionInfo,
-    picked: Option<bool>,
-) -> Option<Switch> {
-    simplify::switch(machine, session, picked)
+/// The tools of the message box for the sessions of every agent (4rtofl/Gasho.Epic#2100): those `session` has, with what
+/// is picked for its next message.
+pub(in crate::ui) fn agent_tools(machine: &MachineInfo, session: &SessionInfo, picks: &Picks) -> Tools {
+    agent_tools::offered(machine, session, picks)
 }
 
 /// 「オーケストレーション」 of the launch form on `machine`, over its folder, with the orchestrator's model while it is

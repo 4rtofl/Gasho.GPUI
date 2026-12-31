@@ -14,8 +14,10 @@ use gpui::{
 };
 use serde_json::json;
 
+use super::super::dialogs::Dialog;
 use super::super::parts::drawn;
 use super::super::{Root, Screen, input::TextInput};
+use super::DeviceDialog;
 use super::dialog_tests::{bounds, device, redraw, screen};
 
 /// How many times the window's state and the conversation were drawn.
@@ -248,10 +250,16 @@ fn a_device_s_new_name_is_typed_in_none_of_the_window_s_fields(app: &mut TestApp
         root.save_device_name(cx);
     });
     // Asked, or already answered that nothing is there to ask.
-    let sent = root.update(cx, |root, cx| {
-        root.change_device_dialog(cx, |d| d.busy || d.error.is_some()) == Some(true)
-    });
+    let sent = renaming(&root, cx, |d| d.busy || d.error.is_some()) == Some(true);
     assert!(sent);
+}
+
+/// What `read` makes of the dialog open that renames a device.
+fn renaming<T>(root: &Entity<Root>, cx: &mut VisualTestContext, read: impl FnOnce(&DeviceDialog) -> T) -> Option<T> {
+    root.read_with(cx, |root, cx| match &root.overlay.read(cx).dialog {
+        Some(Dialog::DeviceRename(d, _)) => Some(read(d)),
+        _ => None,
+    })
 }
 
 // What the IME converts takes the keys first: neither Esc nor Enter reaches the dialog.
@@ -270,7 +278,7 @@ fn the_keys_of_a_name_being_converted_do_not_reach_the_dialog(app: &mut TestAppC
     cx.simulate_keystrokes("escape");
     assert!(dialog_open(&root, cx), "Esc is the IME's");
     root.update(cx, |root, cx| root.save_device_name(cx));
-    let busy = root.update(cx, |root, cx| root.change_device_dialog(cx, |d| d.busy) == Some(true));
+    let busy = renaming(&root, cx, |d| d.busy) == Some(true);
     assert!(!busy, "nothing is sent of it");
     cx.update(|window, cx| field.update(cx, |field, cx| field.unmark_text(window, cx)));
     cx.simulate_keystrokes("escape");

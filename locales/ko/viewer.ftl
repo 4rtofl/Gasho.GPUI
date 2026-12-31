@@ -27,6 +27,12 @@ viewer-not-text = UTF-8 텍스트로 읽을 수 없어 내용을 표시할 수 �
 viewer-reader-stopped = 파일을 열지 못했습니다. 내용을 읽는 프로세스가 도중에 멈췄습니다.
 viewer-timed-out = 파일을 열지 못했습니다. 30초가 지나도 내용을 다 읽지 못해 중단했습니다.
 viewer-given-up = 파일 읽기를 중단했습니다.
+
+viewer-frames-play = 재생
+viewer-frames-stop = 정지
+viewer-frame-previous = 이전 프레임
+viewer-frame-next = 다음 프레임
+
 viewer-play = 재생
 viewer-pause = 일시정지
 viewer-sound-not-played = 소리를 재생할 수 없습니다. { $why }

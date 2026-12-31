@@ -15,9 +15,10 @@ use gasho_gpui::state::{ClientToHub, CommandResult};
 use gasho_gpui::usage::now_ms;
 use gpui::{App, Context, FontWeight, SharedString, Window, div, prelude::*, px};
 
+use super::super::ScrollFocus;
 use super::super::anim::HoverColorsExt;
 use super::super::icons::icon;
-use super::super::select::{OnPick, Select, SelectOption};
+use super::super::select::{OnPick, SelectOption, select_in_dialog};
 use super::super::theme::*;
 use super::{
     Control, Dialog, DialogFocus, Root, Screen, error_text, lost, pressable_button, primary, secondary, title,
@@ -202,9 +203,8 @@ pub(super) fn render(d: &SchedulePick, focus: &DialogFocus, cx: &Context<Root>) 
         });
         Rc::new(move |i, window: &mut Window, cx: &mut App| listener(&i, window, cx)) as OnPick
     });
-    let time_focus = focus
-        .get(&Control::ScheduleTime)
-        .map_or_else(|| cx.focus_handle(), |f| f.handle.clone());
+    let time_focus =
+        (focus.get(&Control::ScheduleTime).cloned()).unwrap_or_else(|| ScrollFocus::new(cx.focus_handle()));
     let time = div()
         .mt_4()
         .flex()
@@ -220,7 +220,7 @@ pub(super) fn render(d: &SchedulePick, focus: &DialogFocus, cx: &Context<Root>) 
         .child(
             div()
                 .flex_1()
-                .child(Select::new("schedule-time", time_focus, options, selected, pick)),
+                .child(select_in_dialog("schedule-time", time_focus, options, selected, pick)),
         );
     let past = d.at < earliest;
     let said = if past {
@@ -235,7 +235,6 @@ pub(super) fn render(d: &SchedulePick, focus: &DialogFocus, cx: &Context<Root>) 
         "composer-schedule-confirm"
     });
     div()
-        .debug_selector(|| "schedule-dialog".into())
         .flex()
         .flex_col()
         .child(title(
@@ -404,7 +403,7 @@ mod tests {
         });
         cx.simulate_resize(gpui::size(px(1200.), px(900.)));
         cx.run_until_parked();
-        let dialog = cx.debug_bounds("schedule-dialog").expect("it is open");
+        let dialog = cx.debug_bounds("modal-panel").expect("it is open");
         let close = cx.debug_bounds("dialog-close").expect("a × in it");
         assert!(close.right() > dialog.right() - px(48.) && close.bottom() < dialog.top() + px(48.));
         cx.simulate_click(close.center(), gpui::Modifiers::none());

@@ -30,6 +30,12 @@ struct Shown<T> {
     deadline: Option<Instant>,
 }
 
+impl<T> Shown<T> {
+    fn is_due(&self, now: Instant) -> bool {
+        self.deadline.is_some_and(|deadline| deadline <= now)
+    }
+}
+
 /// The notices shown, `most` of them at most.
 #[derive(Debug, Clone)]
 pub struct NoticeQueue<T> {
@@ -67,10 +73,18 @@ impl<T> NoticeQueue<T> {
         self.shown.iter().filter_map(|shown| shown.deadline).min()
     }
 
+    /// Those whose deadlines have come at `now`, the oldest first: [`Self::expire`] takes them out, but for one given
+    /// another ([`Self::set_deadline`]) meanwhile.
+    pub fn due(&self, now: Instant) -> impl Iterator<Item = NoticeId> {
+        (self.shown.iter())
+            .filter(move |shown| shown.is_due(now))
+            .map(|shown| shown.id)
+    }
+
     /// Takes out those whose deadlines have come at `now`, the oldest first.
     pub fn expire(&mut self, now: Instant) -> Vec<T> {
         self.shown
-            .extract_if(.., |shown| shown.deadline.is_some_and(|deadline| deadline <= now))
+            .extract_if(.., |shown| shown.is_due(now))
             .map(|shown| shown.notice)
             .collect()
     }

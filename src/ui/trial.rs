@@ -56,6 +56,8 @@ pub(super) type OpenFile = Box<dyn Fn(&mut super::Root, &mut gpui::Context<super
 const NO_SESSION: &str = "app-worktree-empty";
 
 #[cfg(all(test, target_os = "linux"))]
+mod agent_tools_tests;
+#[cfg(all(test, target_os = "linux"))]
 mod slash_command_tests;
 #[cfg(all(test, target_os = "linux"))]
 mod subtask_tests;

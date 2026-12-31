@@ -44,6 +44,14 @@ viewer-timed-out = Couldn’t open the file. Its contents still weren’t read a
 # The Viewer was closed meanwhile.
 viewer-given-up = Stopped reading the file.
 
+## The buttons of an image of several frames, here, in the conversation and in the file panel
+## (src/ui/animated_image.rs)
+
+viewer-frames-play = Play
+viewer-frames-stop = Stop
+viewer-frame-previous = Previous frame
+viewer-frame-next = Next frame
+
 ## A sound
 
 viewer-play = Play

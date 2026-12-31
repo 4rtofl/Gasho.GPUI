@@ -31,6 +31,8 @@ composer-tools-heading = Instrumente
 composer-tools-both = Ultracode și Fast
 composer-tools-simplify = Simplifică răspunsurile
 composer-tools-simplify-on = Simplifică răspunsurile (da)
+composer-tools-goal = Obiectiv
+composer-tools-goal-about = Următorul mesaj devine obiectivul
 
 ## The message box
 
@@ -133,6 +135,7 @@ composer-schedule-change = Modifică
 composer-schedule-cancel = Anulează
 composer-schedule-dismiss = Închide
 composer-schedule-no-files = Un mesaj cu atașamente nu poate fi programat. Eliminați-le sau renunțați la programare.
+composer-schedule-no-goal = Un obiectiv nu poate fi programat. Dezactivați Obiectiv sau renunțați la programare.
 composer-schedule-past = Ora trimiterii a trecut. Alegeți alta.
 composer-schedule-not-kept = Nu s-a putut programa.
 composer-schedule-not-canceled = Nu s-a putut anula.

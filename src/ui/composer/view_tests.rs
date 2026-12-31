@@ -10,17 +10,19 @@
 use std::time::Duration;
 
 use gasho_gpui::attachment::IncomingFile;
-use gasho_gpui::{attachment::AttachmentQueue, ws};
+use gasho_gpui::state::CommandResult;
+use gasho_gpui::{attachment::AttachmentQueue, emoji, ws};
+use gasho_gpui_test_support::ws_hub;
 use gpui::{
     Bounds, Context, Entity, EntityInputHandler, Focusable, Modifiers, MouseButton, Pixels, Point, TestAppContext,
     VisualTestContext, Window, px, size,
 };
 use serde_json::{Value, json};
 
-use super::super::input::TextInput;
+use super::super::input::{Nav, TextInput};
 use super::super::parts::{drawn, window_for_test};
-use super::super::tests::root_for_test;
-use super::super::{INPUT, Popover, Root, Screen, anim};
+use super::super::tests::{connect_for_test, root_for_test};
+use super::super::{INPUT, Picks, Popover, Root, Screen, Sending, anim};
 
 /// The session s1 open on m1, idle, with what `session` says of it besides, and s2; the conversation as a whole, or its
 /// turns a page at a time (`paged`). The box has the keys.
@@ -114,7 +116,11 @@ fn attached(root: &Entity<Root>, cx: &mut VisualTestContext) -> AttachmentQueue 
 fn chosen(root: &Entity<Root>, cx: &mut VisualTestContext) -> (Option<usize>, usize, Option<usize>) {
     root.read_with(cx, |root, cx| {
         let detail = root.detail_ref().expect("the session is open");
-        (detail.slash_active, detail.emoji_active, root.lit_list_row(cx))
+        (
+            detail.slash_list.highlighted(),
+            detail.emoji_list.highlighted().unwrap_or_default(),
+            root.lit_list_row(cx),
+        )
     })
 }
 
@@ -365,6 +371,238 @@ fn the_arrows_are_the_list_s_while_it_shows_and_the_history_s_after(app: &mut Te
     act(&root, cx, |root, _, cx| root.set_value(INPUT, "", cx));
     cx.simulate_keystrokes("up");
     assert_eq!(text(&root, cx), "前の指示");
+}
+
+/// `text` typed in the box in place of what is in it.
+fn write_anew(root: &Entity<Root>, cx: &mut VisualTestContext, text: &str) {
+    act(root, cx, |root, _, cx| root.set_value(INPUT, "", cx));
+    cx.simulate_input(text);
+}
+
+/// Whether the "/" list shows, and whether the ":" list does.
+fn listed(root: &Entity<Root>, cx: &mut VisualTestContext) -> (bool, bool) {
+    root.read_with(cx, |root, cx| {
+        (root.slash_matches(cx).is_some(), root.emoji_matches(cx).is_some())
+    })
+}
+
+/// The skills of s1's Claude Code become those `names`.
+fn skilled(root: &Entity<Root>, cx: &mut VisualTestContext, names: &[&str]) {
+    let skills: Vec<Value> = names.iter().map(|name| json!({"name": name})).collect();
+    act(root, cx, |root, _, cx| {
+        root.detail_mut().expect("the session is open").skills = serde_json::from_value(json!(skills)).expect("skills");
+        cx.notify();
+    });
+}
+
+/// `typed`, sent to s1 before, turns out not to have been sent.
+fn not_sent(root: &Entity<Root>, cx: &mut VisualTestContext, typed: &str) {
+    act(root, cx, |root, _, cx| {
+        root.update_composer(cx, |composer| {
+            composer.sending_inputs.push(Sending {
+                key: ("m1".into(), "s1".into()),
+                request_id: "sent".into(),
+                text: typed.into(),
+                typed: typed.into(),
+                attachments: AttachmentQueue::default(),
+                thumbs: Default::default(),
+                picks: Picks::default(),
+                after: 0,
+                at: 0.,
+            })
+        });
+        let refused = CommandResult {
+            error: Some("断られました".into()),
+            ..Default::default()
+        };
+        root.handle_input_result("sent", &refused, cx);
+    });
+}
+
+// 4rtofl/Gasho.GPUI#1129 の完了の条件 1・2: 「/」は初めに何も選ばず、↑↓ が選ぶと端で回る. 選んだ行は Enter と Tab が入れる.
+#[gpui::test]
+fn no_skill_is_chosen_until_the_arrows_choose_one_and_they_go_round_the_ends(app: &mut TestAppContext) {
+    let (root, cx) = window(app, json!({}), false);
+    let slash = |cx: &mut VisualTestContext, keys: &str| {
+        cx.simulate_keystrokes(keys);
+        chosen(&root, cx).0
+    };
+    cx.simulate_input("/re");
+    assert_eq!(chosen(&root, cx).0, None);
+    for (key, row) in [("down", 0), ("down", 1), ("down", 0), ("up", 1), ("up", 0)] {
+        assert_eq!(slash(cx, key), Some(row), "{key}");
+    }
+    cx.simulate_input("v");
+    assert_eq!(chosen(&root, cx).0, None, "another command typed");
+    assert_eq!(slash(cx, "backspace"), None);
+    assert_eq!(slash(cx, "up"), Some(1), "↑ first takes the last");
+    cx.simulate_keystrokes("enter");
+    assert_eq!(text(&root, cx), "/review ");
+
+    for (keys, put) in [("tab", "/release "), ("down down tab", "/review ")] {
+        write_anew(&root, cx, "/re");
+        cx.simulate_keystrokes(keys);
+        assert_eq!(text(&root, cx), put, "{keys}");
+    }
+}
+
+// 4rtofl/Gasho.GPUI#1129 の完了の条件 2.
+#[gpui::test]
+fn enter_with_no_skill_chosen_sends_what_is_typed(app: &mut TestAppContext) {
+    let (url, next) = ws_hub(&["session.input"]);
+    let (root, cx) = window(app, json!({}), false);
+    act(&root, cx, |root, _, cx| connect_for_test(root, &url, cx));
+    cx.simulate_input("/re");
+    assert!(listed(&root, cx).0);
+    cx.simulate_keystrokes("enter");
+    assert_eq!(next()["text"], "/re");
+    assert_eq!(text(&root, cx), "");
+}
+
+// 4rtofl/Gasho.GPUI#1129 の完了の条件 1.
+#[gpui::test]
+fn the_skills_closed_by_esc_stay_closed_at_that_command_alone(app: &mut TestAppContext) {
+    let (root, cx) = window(app, json!({}), false);
+    cx.simulate_input("/re");
+    cx.simulate_keystrokes("down escape");
+    assert_eq!((listed(&root, cx).0, text(&root, cx)), (false, "/re".into()));
+    cx.simulate_input("l");
+    assert!(listed(&root, cx).0, "another command");
+    assert_eq!(chosen(&root, cx).0, None);
+    cx.simulate_keystrokes("backspace");
+    assert!(!listed(&root, cx).0, "back at the one it was closed at");
+    write_anew(&root, cx, "/r");
+    assert!(listed(&root, cx).0);
+    cx.simulate_input("e");
+    assert!(!listed(&root, cx).0, "typed anew");
+}
+
+// 4rtofl/Gasho.GPUI#1129 の完了の条件 1.
+#[gpui::test]
+fn the_skill_chosen_keeps_its_place_as_the_skills_come_and_go(app: &mut TestAppContext) {
+    for (back, put) in [(false, "/release "), (true, "/review ")] {
+        let (root, cx) = window(app, json!({}), false);
+        cx.simulate_input("/re");
+        cx.simulate_keystrokes("down down");
+        skilled(&root, cx, &["release"]);
+        if back {
+            skilled(&root, cx, &["release", "review"]);
+        }
+        cx.simulate_keystrokes("enter");
+        assert_eq!(text(&root, cx), put, "back: {back}");
+    }
+}
+
+// 4rtofl/Gasho.GPUI#1129 の完了の条件 1: 候補が減ってから描き直す前のキーも、減った候補の最後の行を選ぶ.
+#[gpui::test]
+fn a_key_before_fewer_rows_are_drawn_picks_the_last_of_them(app: &mut TestAppContext) {
+    let (root, cx) = window(app, json!({}), false);
+    cx.simulate_input("/re");
+    cx.simulate_keystrokes("down down");
+    act(&root, cx, |root, _, cx| {
+        let detail = root.detail_mut().expect("the session is open");
+        detail.skills = serde_json::from_value(json!([{"name": "release"}])).expect("skills");
+        root.slash_nav(Nav::Enter, cx);
+    });
+    assert_eq!(text(&root, cx), "/release ");
+
+    write_anew(&root, cx, ":sm");
+    cx.simulate_keystrokes("down down");
+    let first = emoji::matches("sm").swap_remove(0);
+    let put = first.emoji;
+    act(&root, cx, |root, _, cx| {
+        root.update_composer(cx, |composer| composer.emoji_found = vec![first]);
+        root.emoji_nav(Nav::Enter, cx);
+    });
+    assert_eq!(text(&root, cx), put);
+}
+
+// 4rtofl/Gasho.GPUI#1129 の完了の条件 5.
+#[gpui::test]
+fn a_command_not_sent_is_put_back_with_its_skills_closed(app: &mut TestAppContext) {
+    let (root, cx) = window(app, json!({}), false);
+    not_sent(&root, cx, "/re");
+    assert_eq!((listed(&root, cx).0, text(&root, cx)), (false, "/re".into()));
+    cx.simulate_input("l");
+    assert!(listed(&root, cx).0, "another command");
+}
+
+// 4rtofl/Gasho.GPUI#1129 の完了の条件 5: 送れなかった文は、打っている途中の文と、選んだ行を変えない.
+#[gpui::test]
+fn a_command_not_sent_leaves_the_skills_of_the_one_being_typed(app: &mut TestAppContext) {
+    let (root, cx) = window(app, json!({}), false);
+    cx.simulate_input("/re");
+    cx.simulate_keystrokes("down down");
+    not_sent(&root, cx, "/rel");
+    assert_eq!((listed(&root, cx).0, text(&root, cx)), (true, "/re".into()));
+    assert_eq!(chosen(&root, cx).0, Some(1));
+    cx.simulate_input("l");
+    assert!(!listed(&root, cx).0, "at the one not sent");
+}
+
+// 4rtofl/Gasho.GPUI#1129 の完了の条件 1.
+#[gpui::test]
+fn the_first_emoji_is_lit_and_the_arrows_go_round_the_ends(app: &mut TestAppContext) {
+    let (root, cx) = window(app, json!({}), false);
+    let found = emoji::matches("sm");
+    cx.simulate_input(":sm");
+    assert_eq!(chosen(&root, cx).1, 0);
+    for (key, row) in [("up", found.len() - 1), ("down", 0), ("down", 1)] {
+        cx.simulate_keystrokes(key);
+        assert_eq!(chosen(&root, cx).1, row, "{key}");
+    }
+    cx.simulate_keystrokes("enter");
+    assert_eq!(text(&root, cx), found[1].emoji);
+
+    write_anew(&root, cx, ":sm");
+    assert_eq!(chosen(&root, cx).1, 0, "the first again");
+    cx.simulate_keystrokes("tab");
+    assert_eq!(text(&root, cx), found[0].emoji);
+}
+
+// 4rtofl/Gasho.GPUI#1129 の完了の条件 1・5: Esc で閉じた絵文字は、名前を消して打ち直すと、また出る.
+#[gpui::test]
+fn the_emoji_closed_by_esc_come_again_once_no_name_was_typed(app: &mut TestAppContext) {
+    let (root, cx) = window(app, json!({}), false);
+    cx.simulate_input(":sm");
+    cx.simulate_keystrokes("down escape");
+    assert_eq!((listed(&root, cx).1, text(&root, cx)), (false, ":sm".into()));
+    cx.simulate_input("i");
+    assert!(listed(&root, cx).1, "another name");
+    cx.simulate_keystrokes("backspace");
+    assert!(!listed(&root, cx).1, "back at the one they were closed at");
+    // One letter is no name yet.
+    cx.simulate_keystrokes("backspace");
+    cx.simulate_input("m");
+    assert!(listed(&root, cx).1, "typed anew");
+    assert_eq!(chosen(&root, cx).1, 0);
+}
+
+// 4rtofl/Gasho.GPUI#1129 の完了の条件 1: ポインターの下の行が選ばれ、キーはそこから続く.
+#[gpui::test]
+fn the_pointer_lights_the_row_under_it_and_the_arrows_go_on_from_there(app: &mut TestAppContext) {
+    let (root, cx) = window(app, json!({}), false);
+    cx.simulate_input("/re");
+    settle(&root, cx);
+    let second = at(cx, "slash-description-1").center();
+    move_to(cx, second);
+    assert_eq!(chosen(&root, cx).0, Some(1));
+    cx.simulate_keystrokes("up");
+    assert_eq!(chosen(&root, cx).0, Some(0));
+
+    write_anew(&root, cx, ":sm");
+    settle(&root, cx);
+    let scroll = root.read_with(cx, |root, _| {
+        root.detail_ref().expect("the session is open").emoji_scroll.clone()
+    });
+    // The highlight is the list's first child, before the rows.
+    let third = scroll.bounds_for_item(3).expect("drawn").center() + scroll.offset();
+    move_to(cx, third);
+    assert_eq!(chosen(&root, cx).1, 2);
+    cx.simulate_keystrokes("down");
+    assert_eq!(chosen(&root, cx).1, 3);
+    cx.simulate_click(third, Modifiers::none());
+    assert_eq!(text(&root, cx), emoji::matches("sm")[2].emoji);
 }
 
 // 完了の条件 6: 書きかけと添付は、セッションを移ると残り、戻ると戻る.
