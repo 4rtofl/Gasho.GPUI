@@ -34,9 +34,20 @@ pub(in crate::ui) fn used_subtasks(turn: &Turn<'_>, drawn: &Drawn<'_>, cx: &Cont
     if !listed_under(turn, drawn.cards) {
         return None;
     }
-    let handed_out = turn.answers_of(subtasks::is_delegate);
-    let taken = turn.answers_of(subtasks::is_collect);
-    let used = subtasks::used(&handed_out, &taken, &drawn.cards.live.delegated.rows);
+    let (handed_out, taken) = turn.subtask_answers();
+    if handed_out.is_empty() && taken.is_empty() {
+        return None;
+    }
+    let cache = &drawn.detail.transcript_cache;
+    let mut parsed_handed = Vec::new();
+    for result in &handed_out {
+        parsed_handed.extend_from_slice(&cache.delegated_tasks(result));
+    }
+    let mut parsed_taken = Vec::new();
+    for result in &taken {
+        parsed_taken.extend_from_slice(&cache.collected_subtasks(result));
+    }
+    let used = subtasks::used_from(parsed_handed, parsed_taken, &drawn.cards.live.delegated.rows);
     if used.is_empty() {
         return None;
     }

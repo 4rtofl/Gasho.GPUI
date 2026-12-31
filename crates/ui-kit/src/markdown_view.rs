@@ -11,13 +11,14 @@
 //! is more than Markdown ([`Fence`], [`Paragraph`]).
 
 use crate::theme::{EMERALD_TEXT, HIGHLIGHT, Shade, alpha, rgb};
+use std::collections::HashMap;
 use std::ops::Range;
 use std::rc::Rc;
 use std::sync::Arc;
 use std::time::Duration;
 
 use gpui::{
-    AnyElement, App, Div, Element, ElementId, FontStyle, FontWeight, Global, GlobalElementId, HighlightStyle,
+    AnyElement, App, Div, Element, ElementId, Font, FontStyle, FontWeight, Global, GlobalElementId, HighlightStyle,
     InspectorElementId, LayoutDirection, LayoutId, LineLayout, Pixels, Point, RenderImage, Rgba, ScrollEvent,
     ScrollHandle, SharedString, StrikethroughStyle, StyledText, TextAlign, UnderlineStyle, Window, canvas, div, img,
     prelude::*, px, relative,
@@ -26,7 +27,7 @@ use icu_segmenter::LineSegmenter;
 
 use super::anim::{self, GroupHoverExt, HoverColorsExt, Slots, place};
 use super::focus_ring::FocusRingExt;
-use super::fonts::{MonoText, is_cjk, mono_text};
+use super::fonts::{self, MonoText, is_cjk, mono_text};
 use super::icons::icon;
 use super::md_input::code_rooms;
 use super::reading;
@@ -273,15 +274,15 @@ pub fn widest(image: &RenderImage, window_height: Pixels) -> f32 {
 /// The blocks of a text (`BODY`): 14px, the first one's top margin and the last one's bottom margin left out.
 pub fn body(key: &str, blocks: &[Block], md: &Md) -> AnyElement {
     let path = Path::new(key.to_owned(), Kind::Block);
+    let rtl_screen = reading::from_right();
     stack(blocks.iter().enumerate().map(|(i, block)| {
         let flowed = md.block(&format!("{key}-{i}"), block, Place::Flow, false, &path);
-        Flowed {
-            element: match read_from(block) {
-                Some(LayoutDirection::LeftToRight) if !flowed.goes_itself => reading::left_to_right(flowed.element),
-                _ => flowed.element,
-            },
-            ..flowed
-        }
+        let element = if rtl_screen && !flowed.goes_itself && read_from(block) == Some(LayoutDirection::LeftToRight) {
+            reading::left_to_right(flowed.element)
+        } else {
+            flowed.element
+        };
+        Flowed { element, ..flowed }
     }))
     .0
     .text_size(px(14. * md.scale))
@@ -1157,7 +1158,7 @@ struct TableFit {
 }
 
 /// How a table's cells look.
-#[derive(Clone, Copy, PartialEq, Eq)]
+#[derive(Clone, Copy, PartialEq, Eq, Hash)]
 enum TableLook {
     /// A Markdown table's (`markdown.tsx`).
     Markdown,
@@ -1185,13 +1186,132 @@ struct TableCell {
 }
 
 /// A column's narrowest and widest, with its cells' room.
-#[derive(Clone, Copy, Default)]
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
 struct Fit {
     min: f32,
     max: f32,
 }
 
+/// Bounded two-generation cache of intrinsic table column widths, keyed by all inputs that affect cell measurement.
+const MAX_TABLE_FITS: usize = 128;
+/// Skip caching tables whose total cell count is huge so streaming growth cannot retain excessive key memory.
+const MAX_CACHED_TABLE_CELLS: usize = 512;
+
+#[derive(Default)]
+struct TableFitsCache {
+    current: HashMap<TableFitKey, Vec<Fit>>,
+    previous: HashMap<TableFitKey, Vec<Fit>>,
+}
+
+impl Global for TableFitsCache {}
+
+impl TableFitsCache {
+    fn get(&mut self, key: &TableFitKey) -> Option<Vec<Fit>> {
+        if let Some(fits) = self.current.get(key) {
+            return Some(fits.clone());
+        }
+        if let Some(fits) = self.previous.remove(key) {
+            self.insert(key.clone(), fits.clone());
+            return Some(fits);
+        }
+        None
+    }
+
+    fn insert(&mut self, key: TableFitKey, fits: Vec<Fit>) {
+        if self.current.len() >= MAX_TABLE_FITS {
+            self.previous = std::mem::take(&mut self.current);
+        }
+        self.current.insert(key, fits);
+    }
+}
+
+#[derive(Clone, PartialEq, Eq, Hash)]
+struct TableFitKey {
+    font: Font,
+    font_size_bits: u32,
+    sans: &'static str,
+    look: TableLook,
+    numeric: Vec<bool>,
+    from_right: bool,
+    head: Vec<TableCellKey>,
+    rows: Vec<Vec<TableCellKey>>,
+}
+
+#[derive(Clone, PartialEq, Eq, Hash)]
+struct TablePieceKey {
+    start: usize,
+    end: usize,
+    mono: bool,
+    font_weight: Option<u32>,
+    font_style: Option<u8>,
+}
+
+#[derive(Clone, PartialEq, Eq, Hash)]
+struct TableCellKey {
+    text: SharedString,
+    pieces: Vec<TablePieceKey>,
+}
+
+fn cell_key(cell: &TableCell) -> TableCellKey {
+    let pieces = cell
+        .inlines
+        .pieces
+        .iter()
+        .map(|piece| {
+            let font_weight = piece.style.font_weight.map(|w| w.0.to_bits());
+            let font_style = piece.style.font_style.map(|s| match s {
+                FontStyle::Normal => 0,
+                FontStyle::Italic => 1,
+                FontStyle::Oblique => 2,
+            });
+            TablePieceKey {
+                start: piece.range.start,
+                end: piece.range.end,
+                mono: piece.mono,
+                font_weight,
+                font_style,
+            }
+        })
+        .collect();
+    TableCellKey {
+        text: cell.inlines.text.clone(),
+        pieces,
+    }
+}
+
 impl TableFit {
+    fn cell_count(&self) -> usize {
+        self.head.len() + self.rows.iter().map(Vec::len).sum::<usize>()
+    }
+
+    fn fit_key(&self, window: &Window) -> TableFitKey {
+        let style = window.text_style();
+        let font_size = style.font_size.to_pixels(window.rem_size());
+        TableFitKey {
+            font: style.font(),
+            font_size_bits: f32::from(font_size).to_bits(),
+            sans: fonts::sans(),
+            look: self.look,
+            numeric: (0..self.aligns.len()).map(|c| self.numeric(c)).collect(),
+            from_right: reading::from_right(),
+            head: self.head.iter().map(cell_key).collect(),
+            rows: self.rows.iter().map(|row| row.iter().map(cell_key).collect()).collect(),
+        }
+    }
+
+    fn cached_fits(&self, window: &mut Window, cx: &mut App) -> Vec<Fit> {
+        if self.cell_count() > MAX_CACHED_TABLE_CELLS {
+            return self.fits(window);
+        }
+        let key = self.fit_key(window);
+        if let Some(fits) = cx.default_global::<TableFitsCache>().get(&key) {
+            return fits;
+        }
+        let fits = self.fits(window);
+        cx.default_global::<TableFitsCache>().insert(key, fits.clone());
+        fits
+    }
+
     fn fits(&self, window: &mut Window) -> Vec<Fit> {
         let style = window.text_style();
         let font_size = style.font_size.to_pixels(window.rem_size());
@@ -1327,7 +1447,7 @@ impl Element for TableFit {
         window: &mut Window,
         cx: &mut App,
     ) -> (LayoutId, AnyElement) {
-        let fits = self.fits(window);
+        let fits = self.cached_fits(window, cx);
         let mut table = self.build(&fits);
         (table.request_layout(window, cx), table)
     }
@@ -1435,9 +1555,19 @@ pub fn inlines_in(spans: &[Inline], look: Look) -> Inlines {
         look,
         ..Built::default()
     };
-    built.from_right = has_from_right(spans);
+    built.from_right = has_code(spans) && has_from_right(spans);
     built.add(spans, HighlightStyle::default());
     built.take()
+}
+
+/// Whether `spans` contain any inline code span (the only construct that consults `from_right`).
+fn has_code(spans: &[Inline]) -> bool {
+    spans.iter().any(|span| match span {
+        Inline::Code(_) => true,
+        Inline::Strong(spans) | Inline::Emphasis(spans) | Inline::Strike(spans) => has_code(spans),
+        Inline::Link { label, .. } => has_code(label),
+        Inline::Text(_) | Inline::Image { .. } | Inline::Break => false,
+    })
 }
 
 /// Whether `spans` have a letter read from the right.
@@ -1468,7 +1598,7 @@ pub fn cut_at_pictures(spans: &[Inline], look: Look) -> Vec<Cut> {
         cutting: true,
         ..Built::default()
     };
-    built.from_right = has_from_right(spans);
+    built.from_right = has_code(spans) && has_from_right(spans);
     built.add(spans, HighlightStyle::default());
     built.cut();
     built.cuts
@@ -1788,5 +1918,71 @@ mod tests {
     #[test]
     fn a_copy_button_says_it_copied_for_1_8_seconds() {
         assert_eq!(COPIED_FOR, Duration::from_millis(1800));
+    }
+
+    #[test]
+    fn inline_code_keeps_bidi_isolation_only_when_rtl_text_is_present() {
+        let (ltr_open, ltr_close) = code_rooms(false);
+        let (rtl_open, rtl_close) = code_rooms(true);
+
+        let ltr = inlines_in(
+            &[Inline::Text("Run "), Inline::Code("cargo fmt"), Inline::Text(" now")],
+            Look::Text,
+        );
+        assert_eq!(ltr.text.as_ref(), format!("Run {ltr_open}cargo fmt{ltr_close} now"));
+
+        let rtl = inlines_in(
+            &[Inline::Text("افتح "), Inline::Code("README.md"), Inline::Text(" الآن")],
+            Look::Text,
+        );
+        assert_eq!(rtl.text.as_ref(), format!("افتح {rtl_open}README.md{rtl_close} الآن"));
+
+        // Nested code inside Strong still triggers RTL isolation when sibling text is RTL.
+        let nested = inlines_in(
+            &[Inline::Text("שלום "), Inline::Strong(vec![Inline::Code("git status")])],
+            Look::Text,
+        );
+        assert_eq!(nested.text.as_ref(), format!("שלום {rtl_open}git status{rtl_close}"));
+    }
+
+    #[test]
+    fn table_fits_cache_distinguishes_keys_and_bounds_entries() {
+        let key_with = |font_size: f32, from_right: bool, cell: &str| TableFitKey {
+            font: gpui::font("Gen Interface JP"),
+            font_size_bits: font_size.to_bits(),
+            sans: "Gen Interface JP",
+            look: TableLook::Markdown,
+            numeric: vec![false],
+            from_right,
+            head: vec![TableCellKey {
+                text: SharedString::from("H"),
+                pieces: vec![],
+            }],
+            rows: vec![vec![TableCellKey {
+                text: SharedString::from(cell.to_owned()),
+                pieces: vec![],
+            }]],
+        };
+        let mut cache = TableFitsCache::default();
+        let k1 = key_with(13., false, "alpha");
+        let k2 = key_with(15., false, "alpha");
+        let k3 = key_with(13., true, "alpha");
+        let fits = vec![Fit { min: 40., max: 80. }];
+        cache.insert(k1.clone(), fits.clone());
+        assert_eq!(cache.get(&k1), Some(fits.clone()));
+        assert_eq!(cache.get(&k2), None, "font size change must miss");
+        assert_eq!(cache.get(&k3), None, "RTL direction change must miss");
+
+        // Exceeding MAX_TABLE_FITS rotates current -> previous and keeps recent entries hot.
+        for i in 0..(MAX_TABLE_FITS + 10) {
+            cache.insert(key_with(13., false, &format!("row-{i}")), fits.clone());
+        }
+        assert!(cache.current.len() <= MAX_TABLE_FITS);
+        assert!(cache.previous.len() <= MAX_TABLE_FITS);
+        assert_eq!(
+            cache.get(&key_with(13., false, "row-0")),
+            Some(fits.clone()),
+            "previous generation hit promotes into current"
+        );
     }
 }
