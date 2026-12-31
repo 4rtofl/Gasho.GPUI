@@ -179,6 +179,36 @@ fn what_the_devices_hear_by_themselves_draws_only_their_screen(app: &mut TestApp
     assert_eq!(drawn, (0, 0), "a time reads otherwise");
 }
 
+#[cfg(feature = "canary")]
+#[gpui::test]
+fn offline_senju_card_records_its_next_redraw_time_on_the_devices_clock(app: &mut TestAppContext) {
+    let (root, cx) = screen(app);
+    // Use 30s ago so even under load the +45s boundary (15s ahead) is not passed before rendering.
+    let last_seen = now_ms() - 30_000.;
+    root.update(cx, |root, cx| {
+        let Screen::Connected(live) = &mut root.screen else {
+            unreachable!("the tests' window is connected")
+        };
+        // Working servers are connected (browsers in the fixture have last_seen_at: None), so only the offline Senju
+        // sets redraw_at.
+        for m in live.machines.list.iter_mut() {
+            m.connected = true;
+            m.last_seen = None;
+        }
+        live.machines.senju = serde_json::from_value(json!([
+            {"id": "d1", "name": "DELL-PC", "connected": false, "lastSeen": last_seen, "screens": [], "policy": "ask"}
+        ]))
+        .expect("a senju");
+        cx.notify();
+    });
+    redraw(&root, cx);
+    let redraw_at = root.read_with(cx, |root, cx| root.devices.read(cx).page.redraw_at.get());
+    assert!(
+        redraw_at.is_finite() && redraw_at <= last_seen + 46_000.,
+        "expected Senju card to schedule redraw near +45s, got {redraw_at}"
+    );
+}
+
 /// Reads the list, which starts the screen's clock. No server answers here: why shows in the browsers' place.
 fn read_the_list(root: &Entity<Root>, cx: &mut VisualTestContext) {
     cx.executor().allow_parking();

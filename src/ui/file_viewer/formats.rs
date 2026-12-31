@@ -12,10 +12,11 @@ use gasho_gpui::i18n;
 use serde::{Deserialize, Serialize};
 
 use super::archive::{self, Listing};
+use super::font::{self, Font};
 use super::mail::{self, Mail};
 use super::sqlite::DatabaseTable;
 use super::table::Table;
-use super::{MAX_BYTES, NOT_SHOWN, TOO_LARGE, audio, csv, excel, sqlite, word};
+use super::{MAX_BYTES, NOT_SHOWN, TOO_LARGE, audio, csv, epub, excel, json, powerpoint, sqlite, word};
 
 /// The largest text shown as one, as gasho-daemon reads one for the file panel.
 pub(super) const MAX_TEXT: usize = 1024 * 1024;
@@ -25,6 +26,15 @@ pub(super) const MAX_TEXT: usize = 1024 * 1024;
 #[serde(rename_all = "camelCase")]
 pub(super) enum Contents {
     Text(String),
+    Font(Box<Font>),
+    Book(epub::Book),
+    /// A text of a format it breaks, as `why` says over it.
+    OnlyText {
+        text: String,
+        why: Why,
+    },
+    /// A JSON, or a JSON on each line, to be drawn as a tree.
+    Json(json::Document),
     /// A sound: its frames a second, all of them, and how loud it is all along, of 255 (`audio.rs`).
     Sound {
         rate: u32,
@@ -51,11 +61,34 @@ pub(super) enum Contents {
     },
     /// The rows asked for of a table of a database, without a heading.
     Rows(Table),
-    /// The file cannot be read, as it has a password, or is broken: the id of what is said of it ([`i18n::text`]). The
-    /// process that reads it does not know the language of the window.
+    /// The file cannot be read, as it has a password, is broken, or is of a kind that is not shown: the id of what is
+    /// said of it ([`i18n::text`]). The process that reads it does not know the language of the window.
     Refused(String),
+    /// A JSON that breaks its grammar, too large to be shown as a text.
+    Broken(Why),
     /// The bytes are not of the format.
     Unknown,
+}
+
+/// Why a JSON is not shown as a tree. The window puts it in words: the process that reads the file does not know the
+/// language picked in the settings.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub(super) enum Why {
+    /// It breaks the grammar of JSON at this line, and is shown as a text.
+    BrokenJson { line: usize },
+    /// As [`Why::BrokenJson`], and too large to be shown as a text.
+    BrokenLargeJson { line: usize },
+}
+
+impl Why {
+    pub(super) fn said(&self) -> String {
+        let at = |id: &str, line: &usize| i18n::text_with(id, [("line", i18n::plain(*line))]);
+        match self {
+            Why::BrokenJson { line } => at("viewer-json-broken", line),
+            Why::BrokenLargeJson { line } => at("viewer-json-broken-large", line),
+        }
+    }
 }
 
 /// How the bytes of a file are read.
@@ -64,8 +97,7 @@ pub(super) enum Reads {
     /// At once, into what the Viewer shows: of a file shown a part at a time, as the sheets of a workbook, the part of
     /// this number, from 0.
     Whole(fn(Vec<u8>, usize) -> Contents),
-    /// Into a PDF, whose pages are drawn as they come into view (`pages.rs`), or into the id of why it cannot be: the
-    /// process that reads it does not know the language of the screens.
+    /// Into a PDF, whose pages are drawn as they come into view (`pages.rs`), or into the id of why it cannot be.
     Pages(fn(Vec<u8>) -> Result<Vec<u8>, String>),
 }
 
@@ -80,8 +112,41 @@ pub(super) struct Format {
     pub(super) reads: Reads,
 }
 
+/// The largest JSON: what it is read into is within the answer taken from the process that reads it (`reader.rs`).
+const MAX_JSON: u64 = 10 * 1024 * 1024;
+/// The id of what is said of a larger one.
+const JSON_TOO_LARGE: &str = "viewer-json-too-large";
+
 /// The first that takes a file's name reads the file. A text goes by any name, and is told by its bytes: it is the last.
 static FORMATS: &[Format] = &[
+    Format {
+        id: "font",
+        takes: |name| has_extension(name, &["ttf", "otf", "woff2"]),
+        max_bytes: MAX_BYTES,
+        too_large: TOO_LARGE,
+        reads: Reads::Whole(font::read),
+    },
+    Format {
+        id: "epub",
+        takes: |name| has_extension(name, &["epub"]),
+        max_bytes: MAX_BYTES,
+        too_large: TOO_LARGE,
+        reads: Reads::Whole(epub::read),
+    },
+    Format {
+        id: "json",
+        takes: |name| has_extension(name, &["json"]),
+        max_bytes: MAX_JSON,
+        too_large: JSON_TOO_LARGE,
+        reads: Reads::Whole(|bytes, _| json::read(bytes)),
+    },
+    Format {
+        id: "jsonl",
+        takes: |name| has_extension(name, &["jsonl", "ndjson"]),
+        max_bytes: MAX_JSON,
+        too_large: JSON_TOO_LARGE,
+        reads: Reads::Whole(|bytes, _| json::read_lines(bytes)),
+    },
     Format {
         id: "archive",
         takes: |name| {
@@ -112,6 +177,20 @@ static FORMATS: &[Format] = &[
         max_bytes: MAX_BYTES,
         too_large: TOO_LARGE,
         reads: Reads::Pages(word::pdf_of_doc),
+    },
+    Format {
+        id: "pptx",
+        takes: |name| has_extension(name, &["pptx"]),
+        max_bytes: MAX_BYTES,
+        too_large: TOO_LARGE,
+        reads: Reads::Pages(powerpoint::pdf_of_pptx),
+    },
+    Format {
+        id: "ppt",
+        takes: |name| has_extension(name, &["ppt"]),
+        max_bytes: MAX_BYTES,
+        too_large: TOO_LARGE,
+        reads: Reads::Pages(powerpoint::pdf_of_ppt),
     },
     Format {
         id: "audio",
@@ -212,16 +291,30 @@ impl Format {
 
     /// The id of what is said under the pages of a file that do not look as in the app that made it.
     pub(super) fn note(&self) -> Option<&'static str> {
-        (self.id == "doc").then_some("viewer-word-doc-note")
+        match self.id {
+            "doc" => Some("viewer-word-doc-note"),
+            "ppt" => Some("viewer-powerpoint-ppt-note"),
+            _ => None,
+        }
+    }
+
+    /// Whether its pages are slides, which are shown one at a time.
+    pub(super) fn has_slides(&self) -> bool {
+        matches!(self.id, "pptx" | "ppt")
     }
 }
 
 /// How much of the start of a file is looked through for a NUL, as gasho-daemon does.
 const SNIFFED: usize = 8000;
 
+/// Whether `bytes` have a NUL at their start, as those of no text do.
+pub(super) fn has_nul_at_start(bytes: &[u8]) -> bool {
+    bytes[..bytes.len().min(SNIFFED)].contains(&0)
+}
+
 /// A text as gasho-daemon tells one for the file panel: UTF-8, with no NUL at its start.
 pub(super) fn text(bytes: Vec<u8>) -> Contents {
-    if bytes[..bytes.len().min(SNIFFED)].contains(&0) {
+    if has_nul_at_start(&bytes) {
         return Contents::Unknown;
     }
     String::from_utf8(bytes).map_or(Contents::Unknown, Contents::Text)

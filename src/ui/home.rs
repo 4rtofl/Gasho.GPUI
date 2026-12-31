@@ -361,16 +361,29 @@ pub fn content_width(main: f32, narrow: bool) -> f32 {
     main.min(MAX_WIDTH) - 2. * pages::padding(narrow)
 }
 
+#[cfg(all(test, target_os = "linux"))]
+thread_local! {
+    static TEST_NOW: Cell<Option<f64>> = const { Cell::new(None) };
+}
+
+fn current_now() -> f64 {
+    #[cfg(all(test, target_os = "linux"))]
+    if let Some(now) = TEST_NOW.get() {
+        return now;
+    }
+    now()
+}
+
 fn render_home(
     live: &Live,
     root: &Root,
     view: &HomeView,
+    now: f64,
     window: &mut Window,
     cx: &Context<Root>,
-) -> impl IntoElement + use<> {
+) -> (impl IntoElement + use<>, f64) {
     let HomeView { tiles: kept, .. } = view;
     let machines = &live.machines.list;
-    let now = now();
     let narrow = root.sidebar.narrow;
     let width = content_width(root.room(), narrow);
     let columns = columns(width);
@@ -401,6 +414,7 @@ fn render_home(
             cvp: gasho_gpui::trial::CVP_MODEL_LABEL,
         },
     });
+    let redraw_at = state.redraw_at;
     let buttons = &kept.buttons;
     buttons.borrow_mut().redraw();
 
@@ -766,7 +780,7 @@ fn render_home(
                 })
                 .child(sort.item((), id, generation, body))
         }));
-    div()
+    let body = div()
         .id("home")
         .debug_selector(|| "home".into())
         .size_full()
@@ -788,7 +802,8 @@ fn render_home(
                 .child(grid),
         )
         .scrollbars()
-        .handle(&view.scroll)
+        .handle(&view.scroll);
+    (body, redraw_at)
 }
 
 /// A tile under its icon and its title, by the text's id, if it has them.

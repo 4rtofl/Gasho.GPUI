@@ -56,6 +56,7 @@ mod question;
 mod reply_visual;
 mod reply_visual_cards;
 mod reply_visual_check;
+mod reply_visual_sound;
 mod same_answers;
 mod selectable_list;
 mod session;

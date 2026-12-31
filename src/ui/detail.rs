@@ -328,6 +328,17 @@ struct MarkdownCache {
     visuals: HashMap<(&'static str, bool, usize, u64), ReadVisual>,
     // Like Web's useSeenGenerating, remember a turn only while its card, page or list stays mounted.
     seen: HashMap<VisualScope, u64>,
+    #[cfg(feature = "canary")]
+    delegated_tasks: HashMap<(usize, u64), CachedSubtasks<gasho_gpui::trial::orchestration::subtasks::Task>>,
+    #[cfg(feature = "canary")]
+    collected_subtasks: HashMap<(usize, u64), CachedSubtasks<gasho_gpui::trial::orchestration::subtasks::Collected>>,
+}
+
+#[cfg(feature = "canary")]
+struct CachedSubtasks<T> {
+    source: Box<str>,
+    items: Rc<[T]>,
+    drawn: u64,
 }
 
 /// How a text was read: as Markdown, with what becomes of its HTML, or by a card's parser.
@@ -406,6 +417,61 @@ impl TranscriptCache {
         }
     }
 
+    /// Cached parse of an `orchestration_delegate` tool result, swept alongside Markdown cache frames.
+    #[cfg(feature = "canary")]
+    pub(super) fn delegated_tasks(&self, result: &str) -> Rc<[gasho_gpui::trial::orchestration::subtasks::Task]> {
+        let mut cache = self.markdown.borrow_mut();
+        let key = (result.len(), cache.hasher.hash_one(result));
+        let frame = cache.frame;
+        if let Some(entry) = cache.delegated_tasks.get_mut(&key) {
+            if entry.source.as_ref() == result {
+                entry.drawn = frame;
+                return entry.items.clone();
+            }
+            return gasho_gpui::trial::orchestration::subtasks::tasks(result).into();
+        }
+        let items: Rc<[gasho_gpui::trial::orchestration::subtasks::Task]> =
+            gasho_gpui::trial::orchestration::subtasks::tasks(result).into();
+        cache.delegated_tasks.insert(
+            key,
+            CachedSubtasks {
+                source: result.into(),
+                items: items.clone(),
+                drawn: frame,
+            },
+        );
+        items
+    }
+
+    /// Cached parse of an `orchestration_collect` tool result, swept alongside Markdown cache frames.
+    #[cfg(feature = "canary")]
+    pub(super) fn collected_subtasks(
+        &self,
+        result: &str,
+    ) -> Rc<[gasho_gpui::trial::orchestration::subtasks::Collected]> {
+        let mut cache = self.markdown.borrow_mut();
+        let key = (result.len(), cache.hasher.hash_one(result));
+        let frame = cache.frame;
+        if let Some(entry) = cache.collected_subtasks.get_mut(&key) {
+            if entry.source.as_ref() == result {
+                entry.drawn = frame;
+                return entry.items.clone();
+            }
+            return gasho_gpui::trial::orchestration::subtasks::collected(result).into();
+        }
+        let items: Rc<[gasho_gpui::trial::orchestration::subtasks::Collected]> =
+            gasho_gpui::trial::orchestration::subtasks::collected(result).into();
+        cache.collected_subtasks.insert(
+            key,
+            CachedSubtasks {
+                source: result.into(),
+                items: items.clone(),
+                drawn: frame,
+            },
+        );
+        items
+    }
+
     /// Forgets the Markdown not drawn in the last frame, nor, while `conversation` is shown, in its last drawing: a text
     /// that grew, an entry no longer shown. Once a frame, before anything is drawn in it.
     pub(super) fn sweep(&self, conversation: bool) {
@@ -418,6 +484,11 @@ impl TranscriptCache {
         cache.parsed.retain(|_, parsed| parsed.drawn >= kept_from);
         cache.visuals.retain(|_, (_, drawn)| *drawn >= kept_from);
         cache.seen.retain(|_, drawn| conversation && *drawn >= kept_from);
+        #[cfg(feature = "canary")]
+        {
+            cache.delegated_tasks.retain(|_, entry| entry.drawn >= kept_from);
+            cache.collected_subtasks.retain(|_, entry| entry.drawn >= kept_from);
+        }
         #[cfg(feature = "canary")]
         self.code_colors.sweep(cache.frame - kept_from);
         cache.frame += 1;
@@ -3574,7 +3645,7 @@ pub(super) fn markdown_body(
     picks: &TextPicks,
     cx: &Context<Root>,
 ) -> AnyElement {
-    markdown_in(key, blocks, detail, scale, picks, None, cx)
+    markdown_in(key, blocks, detail, scale, picks, None, false, cx)
 }
 
 /// As [`markdown_body`], in the Viewer, where `within` scrolls it.
@@ -3587,9 +3658,24 @@ pub(super) fn markdown_body_on_viewer(
     within: &ScrollHandle,
     cx: &Context<Root>,
 ) -> AnyElement {
-    markdown_in(key, blocks, detail, 1., picks, Some(within), cx)
+    markdown_in(key, blocks, detail, 1., picks, Some(within), false, cx)
 }
 
+/// What a book has, drawn as [`markdown_body_on_viewer`] draws Markdown, its text `scale` times as large.
+#[cfg(all(feature = "canary", not(target_family = "wasm")))]
+pub(super) fn book_body_on_viewer(
+    key: &str,
+    blocks: &[Block],
+    detail: &Detail,
+    scale: f32,
+    picks: &TextPicks,
+    within: &ScrollHandle,
+    cx: &Context<Root>,
+) -> AnyElement {
+    markdown_in(key, blocks, detail, scale, picks, Some(within), true, cx)
+}
+
+#[allow(clippy::too_many_arguments)]
 fn markdown_in(
     key: &str,
     blocks: &[Block],
@@ -3597,6 +3683,7 @@ fn markdown_in(
     scale: f32,
     picks: &TextPicks,
     on_viewer: Option<&ScrollHandle>,
+    of_book: bool,
     cx: &Context<Root>,
 ) -> AnyElement {
     let code = |lang: &str, text: SharedString| super::trial::code_text(detail, lang, text, cx);
@@ -3617,6 +3704,7 @@ fn markdown_in(
             layer: None,
             picks,
             on_viewer,
+            of_book,
             plugin: None,
             cx,
         },
@@ -3671,6 +3759,7 @@ pub(super) fn reply_body(
             layer,
             picks: &detail.text_picks,
             on_viewer: None,
+            of_book: false,
             plugin: None,
             cx,
         },

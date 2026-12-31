@@ -9,6 +9,7 @@
 //! - [`layout`]: what of a card goes beside what, and whether two of its trees are laid out alike.
 //! - [`path`]: a path as SVG writes it.
 //! - [`seen`]: what of a path can be seen.
+//! - [`sound`]: the waves of a sound, with no device.
 //! - [`ticks`]: the numbers along the sides of a plot.
 //! - [`follow`]: numbers that go to where they are set little by little.
 
@@ -16,6 +17,7 @@ pub mod follow;
 pub mod layout;
 pub mod path;
 pub mod seen;
+pub mod sound;
 pub mod ticks;
 
 use crate::markdown::js_space;

@@ -278,7 +278,7 @@ pub(in crate::ui) fn render(
                 .gap_3()
                 .children(
                     list.iter()
-                        .map(|s| screens::senju_card(live, devices, together, s, wide, over, cx)),
+                        .map(|s| screens::senju_card(live, devices, together, s, wide, clock, over, cx)),
                 )
                 .into_any_element()
         };

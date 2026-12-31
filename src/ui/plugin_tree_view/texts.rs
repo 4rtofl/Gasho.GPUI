@@ -224,6 +224,7 @@ impl Drawing {
             layer: Some(&self.kept.moving),
             picks: &picks,
             on_viewer: None,
+            of_book: false,
             plugin: Some(OfPlugin {
                 follow: Rc::new(follow),
                 task,

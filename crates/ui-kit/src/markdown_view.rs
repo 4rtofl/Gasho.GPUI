@@ -11,21 +11,23 @@
 //! is more than Markdown ([`Fence`], [`Paragraph`]).
 
 use crate::theme::{EMERALD_TEXT, HIGHLIGHT, Shade, alpha, rgb};
+use std::collections::HashMap;
 use std::ops::Range;
 use std::rc::Rc;
 use std::sync::Arc;
 use std::time::Duration;
 
 use gpui::{
-    AnyElement, App, Div, Element, ElementId, FontStyle, FontWeight, Global, GlobalElementId, HighlightStyle,
-    InspectorElementId, LayoutDirection, LayoutId, Pixels, Point, RenderImage, Rgba, ScrollEvent, ScrollHandle,
-    SharedString, StrikethroughStyle, StyledText, TextAlign, UnderlineStyle, Window, canvas, div, img, prelude::*, px,
-    relative,
+    AnyElement, App, Div, Element, ElementId, Font, FontStyle, FontWeight, Global, GlobalElementId, HighlightStyle,
+    InspectorElementId, LayoutDirection, LayoutId, LineLayout, Pixels, Point, RenderImage, Rgba, ScrollEvent,
+    ScrollHandle, SharedString, StrikethroughStyle, StyledText, TextAlign, UnderlineStyle, Window, canvas, div, img,
+    prelude::*, px, relative,
 };
+use icu_segmenter::LineSegmenter;
 
 use super::anim::{self, GroupHoverExt, HoverColorsExt, Slots, place};
 use super::focus_ring::FocusRingExt;
-use super::fonts::{MonoText, is_cjk, mono_text};
+use super::fonts::{self, MonoText, is_cjk, mono_text};
 use super::icons::icon;
 use super::md_input::code_rooms;
 use super::reading;
@@ -144,6 +146,10 @@ const LEADING: f32 = 1.625;
 /// The room on each side of a table's cell (`px-2.5`).
 const CELL_X: f32 = 10.;
 
+/// How much wider than its text a cell of a book's table is, for a word to fit whichever way its width and its cell's room
+/// are rounded to the screen's pixels.
+const CELL_SPARE: f32 = 2.;
+
 /// How Markdown looks where it is drawn: as gasho-web's `MarkdownText` draws it, or in a card of a reply, as the card's
 /// `MarkdownBlocks` does (`components/ui/ai-response.tsx`).
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -188,6 +194,8 @@ pub struct Md<'a> {
     pub picks: &'a TextPicks,
     /// What scrolls it in the Viewer, over the conversation: Tab brings its links and its code into view there.
     pub on_viewer: Option<&'a ScrollHandle>,
+    /// It is of a book, whose tables are written by no Markdown ([`TableLook::Book`]).
+    pub of_book: bool,
     /// What a plugin's text has of its own.
     pub plugin: Option<OfPlugin<'a>>,
     pub cx: &'a App,
@@ -266,15 +274,15 @@ pub fn widest(image: &RenderImage, window_height: Pixels) -> f32 {
 /// The blocks of a text (`BODY`): 14px, the first one's top margin and the last one's bottom margin left out.
 pub fn body(key: &str, blocks: &[Block], md: &Md) -> AnyElement {
     let path = Path::new(key.to_owned(), Kind::Block);
+    let rtl_screen = reading::from_right();
     stack(blocks.iter().enumerate().map(|(i, block)| {
         let flowed = md.block(&format!("{key}-{i}"), block, Place::Flow, false, &path);
-        Flowed {
-            element: match read_from(block) {
-                Some(LayoutDirection::LeftToRight) if !flowed.goes_itself => reading::left_to_right(flowed.element),
-                _ => flowed.element,
-            },
-            ..flowed
-        }
+        let element = if rtl_screen && !flowed.goes_itself && read_from(block) == Some(LayoutDirection::LeftToRight) {
+            reading::left_to_right(flowed.element)
+        } else {
+            flowed.element
+        };
+        Flowed { element, ..flowed }
     }))
     .0
     .text_size(px(14. * md.scale))
@@ -588,7 +596,7 @@ impl Md<'_> {
     /// `inlines` drawn as `id`, its links controls the keys come to: ringed in a card as gasho-web's `Link` is, elsewhere
     /// as Chromium rings an `<a>` (`components/markdown.tsx`'s have no ring of their own).
     fn rich(&self, id: SharedString, inlines: Inlines) -> RichText {
-        let stops = self.link_stops(&id, &inlines);
+        let stops = self.link_stops(&id, &inlines, None);
         let peeks = (self.peeks.as_ref()).filter(|_| inlines.links.iter().any(|link| link.peek.is_some()));
         let rich = rich_text(id, Rc::new(inlines))
             .keys(stops, self.look == Look::Text)
@@ -614,10 +622,16 @@ impl Md<'_> {
         self.picks.piece(element, mark).into_any_element()
     }
 
-    /// The focus of each of the links of `inlines`, drawn as `id`.
-    fn link_stops(&self, id: &str, inlines: &Inlines) -> Vec<Stop> {
+    /// The focus of each of the links of `inlines`, drawn as `id`, in what `across` scrolls sideways.
+    fn link_stops(&self, id: &str, inlines: &Inlines, across: Option<&ScrollHandle>) -> Vec<Stop> {
         (0..inlines.links.len())
-            .map(|n| self.stop(format!("{id}-link-{n}")))
+            .map(|n| {
+                let id = format!("{id}-link-{n}");
+                match self.on_viewer.zip(across) {
+                    Some((within, across)) => self.stops.stop_across(id, within, across, self.cx),
+                    None => self.stop(id),
+                }
+            })
             .collect()
     }
 
@@ -921,12 +935,15 @@ impl Md<'_> {
     }
 
     fn table(&self, key: &str, table: &Table, path: &Path) -> impl IntoElement + use<> {
+        // A book's is scrolled sideways to the link the keys come to, and stays there while it is not drawn.
+        let across = (self.of_book).then(|| self.stop(format!("{key}-table")).scroll().clone());
         let cells = |row: &[Vec<Inline>], r: usize| {
             (row.iter().enumerate())
                 .map(|(c, cell)| {
                     let inlines = inlines_in(cell, self.look);
+                    let id = format!("{key}-{r}-{c}");
                     TableCell {
-                        stops: self.link_stops(&format!("{key}-{r}-{c}"), &inlines),
+                        stops: self.link_stops(&id, &inlines, across.as_ref()),
                         inlines: Rc::new(inlines),
                     }
                 })
@@ -944,7 +961,11 @@ impl Md<'_> {
             .text_size(px(13. * self.scale))
             .child(TableFit {
                 key: SharedString::from(key.to_owned()),
-                look: TableLook::Markdown,
+                look: if self.of_book {
+                    TableLook::Book
+                } else {
+                    TableLook::Markdown
+                },
                 aligns: table.aligns.clone(),
                 head: cells(&table.head, 0),
                 rows: (table.rows.iter().enumerate())
@@ -956,6 +977,7 @@ impl Md<'_> {
                 path: path.inside(key.to_owned(), Kind::Block),
             })
             .scrollbars()
+            .when_some(across.as_ref(), |bars, across| bars.handle(across))
     }
 }
 
@@ -1136,10 +1158,13 @@ struct TableFit {
 }
 
 /// How a table's cells look.
-#[derive(Clone, Copy, PartialEq, Eq)]
+#[derive(Clone, Copy, PartialEq, Eq, Hash)]
 enum TableLook {
     /// A Markdown table's (`markdown.tsx`).
     Markdown,
+    /// A book's: as a Markdown table's, but its heads wrap, as a browser's do, and are not drawn where they are all empty,
+    /// as those of a table without a heading are; and its cells may have lines of their own.
+    Book,
     /// A figure's (`TableView`): the head on `bg-surface` in the muted color, the cells `px-3`, a column aligned to
     /// the right one of numbers, unwrapped and in tabular figures, no line under the last row (`last:border-0`).
     Figure,
@@ -1148,7 +1173,7 @@ enum TableLook {
 impl TableLook {
     fn cell_x(self) -> f32 {
         match self {
-            Self::Markdown => CELL_X,
+            Self::Markdown | Self::Book => CELL_X,
             Self::Figure => FIGURE_CELL_X,
         }
     }
@@ -1161,20 +1186,139 @@ struct TableCell {
 }
 
 /// A column's narrowest and widest, with its cells' room.
-#[derive(Clone, Copy, Default)]
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
 struct Fit {
     min: f32,
     max: f32,
 }
 
+/// Bounded two-generation cache of intrinsic table column widths, keyed by all inputs that affect cell measurement.
+const MAX_TABLE_FITS: usize = 128;
+/// Skip caching tables whose total cell count is huge so streaming growth cannot retain excessive key memory.
+const MAX_CACHED_TABLE_CELLS: usize = 512;
+
+#[derive(Default)]
+struct TableFitsCache {
+    current: HashMap<TableFitKey, Vec<Fit>>,
+    previous: HashMap<TableFitKey, Vec<Fit>>,
+}
+
+impl Global for TableFitsCache {}
+
+impl TableFitsCache {
+    fn get(&mut self, key: &TableFitKey) -> Option<Vec<Fit>> {
+        if let Some(fits) = self.current.get(key) {
+            return Some(fits.clone());
+        }
+        if let Some(fits) = self.previous.remove(key) {
+            self.insert(key.clone(), fits.clone());
+            return Some(fits);
+        }
+        None
+    }
+
+    fn insert(&mut self, key: TableFitKey, fits: Vec<Fit>) {
+        if self.current.len() >= MAX_TABLE_FITS {
+            self.previous = std::mem::take(&mut self.current);
+        }
+        self.current.insert(key, fits);
+    }
+}
+
+#[derive(Clone, PartialEq, Eq, Hash)]
+struct TableFitKey {
+    font: Font,
+    font_size_bits: u32,
+    sans: &'static str,
+    look: TableLook,
+    numeric: Vec<bool>,
+    from_right: bool,
+    head: Vec<TableCellKey>,
+    rows: Vec<Vec<TableCellKey>>,
+}
+
+#[derive(Clone, PartialEq, Eq, Hash)]
+struct TablePieceKey {
+    start: usize,
+    end: usize,
+    mono: bool,
+    font_weight: Option<u32>,
+    font_style: Option<u8>,
+}
+
+#[derive(Clone, PartialEq, Eq, Hash)]
+struct TableCellKey {
+    text: SharedString,
+    pieces: Vec<TablePieceKey>,
+}
+
+fn cell_key(cell: &TableCell) -> TableCellKey {
+    let pieces = cell
+        .inlines
+        .pieces
+        .iter()
+        .map(|piece| {
+            let font_weight = piece.style.font_weight.map(|w| w.0.to_bits());
+            let font_style = piece.style.font_style.map(|s| match s {
+                FontStyle::Normal => 0,
+                FontStyle::Italic => 1,
+                FontStyle::Oblique => 2,
+            });
+            TablePieceKey {
+                start: piece.range.start,
+                end: piece.range.end,
+                mono: piece.mono,
+                font_weight,
+                font_style,
+            }
+        })
+        .collect();
+    TableCellKey {
+        text: cell.inlines.text.clone(),
+        pieces,
+    }
+}
+
 impl TableFit {
+    fn cell_count(&self) -> usize {
+        self.head.len() + self.rows.iter().map(Vec::len).sum::<usize>()
+    }
+
+    fn fit_key(&self, window: &Window) -> TableFitKey {
+        let style = window.text_style();
+        let font_size = style.font_size.to_pixels(window.rem_size());
+        TableFitKey {
+            font: style.font(),
+            font_size_bits: f32::from(font_size).to_bits(),
+            sans: fonts::sans(),
+            look: self.look,
+            numeric: (0..self.aligns.len()).map(|c| self.numeric(c)).collect(),
+            from_right: reading::from_right(),
+            head: self.head.iter().map(cell_key).collect(),
+            rows: self.rows.iter().map(|row| row.iter().map(cell_key).collect()).collect(),
+        }
+    }
+
+    fn cached_fits(&self, window: &mut Window, cx: &mut App) -> Vec<Fit> {
+        if self.cell_count() > MAX_CACHED_TABLE_CELLS {
+            return self.fits(window);
+        }
+        let key = self.fit_key(window);
+        if let Some(fits) = cx.default_global::<TableFitsCache>().get(&key) {
+            return fits;
+        }
+        let fits = self.fits(window);
+        cx.default_global::<TableFitsCache>().insert(key, fits.clone());
+        fits
+    }
+
     fn fits(&self, window: &mut Window) -> Vec<Fit> {
         let style = window.text_style();
         let font_size = style.font_size.to_pixels(window.rem_size());
         let mut head_style = style.clone();
         head_style.font_weight = FontWeight::MEDIUM;
         let mut fits = vec![Fit::default(); self.aligns.len()];
-        let cell_x = self.look.cell_x();
+        let room = 2. * self.look.cell_x() + if self.look == TableLook::Book { CELL_SPARE } else { 0. };
         let rows = std::iter::once((&self.head, true)).chain(self.rows.iter().map(|row| (row, false)));
         for (row, head) in rows {
             for ((fit, cell), c) in fits.iter_mut().zip(row).zip(0..) {
@@ -1182,29 +1326,34 @@ impl TableFit {
                 let line = window
                     .text_system()
                     .layout_line(&cell.inlines.text, font_size, &runs, None);
-                let max = f32::from(line.width);
-                // `whitespace-nowrap` for the heads, and for a figure's numbers.
-                let min = if head || self.numeric(c) {
-                    max
+                let (min, max) = if self.look == TableLook::Book {
+                    widths(&cell.inlines.text, &line)
                 } else {
-                    // Where the words go both ways, a word's end is no place after its start: each is laid out alone.
-                    let apart = reading::from_right() && reading::has_right_to_left(&cell.inlines.text);
-                    let system = window.text_system();
-                    words(&cell.inlines.text)
-                        .into_iter()
-                        .map(|word| {
-                            if apart {
-                                let runs = [style.to_run(word.len())];
-                                let word = &cell.inlines.text[word];
-                                f32::from(system.layout_line(word, font_size, &runs, None).width)
-                            } else {
-                                f32::from(line.x_for_index(word.end) - line.x_for_index(word.start))
-                            }
-                        })
-                        .fold(0., f32::max)
+                    let max = f32::from(line.width);
+                    // `whitespace-nowrap` for the heads, and for a figure's numbers.
+                    let min = if head || self.numeric(c) {
+                        max
+                    } else {
+                        // Where the words go both ways, a word's end is no place after its start: each is laid out alone.
+                        let apart = reading::from_right() && reading::has_right_to_left(&cell.inlines.text);
+                        let system = window.text_system();
+                        words(&cell.inlines.text)
+                            .into_iter()
+                            .map(|word| {
+                                if apart {
+                                    let runs = [style.to_run(word.len())];
+                                    let word = &cell.inlines.text[word];
+                                    f32::from(system.layout_line(word, font_size, &runs, None).width)
+                                } else {
+                                    f32::from(line.x_for_index(word.end) - line.x_for_index(word.start))
+                                }
+                            })
+                            .fold(0., f32::max)
+                    };
+                    (min, max)
                 };
-                fit.min = fit.min.max(min + 2. * cell_x);
-                fit.max = fit.max.max(max + 2. * cell_x);
+                fit.min = fit.min.max(min + room);
+                fit.max = fit.max.max(max + room);
             }
         }
         fits
@@ -1231,6 +1380,9 @@ impl TableFit {
     fn build(&self, fits: &[Fit]) -> AnyElement {
         let narrowest: f32 = fits.iter().map(|fit| fit.min).sum();
         let figure = self.look == TableLook::Figure;
+        let is_headless = self.look == TableLook::Book && self.head.iter().all(|cell| cell.inlines.text.is_empty());
+        // Cells whose factors are less than 1 together give up only as much of the room that there is not.
+        let shrink = if self.look == TableLook::Book { 1000. } else { 1. };
         let row = |cells: &[TableCell], head: bool, r: usize| {
             let last = !head && r == self.rows.len();
             div()
@@ -1240,7 +1392,7 @@ impl TableFit {
                         .when(figure, |row| row.text_color(MUTED_FG()))
                         .rounded_t(px(RADIUS_LG - 1.))
                         .font_weight(FontWeight::MEDIUM)
-                        .whitespace_nowrap()
+                        .when(self.look != TableLook::Book, |row| row.whitespace_nowrap())
                 })
                 .children(
                     cells
@@ -1260,7 +1412,7 @@ impl TableFit {
                                 .when_some(*align, |b, align| b.text_align(align))
                                 .child(self.cell(cell, r, c));
                             cell_box.style().flex_grow = Some(fit.max);
-                            cell_box.style().flex_shrink = Some((fit.max - fit.min) / fit.max);
+                            cell_box.style().flex_shrink = Some(shrink * (fit.max - fit.min) / fit.max);
                             cell_box
                         }),
                 )
@@ -1270,7 +1422,7 @@ impl TableFit {
             .min_w(px(narrowest))
             .flex()
             .flex_col()
-            .child(row(&self.head, true, 0))
+            .children((!is_headless).then(|| row(&self.head, true, 0)))
             .children(self.rows.iter().enumerate().map(|(r, cells)| row(cells, false, r + 1)))
             .into_any_element()
     }
@@ -1295,7 +1447,7 @@ impl Element for TableFit {
         window: &mut Window,
         cx: &mut App,
     ) -> (LayoutId, AnyElement) {
-        let fits = self.fits(window);
+        let fits = self.cached_fits(window, cx);
         let mut table = self.build(&fits);
         (table.request_layout(window, cx), table)
     }
@@ -1324,6 +1476,29 @@ impl Element for TableFit {
     ) {
         table.paint(window, cx);
     }
+}
+
+/// How wide `text`, laid out as `line`, is at its narrowest, broken wherever gpui may break it, and at its widest, broken
+/// only where it is itself. The spaces after a word count, which gpui wants room for on the word's line.
+fn widths(text: &str, line: &LineLayout) -> (f32, f32) {
+    let breaks: Vec<usize> = LineSegmenter::new_for_non_complex_scripts(Default::default())
+        .segment_str(text)
+        .collect();
+    let ends: Vec<usize> = text.match_indices('\n').map(|(end, _)| end).collect();
+    let (mut stretches, mut lines) = (vec![0_f32; breaks.len() + 1], vec![0_f32; ends.len() + 1]);
+    let mut glyphs = line.runs.iter().flat_map(|run| run.glyphs.iter()).peekable();
+    while let Some(glyph) = glyphs.next() {
+        let at = glyph.index;
+        if text.as_bytes().get(at) == Some(&b'\n') {
+            continue;
+        }
+        let next = glyphs.peek().map_or(line.width, |next| next.position.x);
+        let wide = f32::from(next - glyph.position.x);
+        stretches[breaks.partition_point(|start| *start <= at)] += wide;
+        lines[ends.partition_point(|end| *end < at)] += wide;
+    }
+    let widest = |widths: Vec<f32>| widths.into_iter().fold(0., f32::max);
+    (widest(stretches), widest(lines))
 }
 
 /// The stretches of `text` no line may break inside: between spaces, a CJK character each, a hyphen ending one.
@@ -1380,9 +1555,19 @@ pub fn inlines_in(spans: &[Inline], look: Look) -> Inlines {
         look,
         ..Built::default()
     };
-    built.from_right = has_from_right(spans);
+    built.from_right = has_code(spans) && has_from_right(spans);
     built.add(spans, HighlightStyle::default());
     built.take()
+}
+
+/// Whether `spans` contain any inline code span (the only construct that consults `from_right`).
+fn has_code(spans: &[Inline]) -> bool {
+    spans.iter().any(|span| match span {
+        Inline::Code(_) => true,
+        Inline::Strong(spans) | Inline::Emphasis(spans) | Inline::Strike(spans) => has_code(spans),
+        Inline::Link { label, .. } => has_code(label),
+        Inline::Text(_) | Inline::Image { .. } | Inline::Break => false,
+    })
 }
 
 /// Whether `spans` have a letter read from the right.
@@ -1413,7 +1598,7 @@ pub fn cut_at_pictures(spans: &[Inline], look: Look) -> Vec<Cut> {
         cutting: true,
         ..Built::default()
     };
-    built.from_right = has_from_right(spans);
+    built.from_right = has_code(spans) && has_from_right(spans);
     built.add(spans, HighlightStyle::default());
     built.cut();
     built.cuts
@@ -1733,5 +1918,71 @@ mod tests {
     #[test]
     fn a_copy_button_says_it_copied_for_1_8_seconds() {
         assert_eq!(COPIED_FOR, Duration::from_millis(1800));
+    }
+
+    #[test]
+    fn inline_code_keeps_bidi_isolation_only_when_rtl_text_is_present() {
+        let (ltr_open, ltr_close) = code_rooms(false);
+        let (rtl_open, rtl_close) = code_rooms(true);
+
+        let ltr = inlines_in(
+            &[Inline::Text("Run "), Inline::Code("cargo fmt"), Inline::Text(" now")],
+            Look::Text,
+        );
+        assert_eq!(ltr.text.as_ref(), format!("Run {ltr_open}cargo fmt{ltr_close} now"));
+
+        let rtl = inlines_in(
+            &[Inline::Text("افتح "), Inline::Code("README.md"), Inline::Text(" الآن")],
+            Look::Text,
+        );
+        assert_eq!(rtl.text.as_ref(), format!("افتح {rtl_open}README.md{rtl_close} الآن"));
+
+        // Nested code inside Strong still triggers RTL isolation when sibling text is RTL.
+        let nested = inlines_in(
+            &[Inline::Text("שלום "), Inline::Strong(vec![Inline::Code("git status")])],
+            Look::Text,
+        );
+        assert_eq!(nested.text.as_ref(), format!("שלום {rtl_open}git status{rtl_close}"));
+    }
+
+    #[test]
+    fn table_fits_cache_distinguishes_keys_and_bounds_entries() {
+        let key_with = |font_size: f32, from_right: bool, cell: &str| TableFitKey {
+            font: gpui::font("Gen Interface JP"),
+            font_size_bits: font_size.to_bits(),
+            sans: "Gen Interface JP",
+            look: TableLook::Markdown,
+            numeric: vec![false],
+            from_right,
+            head: vec![TableCellKey {
+                text: SharedString::from("H"),
+                pieces: vec![],
+            }],
+            rows: vec![vec![TableCellKey {
+                text: SharedString::from(cell.to_owned()),
+                pieces: vec![],
+            }]],
+        };
+        let mut cache = TableFitsCache::default();
+        let k1 = key_with(13., false, "alpha");
+        let k2 = key_with(15., false, "alpha");
+        let k3 = key_with(13., true, "alpha");
+        let fits = vec![Fit { min: 40., max: 80. }];
+        cache.insert(k1.clone(), fits.clone());
+        assert_eq!(cache.get(&k1), Some(fits.clone()));
+        assert_eq!(cache.get(&k2), None, "font size change must miss");
+        assert_eq!(cache.get(&k3), None, "RTL direction change must miss");
+
+        // Exceeding MAX_TABLE_FITS rotates current -> previous and keeps recent entries hot.
+        for i in 0..(MAX_TABLE_FITS + 10) {
+            cache.insert(key_with(13., false, &format!("row-{i}")), fits.clone());
+        }
+        assert!(cache.current.len() <= MAX_TABLE_FITS);
+        assert!(cache.previous.len() <= MAX_TABLE_FITS);
+        assert_eq!(
+            cache.get(&key_with(13., false, "row-0")),
+            Some(fits.clone()),
+            "previous generation hit promotes into current"
+        );
     }
 }

@@ -44,6 +44,83 @@ viewer-timed-out = Couldn’t open the file. Its contents still weren’t read a
 # The Viewer was closed meanwhile.
 viewer-given-up = Stopped reading the file.
 
+## A font: what it says of itself, and its characters shown at several sizes
+
+# { $name }: in Japanese. { $english }: in English.
+viewer-font-name = { $name } ({ $english })
+viewer-font-no-name = No name given
+viewer-font-weight = Weight
+# Of a font that can be given any weight between two. { $shown }: the one its characters are shown in.
+viewer-font-weights = { $min }–{ $max } (shown in { $shown })
+# { $style }: what the font calls it, such as Bold. { $weight }: a number, such as 700.
+viewer-font-style = { $style } ({ $weight })
+viewer-font-maker = Made by
+viewer-font-makers = { $designer }, { $manufacturer }
+viewer-font-license = License
+# Of who made it, or its license, which the font does not say.
+viewer-font-not-said = Not given
+# In the empty field of the text it is shown with.
+viewer-font-field = Type text to preview
+# { $kinds }: some of the four below, with the separator between them.
+viewer-font-absent = Not in this font: { $kinds }.
+viewer-font-separator = { ", " }
+# Of the alphabet, from A to Z.
+viewer-font-letters = Latin letters
+viewer-font-digits = digits
+viewer-font-hiragana = hiragana
+viewer-font-kanji = kanji
+viewer-font-missing = □ marks a character this font doesn’t have.
+viewer-font-colored = Characters drawn in color or as images can’t be shown correctly.
+viewer-font-broken = Couldn’t open the file. It’s damaged, or isn’t a font file.
+viewer-font-only-images = Can’t show fonts whose characters are images.
+viewer-font-too-detailed = Can’t show this font, because its characters are too detailed.
+# Of the text typed in the field.
+viewer-font-text-too-long = Can’t show text this long, because the font’s characters are detailed. Try a shorter text.
+
+## Of an electronic book
+
+viewer-book-broken = Couldn’t open the file. It’s damaged, or isn’t an EPUB file.
+viewer-book-drm = Can’t open this e-book, because it’s protected by DRM, which prevents copying.
+viewer-book-no-chapter = Can’t show the text, because this chapter’s file can’t be read.
+viewer-book-empty-chapter = This chapter has no text to show.
+# The three below are under the text of the chapter.
+viewer-book-broken-chapter = This chapter’s file is damaged, so only the part that could be read is shown.
+viewer-book-long-chapter = This chapter is long, so only the first part is shown.
+viewer-book-many-pictures = Some images aren’t shown, because this chapter has many or they take too long to draw.
+# In place of a picture in the text.
+viewer-book-no-picture = Image can’t be shown
+# { $name }: what the book says is in the picture.
+viewer-book-no-picture-named = Image can’t be shown: { $name }
+# A chapter without a name, in the table of contents.
+viewer-book-chapter = Chapter { $number }
+# The button that shows the table of contents in place of the text, in a narrow window, and the one back to the text.
+viewer-book-contents = Contents
+viewer-book-text = Text
+viewer-book-previous = Previous chapter
+viewer-book-next = Next chapter
+viewer-book-smaller = Make text smaller
+viewer-book-larger = Make text larger
+
+## A JSON or a JSONL drawn as a tree (json_pane.rs)
+
+# In the search field, while nothing is typed: it looks through the names and the values.
+viewer-json-search = Search names and values
+viewer-json-not-found = Not found
+# To the one found before or after.
+viewer-json-previous = Previous
+viewer-json-next = Next
+# The way to a value, such as a.b[0].
+viewer-json-copy-path = Copy path
+viewer-json-copy-value = Copy value
+viewer-json-copied = Copied
+# In the row of a line of a JSONL.
+viewer-json-line-broken = Can’t be read as JSON
+# Over its text.
+viewer-json-broken = The JSON syntax is wrong on line { $line }. The file is shown as text.
+viewer-json-broken-large = The JSON syntax is wrong on line { $line }. Only files up to 1 MB can be shown as text.
+viewer-json-too-many = This file has more than 600,000 items, so its contents aren’t shown.
+viewer-json-too-large = This file is too large, so its contents aren’t shown. JSON can be up to 10 MB.
+
 ## The buttons of an image of several frames, here, in the conversation and in the file panel
 ## (src/ui/animated_image.rs)
 
@@ -149,6 +226,33 @@ viewer-word-95 = Couldn’t open the file. Text can’t be read from files made 
 # Under the pages of a .doc.
 viewer-word-doc-note = This file is in an old Word format, so only its body text and tables are shown. It looks different from the original.
 
+## The slides of a PowerPoint file, and why they are not shown
+
+viewer-powerpoint-broken = Couldn’t open the file. It can’t be read as a PowerPoint file, and may be damaged or in another format.
+viewer-powerpoint-empty = This file has no slides.
+# Under the slides of a .ppt.
+viewer-powerpoint-ppt-note = This file is in an old PowerPoint format, so only the text of its slides is shown. It looks different from the original.
+
+## On a chart of a slide: what PowerPoint itself puts there in this language, where the file does not say it
+
+# In place of a chart.
+viewer-chart-not-shown = Can’t show this chart.
+# In the place of a title that is not written yet, of a chart and of an axis.
+viewer-chart-title = Chart Title
+viewer-chart-axis-title = Axis Title
+# { $number }: which of the series of a chart it is, from 1, for one without a name.
+viewer-chart-series = Series{ $number }
+# By an axis: what the numbers along it are counted in.
+viewer-chart-hundreds = Hundreds
+viewer-chart-thousands = Thousands
+viewer-chart-ten-thousands = Ten thousands
+viewer-chart-hundred-thousands = Hundred thousands
+viewer-chart-millions = Millions
+viewer-chart-ten-millions = Ten millions
+viewer-chart-hundred-millions = Hundred millions
+viewer-chart-billions = Billions
+viewer-chart-trillions = Trillions
+
 ## Under the box, how large the pages are shown
 
 viewer-zoom = Zoom level
@@ -156,6 +260,13 @@ viewer-zoom-in = Zoom in
 viewer-zoom-out = Zoom out
 viewer-zoom-width = Fit width
 viewer-zoom-width-tip = Fit the width of the pages to the box
+viewer-zoom-whole = Fit slide
+viewer-zoom-whole-tip = Fit the whole slide in the box
+
+## Under the box, to the slide beside the one shown
+
+viewer-slide-previous = Previous slide
+viewer-slide-next = Next slide
 
 ## Of an Excel file, and the table of a sheet of it
 

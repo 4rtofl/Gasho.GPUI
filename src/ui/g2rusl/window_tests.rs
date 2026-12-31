@@ -3,7 +3,8 @@
 // SPDX-License-Identifier: MPL-2.0
 
 //! The cards of G2RUSL in the window (4rtofl/Gasho.GPUI#785): each test names the condition of the issue it is for
-//! (完了の条件). The texts are gasho-daemon's own (`tests/fixtures/g2rusl`).
+//! (完了の条件). The texts are gasho-daemon's own (`tests/fixtures/g2rusl`). Those of 4rtofl/Gasho.GPUI#787 are in
+//! `window_tests/sound.rs`.
 
 use std::rc::Rc;
 use std::time::Duration;
@@ -24,6 +25,8 @@ use crate::ui::parts::drawn;
 use crate::ui::tab_stops::session_tests::{self as keys, at, hub, press_and_let_go, redraw, tab_until};
 use crate::ui::{Root, Route, Screen};
 
+mod sound;
+
 const BEATS: &str = include_str!("../../../tests/fixtures/g2rusl/beats.g2");
 const CHECKLIST: &str = include_str!("../../../tests/fixtures/g2rusl/checklist.g2");
 const CHOOSE: &str = include_str!("../../../tests/fixtures/g2rusl/choose.g2");
@@ -35,6 +38,7 @@ const PARTS: &str = include_str!("../../../tests/fixtures/g2rusl/parts.g2");
 const PEOPLE: &str = include_str!("../../../tests/fixtures/g2rusl/people.g2");
 const RECONNECT: &str = include_str!("../../../tests/fixtures/g2rusl/reconnect.g2");
 const RETRY: &str = include_str!("../../../tests/fixtures/g2rusl/retry.g2");
+const SEQ: &str = include_str!("../../../tests/fixtures/g2rusl/seq.g2");
 const SUN: &str = include_str!("../../../tests/fixtures/g2rusl/sun.g2");
 
 /// A card whose button is pulled, not pressed.
@@ -171,7 +175,7 @@ fn a_card_is_drawn_in_place_of_its_ticket_and_the_words_around_it_stay() {
 #[test]
 fn every_part_and_every_kind_of_drawing_is_drawn() {
     for source in [
-        BEATS, CHECKLIST, CHOOSE, GEAR, HELIX, PARTS, PEOPLE, RECONNECT, RETRY, SUN,
+        BEATS, CHECKLIST, CHOOSE, GEAR, HELIX, PARTS, PEOPLE, RECONNECT, RETRY, SEQ, SUN,
     ] {
         let mut app = TestAppContext::single();
         let (root, cx) = window(&mut app, source);
@@ -575,26 +579,35 @@ fn what_starts_work_is_pulled_to_its_end_or_sent_with_enter() {
 
 /// A conversation of two turns shown by pages, on the page of the card of `source`, the first.
 fn paged<'a>(app: &'a mut TestAppContext, source: &str) -> (Entity<Root>, &'a mut VisualTestContext) {
-    let said = |uuid: &str, role: &str, text: &str| json!({"uuid": uuid, "role": role, "blocks": [{"type": "text", "text": text}]});
-    let (root, cx) = entries(
-        app,
-        json!([
-            asked(),
-            reply("a1", source),
-            said("u2", "user", "続けて"),
-            said("a2", "assistant", "終わりました。")
-        ]),
-    );
+    let (root, cx) = entries(app, two_turns(reply("a1", source)));
     root.update(cx, |root, _| {
         let mut transcript = root.detail_mut().expect("open").transcript_mut();
-        transcript.turns = serde_json::from_value(json!([
-            {"index": 0, "uuid": "u1", "prompt": "見せて", "endTs": "2026-12-13T03:10:00Z"},
-            {"index": 2, "uuid": "u2", "prompt": "続けて", "endTs": "2026-12-13T03:40:00Z"}
-        ]))
-        .expect("turns");
+        transcript.turns = serde_json::from_value(listed_turns()).expect("turns");
     });
     page(&root, cx, 0);
     (root, cx)
+}
+
+fn said(uuid: &str, role: &str, text: &str) -> Value {
+    json!({"uuid": uuid, "role": role, "blocks": [{"type": "text", "text": text}]})
+}
+
+/// A conversation of two turns, the first answered with `first`…
+fn two_turns(first: Value) -> Value {
+    json!([
+        asked(),
+        first,
+        said("u2", "user", "続けて"),
+        said("a2", "assistant", "終わりました。")
+    ])
+}
+
+/// …and its turns, as gasho-daemon lists them.
+fn listed_turns() -> Value {
+    json!([
+        {"index": 0, "uuid": "u1", "prompt": "見せて", "endTs": "2026-12-13T03:10:00Z"},
+        {"index": 2, "uuid": "u2", "prompt": "続けて", "endTs": "2026-12-13T03:40:00Z"}
+    ])
 }
 
 /// Shows the page `at`: the card is on the first alone.
@@ -1051,6 +1064,7 @@ fn a_drag_from_a_control_picks_no_text() {
         (CONTROLS, &controls[..]),
         (STARTS, &["g2-pull"]),
         (SUN, &["g2-moving", "g2-press-pick-4"]),
+        (BEATS, &["g2-playing"]),
     ] {
         for control in controls {
             let mut app = TestAppContext::single();

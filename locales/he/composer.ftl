@@ -19,6 +19,7 @@ composer-model-api-note = המודל של חיבור ה-API (לא ניתן לה�
 
 composer-model-others = מודלים אחרים
 composer-switches-on-send = יוחלף בשליחה
+composer-switches-on-send-simplify = יוחלף בשליחה (פישוט התשובות: פועל)
 # { $names }: the model and the effort level picked, or one of them.
 composer-switches-on-send-to = יוחלף ל-{ $names } בשליחה
 composer-effort-low = המהירות קודמת
@@ -29,6 +30,8 @@ composer-effort-max = החשיבה המעמיקה ביותר
 composer-effort-and-ultracode = { "\u200F" }Effort ו-Ultracode
 composer-tools-heading = כלים
 composer-tools-both = { "\u200F" }Ultracode ו-Fast
+composer-tools-simplify = פישוט התשובות
+composer-tools-simplify-on = פישוט התשובות (פועל)
 composer-tools-goal = יעד
 composer-tools-goal-about = ההודעה הבאה תהיה היעד
 

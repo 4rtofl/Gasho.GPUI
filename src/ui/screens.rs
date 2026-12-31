@@ -16,10 +16,10 @@ use gasho_gpui::senju::{self, POLICIES, SenjuState};
 use gasho_gpui::state::{
     ClientToHub, CommandResult, MachineInfo, ScreenGrant, SenjuInfo, SenjuPolicy, SessionInfo, result_lost,
 };
-use gasho_gpui::usage::{now_ms, relative_time};
 use gpui::{AnyElement, Context, Div, FontWeight, SharedString, div, prelude::*, px};
 
 use super::anim::{HoverColorsExt, Slots};
+use super::clock::Clock;
 use super::devices::{self, cards};
 use super::focus_ring::FocusRingExt;
 use super::icons::icon;
@@ -294,12 +294,14 @@ fn state_dot(state: SenjuState) -> gpui::Hsla {
 /// that operates it, and its policy, which gasho-hub keeps and tells every client and gasho-daemon again once changed.
 /// It is headed as a working server's, with the 「…」 that renames it and revokes its registration. From gasho-web's
 /// `sm:` (`wide`), its notes are in under its name and its policies two in a row.
+#[allow(clippy::too_many_arguments)]
 pub(super) fn senju_card(
     live: &Live,
     devices: &devices::Devices,
     together: &super::trial::Together,
     s: &SenjuInfo,
     wide: bool,
+    clock: &Clock,
     over: &Slots,
     cx: &Context<Root>,
 ) -> AnyElement {
@@ -309,7 +311,7 @@ pub(super) fn senju_card(
     let mut parts = vec![match state {
         SenjuState::Offline => i18n::dotted([
             senju::state_text(state).into_owned(),
-            cards::last_seen(s.last_seen, |at| relative_time(at, now_ms())),
+            cards::last_seen(s.last_seen, |at| clock.relative(at)),
         ]),
         _ => senju::state_text(state).into(),
     }];

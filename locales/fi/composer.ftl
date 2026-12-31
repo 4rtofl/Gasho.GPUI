@@ -19,6 +19,7 @@ composer-model-api-note = API-yhteyden malli (ei vaihdettavissa)
 
 composer-model-others = Muut mallit
 composer-switches-on-send = Vaihtuu, kun lähetät
+composer-switches-on-send-simplify = Vaihtuu, kun lähetät (Yksinkertaista vastaukset: päällä)
 composer-switches-on-send-to = Kun lähetät, käyttöön vaihtuu { $names }
 composer-effort-low = Nopeus edellä
 composer-effort-medium = Normaali
@@ -28,6 +29,8 @@ composer-effort-max = Harkitsee niin huolellisesti kuin voi
 composer-effort-and-ultracode = Effort ja Ultracode
 composer-tools-heading = Työkalut
 composer-tools-both = Ultracode ja Fast
+composer-tools-simplify = Yksinkertaista vastaukset
+composer-tools-simplify-on = Yksinkertaista vastaukset (päällä)
 composer-tools-goal = Tavoite
 composer-tools-goal-about = Seuraavasta viestistä tulee tavoite
 

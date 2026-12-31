@@ -19,6 +19,7 @@ composer-model-api-note = نموذج اتصال API (لا يمكن تبديله)
 
 composer-model-others = نماذج أخرى
 composer-switches-on-send = يتم التبديل عند الإرسال
+composer-switches-on-send-simplify = يتم التبديل عند الإرسال (تبسيط الردود: مفعّل)
 # { $names }: the model and the effort level picked, or one of them.
 composer-switches-on-send-to = يتم التبديل إلى { $names } عند الإرسال
 composer-effort-low = الأولوية للسرعة
@@ -29,6 +30,8 @@ composer-effort-max = يفكّر بأقصى قدر من التأنّي
 composer-effort-and-ultracode = { "\u200F" }Effort وUltracode
 composer-tools-heading = الأدوات
 composer-tools-both = { "\u200F" }Ultracode وFast
+composer-tools-simplify = تبسيط الردود
+composer-tools-simplify-on = تبسيط الردود (مفعّل)
 composer-tools-goal = الهدف
 composer-tools-goal-about = تصبح الرسالة التالية هي الهدف
 

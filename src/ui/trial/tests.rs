@@ -138,6 +138,36 @@ fn gasho_has_none_of_the_trial_features() {
     assert!(!drawn(cx, "reactions-heading"), "reactions");
 }
 
+/// Gasho: a JSON in the file panel is its text, as any other file's, with nothing said of it (file-viewer,
+/// 4rtofl/Gasho.GPUI#730).
+#[cfg(not(feature = "canary"))]
+#[test]
+fn gasho_shows_a_json_as_its_text_alone() {
+    let mut app = TestAppContext::single();
+    let (root, cx) = window(&mut app);
+    for text in ["{\"a\":[1]}", "{\"a\":"] {
+        let file = json!({"path": "a.json", "size": text.len(), "mtime": 1, "text": text, "writable": true});
+        root.update(cx, |root, cx| {
+            root.open_file("a.json".into(), cx);
+            root.panel_file_received(serde_json::from_value(file).expect("a file"), cx);
+        });
+        for _ in 0..2 {
+            cx.executor().advance_clock(Duration::from_secs(1));
+            root.update(cx, |_, cx| cx.notify());
+            cx.run_until_parked();
+        }
+        assert!(drawn(cx, "panel-file-text"), "{text}");
+        for part in [
+            "panel-file-view",
+            "json-tree",
+            "file-source-0",
+            "file-only-text JSON の文法が間違っています（1 行目）。テキストで表示しています。",
+        ] {
+            assert!(!drawn(cx, part), "{text}: {part}");
+        }
+    }
+}
+
 /// Gasho: the window is drawn in the colors of the theme plugin enabled, and 設定 › 表示 has no themes to pick from
 /// (theme-setting); one Gasho Canary's settings had picked does nothing.
 #[cfg(not(feature = "canary"))]
@@ -794,6 +824,43 @@ fn gasho_shows_a_ticket_as_the_line_it_is() {
     assert!(drawn(cx, "reply-card-body"));
     for card in ["g2-card", "g2-words-only", "g2-copy"] {
         assert!(!drawn(cx, card), "{card}");
+    }
+}
+
+/// Gasho: a session that can be told to simplify its replies (g2rusl) offers no such switch, whatever gasho-daemon says
+/// of it, and has no button of the tools.
+#[cfg(not(feature = "canary"))]
+#[test]
+fn gasho_has_no_switch_to_simplify_the_replies() {
+    let mut app = TestAppContext::single();
+    let (root, cx) = window(&mut app);
+    let operations = ["model", "effort", "ultracode", "fast", "files", "simplify"];
+    let agents = json!({
+        "claude": {"status": "available", "canLaunch": true, "operations": operations},
+        "codex": {"status": "available", "canLaunch": true, "operations": operations,
+            "models": [{"id": "a", "name": "A", "efforts": ["low"]}]}
+    });
+    for agent in ["claude", "codex"] {
+        root.update(cx, |root, cx| {
+            let Screen::Connected(live) = &mut root.screen else {
+                unreachable!("the tests' window is connected")
+            };
+            let mut machine = live.machines.list[0].clone();
+            machine.features.push("simplify".into());
+            machine.agents = serde_json::from_value(agents.clone()).expect("the agents");
+            machine.sessions[0].agent = Some(agent.into());
+            machine.sessions[0].model = Some("a".into());
+            machine.sessions[0].agent_effort = Some("low".into());
+            live.machines.list = vec![machine].into();
+            cx.notify();
+        });
+        settle(&root, cx);
+        assert!(drawn(cx, "pick-effort"), "{agent}");
+        assert!(!drawn(cx, "pick-tools"), "{agent}");
+        press(&root, cx, "pick-effort", MouseButton::Left);
+        assert!(drawn(cx, "effort-picker"), "{agent}");
+        assert!(!drawn(cx, "simplify-row"), "{agent}");
+        cx.simulate_keystrokes("escape");
     }
 }
 

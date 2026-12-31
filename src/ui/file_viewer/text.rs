@@ -67,6 +67,17 @@ pub(super) fn scroll_by(scroll: &ScrollHandle, key: &str) -> bool {
     true
 }
 
+/// Scrolls what `scroll` does as `keystroke` does a page in a browser: whether it is one that does. Space is none while
+/// it presses the button that has the focus (`on_button`).
+pub(super) fn scroll_by_keystroke(scroll: &ScrollHandle, keystroke: &Keystroke, on_button: bool) -> bool {
+    let modifiers = keystroke.modifiers;
+    match keystroke.key.as_str() {
+        "space" if on_button || modifiers.control || modifiers.alt || modifiers.platform => false,
+        "space" => scroll_by(scroll, if modifiers.shift { "pageup" } else { "pagedown" }),
+        key => !modifiers.modified() && scroll_by(scroll, key),
+    }
+}
+
 impl TextPane {
     pub(super) fn new(text: &str, cx: &App) -> Self {
         Self {
@@ -360,9 +371,7 @@ impl Root {
                 pane.pick_all(markdown, wrap);
                 true
             }
-            "space" if on_button || modifiers.control || modifiers.alt || modifiers.platform => false,
-            "space" => scroll_by(&pane.scroll, if modifiers.shift { "pageup" } else { "pagedown" }),
-            key => !modifiers.modified() && scroll_by(&pane.scroll, key),
+            _ => scroll_by_keystroke(&pane.scroll, keystroke, on_button),
         };
         if taken {
             cx.notify();
