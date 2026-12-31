@@ -1668,6 +1668,10 @@ pub struct FileContent {
     /// The name of the encoding `text` was read in, when `file.get` asked for one.
     pub encoding: Option<String>,
     pub image: Option<FileImage>,
+    /// An image not every screen draws (a TIFF, a HEIC), of which the rest is told as of any file: [`Self::binary`], or
+    /// over 1 MB [`Self::too_large`]. Gasho, which draws neither, does not keep it.
+    #[cfg_attr(not(feature = "canary"), serde(skip))]
+    pub other_image: Option<FileImage>,
     #[serde(default, deserialize_with = "null_as_default")]
     pub binary: bool,
     #[serde(default, deserialize_with = "null_as_default")]

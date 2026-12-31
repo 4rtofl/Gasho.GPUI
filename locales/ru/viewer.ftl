@@ -28,6 +28,29 @@ viewer-reader-stopped = Не удалось открыть файл. Проце�
 viewer-timed-out = Не удалось открыть файл. За 30 секунд содержимое не прочиталось, поэтому чтение остановлено.
 viewer-given-up = Чтение файла остановлено.
 
+## A 3D model
+
+viewer-model-broken = Не удалось открыть файл: он повреждён.
+viewer-model-empty = Не отображается: в файле нет 3D-поверхностей.
+viewer-model-too-fine = Не отображается: модель слишком подробная.
+viewer-model-too-complex = Не отображается: модель слишком сложная.
+viewer-model-version = Файлы glTF { $version } не отображаются. Поддерживается только версия 2.
+viewer-model-needs = Не отображается: файл использует неподдерживаемое расширение { $name }.
+viewer-model-elsewhere = Не отображается: часть содержимого находится в другом файле.
+viewer-model-size = Глубина { $depth } × ширина { $width } × высота { $height }
+viewer-model-size-meters = Глубина { $depth } × ширина { $width } × высота { $height } м
+viewer-model-size-tip = В файле не указаны единица длины и направление вверх. Большинство программ для 3D-печати читают длины в мм. Модель показана так, что вверх направлена ось { $up }.
+viewer-model-size-meters-tip = Длины читаются в метрах, как задано в glTF. Некоторые программы экспортируют их в мм без пересчёта.
+viewer-model-triangles = Треугольников: { $count }
+viewer-model-pictures-missing = Текстуры, которые не удалось прочитать, заменены сплошным цветом.
+viewer-model-front = Спереди
+viewer-model-front-tip = Вид спереди, модель видна целиком
+viewer-model-top = Сверху
+viewer-model-top-tip = Вид сверху, модель видна целиком
+viewer-model-side = Сбоку
+viewer-model-side-tip = Вид справа, модель видна целиком
+viewer-model-flat-tip = Модель плоская, с этой стороны её не видно
+
 viewer-font-name = { $name } ({ $english })
 viewer-font-no-name = Название не указано
 viewer-font-weight = Насыщенность
@@ -80,6 +103,40 @@ viewer-json-broken = Ошибка синтаксиса JSON в строке { $l
 viewer-json-broken-large = Ошибка синтаксиса JSON в строке { $line }. Как текст можно показать только файлы до 1 МБ.
 viewer-json-too-many = В файле больше 600 000 элементов, поэтому его содержимое не показывается.
 viewer-json-too-large = Файл слишком большой, поэтому его содержимое не показывается. JSON может быть не больше 10 МБ.
+viewer-notebook-not-one = Это не Jupyter Notebook: структура файла неверна. Файл показан как текст.
+viewer-notebook-not-one-large = Это не Jupyter Notebook: структура файла неверна. Как текст можно показать только файлы до 1 МБ.
+viewer-notebook-old = Этот Jupyter Notebook в старом формате (nbformat 3 или раньше), поэтому его нельзя показать по ячейкам. Файл показан как текст.
+viewer-notebook-old-large = Этот Jupyter Notebook в старом формате (nbformat 3 или раньше), поэтому его нельзя показать по ячейкам. Как текст можно показать только файлы до 1 МБ.
+viewer-notebook-empty = В этом блокноте нет ячеек.
+viewer-notebook-more-cells = { $count ->
+    [one] Блокнот большой, поэтому не показана ещё { $count } ячейка.
+    [few] Блокнот большой, поэтому не показаны ещё { $count } ячейки.
+    [many] Блокнот большой, поэтому не показано ещё { $count } ячеек.
+   *[other] Блокнот большой, поэтому не показано ещё { $count } ячейки.
+}
+viewer-notebook-large-cell = Эта ячейка слишком большая, поэтому не показана.
+viewer-notebook-more-results = { $count ->
+    [one] Результатов слишком много, поэтому не показан ещё { $count } результат.
+    [few] Результатов слишком много, поэтому не показаны ещё { $count } результата.
+    [many] Результатов слишком много, поэтому не показано ещё { $count } результатов.
+   *[other] Результатов слишком много, поэтому не показано ещё { $count } результата.
+}
+viewer-notebook-more-lines = { $count ->
+    [one] Текст слишком длинный, поэтому не показана ещё { $count } строка.
+    [few] Текст слишком длинный, поэтому не показаны ещё { $count } строки.
+    [many] Текст слишком длинный, поэтому не показано ещё { $count } строк.
+   *[other] Текст слишком длинный, поэтому не показано ещё { $count } строки.
+}
+viewer-notebook-html-cell = Эта ячейка — HTML, поэтому здесь нельзя показать содержимое.
+viewer-notebook-html-cell-pictures = Эта ячейка — HTML, поэтому здесь показаны только изображения.
+viewer-notebook-html-attachment = Это вложение — HTML, поэтому здесь нельзя показать содержимое.
+viewer-notebook-html-attachment-pictures = Это вложение — HTML, поэтому здесь показаны только изображения.
+viewer-notebook-html-result = Этот результат — HTML, поэтому здесь нельзя показать содержимое.
+viewer-notebook-html-result-pictures = Этот результат — HTML, поэтому здесь показаны только изображения.
+viewer-notebook-attachment-not-shown = Это вложение ({ $type }) нельзя показать здесь.
+viewer-notebook-result-not-shown = Этот результат ({ $type }) нельзя показать здесь.
+viewer-notebook-picture-too-large = Изображение слишком большое, его нельзя показать.
+viewer-notebook-picture-not-read = Не удалось показать изображение.
 viewer-frames-play = Воспроизвести
 viewer-frames-stop = Остановить
 viewer-frame-previous = Предыдущий кадр

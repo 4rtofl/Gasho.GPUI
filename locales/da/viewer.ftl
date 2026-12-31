@@ -28,6 +28,29 @@ viewer-reader-stopped = Kunne ikke åbne filen. Processen, der læser indholdet,
 viewer-timed-out = Kunne ikke åbne filen. Indholdet var ikke læst efter 30 sekunder, så læsningen blev stoppet.
 viewer-given-up = Læsningen af filen blev stoppet.
 
+## A 3D model
+
+viewer-model-broken = Kunne ikke åbne filen, fordi den er beskadiget.
+viewer-model-empty = Kan ikke vises, fordi filen ikke indeholder 3D-flader.
+viewer-model-too-fine = Kan ikke vises, fordi modellen er for detaljeret.
+viewer-model-too-complex = Kan ikke vises, fordi modellen er for kompleks.
+viewer-model-version = Kan ikke vise glTF { $version }-filer. Kun version 2 understøttes.
+viewer-model-needs = Kan ikke vises, fordi filen bruger { $name }, som ikke understøttes.
+viewer-model-elsewhere = Kan ikke vises, fordi en del af indholdet ligger i en anden fil.
+viewer-model-size = Dybde { $depth } × bredde { $width } × højde { $height }
+viewer-model-size-meters = Dybde { $depth } × bredde { $width } × højde { $height } m
+viewer-model-size-tip = Filen angiver hverken længdernes enhed, eller hvad der er op. De fleste 3D-printprogrammer læser dem som mm. Modellen vises med { $up } opad.
+viewer-model-size-meters-tip = Længder læses som meter, som glTF foreskriver. Nogle programmer eksporterer dem i mm uden at omregne.
+viewer-model-triangles = Trekanter: { $count }
+viewer-model-pictures-missing = Teksturer, der ikke kan læses, vises som ensfarvede flader.
+viewer-model-front = Forfra
+viewer-model-front-tip = Se forfra med hele modellen synlig
+viewer-model-top = Oppefra
+viewer-model-top-tip = Se oppefra med hele modellen synlig
+viewer-model-side = Fra siden
+viewer-model-side-tip = Se fra højre med hele modellen synlig
+viewer-model-flat-tip = Modellen er flad og kan ikke ses fra denne side
+
 viewer-font-name = { $name } ({ $english })
 viewer-font-no-name = Intet navn angivet
 viewer-font-weight = Vægt
@@ -80,6 +103,34 @@ viewer-json-broken = JSON-syntaksen er forkert på linje { $line }. Filen vises 
 viewer-json-broken-large = JSON-syntaksen er forkert på linje { $line }. Kun filer på op til 1 MB kan vises som tekst.
 viewer-json-too-many = Filen har mere end 600.000 elementer, så indholdet vises ikke.
 viewer-json-too-large = Filen er for stor, så indholdet vises ikke. JSON må højst fylde 10 MB.
+viewer-notebook-not-one = Dette er ikke en gyldig Jupyter Notebook. Filen vises som tekst.
+viewer-notebook-not-one-large = Dette er ikke en gyldig Jupyter Notebook. Kun filer på op til 1 MB kan vises som tekst.
+viewer-notebook-old = Denne Jupyter Notebook er i et gammelt format (nbformat 3 eller ældre), så den kan ikke vises som celler. Filen vises som tekst.
+viewer-notebook-old-large = Denne Jupyter Notebook er i et gammelt format (nbformat 3 eller ældre), så den kan ikke vises som celler. Kun filer på op til 1 MB kan vises som tekst.
+viewer-notebook-empty = Denne notebook har ingen celler.
+viewer-notebook-more-cells = { $count ->
+    [one] Notebooken er stor, så { $count } celle mere vises ikke.
+   *[other] Notebooken er stor, så { $count } celler mere vises ikke.
+}
+viewer-notebook-large-cell = Denne celle er for stor, så den vises ikke.
+viewer-notebook-more-results = { $count ->
+    [one] Der er for mange resultater, så { $count } resultat mere vises ikke.
+   *[other] Der er for mange resultater, så { $count } resultater mere vises ikke.
+}
+viewer-notebook-more-lines = { $count ->
+    [one] Teksten er for lang, så { $count } linje mere vises ikke.
+   *[other] Teksten er for lang, så { $count } linjer mere vises ikke.
+}
+viewer-notebook-html-cell = Denne celle er HTML og kan ikke vises her.
+viewer-notebook-html-cell-pictures = Denne celle er HTML, så kun billederne vises her.
+viewer-notebook-html-attachment = Denne vedhæftede fil er HTML og kan ikke vises her.
+viewer-notebook-html-attachment-pictures = Denne vedhæftede fil er HTML, så kun billederne vises her.
+viewer-notebook-html-result = Dette resultat er HTML og kan ikke vises her.
+viewer-notebook-html-result-pictures = Dette resultat er HTML, så kun billederne vises her.
+viewer-notebook-attachment-not-shown = Denne vedhæftede fil ({ $type }) kan ikke vises her.
+viewer-notebook-result-not-shown = Dette resultat ({ $type }) kan ikke vises her.
+viewer-notebook-picture-too-large = Billedet er for stort til at blive vist.
+viewer-notebook-picture-not-read = Kunne ikke vise billedet.
 viewer-frames-play = Afspil
 viewer-frames-stop = Stop
 viewer-frame-previous = Forrige billede

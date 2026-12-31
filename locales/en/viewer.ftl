@@ -44,6 +44,38 @@ viewer-timed-out = Couldn’t open the file. Its contents still weren’t read a
 # The Viewer was closed meanwhile.
 viewer-given-up = Stopped reading the file.
 
+## A 3D model
+
+# Why it is not shown.
+viewer-model-broken = Couldn’t open the file, because it’s damaged.
+viewer-model-empty = Can’t show this file, because it has no 3D surfaces in it.
+viewer-model-too-fine = Can’t show this model, because it’s too detailed.
+viewer-model-too-complex = Can’t show this model, because it’s too complex.
+viewer-model-version = Can’t show glTF { $version } files. Only version 2 is supported.
+# { $name }: an extension of glTF, such as KHR_draco_mesh_compression.
+viewer-model-needs = Can’t show this file, because it uses { $name }, which isn’t supported.
+viewer-model-elsewhere = Can’t show this file, because part of its contents is in another file.
+# Under the box: how large the model is, in no unit the file tells, or in meters.
+viewer-model-size = Depth { $depth } × width { $width } × height { $height }
+viewer-model-size-meters = Depth { $depth } × width { $width } × height { $height } m
+# { $up }: the axis, y or z.
+viewer-model-size-tip = This file doesn’t say what unit its lengths are in, or which way is up. Most 3D printing software reads them as mm. The model is shown with { $up } up.
+viewer-model-size-meters-tip = Lengths are read as meters, as glTF specifies. Some software exports them in mm without converting.
+viewer-model-triangles = { $count ->
+    [one] { $count } triangle
+   *[other] { $count } triangles
+}
+viewer-model-pictures-missing = Textures that can’t be read are shown as plain colors.
+# The buttons that turn the model to be seen from the front, from above and from the right.
+viewer-model-front = Front
+viewer-model-front-tip = View from the front, and fit the whole model in view
+viewer-model-top = Top
+viewer-model-top-tip = View from above, and fit the whole model in view
+viewer-model-side = Side
+viewer-model-side-tip = View from the right, and fit the whole model in view
+# Of one of these buttons that cannot be pressed.
+viewer-model-flat-tip = The model is flat, so it can’t be seen from this side
+
 ## A font: what it says of itself, and its characters shown at several sizes
 
 # { $name }: in Japanese. { $english }: in English.
@@ -120,6 +152,42 @@ viewer-json-broken = The JSON syntax is wrong on line { $line }. The file is sho
 viewer-json-broken-large = The JSON syntax is wrong on line { $line }. Only files up to 1 MB can be shown as text.
 viewer-json-too-many = This file has more than 600,000 items, so its contents aren’t shown.
 viewer-json-too-large = This file is too large, so its contents aren’t shown. JSON can be up to 10 MB.
+
+## A Jupyter Notebook drawn as its cells (notebook.rs, notebook_pane.rs)
+
+# Over its text.
+viewer-notebook-not-one = This isn’t a valid Jupyter Notebook. The file is shown as text.
+viewer-notebook-not-one-large = This isn’t a valid Jupyter Notebook. Only files up to 1 MB can be shown as text.
+viewer-notebook-old = This Jupyter Notebook is in an old format (nbformat 3 or earlier), so it can’t be shown as cells. The file is shown as text.
+viewer-notebook-old-large = This Jupyter Notebook is in an old format (nbformat 3 or earlier), so it can’t be shown as cells. Only files up to 1 MB can be shown as text.
+viewer-notebook-empty = This notebook has no cells.
+# Under the last cell drawn.
+viewer-notebook-more-cells = { $count ->
+    [one] This notebook is large, so { $count } more cell isn’t shown.
+   *[other] This notebook is large, so { $count } more cells aren’t shown.
+}
+# In place of a cell, or of a result of its code.
+viewer-notebook-large-cell = This cell is too large, so it isn’t shown.
+viewer-notebook-more-results = { $count ->
+    [one] There are too many results, so { $count } more isn’t shown.
+   *[other] There are too many results, so { $count } more aren’t shown.
+}
+viewer-notebook-more-lines = { $count ->
+    [one] This is too long, so { $count } more line isn’t shown.
+   *[other] This is too long, so { $count } more lines aren’t shown.
+}
+# Over its source. The same with “-pictures”: over its source too, with the pictures in it drawn under that.
+viewer-notebook-html-cell = This cell is HTML, so it can’t be shown here.
+viewer-notebook-html-cell-pictures = This cell is HTML, so only its images are shown here.
+viewer-notebook-html-attachment = This attachment is HTML, so it can’t be shown here.
+viewer-notebook-html-attachment-pictures = This attachment is HTML, so only its images are shown here.
+viewer-notebook-html-result = This result is HTML, so it can’t be shown here.
+viewer-notebook-html-result-pictures = This result is HTML, so only its images are shown here.
+# { $type }: its MIME type, such as image/tiff.
+viewer-notebook-attachment-not-shown = This attachment ({ $type }) can’t be shown here.
+viewer-notebook-result-not-shown = This result ({ $type }) can’t be shown here.
+viewer-notebook-picture-too-large = This image is too large to show.
+viewer-notebook-picture-not-read = Couldn’t show the image.
 
 ## The buttons of an image of several frames, here, in the conversation and in the file panel
 ## (src/ui/animated_image.rs)

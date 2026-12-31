@@ -28,6 +28,29 @@ viewer-reader-stopped = Dosya açılamadı. İçeriği okuyan işlem yarıda dur
 viewer-timed-out = Dosya açılamadı. İçerik 30 saniyede okunamadığından okuma durduruldu.
 viewer-given-up = Dosyanın okunması durduruldu.
 
+## A 3D model
+
+viewer-model-broken = Dosya bozuk olduğundan açılamadı.
+viewer-model-empty = Dosyada 3D yüzey olmadığından gösterilemiyor.
+viewer-model-too-fine = Model çok ayrıntılı olduğundan gösterilemiyor.
+viewer-model-too-complex = Model çok karmaşık olduğundan gösterilemiyor.
+viewer-model-version = glTF { $version } dosyaları gösterilemiyor. Yalnızca sürüm 2 destekleniyor.
+viewer-model-needs = Dosya, desteklenmeyen { $name } uzantısını kullandığından gösterilemiyor.
+viewer-model-elsewhere = İçeriğin bir bölümü başka bir dosyada olduğundan gösterilemiyor.
+viewer-model-size = Derinlik { $depth } × genişlik { $width } × yükseklik { $height }
+viewer-model-size-meters = Derinlik { $depth } × genişlik { $width } × yükseklik { $height } m
+viewer-model-size-tip = Dosyada uzunlukların birimi de hangi yönün yukarı olduğu da belirtilmiyor. 3D baskı yazılımlarının çoğu uzunlukları mm olarak okur. Model, { $up } ekseni yukarı bakacak şekilde gösteriliyor.
+viewer-model-size-meters-tip = Uzunluklar, glTF’nin belirttiği gibi metre olarak okunur. Bazı yazılımlar bunları dönüştürmeden mm olarak dışa aktarır.
+viewer-model-triangles = Üçgen: { $count }
+viewer-model-pictures-missing = Okunamayan dokular düz renk olarak gösteriliyor.
+viewer-model-front = Ön
+viewer-model-front-tip = Önden, modelin tamamı görünecek şekilde göster
+viewer-model-top = Üst
+viewer-model-top-tip = Üstten, modelin tamamı görünecek şekilde göster
+viewer-model-side = Yan
+viewer-model-side-tip = Sağdan, modelin tamamı görünecek şekilde göster
+viewer-model-flat-tip = Model düz olduğundan bu yönden görünmez
+
 viewer-font-name = { $name } ({ $english })
 viewer-font-no-name = Ad belirtilmemiş
 viewer-font-weight = Kalınlık
@@ -80,6 +103,34 @@ viewer-json-broken = { $line }. satırda JSON söz dizimi hatalı. Dosya metin o
 viewer-json-broken-large = { $line }. satırda JSON söz dizimi hatalı. Yalnızca 1 MB’a kadar olan dosyalar metin olarak gösterilebilir.
 viewer-json-too-many = Bu dosyada 600.000’den fazla öğe var, bu yüzden içeriği gösterilmiyor.
 viewer-json-too-large = Bu dosya çok büyük, bu yüzden içeriği gösterilmiyor. JSON en fazla 10 MB olabilir.
+viewer-notebook-not-one = Bu, geçerli bir Jupyter Notebook değil. Dosya metin olarak gösteriliyor.
+viewer-notebook-not-one-large = Bu, geçerli bir Jupyter Notebook değil. Yalnızca 1 MB’a kadar olan dosyalar metin olarak gösterilebilir.
+viewer-notebook-old = Bu Jupyter Notebook eski bir biçimde (nbformat 3 veya öncesi) olduğundan hücreler hâlinde gösterilemiyor. Dosya metin olarak gösteriliyor.
+viewer-notebook-old-large = Bu Jupyter Notebook eski bir biçimde (nbformat 3 veya öncesi) olduğundan hücreler hâlinde gösterilemiyor. Yalnızca 1 MB’a kadar olan dosyalar metin olarak gösterilebilir.
+viewer-notebook-empty = Bu not defterinde hücre yok.
+viewer-notebook-more-cells = { $count ->
+    [one] Not defteri büyük olduğundan { $count } hücre daha gösterilmiyor.
+   *[other] Not defteri büyük olduğundan { $count } hücre daha gösterilmiyor.
+}
+viewer-notebook-large-cell = Bu hücre çok büyük olduğundan gösterilmiyor.
+viewer-notebook-more-results = { $count ->
+    [one] Çok fazla sonuç olduğundan { $count } sonuç daha gösterilmiyor.
+   *[other] Çok fazla sonuç olduğundan { $count } sonuç daha gösterilmiyor.
+}
+viewer-notebook-more-lines = { $count ->
+    [one] Metin çok uzun olduğundan { $count } satır daha gösterilmiyor.
+   *[other] Metin çok uzun olduğundan { $count } satır daha gösterilmiyor.
+}
+viewer-notebook-html-cell = Bu hücre HTML olduğundan burada gösterilemiyor.
+viewer-notebook-html-cell-pictures = Bu hücre HTML olduğundan burada yalnızca görselleri gösteriliyor.
+viewer-notebook-html-attachment = Bu ek HTML olduğundan burada gösterilemiyor.
+viewer-notebook-html-attachment-pictures = Bu ek HTML olduğundan burada yalnızca görselleri gösteriliyor.
+viewer-notebook-html-result = Bu sonuç HTML olduğundan burada gösterilemiyor.
+viewer-notebook-html-result-pictures = Bu sonuç HTML olduğundan burada yalnızca görselleri gösteriliyor.
+viewer-notebook-attachment-not-shown = Bu ek ({ $type }) burada gösterilemiyor.
+viewer-notebook-result-not-shown = Bu sonuç ({ $type }) burada gösterilemiyor.
+viewer-notebook-picture-too-large = Görsel, gösterilemeyecek kadar büyük.
+viewer-notebook-picture-not-read = Görsel gösterilemedi.
 viewer-frames-play = Oynat
 viewer-frames-stop = Durdur
 viewer-frame-previous = Önceki kare

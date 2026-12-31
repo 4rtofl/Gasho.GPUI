@@ -235,7 +235,7 @@ pub(super) struct Parts {
     over_dock: Entity<Layer>,
     pub(super) dock_motion: Slots,
     /// What lies over the whole window: the viewer of the images, the accounts.
-    overlays: Entity<Part>,
+    pub(super) overlays: Entity<Part>,
     /// The parts of what lies over the window that go on moving, drawn over it: their frames draw it, and not the
     /// viewers and the accounts.
     over_overlays: Entity<Layer>,

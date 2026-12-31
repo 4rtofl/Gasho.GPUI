@@ -3104,6 +3104,41 @@ fn the_images_are_looked_for_when_what_they_come_from_changes_not_at_each_messag
     });
 }
 
+/// A TIFF, or an AVIF, which gasho-daemon lists as an image, offered as a file and opened, then sent again under its
+/// name: it is not opened as it was.
+#[cfg(feature = "canary")]
+#[test]
+fn gasho_canary_reads_again_a_tiff_or_an_avif_offered_as_a_file_that_is_sent_again() {
+    use serde_json::json;
+
+    gpui_platform::headless().run(|cx| {
+        let root = cx.new(|cx| root_for_test("m1", "s1", cx));
+        root.update(cx, |root, cx| {
+            let offered = |uuid: &str| {
+                hub_event(json!({
+                    "type": "transcript.append", "machine": "m1", "sessionId": "s1",
+                    "entries": [{"uuid": uuid, "role": "assistant", "blocks": [{
+                        "type": "tool_use", "id": uuid, "name": "SendUserFile",
+                        "sent": {"files": [
+                            {"path": "/a.tiff", "kind": "file"}, {"path": "/b.avif", "kind": "image"}
+                        ], "attach": true}
+                    }]}]
+                }))
+            };
+            root.ws_event(numbered_snapshot(true), cx);
+            root.ws_event(offered("a"), cx);
+            assert!(media_asked(root).is_empty(), "neither is opened yet");
+            for (path, mime) in [("/a.tiff", "image/tiff"), ("/b.avif", "image/avif")] {
+                let broken = Outcome::Unsupported(mime.into());
+                root.detail_mut().unwrap().media.put(path, broken);
+            }
+            root.ws_event(offered("b"), cx);
+            assert!(media_asked(root).is_empty(), "neither is kept as it was");
+        });
+        cx.spawn(async |cx| cx.update(|cx| cx.quit())).detach();
+    });
+}
+
 // As gasho-web's `Picture`, which reads again once connected: it may have failed only because a server was away.
 #[test]
 fn an_image_that_could_not_be_read_is_read_again_once_gasho_hub_or_the_working_server_is_back() {

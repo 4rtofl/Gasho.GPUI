@@ -28,6 +28,29 @@ viewer-reader-stopped = Nu s-a putut deschide fișierul. Procesul care citește 
 viewer-timed-out = Nu s-a putut deschide fișierul. Conținutul nu a fost citit nici după 30 de secunde, așa că citirea a fost oprită.
 viewer-given-up = Citirea fișierului a fost oprită.
 
+## A 3D model
+
+viewer-model-broken = Nu s-a putut deschide fișierul, pentru că este deteriorat.
+viewer-model-empty = Nu se poate afișa, pentru că fișierul nu conține suprafețe 3D.
+viewer-model-too-fine = Nu se poate afișa, pentru că modelul este prea detaliat.
+viewer-model-too-complex = Nu se poate afișa, pentru că modelul este prea complex.
+viewer-model-version = Fișierele glTF { $version } nu pot fi afișate. Este acceptată doar versiunea 2.
+viewer-model-needs = Nu se poate afișa, pentru că fișierul folosește { $name }, care nu este acceptat.
+viewer-model-elsewhere = Nu se poate afișa, pentru că o parte din conținut se află în alt fișier.
+viewer-model-size = Adâncime { $depth } × lățime { $width } × înălțime { $height }
+viewer-model-size-meters = Adâncime { $depth } × lățime { $width } × înălțime { $height } m
+viewer-model-size-tip = Fișierul nu precizează unitatea lungimilor și nici care parte este în sus. Majoritatea programelor de imprimare 3D le citesc în mm. Modelul este afișat cu { $up } în sus.
+viewer-model-size-meters-tip = Lungimile sunt citite în metri, așa cum prevede glTF. Unele programe le exportă în mm fără să le convertească.
+viewer-model-triangles = Triunghiuri: { $count }
+viewer-model-pictures-missing = Texturile care nu pot fi citite sunt afișate în culori simple.
+viewer-model-front = Față
+viewer-model-front-tip = Vedere din față, cu tot modelul vizibil
+viewer-model-top = Sus
+viewer-model-top-tip = Vedere de sus, cu tot modelul vizibil
+viewer-model-side = Lateral
+viewer-model-side-tip = Vedere din dreapta, cu tot modelul vizibil
+viewer-model-flat-tip = Modelul este plat și nu se vede din această parte
+
 viewer-font-name = { $name } ({ $english })
 viewer-font-no-name = Nume nespecificat
 viewer-font-weight = Grosime
@@ -80,6 +103,37 @@ viewer-json-broken = Sintaxa JSON e greșită la linia { $line }. Fișierul este
 viewer-json-broken-large = Sintaxa JSON e greșită la linia { $line }. Doar fișierele de până la 1 MB pot fi afișate ca text.
 viewer-json-too-many = Fișierul are peste 600.000 de elemente, așa că nu i se afișează conținutul.
 viewer-json-too-large = Fișierul este prea mare, așa că nu i se afișează conținutul. Un JSON poate avea cel mult 10 MB.
+viewer-notebook-not-one = Acesta nu este un Jupyter Notebook valid. Fișierul este afișat ca text.
+viewer-notebook-not-one-large = Acesta nu este un Jupyter Notebook valid. Doar fișierele de până la 1 MB pot fi afișate ca text.
+viewer-notebook-old = Acest Jupyter Notebook este într-un format vechi (nbformat 3 sau anterior), deci nu poate fi afișat pe celule. Fișierul este afișat ca text.
+viewer-notebook-old-large = Acest Jupyter Notebook este într-un format vechi (nbformat 3 sau anterior), deci nu poate fi afișat pe celule. Doar fișierele de până la 1 MB pot fi afișate ca text.
+viewer-notebook-empty = Acest notebook nu are celule.
+viewer-notebook-more-cells = { $count ->
+    [one] Notebookul este mare, așa că încă { $count } celulă nu este afișată.
+    [few] Notebookul este mare, așa că încă { $count } celule nu sunt afișate.
+   *[other] Notebookul este mare, așa că încă { $count } de celule nu sunt afișate.
+}
+viewer-notebook-large-cell = Această celulă este prea mare, deci nu este afișată.
+viewer-notebook-more-results = { $count ->
+    [one] Sunt prea multe rezultate, așa că încă { $count } rezultat nu este afișat.
+    [few] Sunt prea multe rezultate, așa că încă { $count } rezultate nu sunt afișate.
+   *[other] Sunt prea multe rezultate, așa că încă { $count } de rezultate nu sunt afișate.
+}
+viewer-notebook-more-lines = { $count ->
+    [one] Textul este prea lung, așa că încă { $count } linie nu este afișată.
+    [few] Textul este prea lung, așa că încă { $count } linii nu sunt afișate.
+   *[other] Textul este prea lung, așa că încă { $count } de linii nu sunt afișate.
+}
+viewer-notebook-html-cell = Această celulă este HTML, deci conținutul nu poate fi afișat aici.
+viewer-notebook-html-cell-pictures = Această celulă este HTML, așa că aici sunt afișate doar imaginile.
+viewer-notebook-html-attachment = Acest atașament este HTML, deci conținutul nu poate fi afișat aici.
+viewer-notebook-html-attachment-pictures = Acest atașament este HTML, așa că aici sunt afișate doar imaginile.
+viewer-notebook-html-result = Acest rezultat este HTML, deci conținutul nu poate fi afișat aici.
+viewer-notebook-html-result-pictures = Acest rezultat este HTML, așa că aici sunt afișate doar imaginile.
+viewer-notebook-attachment-not-shown = Acest atașament ({ $type }) nu poate fi afișat aici.
+viewer-notebook-result-not-shown = Acest rezultat ({ $type }) nu poate fi afișat aici.
+viewer-notebook-picture-too-large = Imaginea este prea mare pentru a fi afișată.
+viewer-notebook-picture-not-read = Nu s-a putut afișa imaginea.
 viewer-frames-play = Redă
 viewer-frames-stop = Oprește
 viewer-frame-previous = Cadrul anterior

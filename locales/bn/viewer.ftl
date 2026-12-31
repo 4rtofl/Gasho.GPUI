@@ -28,6 +28,29 @@ viewer-reader-stopped = ফাইলটি খোলা যায়নি। �
 viewer-timed-out = ফাইলটি খোলা যায়নি। 30 সেকেন্ডেও পড়া শেষ না হওয়ায় থামানো হয়েছে।
 viewer-given-up = ফাইলটি পড়া বন্ধ করা হয়েছে।
 
+## A 3D model
+
+viewer-model-broken = ফাইলটি নষ্ট, তাই খোলা যায়নি।
+viewer-model-empty = ফাইলে কোনো 3D তল নেই, তাই দেখানো যায় না।
+viewer-model-too-fine = মডেলটি অতিরিক্ত সূক্ষ্ম, তাই দেখানো যায় না।
+viewer-model-too-complex = মডেলটি অতিরিক্ত জটিল, তাই দেখানো যায় না।
+viewer-model-version = glTF { $version } ফাইল দেখানো যায় না। শুধু সংস্করণ 2 সমর্থিত।
+viewer-model-needs = ফাইলটি অসমর্থিত { $name } ব্যবহার করে, তাই দেখানো যায় না।
+viewer-model-elsewhere = বিষয়বস্তুর কিছু অংশ অন্য ফাইলে আছে, তাই দেখানো যায় না।
+viewer-model-size = গভীরতা { $depth } × প্রস্থ { $width } × উচ্চতা { $height }
+viewer-model-size-meters = গভীরতা { $depth } × প্রস্থ { $width } × উচ্চতা { $height } m
+viewer-model-size-tip = এই ফাইলে দৈর্ঘ্যের একক বা কোন দিক উপরে, তা লেখা নেই। বেশির ভাগ 3D প্রিন্টিং সফটওয়্যার এগুলো mm হিসেবে পড়ে। মডেলটি { $up } অক্ষ উপরে রেখে দেখানো হয়েছে।
+viewer-model-size-meters-tip = glTF-এর নিয়ম অনুযায়ী দৈর্ঘ্য মিটারে পড়া হয়। কিছু সফটওয়্যার রূপান্তর না করেই mm-এ এক্সপোর্ট করে।
+viewer-model-triangles = ত্রিভুজ: { $count }
+viewer-model-pictures-missing = যে টেক্সচার পড়া যায় না, তা শুধু রং দিয়ে দেখানো হয়।
+viewer-model-front = সামনে
+viewer-model-front-tip = সামনে থেকে দেখুন, পুরো মডেলসহ
+viewer-model-top = উপর
+viewer-model-top-tip = উপর থেকে দেখুন, পুরো মডেলসহ
+viewer-model-side = পাশ
+viewer-model-side-tip = ডান দিক থেকে দেখুন, পুরো মডেলসহ
+viewer-model-flat-tip = মডেলটি সমতল, তাই এই দিক থেকে দেখা যায় না
+
 viewer-font-name = { $name } ({ $english })
 viewer-font-no-name = নাম দেওয়া নেই
 viewer-font-weight = পুরুত্ব
@@ -80,6 +103,34 @@ viewer-json-broken = { $line } নম্বর লাইনে JSON-এর স�
 viewer-json-broken-large = { $line } নম্বর লাইনে JSON-এর সিনট্যাক্স ভুল। শুধু 1 MB পর্যন্ত ফাইল টেক্সট হিসেবে দেখানো যায়।
 viewer-json-too-many = এই ফাইলে 600,000-এর বেশি আইটেম আছে, তাই এর বিষয়বস্তু দেখানো হচ্ছে না।
 viewer-json-too-large = এই ফাইলটি খুব বড়, তাই এর বিষয়বস্তু দেখানো হচ্ছে না। JSON সর্বোচ্চ 10 MB হতে পারে।
+viewer-notebook-not-one = এটি সঠিক Jupyter Notebook নয়। ফাইলটি টেক্সট হিসেবে দেখানো হচ্ছে।
+viewer-notebook-not-one-large = এটি সঠিক Jupyter Notebook নয়। শুধু 1 MB পর্যন্ত ফাইল টেক্সট হিসেবে দেখানো যায়।
+viewer-notebook-old = এই Jupyter Notebook পুরোনো ফরম্যাটের (nbformat 3 বা তার আগের), তাই সেলে ভাগ করে দেখানো যায় না। ফাইলটি টেক্সট হিসেবে দেখানো হচ্ছে।
+viewer-notebook-old-large = এই Jupyter Notebook পুরোনো ফরম্যাটের (nbformat 3 বা তার আগের), তাই সেলে ভাগ করে দেখানো যায় না। শুধু 1 MB পর্যন্ত ফাইল টেক্সট হিসেবে দেখানো যায়।
+viewer-notebook-empty = এই নোটবুকে কোনো সেল নেই।
+viewer-notebook-more-cells = { $count ->
+    [one] নোটবুকটি বড়, তাই বাকি { $count }টি সেল দেখানো হচ্ছে না।
+   *[other] নোটবুকটি বড়, তাই বাকি { $count }টি সেল দেখানো হচ্ছে না।
+}
+viewer-notebook-large-cell = এই সেলটি খুব বড়, তাই দেখানো হচ্ছে না।
+viewer-notebook-more-results = { $count ->
+    [one] ফলাফল অনেক বেশি, তাই বাকি { $count }টি দেখানো হচ্ছে না।
+   *[other] ফলাফল অনেক বেশি, তাই বাকি { $count }টি দেখানো হচ্ছে না।
+}
+viewer-notebook-more-lines = { $count ->
+    [one] লেখাটি খুব লম্বা, তাই বাকি { $count }টি লাইন দেখানো হচ্ছে না।
+   *[other] লেখাটি খুব লম্বা, তাই বাকি { $count }টি লাইন দেখানো হচ্ছে না।
+}
+viewer-notebook-html-cell = এই সেলটি HTML, তাই এখানে দেখানো যায় না।
+viewer-notebook-html-cell-pictures = এই সেলটি HTML, তাই এখানে শুধু এর ছবিগুলো দেখানো হচ্ছে।
+viewer-notebook-html-attachment = এই অ্যাটাচমেন্টটি HTML, তাই এখানে দেখানো যায় না।
+viewer-notebook-html-attachment-pictures = এই অ্যাটাচমেন্টটি HTML, তাই এখানে শুধু এর ছবিগুলো দেখানো হচ্ছে।
+viewer-notebook-html-result = এই ফলাফলটি HTML, তাই এখানে দেখানো যায় না।
+viewer-notebook-html-result-pictures = এই ফলাফলটি HTML, তাই এখানে শুধু এর ছবিগুলো দেখানো হচ্ছে।
+viewer-notebook-attachment-not-shown = এই অ্যাটাচমেন্টটি ({ $type }) এখানে দেখানো যায় না।
+viewer-notebook-result-not-shown = এই ফলাফলটি ({ $type }) এখানে দেখানো যায় না।
+viewer-notebook-picture-too-large = ছবিটি খুব বড়, তাই দেখানো যায় না।
+viewer-notebook-picture-not-read = ছবিটি দেখানো যায়নি।
 viewer-frames-play = চালান
 viewer-frames-stop = থামান
 viewer-frame-previous = আগের ফ্রেম

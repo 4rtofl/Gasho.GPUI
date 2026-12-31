@@ -68,6 +68,7 @@ impl Detail {
             offline_room: Rc::default(),
             toggled: Versioned::default(),
             media: media::Images::of(machine, session_id),
+            misnamed: HashSet::new(),
             cwd: None,
             reading: Reading::default(),
             github_refs: Rc::default(),
@@ -363,7 +364,7 @@ impl Live {
         let new = entries.iter().filter(|e| !detail.transcript().shows(&e.uuid));
         new.flat_map(|e| &e.blocks)
             .flat_map(move |block| {
-                let images = shown_images(block).filter(move |path| detail.media.get(path).is_some());
+                let images = images_read_again(block).filter(move |path| detail.media.get(path).is_some());
                 images.chain(trial::read_videos(detail, block))
             })
             .map(str::to_owned)

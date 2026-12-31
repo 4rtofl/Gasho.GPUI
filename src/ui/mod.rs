@@ -77,6 +77,8 @@ mod media;
 #[cfg(all(test, target_os = "linux"))]
 mod media_tests;
 mod messaging;
+#[cfg(feature = "canary")]
+mod more_images;
 mod navigation;
 #[cfg(target_family = "wasm")]
 mod on_web;
@@ -269,7 +271,7 @@ use gasho_gpui::slash;
 use gasho_gpui::state::{
     ANTIGRAVITY, CLAUDE, CODEX, CatalogModel, ClientToHub, CommandResult, FEATURES, GashoNotification,
     HiddenTranscripts, HubToClient, KEEP_HIDDEN, MachineInfo, Machines, PastConversation, PermissionDecision, PlanMode,
-    QuestionAnswer, SentFileKind, SessionInfo, SessionProfile, SessionStatus, SkillInfo, Transcript, TranscriptBlock,
+    QuestionAnswer, SentImage as _, SessionInfo, SessionProfile, SessionStatus, SkillInfo, Transcript, TranscriptBlock,
     TranscriptEntry, TranscriptRole, Watching, WorktreeHeading, agent_of, agent_speaker, display_name, not_connected,
     result_lost,
 };
@@ -684,9 +686,20 @@ fn shown_images(block: &TranscriptBlock) -> impl Iterator<Item = &str> {
         TranscriptBlock::ToolUse { sent: Some(sent), .. } if !sent.attach => sent.files.as_slice(),
         _ => &[],
     };
+    files.iter().filter(|f| f.is_image()).map(|f| f.path.as_str())
+}
+
+/// The paths of the images a SendUserFile call sent that are read again where they were read before: those to be shown,
+/// and those offered as files that are offered to be saved where they could not be read, which are not to be opened, nor
+/// offered so, by what they were.
+fn images_read_again(block: &TranscriptBlock) -> impl Iterator<Item = &str> {
+    let (files, offered) = match block {
+        TranscriptBlock::ToolUse { sent: Some(sent), .. } => (sent.files.as_slice(), sent.attach),
+        _ => (&[][..], false),
+    };
     files
         .iter()
-        .filter(|f| f.kind == SentFileKind::Image)
+        .filter(move |f| f.is_image() && (!offered || trial::saved_unread(f)))
         .map(|f| f.path.as_str())
 }
 
@@ -1201,6 +1214,9 @@ struct Detail {
     /// The images Claude sent in this session, by their path on the working server, and those of its replies drawn as
     /// pictures, by that path or their address on the web.
     media: media::Images,
+    /// The paths whose files were read to be of another format than the one of their names, which this app draws none of
+    /// ([`trial::never_drawn`]). It is not said of them as they are read again either.
+    misnamed: HashSet<String>,
     /// The session's folder, as the list of sessions says, from which the images of Claude's replies are found.
     cwd: Option<String>,
     /// The GitHub repositories the numbers in its replies are of, as the list of sessions says: the session's, which

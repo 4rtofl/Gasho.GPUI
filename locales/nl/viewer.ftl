@@ -28,6 +28,29 @@ viewer-reader-stopped = Kon het bestand niet openen. Het proces dat de inhoud le
 viewer-timed-out = Kon het bestand niet openen. De inhoud was na 30 seconden nog niet gelezen, dus het lezen is gestopt.
 viewer-given-up = Het lezen van het bestand is gestopt.
 
+## A 3D model
+
+viewer-model-broken = Kon het bestand niet openen, omdat het beschadigd is.
+viewer-model-empty = Kan dit niet tonen, omdat het bestand geen 3D-oppervlakken bevat.
+viewer-model-too-fine = Kan dit niet tonen, omdat het model te gedetailleerd is.
+viewer-model-too-complex = Kan dit niet tonen, omdat het model te complex is.
+viewer-model-version = Kan glTF { $version }-bestanden niet tonen. Alleen versie 2 wordt ondersteund.
+viewer-model-needs = Kan dit niet tonen, omdat het bestand { $name } gebruikt. Dat wordt niet ondersteund.
+viewer-model-elsewhere = Kan dit niet tonen, omdat een deel van de inhoud in een ander bestand staat.
+viewer-model-size = Diepte { $depth } × breedte { $width } × hoogte { $height }
+viewer-model-size-meters = Diepte { $depth } × breedte { $width } × hoogte { $height } m
+viewer-model-size-tip = Het bestand vermeldt niet in welke eenheid de lengtes zijn en wat boven is. De meeste 3D-printsoftware leest ze als mm. Het model wordt getoond met { $up } naar boven.
+viewer-model-size-meters-tip = Lengtes worden als meters gelezen, zoals glTF voorschrijft. Sommige software exporteert ze in mm zonder om te rekenen.
+viewer-model-triangles = Driehoeken: { $count }
+viewer-model-pictures-missing = Texturen die niet te lezen zijn, worden als effen kleuren getoond.
+viewer-model-front = Voor
+viewer-model-front-tip = Van voren bekijken, met het hele model in beeld
+viewer-model-top = Boven
+viewer-model-top-tip = Van boven bekijken, met het hele model in beeld
+viewer-model-side = Zijkant
+viewer-model-side-tip = Van rechts bekijken, met het hele model in beeld
+viewer-model-flat-tip = Het model is plat en van deze kant niet te zien
+
 viewer-font-name = { $name } ({ $english })
 viewer-font-no-name = Geen naam vermeld
 viewer-font-weight = Dikte
@@ -80,6 +103,34 @@ viewer-json-broken = De JSON-syntaxis klopt niet op regel { $line }. Het bestand
 viewer-json-broken-large = De JSON-syntaxis klopt niet op regel { $line }. Alleen bestanden tot 1 MB kunnen als tekst worden getoond.
 viewer-json-too-many = Dit bestand heeft meer dan 600.000 items, dus de inhoud wordt niet getoond.
 viewer-json-too-large = Dit bestand is te groot, dus de inhoud wordt niet getoond. JSON mag maximaal 10 MB zijn.
+viewer-notebook-not-one = Dit is geen geldig Jupyter Notebook. Het bestand wordt als tekst getoond.
+viewer-notebook-not-one-large = Dit is geen geldig Jupyter Notebook. Alleen bestanden tot 1 MB kunnen als tekst worden getoond.
+viewer-notebook-old = Dit Jupyter Notebook heeft een oude indeling (nbformat 3 of ouder) en kan dus niet in cellen worden getoond. Het bestand wordt als tekst getoond.
+viewer-notebook-old-large = Dit Jupyter Notebook heeft een oude indeling (nbformat 3 of ouder) en kan dus niet in cellen worden getoond. Alleen bestanden tot 1 MB kunnen als tekst worden getoond.
+viewer-notebook-empty = Dit notebook heeft geen cellen.
+viewer-notebook-more-cells = { $count ->
+    [one] Dit notebook is groot, dus nog { $count } cel wordt niet getoond.
+   *[other] Dit notebook is groot, dus nog { $count } cellen worden niet getoond.
+}
+viewer-notebook-large-cell = Deze cel is te groot en wordt dus niet getoond.
+viewer-notebook-more-results = { $count ->
+    [one] Er zijn te veel resultaten, dus nog { $count } resultaat wordt niet getoond.
+   *[other] Er zijn te veel resultaten, dus nog { $count } resultaten worden niet getoond.
+}
+viewer-notebook-more-lines = { $count ->
+    [one] De tekst is te lang, dus nog { $count } regel wordt niet getoond.
+   *[other] De tekst is te lang, dus nog { $count } regels worden niet getoond.
+}
+viewer-notebook-html-cell = Deze cel is HTML en kan hier niet worden getoond.
+viewer-notebook-html-cell-pictures = Deze cel is HTML, dus hier worden alleen de afbeeldingen getoond.
+viewer-notebook-html-attachment = Deze bijlage is HTML en kan hier niet worden getoond.
+viewer-notebook-html-attachment-pictures = Deze bijlage is HTML, dus hier worden alleen de afbeeldingen getoond.
+viewer-notebook-html-result = Dit resultaat is HTML en kan hier niet worden getoond.
+viewer-notebook-html-result-pictures = Dit resultaat is HTML, dus hier worden alleen de afbeeldingen getoond.
+viewer-notebook-attachment-not-shown = Deze bijlage ({ $type }) kan hier niet worden getoond.
+viewer-notebook-result-not-shown = Dit resultaat ({ $type }) kan hier niet worden getoond.
+viewer-notebook-picture-too-large = De afbeelding is te groot om te tonen.
+viewer-notebook-picture-not-read = Kon de afbeelding niet tonen.
 viewer-frames-play = Afspelen
 viewer-frames-stop = Stoppen
 viewer-frame-previous = Vorig frame
