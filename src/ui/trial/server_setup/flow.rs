@@ -848,8 +848,10 @@ impl Setup {
                 self.to_default.push((id, product, before));
                 continue;
             };
+            // The card asked for the login: the account there was may be told as a good one for a while after it ended.
+            let asked = (self.software.tool(id, product)).is_some_and(|t| t.login.as_deref() == Some("loginRequired"));
             let usable = (known.accounts.iter()).any(|account| account.is_default && account.status == "available");
-            if usable {
+            if usable && !asked {
                 continue;
             }
             let fresh = (known.accounts.iter())
