@@ -7,7 +7,7 @@
 
 use gasho_gpui::server_setup::machines::{Fault, Written};
 use gasho_gpui::server_setup::software::At;
-use gasho_gpui::server_setup::ssh::{Ask, Password, Trouble, same_fingerprint};
+use gasho_gpui::server_setup::ssh::{Ask, Password, Trouble, aside, same_fingerprint};
 use gasho_gpui::state::SetupTool;
 use gpui::ClipboardItem;
 
@@ -117,7 +117,7 @@ impl Setup {
         };
         let (ssh, running) = self.ssh.stoppable();
         let (tells, heard) = async_channel::unbounded();
-        std::thread::spawn(move || {
+        aside(move || {
             let place = match to {
                 To::Place(place) => place,
                 To::Written(new) => hosts::written(&ssh, &new),
@@ -429,7 +429,7 @@ impl Setup {
         let works = self.install.as_mut().map(Install::start).unwrap_or_default();
         for work in works {
             let (ssh, ended) = (self.ssh.clone(), self.ended.clone());
-            std::thread::spawn(move || {
+            aside(move || {
                 let came = work.run(&ssh);
                 let (machine, part) = (work.machine, work.part);
                 ended.try_send(Ended { machine, part, came }).ok();

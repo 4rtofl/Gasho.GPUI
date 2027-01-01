@@ -594,7 +594,7 @@ pub(in crate::ui) fn together_body(live: &Live, ask: &TogetherAsk, _: &Context<R
                 })
                 .map(bulk_update::pending_work)
                 .unwrap_or_default();
-            let waits = |count: u32, part: &str, id: &str| {
+            let waits = |count: usize, part: &str, id: &str| {
                 let selector = format!("update-all-{part}-{i}");
                 (count > 0).then(|| {
                     div()
@@ -643,7 +643,7 @@ pub(in crate::ui) fn together_body(live: &Live, ask: &TogetherAsk, _: &Context<R
                                 ),
                         ),
                 )
-                .children(waits(inputs, "inputs", "together-ask-inputs"))
+                .children(waits(inputs as usize, "inputs", "together-ask-inputs"))
                 .children(waits(requests, "requests", "together-ask-requests"))
         }));
     let meanwhile = if app {
