@@ -313,7 +313,11 @@ pub fn render(root: &Root, screen: &Screen, idle: bool, cx: &Context<Root>) -> A
                                 .text_color(FOREGROUND())
                                 .cursor_pointer()
                                 .hover_now(|b| b.underline())
-                                .on_click(cx.listener(|this, _, window, cx| this.show_server(window, cx)))
+                                .on_click(cx.listener(|this, _, window, cx| {
+                                    if !trial::server_setup_change(this, cx) {
+                                        this.show_server(window, cx);
+                                    }
+                                }))
                                 .child(i18n::text("app-change-server")),
                             &root.auth_stops.get("show-server", cx),
                         )),
@@ -321,7 +325,15 @@ pub fn render(root: &Root, screen: &Screen, idle: bool, cx: &Context<Root>) -> A
             })
         }
     };
-    let screen = div().flex().justify_center().items_center().p_4().child(card);
+    let screen = div()
+        .flex()
+        .flex_col()
+        .justify_center()
+        .items_center()
+        .gap(px(16.))
+        .p_4()
+        .child(card)
+        .children(trial::server_setup_back(root, cx));
     if !touch::on() {
         return screen.size_full().bg(BACKGROUND()).into_any_element();
     }

@@ -55,8 +55,25 @@ async fn connect_via(agent: &Agent, path: &Path, url: Option<&str>) -> Result<Op
 
 /// Pairs with the gasho-hub `url` leads to and saves the token.
 pub async fn pair(agent: &Agent, path: &Path, url: &str, name: &str, code: &str) -> Result<Connected, Error> {
+    pair_if(agent, path, url, name, code, |_| Ok(())).await
+}
+
+/// [`pair`], where `allows` is given the device's id before any of it is saved, and may take its time on this thread. A
+/// registration it does not allow is taken back at that gasho-hub, if it can be, and nothing of it is saved.
+pub async fn pair_if(
+    agent: &Agent,
+    path: &Path,
+    url: &str,
+    name: &str,
+    code: &str,
+    allows: impl FnOnce(&str) -> Result<(), Error>,
+) -> Result<Connected, Error> {
     let server = hub::resolve_to_pair(agent, url).await?;
     let device = hub::pair(agent, &server, name, code).await?;
+    if let Err(why) = allows(&device.device_id) {
+        hub::logout(agent, &server, &device).await.ok();
+        return Err(why);
+    }
     keep(path, server, device).await
 }
 

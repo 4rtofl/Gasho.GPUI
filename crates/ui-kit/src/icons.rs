@@ -889,12 +889,51 @@ pub const ICONS: &[(&str, &str)] = &[
         "user-round",
         r#"<circle cx="12" cy="8" r="5"/><path d="M20 21a8 8 0 0 0-16 0"/>"#,
     ),
+    // simple-icons' (CC0), filled: the marks of the systems and the tools of the server setup (4rtofl/Gasho.Epic#2166).
+    (
+        "mark-ubuntu",
+        r#"<path d="M17.61.455a3.41 3.41 0 0 0-3.41 3.41 3.41 3.41 0 0 0 3.41 3.41 3.41 3.41 0 0 0 3.41-3.41 3.41 3.41 0 0 0-3.41-3.41zM12.92.8C8.923.777 5.137 2.941 3.148 6.451a4.5 4.5 0 0 1 .26-.007 4.92 4.92 0 0 1 2.585.737A8.316 8.316 0 0 1 12.688 3.6 4.944 4.944 0 0 1 13.723.834 11.008 11.008 0 0 0 12.92.8zm9.226 4.994a4.915 4.915 0 0 1-1.918 2.246 8.36 8.36 0 0 1-.273 8.303 4.89 4.89 0 0 1 1.632 2.54 11.156 11.156 0 0 0 .559-13.089zM3.41 7.932A3.41 3.41 0 0 0 0 11.342a3.41 3.41 0 0 0 3.41 3.409 3.41 3.41 0 0 0 3.41-3.41 3.41 3.41 0 0 0-3.41-3.41zm2.027 7.866a4.908 4.908 0 0 1-2.915.358 11.1 11.1 0 0 0 7.991 6.698 11.234 11.234 0 0 0 2.422.249 4.879 4.879 0 0 1-.999-2.85 8.484 8.484 0 0 1-.836-.136 8.304 8.304 0 0 1-5.663-4.32zm11.405.928a3.41 3.41 0 0 0-3.41 3.41 3.41 3.41 0 0 0 3.41 3.41 3.41 3.41 0 0 0 3.41-3.41 3.41 3.41 0 0 0-3.41-3.41z" fill="currentColor" stroke="none" fill-rule="evenodd"/>"#,
+    ),
+    (
+        "mark-apple",
+        r#"<path d="M12.152 6.896c-.948 0-2.415-1.078-3.96-1.04-2.04.027-3.91 1.183-4.961 3.014-2.117 3.675-.546 9.103 1.519 12.09 1.013 1.454 2.208 3.09 3.792 3.039 1.52-.065 2.09-.987 3.935-.987 1.831 0 2.35.987 3.96.948 1.637-.026 2.676-1.48 3.676-2.948 1.156-1.688 1.636-3.325 1.662-3.415-.039-.013-3.182-1.221-3.22-4.857-.026-3.04 2.48-4.494 2.597-4.559-1.429-2.09-3.623-2.324-4.39-2.376-2-.156-3.675 1.09-4.61 1.09zM15.53 3.83c.843-1.012 1.4-2.427 1.245-3.83-1.207.052-2.662.805-3.532 1.818-.78.896-1.454 2.338-1.273 3.714 1.338.104 2.715-.688 3.559-1.701" fill="currentColor" stroke="none" fill-rule="evenodd"/>"#,
+    ),
+    (
+        "mark-git",
+        r#"<path d="M13.09 23.549a1.54 1.54 0 0 1-2.18 0L.451 13.089a1.54 1.54 0 0 1 0-2.179l7.191-7.19 2.733 2.733a1.85 1.85 0 0 0 .964 2.326v6.66a1.849 1.849 0 1 0 1.54 0V8.957l2.508 2.508a1.85 1.85 0 1 0 1.09-1.09l-2.634-2.634a1.85 1.85 0 0 0-2.378-2.377L8.73 2.63 10.91.451a1.54 1.54 0 0 1 2.179 0l10.459 10.46a1.54 1.54 0 0 1 0 2.179z" fill="currentColor" stroke="none" fill-rule="evenodd"/>"#,
+    ),
+    (
+        "mark-github",
+        r#"<path d="M12 .297c-6.63 0-12 5.373-12 12 0 5.303 3.438 9.8 8.205 11.385.6.113.82-.258.82-.577 0-.285-.01-1.04-.015-2.04-3.338.724-4.042-1.61-4.042-1.61C4.422 18.07 3.633 17.7 3.633 17.7c-1.087-.744.084-.729.084-.729 1.205.084 1.838 1.236 1.838 1.236 1.07 1.835 2.809 1.305 3.495.998.108-.776.417-1.305.76-1.605-2.665-.3-5.466-1.332-5.466-5.93 0-1.31.465-2.38 1.235-3.22-.135-.303-.54-1.523.105-3.176 0 0 1.005-.322 3.3 1.23.96-.267 1.98-.399 3-.405 1.02.006 2.04.138 3 .405 2.28-1.552 3.285-1.23 3.285-1.23.645 1.653.24 2.873.12 3.176.765.84 1.23 1.91 1.23 3.22 0 4.61-2.805 5.625-5.475 5.92.42.36.81 1.096.81 2.22 0 1.606-.015 2.896-.015 3.286 0 .315.21.69.825.57C20.565 22.092 24 17.592 24 12.297c0-6.627-5.373-12-12-12" fill="currentColor" stroke="none" fill-rule="evenodd"/>"#,
+    ),
+    (
+        "dots-vertical",
+        r#"<g fill="currentColor" stroke="none"><circle cx="12" cy="5" r="1.8"/><circle cx="12" cy="12" r="1.8"/><circle cx="12" cy="19" r="1.8"/></g>"#,
+    ),
 ];
 
 /// Antigravity's mark in its colors (`antigravity-color.svg` of @lobehub/icons-static-svg 1.107.0, MIT, as gasho-web
 /// draws it with the trial feature unified-accounts): drawn by `img()`, whose resvg keeps its colors, its mask and its
 /// blurs, where `svg()` draws one color.
 pub const ANTIGRAVITY_COLOR: &str = "marks/antigravity-color.svg";
+
+/// The pictures of the server setup in their colors, drawn by `img()`, in Gasho Canary alone: Gasho's hands
+/// (Twemoji's 🙏, changed), the machines this one connects to, and the bubble an agent speaks in.
+#[cfg(feature = "canary")]
+pub mod setup_pictures {
+    pub const LOGO: &str = "setup/logo.svg";
+    pub const SERVERS: &str = "setup/servers.svg";
+    pub const BUBBLE: &str = "setup/bubble.svg";
+
+    pub(super) fn load(path: &str) -> Option<&'static [u8]> {
+        match path {
+            LOGO => Some(include_bytes!("../../../assets/readme/logo.svg")),
+            SERVERS => Some(include_bytes!("../../../assets/setup/servers.svg")),
+            BUBBLE => Some(include_bytes!("../../../assets/setup/bubble.svg")),
+            _ => None,
+        }
+    }
+}
 
 /// The icons that point along the line, back, on, or in and out of what is beside, and those that draw a side of the
 /// window or where lines start: the other way round where the screens are read from right to left.
@@ -929,6 +968,10 @@ impl AssetSource for Icons {
             return Ok(Some(Cow::Borrowed(include_bytes!(
                 "../../../assets/marks/antigravity-color.svg"
             ))));
+        }
+        #[cfg(feature = "canary")]
+        if let Some(picture) = setup_pictures::load(path) {
+            return Ok(Some(Cow::Borrowed(picture)));
         }
         let Some(name) = path.strip_prefix("icons/").and_then(|p| p.strip_suffix(".svg")) else {
             return Ok(None);

@@ -5,6 +5,7 @@
 //! The app on gasho-daemon's direct way (4rtofl/Gasho.Epic#2164): the numbers are of 4rtofl/Gasho.GPUI#1231's completion
 //! conditions. Its session's commands and its connecting again are in `crates/core/tests/suite/direct.rs`.
 
+use std::os::unix::net::UnixListener;
 use std::path::{Path, PathBuf};
 use std::sync::mpsc::Receiver;
 use std::time::Duration;
@@ -20,6 +21,7 @@ use super::super::reconnect::tests::{end, started, tried};
 use super::super::test_hub::{DirectWay, HubSocket, Reply, Request, Server, health, not_found, temp_dir};
 use super::super::tests::root_for_test;
 use super::super::{Root, Route, Screen, URL};
+use super::server_setup_shown;
 
 const WAIT: Duration = Duration::from_secs(5);
 
@@ -291,13 +293,45 @@ fn every_screen_opens_without_plugins_nor_senju(app: &mut TestAppContext) {
     end(&root, cx, machine.dir.clone());
 }
 
-// 7
+// 1: not the server setup (4rtofl/Gasho.Epic#2166), which a device with nothing saved opens on.
 #[gpui::test]
-fn without_a_direct_way_the_form_to_register_is_as_before(app: &mut TestAppContext) {
-    let dir = temp_dir("direct-none");
+fn an_open_direct_way_is_connected_to_in_place_of_the_setup(app: &mut TestAppContext) {
+    let machine = Machine::new();
+    assert!(!machine.dir.join("gpui.json").exists(), "nothing is saved");
+    let (root, cx) = open(app, &machine.dir);
+    let _socket = machine.accept(&root, cx);
+    cx.run_until_parked();
+    assert!(is_direct(&at(&root, cx)));
+    assert!(!root.read_with(cx, |root, _| server_setup_shown(root)));
+    go(&root, Route::Home, cx);
+    assert!(drawn(cx, "home") && !drawn(cx, "setup"));
+    end(&root, cx, machine.dir.clone());
+}
+
+// 7: gasho-daemon ended without taking its socket away.
+#[gpui::test]
+fn a_direct_way_no_one_answers_on_leaves_the_setup_to_a_device_with_nothing_saved(app: &mut TestAppContext) {
+    let dir = temp_dir("direct-left");
+    drop(UnixListener::bind(dir.join("direct.sock")).unwrap());
+    assert!(dir.join("direct.sock").exists());
     let (root, cx) = open(app, &dir);
     cx.run_until_parked();
     assert!(to_register(&root, cx));
+    assert!(root.read_with(cx, |root, _| server_setup_shown(root)));
+    assert!(drawn(cx, "setup"));
+    assert!(!dir.join("gpui.json").exists(), "the next start is a first one too");
+    end(&root, cx, dir);
+}
+
+// 7: an app that has settings, as one that was on a direct way has, is not led through the setup.
+#[gpui::test]
+fn without_a_direct_way_the_form_to_register_is_as_before(app: &mut TestAppContext) {
+    let dir = temp_dir("direct-none");
+    std::fs::write(dir.join("gpui.json"), r#"{"server":"http://localhost:7742"}"#).unwrap();
+    let (root, cx) = open(app, &dir);
+    cx.run_until_parked();
+    assert!(to_register(&root, cx));
+    assert!(drawn(cx, "auth-card") && !drawn(cx, "setup"));
     assert_eq!(message(&root, cx), None);
     assert!(!drawn(cx, "direct-back"));
     end(&root, cx, dir);

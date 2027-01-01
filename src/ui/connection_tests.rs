@@ -115,7 +115,7 @@ pub(super) fn online(root: &Entity<Root>, cx: &mut VisualTestContext) -> bool {
 }
 
 /// The app started with no registration saved.
-fn unregistered(app: &mut TestAppContext) -> (Entity<Root>, &mut VisualTestContext, PathBuf) {
+pub(super) fn unregistered(app: &mut TestAppContext) -> (Entity<Root>, &mut VisualTestContext, PathBuf) {
     app.executor().allow_parking();
     let dir = temp_dir("unregistered");
     let path = dir.join("gpui.json");

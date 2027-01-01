@@ -492,6 +492,27 @@ impl.Bind(ref.component("self_update")) {
     owns = [impl.glob("crates/core/src/self_update.rs"), impl.glob("crates/core/src/self_update/**")]
 }
 
+ael.Component("server_setup") {
+    title = "サーバーセットアップ"
+    statement = "SSH でマシンにつなぎ、gasho-hub と gasho-daemon を入れて登録し、エージェントなどの導入の進み具合を持つ。"
+    description = "Gasho Canary だけが持つ（4rtofl/Gasho.Epic#2166）。この機械の ssh を動かし、ssh が聞くことは crates/core/src/server_setup/askpass.rs が自分のアプリで受ける。つないだマシンは、アプリの設定の隣のファイルにだけ残す。画面は ui（src/ui/trial/server_setup/）が持つ。wasm32 と Android では組まない。"
+    parent = ref.component("core")
+    uses = [
+        ael.Use(ref.component("texts")) {purpose = "できなかったわけを、画面の文で返す。"}
+        ael.Use(ref.component("screen_state")) {purpose = "gasho-daemon が言うソフトの状態の型（SetupTool）と、エージェントの ID を読む。"}
+        ael.Use(ref.component("local_config")) {purpose = "つないだマシンの一覧を、利用者だけが読めるファイルに書く。"}
+    ]
+    forbids = [
+        ael.Forbid(ref.component("gpui")) {per = [ref.decision("setup_by_the_machines_ssh")]}
+        ael.Forbid(ref.component("hub_client")) {per = [ref.decision("setup_by_the_machines_ssh")]}
+        ael.Forbid(ref.component("http_stack")) {per = [ref.decision("setup_by_the_machines_ssh")]}
+    ]
+}
+
+impl.Bind(ref.component("server_setup")) {
+    owns = [impl.glob("crates/core/src/server_setup.rs"), impl.glob("crates/core/src/server_setup/**")]
+}
+
 ael.Component("web_host") {
     title = "ページとの約束事"
     statement = "wasm32 のアプリが、通信・設定の保存・ファイル・通知・バッジを、ページの `globalThis.gashoHost` に頼む入口を持つ。"
