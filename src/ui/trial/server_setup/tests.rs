@@ -296,7 +296,11 @@ fn windows_as_the_relay_shows_the_command_of_winget(app: &mut TestAppContext) {
     press("setup-next", cx);
     assert!(is_drawn("setup-relay-picker", cx));
     assert!(!is_drawn("setup-winget", cx), "Linux is the one recommended");
-    setup.update(cx, |setup, cx| setup.pick_relay(windows, cx));
+    // The list opens over the dialog, whose buttons it covers.
+    press("setup-relay-picker", cx);
+    assert_eq!(windows, 2);
+    press("setup-relay-2", cx);
+    assert!(!is_drawn("setup-relays", cx));
     assert!(is_drawn("setup-winget", cx));
     setup.read_with(cx, |setup, _| {
         let workers: Vec<_> = setup

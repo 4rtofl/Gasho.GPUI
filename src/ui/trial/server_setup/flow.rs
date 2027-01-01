@@ -77,6 +77,11 @@ impl Setup {
         (self.joining.as_ref()).is_some_and(|joining| joining.what == Joins::Listed(id))
     }
 
+    /// Whether ssh runs for the machine: it does not any more once the machine refused.
+    pub(super) fn connects(&self, id: u64) -> bool {
+        self.joins(id) && (self.joining.as_ref()).is_some_and(|joining| joining.stage != Stage::Refused)
+    }
+
     /// 「もう一度」 of a machine that did not answer, or that refused.
     pub(super) fn join_again(&mut self, cx: &mut Context<Self>) {
         let Some(joining) = self.joining.take() else {

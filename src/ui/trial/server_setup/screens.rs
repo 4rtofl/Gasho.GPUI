@@ -261,7 +261,6 @@ impl Setup {
             .flex_col()
             .items_center()
             .justify_center()
-            .pb(px(60.))
             .child(art::logo(112.))
             .child(
                 div()
@@ -271,14 +270,27 @@ impl Setup {
                     .font_weight(FontWeight::SEMIBOLD)
                     .child("Gasho"),
             )
-            .child(div().mt(px(40.)).child(self.button(
-                "setup-start",
-                Look::Primary,
-                i18n::text("setup-start"),
-                true,
-                cx,
-                |this, cx| this.go(Page::Choose, cx),
-            )))
+            .child(
+                div().mt(px(40.)).child(
+                    self.pressed(
+                        "setup-start",
+                        hovered(
+                            face(
+                                "setup-start".into(),
+                                Look::Primary,
+                                true,
+                                i18n::text("setup-start").into_any_element(),
+                            )
+                            .min_w(px(160.)),
+                            Look::Primary,
+                            true,
+                        ),
+                        true,
+                        cx,
+                        |this, cx| this.go(Page::Choose, cx),
+                    ),
+                ),
+            )
             .into_any_element()
     }
 
@@ -395,14 +407,14 @@ impl Setup {
                 .flex_none()
                 .flex()
                 .items_center()
-                .gap(px(10.))
-                .text_size(px(13.))
+                .gap(px(9.))
+                .text_size(px(14.))
                 .font_weight(FontWeight::MEDIUM)
                 .text_color(if is_now || done { FOREGROUND() } else { MUTED_FG() })
                 .child(
                     div()
                         .p(px(4.))
-                        .border_2()
+                        .border_1()
                         .rounded_full()
                         .border_color(if is_now {
                             Hsla::from(rgb(0x404040))
@@ -417,10 +429,13 @@ impl Setup {
                                 .justify_center()
                                 .rounded_full()
                                 .border_1()
-                                .border_color(border())
-                                .when(is_now || done, |b| {
-                                    b.bg(FOREGROUND()).border_color(FOREGROUND()).text_color(BACKGROUND())
+                                .border_color(if is_now || done {
+                                    Hsla::from(FOREGROUND())
+                                } else {
+                                    Hsla::from(border())
                                 })
+                                .text_size(px(12.))
+                                .when(done, |b| b.bg(FOREGROUND()))
                                 .child(number),
                         ),
                 )
@@ -437,10 +452,10 @@ impl Setup {
             .child(
                 div()
                     .w_full()
-                    .max_w(px(400.))
+                    .max_w(px(370.))
                     .flex()
                     .items_center()
-                    .gap(px(10.))
+                    .gap(px(14.))
                     .child(step(0, "setup-step-machines"))
                     .child(div().flex_1().h(px(1.)).bg(if now > 0 {
                         Hsla::from(FOREGROUND())
@@ -527,7 +542,7 @@ impl Setup {
                     .child(art::system_mark(&place.os, 22.)),
             )
             .child(named(place.shown(), &place.address()))
-            .when(self.joins(id), |b| {
+            .when(self.connects(id), |b| {
                 b.child(going(("setup-joins", id), i18n::text("setup-connecting")))
             });
         let edit = div()
@@ -710,15 +725,13 @@ impl Setup {
                 [("product", product.name().into())],
             )));
         let menu = (self.menu == Some(product)).then(|| {
-            div()
-                .absolute()
-                .top(px(40.))
-                .left(px((ACT_WIDTH - MENU_WIDTH) / 2.))
-                .child(deferred(
-                    anchored()
-                        .snap_to_window_with_margin(px(8.))
-                        .child(self.machine_menu(product, cx)),
-                ))
+            // In the middle under an agent's button, and as far as the end of the line under the others'.
+            let beside = (ACT_WIDTH - MENU_WIDTH) / if product.is_agent() { 2. } else { 1. };
+            div().absolute().top(px(40.)).left(px(beside)).child(deferred(
+                anchored()
+                    .snap_to_window_with_margin(px(8.))
+                    .child(self.machine_menu(product, cx)),
+            ))
         });
         div()
             .relative()
@@ -902,7 +915,6 @@ impl Setup {
             .bg(SURFACE());
         let under = some.map(|some| {
             div()
-                .text_center()
                 .text_size(px(12.))
                 .line_height(px(18.))
                 .text_color(MUTED_FG())
@@ -925,38 +937,32 @@ impl Setup {
                         .justify_center()
                         .child(body),
                 )
-                .children(under.map(|under| under.mt(px(8.))));
+                .children(under.map(|under| under.mt(px(8.)).text_center()));
         }
         frame
-            .p(px(20.))
-            .gap(px(16.))
+            .py(px(20.))
+            .px(px(18.))
+            .gap(px(12.))
             .child(art::product_mark(product, 40.))
             .child(
                 div()
                     .flex_1()
                     .min_w_0()
-                    .child(name)
-                    .when(product == Product::GitHub, |b| {
-                        b.child(
-                            div()
-                                .text_size(px(12.))
-                                .line_height(px(18.))
-                                .text_color(MUTED_FG())
-                                .child(i18n::text("setup-optional")),
-                        )
-                    }),
+                    .child(div().flex().items_baseline().gap(px(8.)).child(name).when(
+                        product == Product::GitHub,
+                        |b| {
+                            b.child(
+                                div()
+                                    .text_size(px(13.))
+                                    .line_height(px(20.))
+                                    .text_color(MUTED_FG())
+                                    .child(i18n::text("setup-optional")),
+                            )
+                        },
+                    ))
+                    .children(under.map(|under| under.mt(px(2.)))),
             )
-            .child(
-                div()
-                    .min_h(px(36.))
-                    .flex()
-                    .flex_col()
-                    .items_center()
-                    .justify_center()
-                    .gap(px(4.))
-                    .child(body)
-                    .children(under),
-            )
+            .child(div().flex_none().min_h(px(36.)).flex().items_center().child(body))
     }
 
     /// What failed of the products, and the commands the person is to run first.

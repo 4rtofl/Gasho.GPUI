@@ -14,6 +14,7 @@ use super::screens::{Look, add_face, at_terminal, going, named, wrong};
 use super::*;
 use crate::ui::accounts::spaced;
 use crate::ui::anim::{self, HoverColors, HoverColorsExt as _};
+use crate::ui::dialogs::MENU_PRIORITY;
 use crate::ui::dialogs::account_add::opens;
 use crate::ui::icons::icon;
 use crate::ui::stepper::{Step, StepState, stepper};
@@ -530,14 +531,11 @@ impl Setup {
         };
         let button = self.pressed("setup-relay-picker", button, true, cx, flip);
         let list = picking.then(|| {
-            div().absolute().top(px(70.)).left_0().child(deferred(
-                anchored().snap_to_window_with_margin(px(8.)).child(self.relay_list(
-                    relay.map(|machine| machine.id),
-                    recommended,
-                    window,
-                    cx,
-                )),
-            ))
+            let list = self.relay_list(relay.map(|machine| machine.id), recommended, window, cx);
+            div().absolute().top(px(70.)).left_0().child(
+                // Over the dialog it opens from.
+                deferred(anchored().snap_to_window_with_margin(px(8.)).child(list)).with_priority(MENU_PRIORITY),
+            )
         });
         div().relative().child(button).children(list)
     }
@@ -579,6 +577,7 @@ impl Setup {
         // As wide as the button it opens from, in a window with no room for the dialog too.
         let width = (f32::from(window.viewport_size().width) - 32.).min(520.) - 58.;
         div()
+            .debug_selector(|| "setup-relays".into())
             .id("setup-relays")
             .occlude()
             .w(px(width))
