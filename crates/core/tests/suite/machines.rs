@@ -7,7 +7,7 @@
 #![cfg(feature = "canary")]
 
 use gasho_gpui_core::state::{LatestVersions, MachineInfo, Machines, SenjuInfo, ServerInfo};
-use gasho_gpui_core::trial::machines::{Line, Machine, Os, Part, can_update, lines, rows, updates};
+use gasho_gpui_core::trial::machines::{Line, Machine, Os, Part, can_update, lines, rows, updates, without_hub};
 use gasho_gpui_core::trial::update_together::{Kind, Target, targets};
 use serde_json::{Value, json};
 
@@ -178,6 +178,16 @@ fn nothing_is_connected_while_the_relay_does_not_answer() {
         hub(Value::Null),
     );
     assert!(rows(&told, &[], false).iter().all(|row| !row.connected));
+}
+
+// 直接続（4rtofl/Gasho.Epic#2164）: what a gasho-daemon connected to directly sends as the server's is its own.
+#[test]
+fn a_gasho_daemon_connected_to_directly_is_one_row_without_a_relay() {
+    for of_server in [json!(null), host(MARK, "linux")] {
+        let told = machines(vec![daemon("d1", true, host(MARK, "linux"))], vec![], hub(of_server));
+        let rows = without_hub(rows(&told, &[], true));
+        assert_eq!(rows.iter().map(parts).collect::<Vec<_>>(), [(Some("d1"), None, false)]);
+    }
 }
 
 #[test]
