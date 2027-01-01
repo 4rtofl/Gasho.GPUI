@@ -26,7 +26,7 @@ use super::{open_devices, server_setup_shown};
 const WAIT: Duration = Duration::from_secs(5);
 
 /// What gasho-daemon answers on its direct way: it takes the registration its machine's new id comes with.
-fn daemon(request: &Request) -> Reply {
+pub(super) fn daemon(request: &Request) -> Reply {
     match request.path.as_str() {
         "/api/health" => Reply::json(200, r#"{"ok":true,"version":"1.90.0","protocol":1,"direct":true}"#),
         "/api/direct/register" => Reply::json(
@@ -38,7 +38,7 @@ fn daemon(request: &Request) -> Reply {
 }
 
 /// A Gasho server that registers the app, and gives it a code for its machine.
-fn gasho(request: &Request) -> Reply {
+pub(super) fn gasho(request: &Request) -> Reply {
     match request.path.as_str() {
         "/api/health" => health(1),
         "/api/pair" => {
@@ -81,7 +81,7 @@ impl Machine {
 }
 
 /// The machine `id`, as its gasho-daemon tells of it alone: nothing of plugins, Senjus nor the latest versions.
-fn snapshot(id: &str) -> Value {
+pub(super) fn snapshot(id: &str) -> Value {
     json!({
         "type": "snapshot", "heartbeat": true,
         "machines": [{
@@ -93,7 +93,7 @@ fn snapshot(id: &str) -> Value {
 }
 
 /// The app as it starts with the settings in `dir`.
-fn open<'a>(app: &'a mut TestAppContext, dir: &Path) -> (Entity<Root>, &'a mut VisualTestContext) {
+pub(super) fn open<'a>(app: &'a mut TestAppContext, dir: &Path) -> (Entity<Root>, &'a mut VisualTestContext) {
     app.executor().allow_parking();
     let path = dir.join("gpui.json");
     let (root, cx) = window_for_test(app, |cx| {
@@ -110,7 +110,7 @@ fn open<'a>(app: &'a mut TestAppContext, dir: &Path) -> (Entity<Root>, &'a mut V
     (root, cx)
 }
 
-fn sessions(root: &Entity<Root>, cx: &mut VisualTestContext) -> Vec<String> {
+pub(super) fn sessions(root: &Entity<Root>, cx: &mut VisualTestContext) -> Vec<String> {
     root.read_with(cx, |root, _| match &root.screen {
         Screen::Connected(live) => (live.machines.list.iter().flat_map(|m| &m.sessions))
             .map(|s| s.session_id.clone())
@@ -120,7 +120,7 @@ fn sessions(root: &Entity<Root>, cx: &mut VisualTestContext) -> Vec<String> {
 }
 
 /// Where the app is signed in.
-fn at(root: &Entity<Root>, cx: &mut VisualTestContext) -> String {
+pub(super) fn at(root: &Entity<Root>, cx: &mut VisualTestContext) -> String {
     root.read_with(cx, |root, _| root.connection.connected_for_test().server.clone())
 }
 
@@ -128,7 +128,7 @@ fn message(root: &Entity<Root>, cx: &mut VisualTestContext) -> Option<SharedStri
     root.read_with(cx, |root, _| root.message.clone())
 }
 
-fn url_written(root: &Entity<Root>, cx: &mut VisualTestContext) -> String {
+pub(super) fn url_written(root: &Entity<Root>, cx: &mut VisualTestContext) -> String {
     root.read_with(cx, |root, cx| root.value(URL, cx))
 }
 
@@ -141,7 +141,7 @@ fn go(root: &Entity<Root>, route: Route, cx: &mut VisualTestContext) {
 }
 
 /// 設定 › 端末, where the machines are (4rtofl/Gasho.Epic#2165).
-fn to_devices(root: &Entity<Root>, cx: &mut VisualTestContext) {
+pub(super) fn to_devices(root: &Entity<Root>, cx: &mut VisualTestContext) {
     root.update(cx, |root, cx| {
         open_devices(root, cx);
         cx.notify();
@@ -153,7 +153,7 @@ fn drawn(cx: &mut VisualTestContext, id: &'static str) -> bool {
     cx.debug_bounds(id).is_some()
 }
 
-fn click(root: &Entity<Root>, id: &'static str, cx: &mut VisualTestContext) {
+pub(super) fn click(root: &Entity<Root>, id: &'static str, cx: &mut VisualTestContext) {
     let at = cx.debug_bounds(id).unwrap_or_else(|| panic!("{id} is drawn")).center();
     cx.simulate_click(at, Modifiers::none());
     tried(root, cx);

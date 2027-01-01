@@ -16,6 +16,8 @@ mod art;
 mod dialogs;
 mod flow;
 mod over;
+#[cfg(all(test, target_os = "linux"))]
+mod quick_tests;
 mod screens;
 #[cfg(all(test, target_os = "linux"))]
 mod tests;

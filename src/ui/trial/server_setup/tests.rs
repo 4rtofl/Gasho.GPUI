@@ -64,25 +64,25 @@ answer=$(cat <&3)
 case "$answer" in y*) printf '%s\n' "${answer#y}" ;; *) exit 1 ;; esac
 "#;
 
-fn program(dir: &Path, name: &str, text: &str) -> PathBuf {
+pub(super) fn program(dir: &Path, name: &str, text: &str) -> PathBuf {
     let path = dir.join(name);
     fs::write(&path, text).unwrap();
     fs::set_permissions(&path, fs::Permissions::from_mode(0o755)).unwrap();
     path
 }
 
-fn setup_of(root: &Entity<Root>, cx: &mut VisualTestContext) -> Entity<Setup> {
+pub(super) fn setup_of(root: &Entity<Root>, cx: &mut VisualTestContext) -> Entity<Setup> {
     root.read_with(cx, |root, _| root.setup.view.clone())
         .expect("the setup is there")
 }
 
-fn is_drawn(selector: &'static str, cx: &mut VisualTestContext) -> bool {
+pub(super) fn is_drawn(selector: &'static str, cx: &mut VisualTestContext) -> bool {
     cx.run_until_parked();
     cx.debug_bounds(selector).is_some()
 }
 
 #[track_caller]
-fn press(selector: &'static str, cx: &mut VisualTestContext) {
+pub(super) fn press(selector: &'static str, cx: &mut VisualTestContext) {
     cx.run_until_parked();
     let at = cx
         .debug_bounds(selector)
@@ -92,7 +92,7 @@ fn press(selector: &'static str, cx: &mut VisualTestContext) {
 }
 
 /// The app opened with nothing saved, with the made-up ssh and a home with nothing in it.
-fn first_run(app: &mut TestAppContext) -> (Entity<Root>, Entity<Setup>, &mut VisualTestContext, PathBuf) {
+pub(super) fn first_run(app: &mut TestAppContext) -> (Entity<Root>, Entity<Setup>, &mut VisualTestContext, PathBuf) {
     app.update(|cx| set_motion_reduced(cx, true));
     let (root, cx, dir) = unregistered(app);
     cx.simulate_resize(size(px(1200.), px(900.)));
@@ -115,7 +115,7 @@ fn add(setup: &Entity<Setup>, host: &str, cx: &mut VisualTestContext) {
     press("setup-add", cx);
 }
 
-fn until_drawn(selector: &'static str, cx: &mut VisualTestContext) {
+pub(super) fn until_drawn(selector: &'static str, cx: &mut VisualTestContext) {
     run_until(cx, |cx| cx.debug_bounds(selector).is_some());
 }
 
@@ -268,7 +268,7 @@ fn a_machine_that_does_not_answer_leaves_what_was_written_to_be_put_right(app: &
     end(&root, cx, dir);
 }
 
-fn place(host: &str, os: &str) -> Place {
+pub(super) fn place(host: &str, os: &str) -> Place {
     Place {
         ssh: host.into(),
         host: host.into(),
@@ -325,7 +325,7 @@ fn windows_as_the_relay_says_that_there_is_none_for_it_yet(app: &mut TestAppCont
 /// What is sent to the Gasho server of the software.
 const KINDS: [&str; 4] = ["setup.get", "setup.install", "setup.git", "setup.github.login"];
 
-fn tool(id: &str, installed: bool, login: Option<&str>) -> Value {
+pub(super) fn tool(id: &str, installed: bool, login: Option<&str>) -> Value {
     json!({"id": id, "installed": installed, "login": login, "canLogin": id != "qwen"})
 }
 
@@ -367,7 +367,7 @@ fn software(
     (root, setup, cx, sent)
 }
 
-fn tell(root: &Entity<Root>, message: Value, cx: &mut VisualTestContext) {
+pub(super) fn tell(root: &Entity<Root>, message: Value, cx: &mut VisualTestContext) {
     root.update(cx, |root, cx| root.ws_event(hub_event(message), cx));
     cx.run_until_parked();
 }
@@ -379,7 +379,7 @@ fn next(sent: &impl Fn() -> Option<Value>, kind: &str) -> Value {
     wire
 }
 
-fn answer(root: &Entity<Root>, to: &Value, result: Value, cx: &mut VisualTestContext) {
+pub(super) fn answer(root: &Entity<Root>, to: &Value, result: Value, cx: &mut VisualTestContext) {
     let answer = json!({"type": "command.result", "requestId": to["requestId"], "machine": "m1", "result": result});
     tell(root, answer, cx);
 }

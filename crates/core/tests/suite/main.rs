@@ -74,6 +74,8 @@ mod store;
 mod store_conversation;
 mod store_machines;
 mod terminal_controller;
+#[cfg(all(feature = "canary", unix))]
+mod this_machine;
 mod transcript_group;
 mod unified_diff;
 mod usage;
