@@ -207,6 +207,9 @@ export function appImageOffset(file: Buffer): number {
   return Number(file.readBigUInt64LE(40)) + file.readUInt16LE(58) * file.readUInt16LE(60);
 }
 
+/** Where Homebrew on Linux puts commands, which a desktop may not look in. It has casks in this place alone. */
+const HOMEBREW_BIN = "/home/linuxbrew/.linuxbrew/bin";
+
 /** What starts the app in an AppImage. The variables of the runtime that are about how it was started are not for the
  * programs the app starts. */
 const APP_RUN = `#!/bin/sh
@@ -282,7 +285,7 @@ export async function buildPackages(app: MacApp, root = ROOT): Promise<void> {
       layOut(tree, { program, daemon, by: "brew", root });
       bundleLibraries(tree);
       put(icon, path.join(tree, `${app.id}.png`), 0o644);
-      fs.writeFileSync(path.join(tree, `${app.id}.desktop`), desktopEntry(app, app.package, root));
+      fs.writeFileSync(path.join(tree, `${app.id}.desktop`), desktopEntry(app, `${HOMEBREW_BIN}/${app.package}`, root));
       return tree;
     });
     const tar = run("tar", ["--sort=name", "--owner=0", "--group=0", "--numeric-owner", "--mtime=@0", "--use-compress-program=gzip -n", "-cf", path.join(out, files.brew), "-C", path.dirname(brew), app.package]);
