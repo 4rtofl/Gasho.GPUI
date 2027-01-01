@@ -241,11 +241,16 @@ settings-monitor-received = Odebrane { $speed }
 settings-monitor-sent = Wysłane { $speed }
 settings-monitor-speed = { $amount }/s
 settings-monitor-highest = Maksimum { $speed }
+settings-monitor-graph = Ostatnie 5 minut: { $values }
+settings-monitor-range = od { $low } do { $high }
 settings-monitor-gpus-unreadable = Nie można odczytać wartości GPU
 settings-monitor-no-gpu = Brak GPU
 settings-monitor-gpu-driver = Nie można odczytać użycia, ponieważ nvidia-smi jest niedostępne
 settings-monitor-gpu-permission = Nie można odczytać użycia bez uprawnień
 settings-monitor-gpu-unsupported = Nie można odczytać użycia tego GPU
+settings-monitor-unreadable = Nie można odczytać
+settings-monitor-disk-space-unreadable = Nie można odczytać zajętego miejsca
+settings-monitor-disk-speed-unreadable = Nie można odczytać szybkości odczytu i zapisu
 
 ## Errors
 

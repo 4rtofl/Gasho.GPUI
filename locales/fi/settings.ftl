@@ -229,11 +229,16 @@ settings-monitor-received = Vastaanotettu { $speed }
 settings-monitor-sent = Lähetetty { $speed }
 settings-monitor-speed = { $amount }/s
 settings-monitor-highest = Huippu { $speed }
+settings-monitor-graph = Viimeiset 5 minuuttia: { $values }
+settings-monitor-range = { $low } – { $high }
 settings-monitor-gpus-unreadable = GPU:n arvoja ei voi lukea
 settings-monitor-no-gpu = Ei GPU:ta
 settings-monitor-gpu-driver = Käyttöä ei voi lukea, koska nvidia-smi ei ole käytettävissä
 settings-monitor-gpu-permission = Käyttöä ei voi lukea ilman oikeuksia
 settings-monitor-gpu-unsupported = Tämän GPU:n käyttöä ei voi lukea
+settings-monitor-unreadable = Ei voi lukea
+settings-monitor-disk-space-unreadable = Käytettyä tilaa ei voi lukea
+settings-monitor-disk-speed-unreadable = Luku- ja kirjoitusnopeutta ei voi lukea
 
 ## Errors
 

@@ -140,6 +140,12 @@ impl History {
     }
 }
 
+/// From what to what the values of `line` go.
+pub fn ends(line: &[Piece]) -> Option<(f64, f64)> {
+    (line.iter().flatten().map(|&(_, value)| (value, value)))
+        .reduce(|(low, high), (value, _)| (low.min(value), high.max(value)))
+}
+
 /// The working server gasho-hub was last told is watched (`monitor.watch`), on this connection.
 #[derive(Debug, Default)]
 pub struct Watch {
@@ -156,10 +162,15 @@ impl Watch {
         self.told.as_deref() == Some(machine)
     }
 
+    /// Whether gasho-hub knows that `machine` is watched, or that none is.
+    pub fn knows(&self, machine: Option<&str>) -> bool {
+        self.told.as_deref() == machine
+    }
+
     /// Has gasho-hub know that `machine` is watched, or none, by `send`, which says whether it sent it: kept only then,
     /// so that it is told again. Whether another is watched now.
     pub fn tell(&mut self, machine: Option<&str>, send: impl FnOnce(&ClientToHub) -> bool) -> bool {
-        if self.told.as_deref() == machine {
+        if self.knows(machine) {
             return false;
         }
         let machine = machine.map(str::to_owned);

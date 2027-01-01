@@ -211,11 +211,16 @@ settings-monitor-received = 接收 { $speed }
 settings-monitor-sent = 傳送 { $speed }
 settings-monitor-speed = { $amount }/秒
 settings-monitor-highest = 最高 { $speed }
+settings-monitor-graph = 過去 5 分鐘：{ $values }
+settings-monitor-range = { $low } 至 { $high }
 settings-monitor-gpus-unreadable = 無法讀取 GPU 的數值
 settings-monitor-no-gpu = 沒有 GPU
 settings-monitor-gpu-driver = 無法使用 nvidia-smi，因此讀不到使用率
 settings-monitor-gpu-permission = 沒有權限，因此讀不到使用率
 settings-monitor-gpu-unsupported = 無法讀取這個 GPU 的使用率
+settings-monitor-unreadable = 無法讀取
+settings-monitor-disk-space-unreadable = 無法讀取已用空間
+settings-monitor-disk-speed-unreadable = 無法讀取讀寫速度
 
 ## Errors
 

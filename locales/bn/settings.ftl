@@ -211,11 +211,16 @@ settings-monitor-received = গ্রহণ { $speed }
 settings-monitor-sent = প্রেরণ { $speed }
 settings-monitor-speed = { $amount }/সে.
 settings-monitor-highest = সর্বোচ্চ { $speed }
+settings-monitor-graph = গত 5 মিনিট: { $values }
+settings-monitor-range = { $low } থেকে { $high }
 settings-monitor-gpus-unreadable = GPU-এর মান পড়া যাচ্ছে না
 settings-monitor-no-gpu = কোনো GPU নেই
 settings-monitor-gpu-driver = nvidia-smi ব্যবহার করা যাচ্ছে না, তাই ব্যবহারের হার পড়া যাচ্ছে না
 settings-monitor-gpu-permission = অনুমতি নেই, তাই ব্যবহারের হার পড়া যাচ্ছে না
 settings-monitor-gpu-unsupported = এই GPU-এর ব্যবহারের হার পড়া যায় না
+settings-monitor-unreadable = পড়া যাচ্ছে না
+settings-monitor-disk-space-unreadable = ব্যবহৃত জায়গা পড়া যাচ্ছে না
+settings-monitor-disk-speed-unreadable = পড়া ও লেখার গতি পড়া যাচ্ছে না
 
 ## Errors
 

@@ -262,11 +262,16 @@ settings-monitor-received = kama { $speed }
 settings-monitor-sent = pana { $speed }
 settings-monitor-speed = { $amount }/s
 settings-monitor-highest = sewi { $speed }
+settings-monitor-graph = 5 min pini: { $values }
+settings-monitor-range = tan { $low } tawa { $high }
 settings-monitor-gpus-unreadable = mi ken ala lukin e nanpa GPU
 settings-monitor-no-gpu = GPU li lon ala
 settings-monitor-gpu-driver = ilo nvidia-smi li ken ala. tan ni la mi ken ala lukin e mute kepeken
 settings-monitor-gpu-permission = mi jo ala e ken. tan ni la mi ken ala lukin e mute kepeken
 settings-monitor-gpu-unsupported = mi ken ala lukin e mute kepeken pi GPU ni
+settings-monitor-unreadable = mi ken ala lukin
+settings-monitor-disk-space-unreadable = mi ken ala lukin e mute pi poki ilo
+settings-monitor-disk-speed-unreadable = mi ken ala lukin e wawa pi lukin en sitelen
 
 ## Errors
 

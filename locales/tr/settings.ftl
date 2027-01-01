@@ -211,11 +211,16 @@ settings-monitor-received = Alınan { $speed }
 settings-monitor-sent = Gönderilen { $speed }
 settings-monitor-speed = { $amount }/sn
 settings-monitor-highest = En yüksek { $speed }
+settings-monitor-graph = Son 5 dakika: { $values }
+settings-monitor-range = { $low } ile { $high } arası
 settings-monitor-gpus-unreadable = GPU değerleri okunamıyor
 settings-monitor-no-gpu = GPU yok
 settings-monitor-gpu-driver = nvidia-smi kullanılamadığı için kullanım okunamıyor
 settings-monitor-gpu-permission = İzin olmadığı için kullanım okunamıyor
 settings-monitor-gpu-unsupported = Bu GPU’nun kullanımı okunamıyor
+settings-monitor-unreadable = Okunamıyor
+settings-monitor-disk-space-unreadable = Kullanılan alan okunamıyor
+settings-monitor-disk-speed-unreadable = Okuma ve yazma hızı okunamıyor
 
 ## Errors
 

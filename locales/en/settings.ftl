@@ -289,6 +289,11 @@ settings-monitor-sent = Sent { $speed }
 settings-monitor-speed = { $amount }/s
 # Beside 「ディスク」 and 「ネットワーク」: the speed at the top of their graph.
 settings-monitor-highest = Peak { $speed }
+# What a screen reader is told of a graph after its title, such as 「CPU」. { $values } is settings-monitor-range, or that
+# after 「読み込み」 and 「書き込み」, both.
+settings-monitor-graph = Past 5 minutes: { $values }
+# From the lowest to the highest in a graph: of a share, such as 3%, or of a speed.
+settings-monitor-range = { $low } to { $high }
 # In the place of the GPUs.
 settings-monitor-gpus-unreadable = Can’t read the GPU
 settings-monitor-no-gpu = No GPU
@@ -296,6 +301,11 @@ settings-monitor-no-gpu = No GPU
 settings-monitor-gpu-driver = Can’t read the usage because nvidia-smi isn’t available
 settings-monitor-gpu-permission = Can’t read the usage without permission
 settings-monitor-gpu-unsupported = Can’t read the usage of this GPU
+# In the place of what gasho-daemon could not read just now, under the title of 「CPU」, 「メモリ」, a GPU or 「ネットワーク」.
+settings-monitor-unreadable = Can’t be read
+# The same under 「ディスク」: how much of each disk is in use, and how fast they are read and written.
+settings-monitor-disk-space-unreadable = Can’t read the space in use
+settings-monitor-disk-speed-unreadable = Can’t read the read and write speeds
 
 ## Errors
 

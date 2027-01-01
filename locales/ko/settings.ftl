@@ -211,11 +211,16 @@ settings-monitor-received = 수신 { $speed }
 settings-monitor-sent = 송신 { $speed }
 settings-monitor-speed = { $amount }/초
 settings-monitor-highest = 최대 { $speed }
+settings-monitor-graph = 지난 5분: { $values }
+settings-monitor-range = { $low }에서 { $high }
 settings-monitor-gpus-unreadable = GPU 값을 읽을 수 없습니다
 settings-monitor-no-gpu = GPU가 없습니다
 settings-monitor-gpu-driver = nvidia-smi를 사용할 수 없어 사용률을 읽을 수 없습니다
 settings-monitor-gpu-permission = 권한이 없어 사용률을 읽을 수 없습니다
 settings-monitor-gpu-unsupported = 이 GPU의 사용률은 읽을 수 없습니다
+settings-monitor-unreadable = 읽을 수 없습니다
+settings-monitor-disk-space-unreadable = 사용량을 읽을 수 없습니다
+settings-monitor-disk-speed-unreadable = 읽기 및 쓰기 속도를 읽을 수 없습니다
 
 ## Errors
 

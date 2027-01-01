@@ -211,11 +211,16 @@ settings-monitor-received = Nhận { $speed }
 settings-monitor-sent = Gửi { $speed }
 settings-monitor-speed = { $amount }/giây
 settings-monitor-highest = Cao nhất { $speed }
+settings-monitor-graph = 5 phút qua: { $values }
+settings-monitor-range = { $low } đến { $high }
 settings-monitor-gpus-unreadable = Không đọc được giá trị của GPU
 settings-monitor-no-gpu = Không có GPU
 settings-monitor-gpu-driver = Không đọc được mức sử dụng vì không dùng được nvidia-smi
 settings-monitor-gpu-permission = Không đọc được mức sử dụng vì không có quyền
 settings-monitor-gpu-unsupported = Không đọc được mức sử dụng của GPU này
+settings-monitor-unreadable = Không đọc được
+settings-monitor-disk-space-unreadable = Không đọc được dung lượng đã dùng
+settings-monitor-disk-speed-unreadable = Không đọc được tốc độ đọc và ghi
 
 ## Errors
 

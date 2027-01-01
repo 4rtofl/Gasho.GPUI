@@ -299,11 +299,16 @@ settings-monitor-received = الوارد { $speed }
 settings-monitor-sent = الصادر { $speed }
 settings-monitor-speed = { $amount }/ث
 settings-monitor-highest = الأقصى { $speed }
+settings-monitor-graph = آخر 5 دقائق: { $values }
+settings-monitor-range = من { $low } إلى { $high }
 settings-monitor-gpus-unreadable = تتعذر قراءة قيم GPU
 settings-monitor-no-gpu = لا يوجد GPU
 settings-monitor-gpu-driver = تتعذر قراءة نسبة الاستخدام لأن nvidia-smi غير متاح
 settings-monitor-gpu-permission = تتعذر قراءة نسبة الاستخدام دون صلاحية
 settings-monitor-gpu-unsupported = تتعذر قراءة نسبة استخدام GPU هذا
+settings-monitor-unreadable = تتعذر القراءة
+settings-monitor-disk-space-unreadable = تتعذر قراءة المساحة المستخدمة
+settings-monitor-disk-speed-unreadable = تتعذر قراءة سرعة القراءة والكتابة
 
 ## Errors
 

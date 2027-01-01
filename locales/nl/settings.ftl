@@ -229,11 +229,16 @@ settings-monitor-received = Ontvangen { $speed }
 settings-monitor-sent = Verzonden { $speed }
 settings-monitor-speed = { $amount }/s
 settings-monitor-highest = Hoogste { $speed }
+settings-monitor-graph = Afgelopen 5 minuten: { $values }
+settings-monitor-range = { $low } tot { $high }
 settings-monitor-gpus-unreadable = De waarden van de GPU kunnen niet worden gelezen
 settings-monitor-no-gpu = Geen GPU
 settings-monitor-gpu-driver = Het gebruik kan niet worden gelezen omdat nvidia-smi niet beschikbaar is
 settings-monitor-gpu-permission = Het gebruik kan zonder toestemming niet worden gelezen
 settings-monitor-gpu-unsupported = Het gebruik van deze GPU kan niet worden gelezen
+settings-monitor-unreadable = Kan niet worden gelezen
+settings-monitor-disk-space-unreadable = De gebruikte ruimte kan niet worden gelezen
+settings-monitor-disk-speed-unreadable = De lees- en schrijfsnelheid kan niet worden gelezen
 
 ## Errors
 

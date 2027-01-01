@@ -211,11 +211,16 @@ settings-monitor-received = Diterima { $speed }
 settings-monitor-sent = Dikirim { $speed }
 settings-monitor-speed = { $amount }/dtk
 settings-monitor-highest = Maksimum { $speed }
+settings-monitor-graph = 5 menit terakhir: { $values }
+settings-monitor-range = { $low } hingga { $high }
 settings-monitor-gpus-unreadable = Nilai GPU tidak dapat dibaca
 settings-monitor-no-gpu = Tidak ada GPU
 settings-monitor-gpu-driver = Penggunaan tidak dapat dibaca karena nvidia-smi tidak tersedia
 settings-monitor-gpu-permission = Penggunaan tidak dapat dibaca tanpa izin
 settings-monitor-gpu-unsupported = Penggunaan GPU ini tidak dapat dibaca
+settings-monitor-unreadable = Tidak dapat dibaca
+settings-monitor-disk-space-unreadable = Ruang yang terpakai tidak dapat dibaca
+settings-monitor-disk-speed-unreadable = Kecepatan baca dan tulis tidak dapat dibaca
 
 ## Errors
 

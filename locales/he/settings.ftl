@@ -287,11 +287,16 @@ settings-monitor-received = התקבל { $speed }
 settings-monitor-sent = נשלח { $speed }
 settings-monitor-speed = { $amount }/שנ׳
 settings-monitor-highest = שיא { $speed }
+settings-monitor-graph = 5 הדקות האחרונות: { $values }
+settings-monitor-range = מ-{ $low } עד { $high }
 settings-monitor-gpus-unreadable = אי אפשר לקרוא את ערכי ה-GPU
 settings-monitor-no-gpu = אין GPU
 settings-monitor-gpu-driver = אי אפשר לקרוא את אחוז השימוש כי nvidia-smi לא זמין
 settings-monitor-gpu-permission = אי אפשר לקרוא את אחוז השימוש בלי הרשאה
 settings-monitor-gpu-unsupported = אי אפשר לקרוא את אחוז השימוש של ה-GPU הזה
+settings-monitor-unreadable = אי אפשר לקרוא
+settings-monitor-disk-space-unreadable = אי אפשר לקרוא את השטח שבשימוש
+settings-monitor-disk-speed-unreadable = אי אפשר לקרוא את מהירות הקריאה והכתיבה
 
 ## Errors
 

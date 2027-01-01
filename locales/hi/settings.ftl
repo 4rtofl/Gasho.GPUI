@@ -214,11 +214,16 @@ settings-monitor-received = प्राप्त { $speed }
 settings-monitor-sent = भेजा { $speed }
 settings-monitor-speed = { $amount }/से॰
 settings-monitor-highest = अधिकतम { $speed }
+settings-monitor-graph = पिछले 5 मिनट: { $values }
+settings-monitor-range = { $low } से { $high }
 settings-monitor-gpus-unreadable = GPU की वैल्यू नहीं पढ़ी जा सकतीं
 settings-monitor-no-gpu = कोई GPU नहीं है
 settings-monitor-gpu-driver = nvidia-smi उपलब्ध नहीं है, इसलिए इस्तेमाल नहीं पढ़ा जा सकता
 settings-monitor-gpu-permission = अनुमति नहीं है, इसलिए इस्तेमाल नहीं पढ़ा जा सकता
 settings-monitor-gpu-unsupported = इस GPU का इस्तेमाल नहीं पढ़ा जा सकता
+settings-monitor-unreadable = नहीं पढ़ा जा सकता
+settings-monitor-disk-space-unreadable = इस्तेमाल की गई जगह नहीं पढ़ी जा सकती
+settings-monitor-disk-speed-unreadable = रीड और राइट की स्पीड नहीं पढ़ी जा सकती
 
 ## Errors
 

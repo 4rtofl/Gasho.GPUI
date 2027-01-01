@@ -211,11 +211,16 @@ settings-monitor-received = Fogadott { $speed }
 settings-monitor-sent = Küldött { $speed }
 settings-monitor-speed = { $amount }/s
 settings-monitor-highest = Csúcs { $speed }
+settings-monitor-graph = Az elmúlt 5 perc: { $values }
+settings-monitor-range = { $low } és { $high } között
 settings-monitor-gpus-unreadable = A GPU értékei nem olvashatók
 settings-monitor-no-gpu = Nincs GPU
 settings-monitor-gpu-driver = A kihasználtság nem olvasható, mert az nvidia-smi nem érhető el
 settings-monitor-gpu-permission = A kihasználtság jogosultság nélkül nem olvasható
 settings-monitor-gpu-unsupported = Ennek a GPU-nak a kihasználtsága nem olvasható
+settings-monitor-unreadable = Nem olvasható
+settings-monitor-disk-space-unreadable = A felhasznált hely nem olvasható
+settings-monitor-disk-speed-unreadable = Az olvasási és írási sebesség nem olvasható
 
 ## Errors
 

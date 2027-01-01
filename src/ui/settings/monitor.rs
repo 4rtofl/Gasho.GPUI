@@ -24,12 +24,13 @@ use gasho_gpui::i18n;
 use gasho_gpui::state::{HubToClient, MachineInfo};
 use gasho_gpui::trial::monitor::{
     GpuUnreadable, History, MonitorDisk, MonitorGpu, MonitorSample, Piece, Series, Watch, amount, bytes_of,
-    disk_amount, gpu_name, percent, whole,
+    disk_amount, ends, gpu_name, percent, whole,
 };
 use gasho_gpui::usage::memory_tone;
 use gpui::{
-    AnyElement, AnyView, App, Bounds, Context, Div, Empty, Entity, FontWeight, PathBuilder, Pixels, Render, Rgba,
-    SharedString, StyleRefinement, Task, WeakEntity, Window, canvas, deferred, div, fill, point, prelude::*, px, size,
+    AnyElement, AnyView, App, Bounds, Context, Div, Empty, Entity, FontWeight, PathBuilder, Pixels, Render, Rgba, Role,
+    SharedString, Stateful, StyleRefinement, Task, WeakEntity, Window, canvas, deferred, div, fill, point, prelude::*,
+    px, size,
 };
 
 use super::super::footer::{memory_bar, meter, tone_text};
@@ -51,6 +52,8 @@ const MACHINE: &str = "monitor-machine";
 const SECOND: u32 = 0x199e70;
 /// Where nothing came for so long, it says that the values stopped.
 const QUIET: Duration = Duration::from_secs(10);
+/// What could not be sent to gasho-hub, as where too much waits to be, is tried again after so long.
+const RETRY: Duration = Duration::from_secs(1);
 /// The tiles are in two columns where there is this much room for them.
 const TWO_COLUMNS: f32 = 560.;
 /// How high a graph is, and in one column.
@@ -67,19 +70,21 @@ pub(in crate::ui) struct MonitorView {
     /// What came of each, for as long as the app runs.
     histories: HashMap<String, History>,
     watch: Watch,
+    /// Has gasho-hub told again what could not be: the one time there is to, whatever changes until then.
+    retry: Option<Task<()>>,
     coming: Coming,
+    /// Waits for none to come for [`QUIET`], while the one shown is watched or is to be.
+    quiet: Option<Task<()>>,
     /// Whether the window is seen.
     seen: bool,
 }
 
-/// Whether the values of the working server watched come.
+/// Whether the values of the working server shown come.
+#[derive(Clone, Copy, PartialEq, Eq)]
 enum Coming {
     /// None came yet since it is watched.
     Awaited,
-    Fresh {
-        /// Waits for none to come for [`QUIET`].
-        _quiet: Task<()>,
-    },
+    Fresh,
     Stopped,
 }
 
@@ -91,17 +96,38 @@ impl MonitorView {
             machine: None,
             histories: HashMap::new(),
             watch: Watch::default(),
+            retry: None,
             coming: Coming::Awaited,
+            quiet: None,
             seen: true,
         }
     }
 
     /// Forgets all that came, and the working server picked: another registration has others.
     pub(super) fn reset(&mut self) {
-        self.machine = None;
+        self.show(None);
         self.histories.clear();
+        self.disconnected();
+    }
+
+    /// gasho-hub takes nothing to be watched, and there is nothing left to tell it.
+    fn disconnected(&mut self) {
         self.watch.forget();
+        self.retry = None;
+        self.start_over();
+    }
+
+    /// No value has come yet of the working server shown, and none is waited for.
+    fn start_over(&mut self) {
         self.coming = Coming::Awaited;
+        self.quiet = None;
+    }
+
+    fn show(&mut self, machine: Option<String>) {
+        if self.machine != machine {
+            self.machine = machine;
+            self.start_over();
+        }
     }
 
     /// The place the dialog of the settings leaves it, in a row.
@@ -122,31 +148,52 @@ impl MonitorView {
             let first = (machines.iter())
                 .find(|m| m.connected && m.can_monitor)
                 .or_else(|| machines.first());
-            self.machine = first.map(|m| m.id.clone());
+            self.show(first.map(|m| m.id.clone()));
         }
     }
 
-    /// A value of `machine`, or that none comes any more.
-    fn take(&mut self, machine: &str, sample: Option<&MonitorSample>, cx: &mut Context<Self>) {
-        let watched = self.watch.watches(machine);
+    /// A value of `machine`, or that none comes any more: whether that is the one shown.
+    fn take(&mut self, machine: &str, sample: Option<&MonitorSample>, cx: &mut Context<Self>) -> bool {
         if let Some(sample) = sample {
             (self.histories.entry(machine.to_owned()).or_default()).push(sample.clone());
         }
-        if watched {
-            self.coming = match sample {
-                Some(_) => Coming::Fresh {
-                    _quiet: cx.spawn(async move |this, cx| {
-                        cx.background_executor().timer(QUIET).await;
-                        this.update(cx, |this, cx| {
-                            this.coming = Coming::Stopped;
-                            cx.notify();
-                        })
-                        .ok();
-                    }),
-                },
-                None => Coming::Stopped,
-            };
+        let shown = self.machine.as_deref() == Some(machine);
+        if shown && self.watch.watches(machine) {
+            if sample.is_some() {
+                self.coming = Coming::Fresh;
+                self.wait(cx);
+            } else {
+                self.coming = Coming::Stopped;
+                self.quiet = None;
+            }
         }
+        shown
+    }
+
+    /// Has it say that the values stopped where none comes from now on.
+    fn wait(&mut self, cx: &mut Context<Self>) {
+        self.quiet = Some(cx.spawn(async move |this, cx| {
+            cx.background_executor().timer(QUIET).await;
+            this.update(cx, |this, cx| {
+                this.coming = Coming::Stopped;
+                cx.notify();
+            })
+            .ok();
+        }));
+    }
+
+    /// Has gasho-hub told after [`RETRY`] what is to be watched by then, which [`Root::sync_monitor`] says.
+    fn tell_later(&mut self, cx: &mut Context<Self>) {
+        self.retry = Some(cx.spawn(async move |this, cx| {
+            cx.background_executor().timer(RETRY).await;
+            let root = this.update(cx, |this, _| {
+                this.retry = None;
+                this.root.clone()
+            });
+            if let Ok(root) = root {
+                root.update(cx, |root, cx| root.sync_monitor(cx)).ok();
+            }
+        }));
     }
 
     /// What is said of `machine`, and whether its values are those of now. `direct`: it is gasho-daemon that the app is
@@ -172,7 +219,7 @@ impl MonitorView {
         } else {
             match self.coming {
                 Coming::Awaited => "common-loading",
-                Coming::Fresh { .. } => return (i18n::text("settings-monitor-every"), true),
+                Coming::Fresh => return (i18n::text("settings-monitor-every"), true),
                 Coming::Stopped => "settings-monitor-stopped",
             }
         };
@@ -187,7 +234,8 @@ impl Root {
     }
 
     /// Has gasho-hub know which working server is watched, where it was not told that yet: the one shown, while the
-    /// window is seen, in front and connected. Run before each drawing, and as what is not drawn changes.
+    /// window is seen, in front and connected. Run before each drawing, as what is not drawn changes, and again where
+    /// that could not be sent.
     pub(in crate::ui) fn sync_monitor(&mut self, cx: &mut Context<Self>) {
         let Screen::Connected(live) = &self.screen else {
             return;
@@ -202,18 +250,23 @@ impl Root {
             let can = |id: &String| machines.iter().any(|m| m.id == *id && m.can_monitor);
             let watched = view.machine.clone().filter(|id| in_front && view.seen && can(id));
             if (view.watch).tell(watched.as_deref(), |message| live.send(message).is_ok()) {
-                view.coming = Coming::Awaited;
+                view.start_over();
                 cx.notify();
+            }
+            if view.watch.knows(watched.as_deref()) {
+                view.retry = None;
+            } else if view.retry.is_none() {
+                view.tell_later(cx);
+            }
+            if watched.is_some() && view.coming == Coming::Awaited && view.quiet.is_none() {
+                view.wait(cx);
             }
         });
     }
 
     /// The connection was lost, or is another: gasho-hub takes nothing to be watched.
     pub(in crate::ui) fn monitor_connection(&mut self, cx: &mut Context<Self>) {
-        self.monitor.update(cx, |view, _| {
-            view.watch.forget();
-            view.coming = Coming::Awaited;
-        });
+        self.monitor.update(cx, |view, _| view.disconnected());
         self.sync_monitor(cx);
     }
 
@@ -223,15 +276,15 @@ impl Root {
         self.sync_monitor(cx);
     }
 
-    /// Takes a value come from gasho-hub: whether `message` is one. Only what shows it is drawn again.
+    /// Takes a value come from gasho-hub: whether `message` is one. Only what shows it is drawn again, and that only
+    /// where it is of the working server shown.
     pub(in crate::ui) fn monitor_message(&mut self, message: &HubToClient, cx: &mut Context<Self>) -> bool {
         let HubToClient::MachineMonitor { machine, sample } = message else {
             return false;
         };
         let shown = self.monitor_shown(cx);
         self.monitor.update(cx, |view, cx| {
-            view.take(machine, sample.as_deref(), cx);
-            if shown {
+            if view.take(machine, sample.as_deref(), cx) && shown {
                 cx.notify();
             }
         });
@@ -247,7 +300,7 @@ impl Root {
 
     fn pick_monitored(&mut self, machine: String, cx: &mut Context<Self>) {
         self.monitor.update(cx, |view, cx| {
-            view.machine = Some(machine);
+            view.show(Some(machine));
             cx.notify();
         });
         self.sync_monitor(cx);
@@ -312,16 +365,8 @@ fn draw(root: &Root, view: &MonitorView, cx: &Context<Root>) -> AnyElement {
         "monitor".into(),
         i18n::text("settings-monitor").into(),
         None,
-        machine.map(|machine| {
-            div()
-                .w(px(220.))
-                .child(machine_field(machines, machine, settings, cx))
-                .into_any_element()
-        }),
-        notes([div()
-            .tw_text_xs()
-            .text_color(MUTED_FG())
-            .child(SharedString::from(says))]),
+        machine.map(|machine| machine_field(machines, machine, settings, cx)),
+        notes([state(says.into())]),
         tiles,
         settings,
         cx,
@@ -353,7 +398,18 @@ fn draw(root: &Root, view: &MonitorView, cx: &Context<Root>) -> AnyElement {
         .into_any_element()
 }
 
-/// The field that picks one of `machines`, with the name of `machine`, the one shown.
+/// Whether the values come, and why they do not.
+fn state(says: SharedString) -> Div {
+    div().tw_text_xs().text_color(MUTED_FG()).child(
+        div()
+            .id("monitor-state")
+            .role(Role::Status)
+            .aria_label(says.clone())
+            .child(says),
+    )
+}
+
+/// The field that picks one of `machines`, with the name of `machine`, the one shown. Tab brings it into view.
 fn machine_field(
     machines: &[MachineInfo],
     machine: &MachineInfo,
@@ -369,87 +425,135 @@ fn machine_field(
         }
     });
     let pick: OnPick = Rc::new(move |i, window, cx| pick(&i, window, cx));
-    select(MACHINE, settings.stops.get(MACHINE, cx), options, selected, Some(pick))
+    let stop = settings.stops.stop_in(MACHINE, &settings.scroll, cx);
+    stop.drawn(div().id("monitor-machine-place"))
+        .w(px(220.))
+        .child(select(MACHINE, stop.focus.clone(), options, selected, Some(pick)))
+        .into_any_element()
 }
 
-/// What came of a working server, a tile each: of what it never told there is none, but of its GPUs, which are said not
-/// to be read.
-fn tiles(history: &History, height: f32) -> Vec<Div> {
+/// What came of a working server, a tile each: what gasho-daemon could not read of it is said to be so, over the line of
+/// what it read before.
+fn tiles(history: &History, height: f32) -> Vec<Stateful<Div>> {
     let Some(latest) = history.latest() else {
         return Vec::new();
     };
-    let mut tiles = Vec::new();
-    let line = history.line(Series::Cpu);
-    if latest.cpu.is_some() || !line.is_empty() {
-        let note = latest.cpu.as_ref().map(|cpu| {
-            let cores = (cpu.cores.as_ref().filter(|cores| !cores.is_empty()))
-                .map(|cores| i18n::text_with("settings-monitor-cores", [("count", cores.len().into())]));
-            let load = (cpu.load1).map(|load| {
-                let load = i18n::decimal(&format!("{load:.2}"));
-                i18n::text_with("settings-monitor-load", [("load", load.into())])
-            });
-            i18n::dotted(cores.into_iter().chain(load))
+    let cpu = latest.cpu.as_ref().map(|cpu| {
+        let cores = (cpu.cores.as_ref().filter(|cores| !cores.is_empty()))
+            .map(|cores| i18n::text_with("settings-monitor-cores", [("count", cores.len().into())]));
+        let load = (cpu.load1).map(|load| {
+            let load = i18n::decimal(&format!("{load:.2}"));
+            i18n::text_with("settings-monitor-load", [("load", load.into())])
         });
-        let note = note.filter(|says| !says.is_empty());
-        let used = latest.cpu.as_ref().map(|cpu| whole(cpu.usage));
-        tiles.push(
-            tile("cpu", "CPU", used)
-                .children(note.map(|says| note_line("cpu", says)))
-                .child(percents("cpu", line, used, height)),
-        );
-    }
-    let line = history.line(Series::Memory);
-    if latest.memory.is_some() || !line.is_empty() {
-        let memory = latest.memory.as_ref();
-        let used = memory.map(|memory| percent(memory.used, memory.total));
-        tiles.push(
-            tile("memory", i18n::text("home-memory"), used)
-                .children(memory.map(|memory| note_line("memory", bytes_of(memory.used, memory.total))))
-                .child(percents("memory", line, used, height)),
-        );
-    }
+        (whole(cpu.usage), i18n::dotted(cores.into_iter().chain(load)))
+    });
+    let memory = (latest.memory.as_ref())
+        .map(|memory| (percent(memory.used, memory.total), bytes_of(memory.used, memory.total)));
+    let mut tiles = vec![
+        share("cpu", "CPU".into(), cpu, history.line(Series::Cpu), height),
+        share(
+            "memory",
+            i18n::text("home-memory").into(),
+            memory,
+            history.line(Series::Memory),
+            height,
+        ),
+    ];
     match latest.gpus.as_deref() {
-        None => tiles.push(tile("gpu", "GPU", None).child(why("gpu", "settings-monitor-gpus-unreadable"))),
-        Some([]) => tiles.push(tile("gpu", "GPU", None).child(why("gpu", "settings-monitor-no-gpu"))),
+        None => tiles.push(no_gpu("settings-monitor-gpus-unreadable")),
+        Some([]) => tiles.push(no_gpu("settings-monitor-no-gpu")),
         Some(gpus) => tiles.extend(gpus.iter().enumerate().map(|(i, gpu)| {
             let line = history.line(Series::Gpu(&gpu.id));
             gpu_tile(&format!("gpu-{i}"), gpu, line, height)
         })),
     }
-    let io = [history.line(Series::Read), history.line(Series::Written)];
-    if latest.disks.is_some() || latest.disk_io.is_some() || io.iter().any(|line| !line.is_empty()) {
-        let now = (latest.disk_io.as_ref()).map(|io| [io.read_bytes_per_sec, io.write_bytes_per_sec]);
-        let disks = latest.disks.iter().flatten().enumerate();
-        tiles.push(speeds(
-            "disk",
-            "settings-monitor-disk",
-            ["settings-monitor-read", "settings-monitor-written"],
-            disks.map(|(i, disk)| disk_row(i, disk)).collect(),
-            now,
-            io,
-            height,
-        ));
-    }
-    let net = [history.line(Series::Received), history.line(Series::Sent)];
-    if latest.net.is_some() || net.iter().any(|line| !line.is_empty()) {
-        let now = (latest.net.as_ref()).map(|net| [net.rx_bytes_per_sec, net.tx_bytes_per_sec]);
-        tiles.push(speeds(
-            "network",
-            "settings-monitor-network",
-            ["settings-monitor-received", "settings-monitor-sent"],
-            Vec::new(),
-            now,
-            net,
-            height,
-        ));
-    }
+    tiles.push(speeds(
+        Speeds {
+            key: "disk",
+            title: "settings-monitor-disk",
+            each: ["settings-monitor-read", "settings-monitor-written"],
+            now: (latest.disk_io.as_ref()).map(|io| [io.read_bytes_per_sec, io.write_bytes_per_sec]),
+            unreadable: ("disk-speed", "settings-monitor-disk-speed-unreadable"),
+            lines: [history.line(Series::Read), history.line(Series::Written)],
+        },
+        latest
+            .disks
+            .iter()
+            .flatten()
+            .enumerate()
+            .map(|(i, disk)| disk_row(i, disk))
+            .collect(),
+        (latest.disks.is_none()).then(|| i18n::text("settings-monitor-disk-space-unreadable").into_owned()),
+        height,
+    ));
+    tiles.push(speeds(
+        Speeds {
+            key: "network",
+            title: "settings-monitor-network",
+            each: ["settings-monitor-received", "settings-monitor-sent"],
+            now: (latest.net.as_ref()).map(|net| [net.rx_bytes_per_sec, net.tx_bytes_per_sec]),
+            unreadable: ("network", "settings-monitor-unreadable"),
+            lines: [history.line(Series::Received), history.line(Series::Sent)],
+        },
+        Vec::new(),
+        None,
+        height,
+    ));
     tiles
 }
 
-/// A tile: its title, cut short where there is no room for it, and how much is in use now at its right.
-fn tile(key: &str, title: impl Into<SharedString>, used: Option<u32>) -> Div {
-    let value = used.map(|used| div().text_color(tone_text(memory_tone(used))).child(format!("{used}%")));
-    titled(key, title.into(), value)
+/// `tile`, of which a screen reader is told `says`: of a text drawn it is told nothing. What is a part of its own in it
+/// (a graph, a file system) says what it is itself.
+fn aloud(key: &str, tile: Div, says: impl IntoIterator<Item = String>) -> Stateful<Div> {
+    tile.id(SharedString::from(format!("monitor-{key}")))
+        .role(Role::Group)
+        .aria_label(i18n::listed(says.into_iter().filter(|part| !part.is_empty())))
+}
+
+/// A tile of a share: how much is in use `now`, with what is noted of it, or that it cannot be read, and its line.
+fn share(key: &str, title: SharedString, now: Option<(u32, String)>, line: Vec<Piece>, height: f32) -> Stateful<Div> {
+    let (used, note) = now.unzip();
+    let why = used.is_none().then_some("settings-monitor-unreadable");
+    share_or_why(key, title, used, note.unwrap_or_default(), why, line, height)
+}
+
+/// As [`share`], with the text `unreadable` where there is no share, over what is noted all the same.
+fn share_or_why(
+    key: &str,
+    title: SharedString,
+    used: Option<u32>,
+    note: String,
+    unreadable: Option<&str>,
+    line: Vec<Piece>,
+    height: f32,
+) -> Stateful<Div> {
+    let value = used.map(|used| format!("{used}%"));
+    let unreadable = unreadable.map(|id| i18n::text(id).into_owned());
+    let says: Vec<String> = [
+        Some(title.to_string()),
+        value.clone(),
+        Some(note.clone()),
+        unreadable.clone(),
+    ]
+    .into_iter()
+    .flatten()
+    .collect();
+    let value = (used.zip(value)).map(|(used, value)| div().text_color(tone_text(memory_tone(used))).child(value));
+    let graph = ends(&line).map(|ends| {
+        let range = range(ends, |share| format!("{}%", whole(share)));
+        let color = memory_bar(memory_tone(used.unwrap_or(0)));
+        graph(key, &title, range, vec![(line, color)], 100., height)
+    });
+    let tile = titled(key, title, value)
+        .when(!note.is_empty(), |b| b.child(note_line(key, note)))
+        .children(unreadable.map(|says| why(key, says)))
+        .children(graph);
+    aloud(key, tile, says)
+}
+
+/// The tile in the place of the GPUs, which says the text `id`.
+fn no_gpu(id: &str) -> Stateful<Div> {
+    share_or_why("gpu", "GPU".into(), None, String::new(), Some(id), Vec::new(), 0.)
 }
 
 /// A tile with `value` at the right of its title.
@@ -490,18 +594,18 @@ fn note_line(key: &str, says: String) -> Div {
         .child(says)
 }
 
-/// Why there is nothing to show: the text `id`.
-fn why(key: &str, id: &str) -> Div {
+/// Why there is nothing to show.
+fn why(key: &str, says: String) -> Div {
     let key = format!("monitor-{key}-why");
     div()
         .debug_selector(move || key)
         .tw_text_xs()
         .text_color(MUTED_FG())
-        .child(SharedString::from(i18n::text(id)))
+        .child(says)
 }
 
 /// A GPU: how much of it and of its memory is in use, and its clock, or why that cannot be read.
-fn gpu_tile(key: &str, gpu: &MonitorGpu, line: Vec<Piece>, height: f32) -> Div {
+fn gpu_tile(key: &str, gpu: &MonitorGpu, line: Vec<Piece>, height: f32) -> Stateful<Div> {
     let memory = (gpu.memory_used.zip(gpu.memory_total)).map(|(used, total)| bytes_of(used, total));
     let clock = gpu.clock_mhz.map(|now| {
         let mhz = |clock: f64| i18n::grouped(clock.round().max(0.) as u64);
@@ -510,24 +614,29 @@ fn gpu_tile(key: &str, gpu: &MonitorGpu, line: Vec<Piece>, height: f32) -> Div {
             None => format!("{} MHz", mhz(now)),
         }
     });
-    let facts: Vec<String> = memory.into_iter().chain(clock).collect();
     let used = gpu.usage.map(whole);
-    let unreadable = gpu.unreadable.filter(|_| used.is_none()).map(|reason| match reason {
-        GpuUnreadable::Driver => "settings-monitor-gpu-driver",
-        GpuUnreadable::Permission => "settings-monitor-gpu-permission",
-        GpuUnreadable::Unsupported => "settings-monitor-gpu-unsupported",
+    let unreadable = used.is_none().then(|| match gpu.unreadable {
+        Some(GpuUnreadable::Driver) => "settings-monitor-gpu-driver",
+        Some(GpuUnreadable::Permission) => "settings-monitor-gpu-permission",
+        Some(GpuUnreadable::Unsupported) => "settings-monitor-gpu-unsupported",
+        // Not told why, as where nvidia-smi was only too late for this value.
+        None => "settings-monitor-unreadable",
     });
-    tile(key, gpu_name(gpu), used)
-        .when(!facts.is_empty(), |b| b.child(note_line(key, i18n::dotted(facts))))
-        .children(unreadable.map(|id| why(key, id)))
-        .when(unreadable.is_none(), |b| b.child(percents(key, line, used, height)))
+    let note = i18n::dotted(memory.into_iter().chain(clock));
+    share_or_why(key, gpu_name(gpu).into(), used, note, unreadable, line, height)
 }
 
 /// A file system: where it is, how much of it is in use, and that as a bar.
-fn disk_row(i: usize, disk: &MonitorDisk) -> Div {
-    let used = percent(disk.used, disk.total);
+fn disk_row(i: usize, disk: &MonitorDisk) -> Stateful<Div> {
+    let (used, amount) = (percent(disk.used, disk.total), disk_amount(disk));
     div()
+        .id(("monitor-disk", i))
         .debug_selector(move || format!("monitor-disk-{i}"))
+        .role(Role::Meter)
+        .aria_label(i18n::listed([&disk.mount, &amount]))
+        .aria_min_numeric_value(0.)
+        .aria_max_numeric_value(100.)
+        .aria_numeric_value(used.into())
         .flex()
         .flex_col()
         .gap_1()
@@ -540,50 +649,68 @@ fn disk_row(i: usize, disk: &MonitorDisk) -> Div {
                 .gap_3()
                 .tw_text_xs()
                 .child(div().min_w_0().truncate().child(disk.mount.clone()))
-                .child(
-                    div()
-                        .flex_none()
-                        .tabular_nums()
-                        .text_color(MUTED_FG())
-                        .child(disk_amount(disk)),
-                ),
+                .child(div().flex_none().tabular_nums().text_color(MUTED_FG()).child(amount)),
         )
         .child(meter(used, memory_bar(memory_tone(used))))
 }
 
-/// A tile of two speeds: what is `over` them, what they are `now`, the texts `says` each, and their lines, as high as the
-/// highest of both, which is at the right of its title.
-fn speeds(
-    key: &str,
-    title: &str,
-    says: [&str; 2],
-    over: Vec<Div>,
+/// Two speeds, for a tile of them.
+struct Speeds {
+    key: &'static str,
+    /// The texts of their title and of each.
+    title: &'static str,
+    each: [&'static str; 2],
     now: Option<[f64; 2]>,
+    /// What says that they cannot be read: what it is found by, and its text.
+    unreadable: (&'static str, &'static str),
     lines: [Vec<Piece>; 2],
-    height: f32,
-) -> Div {
+}
+
+/// A tile of two speeds: the file systems over them in that of the disks, or that they cannot be read (`no_disks`), what
+/// they are now, and their lines, as high as the highest of both, which is at the right of its title.
+fn speeds(speeds: Speeds, disks: Vec<Stateful<Div>>, no_disks: Option<String>, height: f32) -> Stateful<Div> {
+    let Speeds {
+        key,
+        title,
+        each,
+        now,
+        unreadable,
+        lines,
+    } = speeds;
+    let title: SharedString = i18n::text(title).into();
     let speed = |bytes: f64| i18n::text_with("settings-monitor-speed", [("amount", amount(bytes).into())]);
+    let says = |i: usize, speed: String| i18n::text_with(each[i], [("speed", speed.into())]);
     let colors = [rgb(CHART_BLUE), rgb(SECOND)];
-    let highest = (lines.iter().flatten().flatten()).fold(0f64, |highest, (_, value)| highest.max(*value));
-    let speeds_key = format!("monitor-{key}-speeds");
+    let now = now.map(|now| [says(0, speed(now[0])), says(1, speed(now[1]))]);
+    let no_speeds = now.is_none().then(|| i18n::text(unreadable.1).into_owned());
+    let told: Vec<String> = [title.to_string()]
+        .into_iter()
+        .chain(no_disks.clone())
+        .chain(now.iter().flatten().cloned())
+        .chain(no_speeds.clone())
+        .collect();
     let now = now.map(|now| {
         div()
-            .debug_selector(move || speeds_key)
+            .debug_selector(move || format!("monitor-{key}-speeds"))
             .flex()
             .flex_wrap()
             .gap_x_3()
             .tabular_nums()
             .tw_text_xs()
             .text_color(MUTED_FG())
-            .children(says.into_iter().zip(now).zip(colors).map(|((says, now), color)| {
+            .children(now.into_iter().zip(colors).map(|(says, color)| {
                 div()
                     .flex()
                     .items_center()
                     .gap(px(6.))
                     .child(div().flex_none().size(px(8.)).rounded_full().bg(color))
-                    .child(i18n::text_with(says, [("speed", speed(now).into())]))
+                    .child(says)
             }))
     });
+    let ranges: Vec<String> = (lines.iter().enumerate())
+        .filter_map(|(i, line)| Some(says(i, range(ends(line)?, speed))))
+        .collect();
+    let highest = (lines.iter().filter_map(|line| ends(line))).fold(0f64, |highest, (_, high)| highest.max(high));
     let scale = (highest > 0.).then(|| {
         div()
             .tw_text_xs()
@@ -594,25 +721,45 @@ fn speeds(
                 [("speed", speed(highest).into())],
             ))
     });
-    let lines = lines.into_iter().zip(colors).collect();
-    titled(key, i18n::text(title).into(), scale)
-        .children(over)
+    let graph = (!ranges.is_empty()).then(|| {
+        let lines = lines.into_iter().zip(colors).collect();
+        graph(key, &title, i18n::listed(ranges), lines, highest, height)
+    });
+    let tile = titled(key, title, scale)
+        .children(no_disks.map(|says| why("disk-space", says)))
+        .children(disks)
         .children(now)
-        .child(graph(key, lines, highest, height))
+        .children(no_speeds.map(|says| why(unreadable.0, says)))
+        .children(graph);
+    aloud(key, tile, told)
 }
 
-/// The line of a share, whole at its top, in the color of how much is `used` now.
-fn percents(key: &str, line: Vec<Piece>, used: Option<u32>, height: f32) -> Div {
-    let color = memory_bar(memory_tone(used.unwrap_or(0)));
-    graph(key, vec![(line, color)], 100., height)
+/// "3% から 45%", each written by `amount`, or the one amount where both are the same.
+fn range((low, high): (f64, f64), amount: impl Fn(f64) -> String) -> String {
+    let (low, high) = (amount(low), amount(high));
+    if low == high {
+        return high;
+    }
+    i18n::text_with("settings-monitor-range", [("low", low.into()), ("high", high.into())])
 }
 
-/// Lines from 0 at the bottom to `top`, each in its color, over the last five minutes. Drawn as a value comes, and not on
-/// each frame.
-fn graph(key: &str, lines: Vec<(Vec<Piece>, Rgba)>, top: f64, height: f32) -> Div {
-    let key = format!("monitor-{key}-graph");
+/// Lines from 0 at the bottom to `top`, each in its color, over the last five minutes: of `title`, and from what to what
+/// they go (`ranges`), which a screen reader is told. Drawn as a value comes, and not on each frame.
+fn graph(
+    key: &str,
+    title: &str,
+    ranges: String,
+    lines: Vec<(Vec<Piece>, Rgba)>,
+    top: f64,
+    height: f32,
+) -> Stateful<Div> {
+    let key = SharedString::from(format!("monitor-{key}-graph"));
+    let over = i18n::text_with("settings-monitor-graph", [("values", ranges.into())]);
     div()
-        .debug_selector(move || key)
+        .id(key.clone())
+        .debug_selector(move || key.to_string())
+        .role(Role::Image)
+        .aria_label(i18n::listed([title, &over]))
         .flex_none()
         .mt_auto()
         .w_full()
