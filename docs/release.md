@@ -23,6 +23,13 @@ SPDX-License-Identifier: MPL-2.0
   - `gasho-gpui-darwin-arm64.zip`（`Gasho Canary.app` が 1 つ入る。`manifest.json` の `platforms` では `darwin-arm64-app`）。Mac では、これを使います
   - `gasho-gpui-windows-x64.zip`（`gasho-gpui.exe` と、同じ 11 の使用許諾が入る）
   - `manifest.json`（版と、ファイルごとの名前・SHA-256・大きさ）
+- Gasho Canary のリリースには、人が入れるためのパッケージも足します（4rtofl/Gasho.Epic#2168）。上の 4 つのファイルの名前と、`manifest.json` の今までの項目は変えません。Gasho（Stable）のリリースには入れず、混じると `scripts/check-release.ts` が通しません
+  - `gasho-canary-darwin-arm64.dmg`（`Gasho Canary.app` と、アプリケーションフォルダへのリンク）。`scripts/native.ts` が、Mac の上で `scripts/dmg.ts` で作ります
+  - `gasho-canary-linux-x64.AppImage`（`manifest.json` の `platforms` では `linux-x64-appimage`。アプリは、これで自分を更新します）・`gasho-canary_<版>_amd64.deb`・`gasho-canary-<版>-1.x86_64.rpm`・`gasho-canary-<版>-1-x86_64.pkg.tar.zst`・`gasho-canary-linux-x64.tar.gz`（Homebrew の cask が使う）。linux-x64 の native の job が、ビルドのあとに `scripts/packages.ts` で作ります。deb・rpm・pacman は [nfpm](https://nfpm.goreleaser.com/) で、AppImage は squashfs と [type2-runtime](https://github.com/AppImage/type2-runtime) で組みます。どちらも版と SHA-256 を `scripts/packages.ts` に書いて固定しています
+  - どれにも、そのとき最新の gasho-daemon を `gasho-daemon/` に入れます（`scripts/daemon.ts`。`https://gasho.4rtofl.org/daemon/` の `latest.json` の大きさと SHA-256 で確かめる）。Mac の zip と dmg の中身は同じ `.app` なので、zip にも入ります。gasho-daemon だけが新しくなっても、アプリのリリースは出ません
+  - deb・rpm・pacman のパッケージは、`/usr/lib/gasho-canary/`・`/usr/bin/gasho-canary`・デスクトップのエントリー・アイコンだけを置き、スクリプトを持ちません。Gasho のものは `gasho` の名前になるので、両方を入れられます
+  - プログラムの隣の `installed-by` に、何で入れたか（`apt`・`dnf`・`pacman`・`brew`・`appimage <ID>`）が書いてあり、アプリはこれで更新のしかたを決めます（[self-update.md](self-update.md)）
+  - 配る前に、`.github/workflows/packages.yml` が、Ubuntu 22.04・24.04・Fedora・Arch Linux のコンテナで、入れる・開く・同梱の gasho-daemon を動かす・取り除くを確かめます（`scripts/check-install.ts`）。パッケージに関わる PR で流れ、必須のチェックではありません
 - Mac では、`gasho-gpui-darwin-arm64.zip` を展開し、`Gasho Canary.app` をアプリケーションフォルダに入れて開きます。`gasho-gpui-darwin-arm64.tar.gz` の裸の `gasho-gpui` を Finder から開くと、アプリのウィンドウと一緒に Terminal のウィンドウが開きます（4rtofl/Gasho.Epic#1441）。tar.gz は、すでに配った Gasho.Installer のために残しています。その Installer は、展開した先の一番上に `gasho-gpui` があることを当てにしているので、中身の形を変えません
 - `Gasho Canary.app` の実行ファイルは `Contents/MacOS/gasho-gpui`、`CFBundleIdentifier` は `crates/core/src/edition.rs` の `BUNDLE_ID`（`org.4rtofl.gasho-gpui-canary`）、版はリリースの版です。アイコンと、同じ 11 の使用許諾は `Contents/Resources/` に入ります。`scripts/check-release.ts` は、`Info.plist` の値、実行ファイルとその実行の権限、アイコン、使用許諾、署名のどれかが欠けたか違う `.app` を通しません
 - アーカイブには provenance（artifact attestations）を付けます。`gh attestation verify <アーカイブ> -R 4rtofl/Gasho.GPUI` で確かめられます
@@ -37,8 +44,10 @@ Gasho Canary のリリースに要る設定は、次の Variable と、署名の
 ```sh
 node --test scripts/*.test.ts     # スクリプトのテスト（CI の scripts）
 node scripts/native.ts            # このマシンの分を native/ に build する（Mac では GASHO_NATIVE_FEATURES=canary で .app も作る）
+node scripts/packages.ts          # native/linux-x64/ の Gasho Canary から Linux のパッケージを作る（patchelf・squashfs-tools・rpm・zstd が要る。リリースと同じ ubuntu:22.04 で流す）
+node scripts/check-install.ts <パッケージ>  # 使い捨てのコンテナで、入れて、開いて、取り除く（このマシンにソフトを入れるので、手元では流さない）
 node scripts/pack.ts              # native/ の分から dist/release/ を作る
-node scripts/check-release.ts     # dist/release/ を確かめる（GASHO_NATIVE_REQUIRED=1 で 3 つのマシンの分と .app を求める）
+node scripts/check-release.ts     # dist/release/ を確かめる（GASHO_NATIVE_REQUIRED=1 で 3 つのマシンの分と .app を、Gasho Canary ではパッケージも求める）
 node scripts/check-launch.ts <gasho-gpui>   # 偽の gasho-hub につないで起動し、つなぎ、窓を開き、動き続けるかを確かめる
 node scripts/release.ts plan      # 次に公開する版を見る（gh が要る。GASHO_GITLINK_URL で gitlink を、GASHO_VERSIONS_URL で versions.json を差し替えられる）
 WHAT=cut CANARY=1.122.3 node scripts/stable.ts plan   # その Canary を切り出せるか、出る版は何かを見る（何も変えない。先に git fetch --tags origin）
@@ -155,6 +164,8 @@ gh workflow run stable.yml -R 4rtofl/Gasho.GPUI -f what=cut -f canary=1.122.3
 - 署名の条件（`codesign -d -r-`）は、識別子と Team ID で決まる形（`identifier "org.4rtofl.gasho-gpui" and anchor apple generic and certificate 1[field.1.2.840.113635.100.6.2.6] /* exists */ and certificate leaf[field.1.2.840.113635.100.6.1.13] /* exists */ and certificate leaf[subject.OU] = <Team ID>`）になる。版をまたいで同じで、証明書を作り直しても変わらない。`sign.ts` は、この形（Team ID は `APPLE_TEAM_ID`）と、`codesign -dv --verbose=4` の `flags=0x10000(runtime)`・`Authority=Developer ID Application: …`・`Timestamp=…` を確かめ、違えば止まる
 - 公証：gasho-gpui を zip にまとめて `xcrun notarytool submit --wait`（App Store Connect API のキー）に出し、Accepted でなければ `notarytool log` を出して止まる。単体のプログラムには公証の ticket を staple できないので、Gatekeeper は起動のときにネットで公証を確かめる。tarball の名前と中身は変わらない
 - `Gasho Canary.app`（Stable では `Gasho.app`）：gasho-gpui と一緒に、同じ証明書・hardened runtime・タイムスタンプで署名する。識別子は `org.4rtofl.gasho-gpui-canary`（`Gasho.app` は `org.4rtofl.gasho-gpui`）で、署名の条件も同じ形になる。公証は gasho-gpui と 1 つの提出にまとめ、`.app` には `xcrun stapler staple` で ticket を付けるので、ネットにつながらない Mac でも開ける。zip は `ditto` で作り、release の job（Linux）はその zip をそのまま写す（署名と権限が崩れない）
+- `gasho-canary-darwin-arm64.dmg`：公証の済んだ `Gasho Canary.app` から作り、dmg にも同じ証明書で署名し（識別子は `org.4rtofl.gasho-gpui-canary.dmg`）、別の提出で公証に通して、ticket を付ける。`scripts/check-release.ts` は、dmg を開いて中の `.app` を zip のものと同じように確かめ、dmg には `codesign --verify --strict`・`stapler validate`・`spctl --assess --type open --context context:primary-signature` を流す
+- 同梱の gasho-daemon は、Gasho.Daemon のリリースが Developer ID で署名し公証に通したものを、署名し直さずにそのまま入れる。識別子と署名の条件が変わると、利用者のフォルダーに写したものに macOS が出す許可（画面の収録など）がやり直しになるため。`.app` の署名は、これをリソースとして封をする。`scripts/check-release.ts` が、プログラムごとに `codesign --verify --strict` と `codesign --check-notarization` を流す
 - release-build.yml の native の job（darwin-arm64）は、6 つの secret を、ビルドして署名する step にだけ渡す。署名したものは、同じ job でリリースと同じ形の tarball と `.app` の zip にし、`scripts/check-release.ts`（`GASHO_SIGNING_REQUIRED=developer-id`）で確かめる。`.app` は、zip から出したものが `codesign --verify --strict`・`stapler validate`・`spctl --assess` を通ることも確かめる。release の job は Linux で、codesign が無いため
 - secret（下の「公開に要る設定」）が 1 つでも無いと、gasho-gpui はリンカーが付けた ad-hoc 署名のまま、`Gasho Canary.app` は `codesign --sign -` の ad-hoc 署名で出て（リンカーの署名は実行ファイルだけのもので、そのまま `.app` に入れると壊れた署名になるため）、native の job に `gasho-gpui is not signed with Developer ID` の warning が出る（足りない secret の名前だけを出す）。6 つがそろっているのに署名か公証に失敗すると、リリースは止まる
 - entitlement は、プラグインの app の部分を wasmtime で動かすための `com.apple.security.cs.allow-jit` と `com.apple.security.cs.allow-unsigned-executable-memory` だけを、gasho-gpui と `.app` の両方に、どちらのアプリでも同じように付ける（`scripts/gasho-gpui.entitlements`。wasmtime を含むのは Gasho Canary だけ）。wasmtime はコードを置くメモリを `MAP_JIT` なしで確保するので、`allow-jit` だけだと、SIP が有効な Mac では、component を動かしたときに macOS が gasho-gpui を止める（4rtofl/Gasho.Epic#1319）。そのほかは、gasho-gpui は実行時にコードを作らず（Metal のシェーダーはビルドのときに作る）、システムのほかのライブラリを読み込まず、`DYLD_*` の環境変数を使わない。窓を開くこと、gasho-hub への通信（外への接続は App Sandbox でないので entitlement が要らない）、通知（notify-rust が macOS の通知センターに出す）も、hardened runtime のままできる
@@ -170,6 +181,7 @@ spctl -a -vvv -t install gasho-gpui     # ブラウザーで落として展開�
 codesign --verify --strict --verbose=2 "Gasho Canary.app"        # .app の署名が崩れていない（Stable は Gasho.app）
 xcrun stapler validate "Gasho Canary.app"                        # 公証の ticket が付いている
 spctl --assess --type execute --verbose=4 "Gasho Canary.app"     # accepted・source=Notarized Developer ID
+spctl --assess --type open --context context:primary-signature --verbose=4 gasho-canary-darwin-arm64.dmg   # accepted・source=Notarized Developer ID
 xcrun notarytool history --key AuthKey_<Key ID>.p8 --key-id <Key ID> --issuer <Issuer ID>   # 提出が Accepted
 ```
 
