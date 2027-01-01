@@ -196,6 +196,6 @@ devices-register-copy = o pali sama e nimi len
 ## Claude Codes started outside Gasho (src/outside.rs)
 
 devices-outside-ended = mi pini e ilo Claude Code pi toki { $count }. toki pini lon poka pi lipu lili li ken open sin e ona lon ilo Gasho.
-devices-direct-state = linja tawa ilo gasho-daemon
-devices-direct-note = sina wile kepeken e ilo sin e ilo Senju, anu wile kepeken e ilo Gasho lon ilo ante la, o kama jo e ilo ni lon ilo lawa Gasho.
-devices-direct-register = o kama jo lon ilo lawa Gasho
+devices-direct-state = linja tawa ilo pali ni
+devices-direct-note = sina wile kepeken e ilo sin e ilo Senju, anu wile kepeken e ilo Gasho lon ilo ante la, sina wile e ilo lawa.
+devices-direct-register = o kama jo lon ilo lawa

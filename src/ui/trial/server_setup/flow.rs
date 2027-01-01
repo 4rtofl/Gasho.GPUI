@@ -442,11 +442,13 @@ impl Setup {
             return;
         };
         if let Ok(Outcome::Code { server, code }) = &ended.came {
-            let (server, code, relay) = (server.clone(), code.clone(), install.relay().clone());
-            let ssh = self.ssh.clone();
-            self.root
-                .update(cx, |root, cx| root.register_by_setup(server, relay, code, ssh, cx))
-                .ok();
+            let new = NewRelay {
+                server: server.clone(),
+                relay: install.relay().clone(),
+                code: code.clone(),
+                ssh: self.ssh.clone(),
+            };
+            self.root.update(cx, |root, cx| root.register_by_setup(new, cx)).ok();
         }
         if let Ok(Outcome::Registered(device)) = &ended.came {
             self.machines.registered(ended.machine, device);

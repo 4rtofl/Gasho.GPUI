@@ -968,7 +968,8 @@ impl Drawn<'_, '_> {
             .collect()
     }
 
-    /// In place of the other devices on the direct way: that the app is on it, and the way to a Gasho server.
+    /// In place of the other devices on the direct way: that the app is on it, and the ways to a relay server: one the
+    /// person has, or one the server setup makes.
     fn register(&self) -> Div {
         div().child(
             card()
@@ -995,15 +996,30 @@ impl Drawn<'_, '_> {
                         )
                         .child(said(i18n::text("devices-direct-note")).line_height(relative(1.6))),
                 )
-                .child(self.button(
-                    "direct-register",
-                    Look::Primary,
-                    36.,
-                    None,
-                    i18n::text("devices-direct-register"),
-                    true,
-                    |this, _, cx| trial::register_from_direct(this, cx),
-                )),
+                .child(
+                    div()
+                        .flex()
+                        .flex_wrap()
+                        .gap(px(8.))
+                        .child(self.button(
+                            "direct-register",
+                            Look::Outline,
+                            36.,
+                            None,
+                            i18n::text("devices-direct-register"),
+                            true,
+                            |this, _, cx| trial::register_from_direct(this, cx),
+                        ))
+                        .child(self.button(
+                            "direct-servers",
+                            Look::Primary,
+                            36.,
+                            None,
+                            i18n::text("setup-servers"),
+                            true,
+                            |this, _, cx| trial::open_setup_from_app(this, cx),
+                        )),
+                ),
         )
     }
 

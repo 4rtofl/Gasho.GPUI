@@ -229,6 +229,6 @@ devices-outside-ended = { $count ->
 
 ## On gasho-daemon’s direct way, with no Gasho server (4rtofl/Gasho.Epic#2164)
 
-devices-direct-state = Connected directly to gasho-daemon
-devices-direct-note = To use plugins and Senju, or to use Gasho from other devices, register with a Gasho server.
-devices-direct-register = Register with a Gasho server
+devices-direct-state = Connected directly to this machine
+devices-direct-note = To use plugins and Senju, or to use Gasho from other devices, you need a relay server.
+devices-direct-register = Register with a relay server

@@ -216,6 +216,6 @@ devices-outside-ended = { $count ->
     [many] Zamknięto Claude Code w { $count } rozmowach. Można je ponownie otworzyć w Gasho z poprzednich rozmów po lewej stronie kart.
    *[other] Zamknięto Claude Code w { $count } rozmowach. Można je ponownie otworzyć w Gasho z poprzednich rozmów po lewej stronie kart.
 }
-devices-direct-state = Połączono bezpośrednio z gasho-daemon
-devices-direct-note = Aby korzystać z wtyczek i Senju albo używać Gasho na innych urządzeniach, zarejestruj się na serwerze Gasho.
-devices-direct-register = Zarejestruj na serwerze Gasho
+devices-direct-state = Połączono bezpośrednio z tą maszyną
+devices-direct-note = Aby korzystać z wtyczek i Senju albo używać Gasho na innych urządzeniach, potrzebny jest serwer pośredniczący.
+devices-direct-register = Zarejestruj na serwerze pośredniczącym

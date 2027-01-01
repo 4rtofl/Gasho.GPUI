@@ -80,13 +80,15 @@ pub(in crate::ui) struct ServerSetup {
 enum Then {
     /// A Gasho server the person has, at the form to register at.
     Beside(String),
-    /// The gasho-hub at `server`, by the `code` it was had to make.
-    Relay {
-        server: String,
-        relay: Place,
-        code: String,
-        ssh: Ssh,
-    },
+    Relay(Box<NewRelay>),
+}
+
+/// The gasho-hub at `server` on `relay`, and the `code` the setup had it make, over `ssh`.
+struct NewRelay {
+    server: String,
+    relay: Place,
+    code: String,
+    ssh: Ssh,
 }
 
 impl ServerSetup {
@@ -160,14 +162,9 @@ pub(in crate::ui) fn server_setup_signed_out(root: &mut Root, cx: &mut Context<R
     let out = matches!(root.connection.controller.phase(), Phase::SignedOut { .. });
     match then {
         Then::Beside(server) if out => root.register_beside_setup(&server, cx),
-        Then::Relay {
-            server,
-            relay,
-            code,
-            ssh,
-        } if out => root.register_by_setup(server, relay, code, ssh, cx),
+        Then::Relay(new) if out => root.register_by_setup(*new, cx),
         Then::Beside(_) => {}
-        Then::Relay { .. } => root.tell_setup_registered(Err(i18n::text("common-not-registered").into()), cx),
+        Then::Relay(_) => root.tell_setup_registered(Err(i18n::text("common-not-registered").into()), cx),
     }
 }
 
@@ -277,26 +274,19 @@ impl Root {
         None
     }
 
-    /// Registers this app with the gasho-hub at `server` on `relay`, by the `code` the setup had it make. The
-    /// registration is kept once the relay, asked over `ssh`, knows it.
+    /// Registers this app with a new relay. The registration is kept once the relay, asked over ssh, knows it.
     ///
     /// Where the app is on its direct way, this machine is registered with it.
-    fn register_by_setup(&mut self, server: String, relay: Place, code: String, ssh: Ssh, cx: &mut Context<Self>) {
-        let then = Then::Relay {
-            server,
-            relay,
-            code,
-            ssh,
-        };
-        let Some(Then::Relay {
-            server,
-            relay,
-            code,
-            ssh,
-        }) = self.leave_direct_for(then, cx)
-        else {
+    fn register_by_setup(&mut self, new: NewRelay, cx: &mut Context<Self>) {
+        let Some(Then::Relay(new)) = self.leave_direct_for(Then::Relay(Box::new(new)), cx) else {
             return;
         };
+        let NewRelay {
+            server,
+            relay,
+            code,
+            ssh,
+        } = *new;
         let step = match self.task {
             None => self.connection.controller.register(),
             Some(_) => None,

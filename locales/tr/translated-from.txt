@@ -830,9 +830,9 @@ devices-codex-old 9b43e9d3 7b694f1f
 devices-db-failed aba026a2 c79c8dec
 devices-db-failing 0ea9f658 a40f85da
 devices-db-failing-note 30e1ffeb ad032565
-devices-direct-note 3b50b4f6 1a0cb27e
-devices-direct-register 2068629d 5b669a53
-devices-direct-state 77ae84c5 379d1289
+devices-direct-note 943de44d 0dae5e1d
+devices-direct-register 05e15d8f 3f527126
+devices-direct-state 2ff2f724 37aa81ef
 devices-does-not-check 299ef03f daecd382
 devices-gave-up 247089dc 3082aac9
 devices-goes-back 463e594b 7b2aa10e
