@@ -55,16 +55,17 @@ fn machines(known: &[(&str, &str)]) -> Value {
     json!({"type": "snapshot", "machines": known.iter().map(machine).collect::<Vec<_>>()})
 }
 
+struct TakingIn<'a> {
+    root: Entity<Root>,
+    setup: Entity<Setup>,
+    cx: &'a mut VisualTestContext,
+    dir: PathBuf,
+    /// The Gasho server's end of the connection, and of those after it.
+    _kept: (HubSocket, Receiver<HubSocket>),
+}
+
 /// `build` being taken in from 設定 › 端末, its install waiting.
-fn taking_in(
-    app: &mut TestAppContext,
-) -> (
-    Entity<Root>,
-    Entity<Setup>,
-    &mut VisualTestContext,
-    PathBuf,
-    (HubSocket, Receiver<HubSocket>),
-) {
+fn taking_in(app: &mut TestAppContext) -> TakingIn<'_> {
     app.update(|cx| set_motion_reduced(cx, true));
     let (root, cx, dir, socket, sockets) = connected(app, knows);
     cx.simulate_resize(size(px(1200.), px(1200.)));
@@ -82,7 +83,13 @@ fn taking_in(
         setup.joined_over(joins, place("build", ""), "Ubuntu 24.04".into(), cx);
     });
     assert_eq!(rows(&setup, cx), [None], "its row says that it is being installed");
-    (root, setup, cx, dir, (socket, sockets))
+    TakingIn {
+        root,
+        setup,
+        cx,
+        dir,
+        _kept: (socket, sockets),
+    }
 }
 
 /// The rows of the machines being taken in, each with why it was not.
@@ -94,7 +101,13 @@ fn rows(setup: &Entity<Setup>, cx: &mut VisualTestContext) -> Vec<Option<String>
 
 #[gpui::test]
 fn a_machine_that_connected_is_one_row_while_its_install_goes_on(app: &mut TestAppContext) {
-    let (root, setup, cx, dir, _kept) = taking_in(app);
+    let TakingIn {
+        root,
+        setup,
+        cx,
+        dir,
+        _kept,
+    } = taking_in(app);
     // Another machine of that name is another machine.
     tell(&root, machines(&[("m1", "desk"), ("m8", "build")]), cx);
     assert_eq!(rows(&setup, cx), [None]);
@@ -115,7 +128,13 @@ fn a_machine_that_connected_is_one_row_while_its_install_goes_on(app: &mut TestA
 
 #[gpui::test]
 fn why_the_install_of_a_machine_that_connected_failed_is_told(app: &mut TestAppContext) {
-    let (root, setup, cx, dir, _kept) = taking_in(app);
+    let TakingIn {
+        root,
+        setup,
+        cx,
+        dir,
+        _kept,
+    } = taking_in(app);
     fs::write(dir.join("fails"), "").unwrap();
     tell(&root, machines(&[("m1", "desk"), ("m9", "build")]), cx);
     run_until(cx, |cx| rows(&setup, cx).is_empty());
