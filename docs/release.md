@@ -39,7 +39,7 @@ SPDX-License-Identifier: MPL-2.0
 
 Gasho Canary のパッケージは、署名して `https://gasho.4rtofl.org/gpui/` の apt・dnf・pacman のリポジトリと、Homebrew の tap（4rtofl/homebrew-tap）から配ります（4rtofl/Gasho.Epic#2168）。入れ方は [README](../README.md#コマンドで入れる) にあります。
 
-- `.github/workflows/repositories.yml` が 1 日 1 回、最新のリリースを反映します（`scripts/repository.ts`）。手でも `gh workflow run repositories.yml -R 4rtofl/Gasho.GPUI` で流せます。動くのは main だけで、PR と fork からは動きません
+- `.github/workflows/repositories.yml` が 1 日 1 回、最新のリリースを反映します（`scripts/repository.ts`）。`release.yml` と同じく、4rtofl/Gasho.Epic の `infra/release-trigger` の Worker が `workflow_dispatch` で起動します（リリースとは別の Cron）。GitHub Actions の `schedule` は、4rtofl のリポジトリでは動かないので使いません。手でも `gh workflow run repositories.yml -R 4rtofl/Gasho.GPUI` で流せます。動くのは main だけで、PR と fork からは動きません
 - 署名して変わるもの（署名の入った rpm と、pacman の `.sig`）は、リリース `gpui-packages-v<版>` に置きます。deb と pacman のパッケージは、アプリのリリースのものをそのまま使います
 - 目録・公開鍵・cask は、ブランチ `packages` の `repository.json` の 1 ファイルにまとめます。最後の 1 コミットで全部が切り替わるので、途中で失敗しても前の版のまま使え、次の回がはじめからやり直します。前の版に戻すときは、このブランチのコミットを revert します（次の回が、また最新を反映します）
 - 署名するのは、`release-build.yml` が作ったと `gh attestation verify` で確かめたファイルだけです。署名の job は、どこにも書き込めない権限で動き、公開は鍵を持たない別の job がします

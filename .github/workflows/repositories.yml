@@ -2,9 +2,10 @@
 #
 # SPDX-License-Identifier: MPL-2.0
 
-# Puts Gasho Canary's newest packages into the repositories of apt, dnf and pacman, and into Homebrew's tap, once a day
+# Puts Gasho Canary's newest packages into the repositories of apt, dnf and pacman, and into Homebrew's tap
 # (scripts/repository.ts, 4rtofl/Gasho.Epic#2168). A release comes every 15 minutes at most; people who update by a package
-# manager get one a day. By hand, from main alone:
+# manager get one a day: a Worker of Cloudflare starts this by workflow_dispatch (4rtofl/Gasho.Epic's infra/release-trigger),
+# as GitHub's own schedule does not fire in 4rtofl's repositories. By hand, from main alone:
 #
 #   gh workflow run repositories.yml -R 4rtofl/Gasho.GPUI
 #
@@ -22,8 +23,6 @@
 name: Repositories
 
 on:
-  schedule:
-    - cron: "23 19 * * *"
   workflow_dispatch:
 
 permissions: {}
