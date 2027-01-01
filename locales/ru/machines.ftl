@@ -60,3 +60,22 @@ machines-update-app-last = В конце Gasho App перезапустится.
 ## The category of the settings (src/ui/settings/nav.rs)
 
 machines-words = машины обновить обновление Gasho App Daemon Senju агенты вход код регистрации
+machines-shown-once-connected = Появится после подключения к серверу-ретранслятору.
+machines-none = Машин пока нет
+machines-count = { $count ->
+    [one] { $count } машина
+    [few] { $count } машины
+    [many] { $count } машин
+   *[other] { $count } машины
+}
+machines-lost-relay = Нет связи с сервером-ретранслятором
+machines-offline = Нет подключения к серверу-ретранслятору
+machines-db-failing = Сервер-ретранслятор не может записывать в базу данных
+machines-does-not-check = Этот сервер-ретранслятор не проверяет наличие обновлений
+machines-lost-note = С перезапуска прошло больше 2 минут, а связи всё ещё нет. Посмотрите журнал машины.
+machines-lost-relay-note = С перезапуска прошло больше 2 минут, а связи всё ещё нет. Посмотрите журнал на машине с сервером-ретранслятором.
+machines-db-failed = Не удаётся записывать в базу данных (hub.db) уже { $elapsed } (последний сбой: { $ago }). Экраны обновляются, и работать можно, но события, уведомления и действия пока не записываются. На машине с сервером-ретранслятором проверьте свободное место на диске и возможность записи в hub.db.
+machines-agy-needs-relay = Чтобы использовать, обновите сервер-ретранслятор до { $version } или новее
+machines-update-relay-title = Обновить сервер-ретранслятор до { $version }?
+machines-revert-relay-title = Откатить сервер-ретранслятор до { $version }?
+machines-restart-note = Сеансы не остановятся. Во время перезапуска (около 10 секунд) Gasho не получает данных от этой машины.

@@ -10,6 +10,7 @@ use gasho_gpui::{
     hub::{self, DeviceInfo, PairingCode},
     i18n,
     state::{ClientToHub, CommandResult, not_connected},
+    trial::devices_text,
     usage::now_ms,
 };
 use gasho_gpui_ui_kit::confirm::{ConfirmText, Confirmed};
@@ -977,7 +978,7 @@ pub(super) fn one_update_text(live: &Live, target: &UpdateTarget) -> (String, Ve
                 } else {
                     "devices-machine-installs"
                 }),
-                i18n::text("devices-machine-restart").into(),
+                i18n::text(devices_text("devices-machine-restart")).into(),
             ];
             // A version older than the running one may not go back by itself.
             if let Some(ms) = update.and_then(|u| u.trial_ms).filter(|_| !back) {
@@ -1013,11 +1014,11 @@ pub(super) fn one_update_text(live: &Live, target: &UpdateTarget) -> (String, Ve
                 i18n::text("devices-goes-back").into(),
             ];
             let from = server.map(|s| s.version.clone()).filter(|_| !back);
-            let title = with_version(if back {
+            let title = with_version(devices_text(if back {
                 "devices-revert-hub-title"
             } else {
                 "devices-update-hub-title"
-            });
+            }));
             (title, lines, from)
         }
     }

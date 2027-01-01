@@ -7,12 +7,7 @@
 
 ## What is updated, as the sentence at the top names it
 
-together-hub-name = Gasho server
-# In a list of what can be updated: 「Gasho サーバー・working server 2 台・Senju 1 台・GPUI」.
-together-names-daemons = { $count ->
-    [one] { $count } working server
-   *[other] { $count } working servers
-}
+# In a list of what can be updated: 「中継サーバー・マシン 2 台・Senju 1 台・GPUI」.
 together-names-senju = { $count ->
     [one] { $count } Senju
    *[other] { $count } Senjus
@@ -29,10 +24,10 @@ together-summary-can-close = You can update { $names }
 
 # The last line of the dialog of one card's update.
 together-ask-lock = You can’t use Gasho until it’s done.
-# Under a working server in the list, where something waits on it.
+# Under a machine in the list, where something waits on it.
 together-ask-inputs = { $count ->
-    [one] { $count } input is waiting to be sent. It’s sent before the switch. If it’s still waiting after 5 minutes, this working server isn’t updated.
-   *[other] { $count } inputs are waiting to be sent. They’re sent before the switch. If any are still waiting after 5 minutes, this working server isn’t updated.
+    [one] { $count } input is waiting to be sent. It’s sent before the switch. If it’s still waiting after 5 minutes, this machine isn’t updated.
+   *[other] { $count } inputs are waiting to be sent. They’re sent before the switch. If any are still waiting after 5 minutes, this machine isn’t updated.
 }
 together-ask-requests = { $count ->
     [one] { $count } permission request is waiting. After the restart you can’t answer it from Gasho, so answer it in the terminal or the official app.

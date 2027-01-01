@@ -7,13 +7,7 @@
 
 ## What is updated, as the sentence at the top names it
 
-together-hub-name = Serverul Gasho
 # In a list of what can be updated: 「Gasho サーバー・working server 2 台・Senju 1 台・GPUI」.
-together-names-daemons = { $count ->
-    [one] { $count } server de lucru
-    [few] { $count } servere de lucru
-   *[other] { $count } de servere de lucru
-}
 together-names-senju = { $count ->
     [one] { $count } Senju
     [few] { $count } Senju
@@ -33,9 +27,9 @@ together-summary-can-close = Se pot actualiza: { $names }
 together-ask-lock = Până la final, Gasho nu poate fi folosit.
 # Under a working server in the list, where something waits on it.
 together-ask-inputs = { $count ->
-    [one] { $count } prompt așteaptă să fie trimis. Trecerea are loc după trimitere. Dacă tot așteaptă după 5 minute, actualizarea acestui server de lucru se anulează.
-    [few] { $count } prompturi așteaptă să fie trimise. Trecerea are loc după trimitere. Dacă mai rămâne vreunul după 5 minute, actualizarea acestui server de lucru se anulează.
-   *[other] { $count } de prompturi așteaptă să fie trimise. Trecerea are loc după trimitere. Dacă mai rămâne vreunul după 5 minute, actualizarea acestui server de lucru se anulează.
+    [one] { $count } prompt așteaptă să fie trimis. Trecerea are loc după trimitere. Dacă tot așteaptă după 5 minute, actualizarea acestui computer se anulează.
+    [few] { $count } prompturi așteaptă să fie trimise. Trecerea are loc după trimitere. Dacă mai rămâne vreunul după 5 minute, actualizarea acestui computer se anulează.
+   *[other] { $count } de prompturi așteaptă să fie trimise. Trecerea are loc după trimitere. Dacă mai rămâne vreunul după 5 minute, actualizarea acestui computer se anulează.
 }
 together-ask-requests = { $count ->
     [one] { $count } cerere de permisiune așteaptă răspuns. După repornire nu mai puteți răspunde din Gasho, așa că răspundeți în terminal sau în aplicația oficială.

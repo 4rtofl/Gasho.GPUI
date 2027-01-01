@@ -48,3 +48,17 @@ machines-update-app-last = সবশেষে Gasho App আবার খোল�
 ## The category of the settings (src/ui/settings/nav.rs)
 
 machines-words = মেশিন আপডেট Gasho App Daemon Senju এজেন্ট লগ ইন নিবন্ধন কোড
+machines-shown-once-connected = রিলে সার্ভারের সঙ্গে সংযুক্ত হলে দেখা যাবে।
+machines-none = এখনও কোনো মেশিন নেই
+machines-count = { $count }টি মেশিন
+machines-lost-relay = রিলে সার্ভারের সঙ্গে সংযোগ করা যাচ্ছে না
+machines-offline = রিলে সার্ভারের সঙ্গে সংযোগ নেই
+machines-db-failing = রিলে সার্ভার তার ডেটাবেসে লিখতে পারছে না
+machines-does-not-check = এই রিলে সার্ভার সর্বশেষ ভার্সন খোঁজে না
+machines-lost-note = 2 মিনিটের বেশি আগে রিস্টার্ট হয়েছে, কিন্তু এখনও সংযোগ করা যাচ্ছে না। মেশিনের লগ দেখুন।
+machines-lost-relay-note = 2 মিনিটের বেশি আগে রিস্টার্ট হয়েছে, কিন্তু এখনও সংযোগ করা যাচ্ছে না। রিলে সার্ভারের মেশিনে লগ দেখুন।
+machines-db-failed = { $elapsed } ধরে ডেটাবেসে (hub.db) লেখা যাচ্ছে না (শেষ ব্যর্থ চেষ্টা: { $ago })। স্ক্রিন আপডেট হতে থাকবে ও কাজ করবে, কিন্তু এই সময়ের ইভেন্ট, বিজ্ঞপ্তি ও অ্যাকশনের রেকর্ড থাকবে না। রিলে সার্ভারের মেশিনে ডিস্কের খালি জায়গা এবং hub.db-তে লেখা যায় কি না দেখুন।
+machines-agy-needs-relay = এটি ব্যবহার করতে রিলে সার্ভার { $version } বা তার পরের ভার্সনে আপডেট করুন
+machines-update-relay-title = রিলে সার্ভার { $version }-এ আপডেট করবেন?
+machines-revert-relay-title = রিলে সার্ভার { $version }-এ ফেরাবেন?
+machines-restart-note = সেশনগুলো চলতে থাকে। রিস্টার্টের সময় (প্রায় 10 সেকেন্ড) Gasho এই মেশিন থেকে কোনো খবর পায় না।

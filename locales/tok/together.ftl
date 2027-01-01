@@ -7,9 +7,7 @@
 
 ## What is updated, as the sentence at the top names it
 
-together-hub-name = ilo lawa Gasho
 # In a list of what can be updated: 「Gasho サーバー・working server 2 台・Senju 1 台・GPUI」.
-together-names-daemons = ilo pali { $count }
 together-names-senju = ilo Senju { $count }
 # Between the names of that list.
 together-names-separator = ,{ " " }

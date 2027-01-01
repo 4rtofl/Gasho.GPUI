@@ -664,9 +664,9 @@ impl Drawn<'_, '_> {
             )
         } else {
             let none = match (self.online, received) {
-                (false, _) => "devices-shown-once-connected",
+                (false, _) => "machines-shown-once-connected",
                 (true, false) => "common-loading",
-                (true, true) => "devices-no-machines",
+                (true, true) => "machines-none",
             };
             card().p_4().child(said(i18n::text(none)))
         };
@@ -1037,7 +1037,7 @@ impl Drawn<'_, '_> {
         let rows: Option<Vec<&DeviceInfo>> = (self.devices.rows.as_ref())
             .map(|rows| rows.iter().filter(|d| d.kind == "browser" && !d.current).collect());
         let list = match rows {
-            _ if !self.online => card().p_4().child(said(i18n::text("devices-shown-once-connected"))),
+            _ if !self.online => card().p_4().child(said(i18n::text("machines-shown-once-connected"))),
             _ if self.devices.error.is_some() => card()
                 .p_4()
                 .text_size(px(13.))

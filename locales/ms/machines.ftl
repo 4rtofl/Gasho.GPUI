@@ -48,3 +48,17 @@ machines-update-app-last = Gasho App dibuka semula paling akhir.
 ## The category of the settings (src/ui/settings/nav.rs)
 
 machines-words = mesin kemas kini Gasho App Daemon Senju ejen log masuk kod pendaftaran
+machines-shown-once-connected = Dipaparkan setelah disambungkan ke pelayan geganti.
+machines-none = Belum ada mesin
+machines-count = { $count } mesin
+machines-lost-relay = Tidak dapat menghubungi pelayan geganti
+machines-offline = Tidak disambungkan ke pelayan geganti
+machines-db-failing = Pelayan geganti tidak dapat menulis ke pangkalan datanya
+machines-does-not-check = Pelayan geganti ini tidak menyemak versi terkini
+machines-lost-note = Dimulakan semula lebih 2 minit lalu tetapi masih tidak dapat dihubungi. Semak log mesin.
+machines-lost-relay-note = Dimulakan semula lebih 2 minit lalu tetapi masih tidak dapat dihubungi. Semak log pada mesin pelayan geganti.
+machines-db-failed = Pangkalan data (hub.db) tidak dapat ditulis selama { $elapsed } (kegagalan terakhir: { $ago }). Skrin masih dikemas kini dan boleh digunakan, tetapi peristiwa, pemberitahuan dan tindakan tidak direkodkan sementara itu. Pada mesin pelayan geganti, semak ruang cakera kosong dan sama ada hub.db boleh ditulis.
+machines-agy-needs-relay = Kemas kini pelayan geganti kepada { $version } atau lebih baharu untuk menggunakannya
+machines-update-relay-title = Kemas kini pelayan geganti kepada { $version }?
+machines-revert-relay-title = Kembalikan pelayan geganti kepada { $version }?
+machines-restart-note = Sesi terus berjalan. Semasa dimulakan semula (kira-kira 10 saat), Gasho tidak menerima apa-apa daripada mesin ini.
