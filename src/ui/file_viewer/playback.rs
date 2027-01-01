@@ -2,22 +2,38 @@
 //
 // SPDX-License-Identifier: MPL-2.0
 
-//! A sound as it is played: where it is, and the frames the device is given next (`output.rs`), at the speed picked and
-//! as high as it was recorded. The window (`sound.rs`) and the thread that plays it share it.
+//! A sound as it is played: where it is, and the frames the device is given next (`ui/sound_output.rs`), at the speed
+//! picked and as high as it was recorded. The window (`sound.rs`) and the thread that plays it share it.
 
 use std::collections::VecDeque;
 use std::f64::consts::PI;
-use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
+use std::sync::{Arc, Mutex};
+
+use gasho_gpui::i18n;
 
 use super::audio::PART;
+use crate::ui::sound_output::{Source, Unplayed};
 
 #[cfg(test)]
 mod tests;
 
 pub(super) type Shared = Arc<Mutex<Playback>>;
 
-pub(super) fn lock(playback: &Mutex<Playback>) -> MutexGuard<'_, Playback> {
-    playback.lock().unwrap_or_else(PoisonError::into_inner)
+/// Why a sound stopped by itself: by its kind, as the language changes while the app runs.
+#[derive(Clone, Debug, PartialEq)]
+pub(super) enum Failed {
+    Device(Unplayed),
+    /// The next part of it is not read: the id of the text that says why.
+    Unread(String),
+}
+
+impl Failed {
+    pub(super) fn text(&self) -> String {
+        match self {
+            Self::Device(why) => why.text(),
+            Self::Unread(id) => i18n::text(id).into_owned(),
+        }
+    }
 }
 
 /// The left and the right.
@@ -41,7 +57,7 @@ pub(super) struct Playback {
     /// It stays where it is while this is set, playing or not: the pictures it goes with are not there yet.
     pub(super) stands: bool,
     /// Why it stopped by itself.
-    pub(super) failed: Option<String>,
+    pub(super) failed: Option<Failed>,
     /// Of 100.
     pub(super) volume: u16,
     pub(super) speed: f64,
@@ -100,11 +116,6 @@ impl Playback {
         playback
     }
 
-    #[cfg(target_os = "linux")]
-    pub(super) fn rate(&self) -> u32 {
-        self.rate
-    }
-
     /// How long it is, in seconds.
     pub(super) fn length(&self) -> f64 {
         self.frames as f64 / f64::from(self.rate)
@@ -131,7 +142,12 @@ impl Playback {
         self.playing = false;
     }
 
-    pub(super) fn fail(&mut self, why: String) {
+    /// It stops, as the next part of it is not read: `id` is that of the text that says why.
+    pub(super) fn is_unread(&mut self, id: &str) {
+        self.stop(Failed::Unread(id.to_owned()));
+    }
+
+    fn stop(&mut self, why: Failed) {
         self.playing = false;
         self.failed = Some(why);
     }
@@ -193,42 +209,6 @@ impl Playback {
         let near = self.part();
         self.parts.retain(|(kept, _)| *kept != part && kept.abs_diff(near) <= 1);
         self.parts.push((part, samples));
-    }
-
-    /// Fills `out` with what a device of so many `channels` and of `rate` frames a second plays next, after the `held`
-    /// frames it was given and has yet to play: silence while it is paused, dragged along or stands, while the part it is
-    /// in is being read, and after its end. It stops once all the device holds is that last silence: a device that is let
-    /// go plays no more of what it holds.
-    pub(super) fn fill(&mut self, out: &mut [f32], channels: usize, rate: u32, held: usize) {
-        out.fill(0.);
-        if self.stands {
-            return;
-        }
-        if self.after > 0 && self.after >= held {
-            self.playing = false;
-            self.heard = self.frames as f64;
-        }
-        if !self.playing || self.dragged {
-            return;
-        }
-        let volume = f32::from(self.volume) / 100.;
-        for frame in out.chunks_exact_mut(channels.max(1)) {
-            let Some(sides) = self.next(rate.max(1)) else {
-                if self.at < self.frames as f64 {
-                    return;
-                }
-                self.after += 1;
-                continue;
-            };
-            self.given += 1;
-            let [left, right] = sides.map(|side| side * volume);
-            match frame {
-                [one] => *one = (left + right) / 2.,
-                [first, second, ..] => (*first, *second) = (left, right),
-                [] => {}
-            }
-        }
-        self.hear(rate, held);
     }
 
     /// Tells what is heard as the device, of `rate` frames a second, has yet to play `held` of those it was given. It does
@@ -366,5 +346,49 @@ impl Playback {
             Some(&[left, right]) => [left, right].map(|side| f32::from(side) / 32_768.),
             _ => [0.; 2],
         }
+    }
+}
+
+impl Source for Playback {
+    fn rate(&self) -> u32 {
+        self.rate
+    }
+
+    /// Silence while it is paused, dragged along or stands, while the part it is in is being read, and after its end. It
+    /// stops once all the device holds is that last silence.
+    fn fill(&mut self, out: &mut [f32], channels: usize, rate: u32, held: usize) {
+        out.fill(0.);
+        if self.stands {
+            return;
+        }
+        if self.after > 0 && self.after >= held {
+            self.playing = false;
+            self.heard = self.frames as f64;
+        }
+        if !self.playing || self.dragged {
+            return;
+        }
+        let volume = f32::from(self.volume) / 100.;
+        for frame in out.chunks_exact_mut(channels.max(1)) {
+            let Some(sides) = self.next(rate.max(1)) else {
+                if self.at < self.frames as f64 {
+                    return;
+                }
+                self.after += 1;
+                continue;
+            };
+            self.given += 1;
+            let [left, right] = sides.map(|side| side * volume);
+            match frame {
+                [one] => *one = (left + right) / 2.,
+                [first, second, ..] => (*first, *second) = (left, right),
+                [] => {}
+            }
+        }
+        self.hear(rate, held);
+    }
+
+    fn fail(&mut self, why: Unplayed) {
+        self.stop(Failed::Device(why));
     }
 }

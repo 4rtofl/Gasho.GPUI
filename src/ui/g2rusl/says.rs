@@ -2,8 +2,7 @@
 //
 // SPDX-License-Identifier: MPL-2.0
 
-//! What a card says of itself in the person's language: why its message was not sent, why its sound is not heard, and why
-//! its text cannot go on.
+//! What a card says of itself in the person's language: why its message was not sent, and why its text cannot go on.
 //! They are kept by their kinds, as the language changes while the app runs.
 
 use g2rusl::{RefusedSend, StopReason};
@@ -11,7 +10,6 @@ use gasho_gpui::{i18n, not_shown};
 use gpui::SharedString;
 
 use crate::ui::reply_card::NotSent;
-use crate::ui::sound_output::Unplayed;
 
 /// Why a card's message was not sent, or is not known to have been.
 #[derive(Clone, Debug, PartialEq)]
@@ -53,20 +51,6 @@ impl Unsent {
         }
         .into()
     }
-}
-
-/// Why a sound of a card is not heard, as the Viewer says it of its own.
-pub(super) fn unplayed(why: &Unplayed) -> String {
-    match why {
-        Unplayed::NoDevice => i18n::text("viewer-sound-no-device"),
-        Unplayed::Busy => i18n::text("viewer-sound-device-busy"),
-        Unplayed::NoLibrary => i18n::text("viewer-sound-no-library"),
-        Unplayed::NoAnswer => i18n::text("g2rusl-sound-no-answer"),
-        Unplayed::Failed(error) => {
-            return i18n::text_with("viewer-sound-device-failed", [("error", error.clone().into())]);
-        }
-    }
-    .into_owned()
 }
 
 /// Why the text of a card cannot go on with a value.
