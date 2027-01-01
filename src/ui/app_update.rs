@@ -434,7 +434,7 @@ impl Root {
     fn press_app_update(&mut self, action: Action, window: &mut Window, cx: &mut Context<Self>) {
         match action {
             Action::Update(version) => {
-                self.confirm_device_action(UpdateAsk::App(version.to_string()), window, cx);
+                self.confirm_device_action(trial::app_update_ask(version.to_string()), window, cx);
             }
             Action::Retry => self.start_update(cx),
             Action::Release(version) => cx.open_url(&feed::page(version)),

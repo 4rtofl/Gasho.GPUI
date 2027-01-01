@@ -1155,6 +1155,23 @@ pub enum HubToClient {
     Unrecognized,
 }
 
+/// The machine a program of Gasho runs on (`MachineHost`): what runs on the same one is shown in one row
+/// (4rtofl/Gasho.Epic#2165).
+#[derive(Debug, Clone, Default, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct MachineHost {
+    /// The same for what runs on the same machine as the same person, and no other's: random, and nothing of the machine
+    /// can be read from it. Absent when it could not be kept.
+    #[serde(default, deserialize_with = "empty_as_none")]
+    pub mark: Option<String>,
+    /// "macos", "linux" or "windows".
+    #[serde(default)]
+    pub os: Option<String>,
+    /// What a Linux calls itself ("Ubuntu").
+    #[serde(default, deserialize_with = "empty_as_none")]
+    pub os_name: Option<String>,
+}
+
 /// A working server (gasho-daemon) gasho-hub knows.
 #[derive(Debug, Clone, Default, PartialEq, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -1179,6 +1196,9 @@ pub struct MachineInfo {
     pub can_resume: bool,
     #[serde(default)]
     pub daemon_version: Option<String>,
+    /// The machine it runs on, as it last told, also while it is offline. Absent from an older gasho-daemon or gasho-hub.
+    #[serde(default, deserialize_with = "readable_option")]
+    pub host: Option<MachineHost>,
     /// The plugin API its gasho-daemon serves plugins (`MachineInfo.pluginApi`). Absent from an older one.
     #[serde(default)]
     pub plugin_api: Option<String>,
@@ -2037,6 +2057,9 @@ pub struct ServerInfo {
     pub wasm_api: Option<String>,
     #[serde(default)]
     pub web: Option<String>,
+    /// The machine it runs on: a working server whose `host` has the same mark is on it. Absent from an older one.
+    #[serde(default, deserialize_with = "readable_option")]
+    pub host: Option<MachineHost>,
     #[serde(default)]
     pub update: Option<UpdateInfo>,
     #[serde(default)]
@@ -2523,6 +2546,9 @@ pub struct SenjuInfo {
     /// "windows", "macos", "x11" or "wayland".
     #[serde(default)]
     pub platform: Option<String>,
+    /// The machine it runs on, as [`MachineInfo::host`]. Absent from an older gasho-senju or gasho-hub.
+    #[serde(default, deserialize_with = "readable_option")]
+    pub host: Option<MachineHost>,
     /// Its stop switch is on: every call is refused, and every grant of its screens is gone.
     #[serde(default, deserialize_with = "null_as_default")]
     pub stopped: bool,

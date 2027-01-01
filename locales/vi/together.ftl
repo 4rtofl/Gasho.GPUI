@@ -21,32 +21,15 @@ together-summary-can-close = Có thể cập nhật: { $names }
 
 ## The dialog that asks before the updates start
 
-together-ask-all-to = Cập nhật { $count } mục lên { $version }?
-# Where they do not all go to one version.
-together-ask-all = Cập nhật { $count } mục?
-together-ask-together = Các mục được cập nhật cùng lúc. Bạn không thể dùng Gasho cho đến khi xong (1–2 phút). Các phiên vẫn tiếp tục chạy.
-together-ask-back = Mục nào không khởi động được sẽ tự động được khôi phục về phiên bản trước.
-# Only when this app is one of them.
-together-ask-app-last = Cuối cùng, ứng dụng này sẽ mở lại. Nếu có nội dung chưa gửi, bạn sẽ được hỏi trước.
 # The last line of the dialog of one card's update.
 together-ask-lock = Bạn không thể dùng Gasho cho đến khi xong.
-together-ask-senju = Cập nhật gasho-senju trên “{ $name }” lên { $version }?
-together-ask-senju-does = Cài { $version }, chuyển sang phiên bản đó và khởi động lại gasho-senju. Nếu không thành công, sẽ không có gì thay đổi.
-together-ask-senju-meanwhile = Trong khi khởi động lại (vài giây), các phiên không thể điều khiển Senju này.
 # Under a working server in the list, where something waits on it.
 together-ask-inputs = Có { $count } prompt đang chờ gửi. Việc chuyển sẽ diễn ra sau khi gửi hết. Nếu sau 5 phút vẫn còn, việc cập nhật máy chủ làm việc này sẽ bị hủy.
 together-ask-requests = Có { $count } yêu cầu cấp quyền đang chờ. Sau khi khởi động lại, bạn không thể trả lời từ Gasho, nên hãy trả lời trong terminal hoặc ứng dụng chính thức.
-# The tooltip of the versions in the list, which open the changes.
-together-ask-changes = Xem các thay đổi trên GitHub
 together-ask-run = Cập nhật
 
 ## The panel over the whole window while the updates run
 
-together-lock-title = Đang cập nhật { $count } mục
-# Of one card's update. { $name }: what is updated, which ends in Latin letters…
-together-lock-title-one = Đang cập nhật { $name }
-# …or does not.
-together-lock-title-one-close = Đang cập nhật { $name }
 together-lock-sub = Bạn không thể dùng Gasho cho đến khi xong. Các phiên vẫn tiếp tục chạy.
 together-lock-leaving = Đang mở lại với { $version }…
 together-lock-failed = Có mục không cập nhật được lên { $version }

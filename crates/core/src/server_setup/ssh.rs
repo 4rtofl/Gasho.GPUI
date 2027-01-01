@@ -20,9 +20,25 @@ use super::askpass::{CHANNEL, Channel};
 use super::hosts::Resolved;
 
 /// How often a running `ssh` is looked at.
+#[cfg(not(target_family = "wasm"))]
 const LOOK_EVERY: Duration = Duration::from_millis(15);
 /// How long the last of what an `ssh` wrote is waited for once it has ended: what it started may hold its output open.
 const LAST_WORDS: Duration = Duration::from_secs(2);
+
+/// Runs what waits for an `ssh` on a thread of its own. The web has one thread and no `ssh`: `work` is dropped there, and
+/// whoever listens for its end hears that it is gone.
+pub fn aside(work: impl FnOnce() + Send + 'static) {
+    #[cfg(not(target_family = "wasm"))]
+    std::thread::spawn(work);
+    #[cfg(target_family = "wasm")]
+    drop(work);
+}
+
+/// Waits until a running `ssh` is to be looked at again: none runs on the web.
+fn a_moment() {
+    #[cfg(not(target_family = "wasm"))]
+    std::thread::sleep(LOOK_EVERY);
+}
 
 /// What every `ssh` is run with. Questions come to the app (also where the person's config has BatchMode), a machine not
 /// met before is asked about whatever that config says, and nothing of it that is for a terminal is done: no port is
@@ -351,7 +367,9 @@ impl Ssh {
         if let Some(mut stdin) = child.stdin.take() {
             let input = input.to_owned();
             // One that ends before reading it all closes the pipe, and its end says why.
-            std::thread::spawn(move || stdin.write_all(input.as_bytes()).ok());
+            aside(move || {
+                stdin.write_all(input.as_bytes()).ok();
+            });
         }
         let out = Words::of(child.stdout.take());
         let err = Words::of(child.stderr.take());
@@ -377,7 +395,7 @@ impl Ssh {
             }
             match child.try_wait() {
                 Ok(Some(status)) => break Some(status),
-                Ok(None) => std::thread::sleep(LOOK_EVERY),
+                Ok(None) => a_moment(),
                 Err(e) => {
                     end(&mut child);
                     return Err(e.to_string());
@@ -488,7 +506,7 @@ impl Words {
         let (done, ended) = mpsc::channel();
         if let Some(mut pipe) = pipe {
             let read = read.clone();
-            std::thread::spawn(move || {
+            aside(move || {
                 let mut some = [0; 4096];
                 while let Ok(n @ 1..) = pipe.read(&mut some) {
                     read.lock()

@@ -592,6 +592,43 @@ pub(in crate::ui) fn settings_modal(_: &Root, _: &Page, _: &Context<Root>) -> Op
     None
 }
 
+/// 端末 is a screen of the sidebar's, and 「バージョン」 is in the settings.
+pub(in crate::ui) const DEVICES_IN_SETTINGS: bool = false;
+
+pub(in crate::ui) fn open_devices(root: &mut Root, cx: &mut Context<Root>) {
+    root.go(Route::Devices, cx);
+}
+
+pub(in crate::ui) fn machines_shown(_: &Root, _: &App) -> bool {
+    false
+}
+
+pub(in crate::ui) fn machine_sections(_: &Page, _: &Context<Root>) -> Vec<Div> {
+    vec![]
+}
+
+pub(in crate::ui) fn devices_words() -> Cow<'static, str> {
+    Cow::Borrowed("")
+}
+
+pub(in crate::ui) fn settings_category_picked(_: &mut Root, _: &mut Context<Root>) {}
+
+pub(in crate::ui) fn settings_badge(_: &Live) -> Option<String> {
+    None
+}
+
+pub(in crate::ui) fn registered_beside(_: &Root, _id: &str, _: &App) -> Vec<String> {
+    vec![]
+}
+
+pub(in crate::ui) fn revoke_title(_name: &str) -> Option<String> {
+    None
+}
+
+pub(in crate::ui) fn register_device_note(_server: &str) -> Div {
+    gpui::div()
+}
+
 /// Nor is there a category of all the agents' defaults: each has its own.
 pub(in crate::ui) fn default_sections(_: &Page, _: &Context<Root>) -> Vec<Div> {
     Vec::new()

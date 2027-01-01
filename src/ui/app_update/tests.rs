@@ -20,7 +20,7 @@ use super::super::parts::{run_until, window_for_test};
 use super::super::sidebar::items;
 use super::super::tab_stops::session_tests::{redraw, tab_to};
 use super::super::tests::root_for_test;
-use super::super::{Answer, Live, Pressed, Route};
+use super::super::{Answer, Live, Pressed, Route, trial};
 use super::*;
 
 const NEW: &str = "999.0.0";
@@ -281,6 +281,10 @@ fn the_sidebar_marks_the_devices_while_a_newer_version_is_out() {
     open(&root, cx, Route::Home);
     let badge = |cx: &mut VisualTestContext| {
         root.update(cx, |root, _| {
+            // In Gasho Canary 端末 is in the settings, and 「設定」 has its mark.
+            if trial::DEVICES_IN_SETTINGS {
+                return trial::settings_badge(live(root));
+            }
             let items = items::first(live(root));
             let devices = items.into_iter().find(|item| item.page == "devices");
             devices.expect("端末 is in the sidebar").badge
@@ -336,8 +340,15 @@ fn the_update_is_asked_in_two_sentences_with_its_changes() {
     let mut app = TestAppContext::single();
     let (root, cx) = devices(&mut app, Updates::default());
     found(&root, cx, offer(None));
-    click(&root, cx, "app-update");
-    click(&root, cx, "update-changes");
+    if trial::DEVICES_IN_SETTINGS {
+        // Gasho Canary has them over the machines, beside 「すべて更新」.
+        root.update(cx, trial::open_devices);
+        settle(&root, cx);
+        click(&root, cx, "machines-changes");
+    } else {
+        click(&root, cx, "app-update");
+        click(&root, cx, "update-changes");
+    }
     let this = env!("CARGO_PKG_VERSION");
     let tag = edition::RELEASE_TAG;
     assert_eq!(

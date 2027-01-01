@@ -21,32 +21,15 @@ together-summary-can-close = อัปเดตได้: { $names }
 
 ## The dialog that asks before the updates start
 
-together-ask-all-to = อัปเดต { $count } รายการเป็น { $version } ไหม
-# Where they do not all go to one version.
-together-ask-all = อัปเดต { $count } รายการไหม
-together-ask-together = จะอัปเดตพร้อมกัน จะใช้งาน Gasho ไม่ได้จนกว่าจะเสร็จ (1–2 นาที) เซสชันยังทำงานต่อ
-together-ask-back = รายการที่เริ่มทำงานไม่สำเร็จ จะกลับไปใช้เวอร์ชันก่อนหน้าโดยอัตโนมัติ
-# Only when this app is one of them.
-together-ask-app-last = สุดท้ายจะเปิดแอปนี้อีกครั้ง ถ้ามีข้อความที่ยังไม่ได้ส่ง จะถามก่อน
 # The last line of the dialog of one card's update.
 together-ask-lock = จะใช้งาน Gasho ไม่ได้จนกว่าจะเสร็จ
-together-ask-senju = อัปเดต gasho-senju ใน “{ $name }” เป็น { $version } ไหม
-together-ask-senju-does = ติดตั้ง { $version } แล้วสลับและรีสตาร์ต gasho-senju ถ้าไม่สำเร็จ จะไม่มีอะไรเปลี่ยนแปลง
-together-ask-senju-meanwhile = ระหว่างรีสตาร์ต (ไม่กี่วินาที) เซสชันจะควบคุม Senju นี้ไม่ได้
 # Under a working server in the list, where something waits on it.
 together-ask-inputs = มี { $count } พรอมต์รอส่งอยู่ จะสลับหลังจากส่งหมดแล้ว ถ้าผ่านไป 5 นาทียังไม่หมด จะยกเลิกการอัปเดตเครื่องรันงานนี้
 together-ask-requests = มีคำขอสิทธิ์รออยู่ { $count } รายการ หลังรีสตาร์ตจะตอบจาก Gasho ไม่ได้ ให้ตอบในเทอร์มินัลหรือแอปทางการ
-# The tooltip of the versions in the list, which open the changes.
-together-ask-changes = ดูการเปลี่ยนแปลงใน GitHub
 together-ask-run = อัปเดต
 
 ## The panel over the whole window while the updates run
 
-together-lock-title = กำลังอัปเดต { $count } รายการ
-# Of one card's update. { $name }: what is updated, which ends in Latin letters…
-together-lock-title-one = กำลังอัปเดต { $name }
-# …or does not.
-together-lock-title-one-close = กำลังอัปเดต { $name }
 together-lock-sub = จะใช้งาน Gasho ไม่ได้จนกว่าจะเสร็จ เซสชันยังทำงานต่อ
 together-lock-leaving = กำลังเปิดอีกครั้งด้วยเวอร์ชัน { $version }…
 together-lock-failed = มีบางรายการที่อัปเดตเป็น { $version } ไม่ได้

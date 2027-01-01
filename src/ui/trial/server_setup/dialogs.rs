@@ -136,7 +136,7 @@ impl Setup {
 
     pub(super) fn dialog_body(&mut self, window: &Window, cx: &mut Context<Self>) -> Option<AnyElement> {
         let body = match self.dialog.as_ref()? {
-            Dialog::Add { more, .. } => self.add_dialog(*more, window, cx),
+            Dialog::Add { more, of, .. } => self.add_dialog(*more, of.is_some(), window, cx),
             Dialog::Edit(id) => self.edit_dialog(*id, window, cx),
             Dialog::Connect => self.connect_dialog(window, cx)?,
             Dialog::Confirm { picking } => self.confirm_dialog(*picking, window, cx),
@@ -227,7 +227,7 @@ impl Setup {
             .map(|text| wrong(text).debug_selector(|| "setup-wrong".into()))
     }
 
-    fn add_dialog(&self, more: bool, window: &Window, cx: &Context<Self>) -> Div {
+    fn add_dialog(&self, more: bool, known: bool, window: &Window, cx: &Context<Self>) -> Div {
         let fields = &self.fields;
         let opens_more = div()
             .debug_selector(|| "setup-add-more".into())
@@ -258,7 +258,7 @@ impl Setup {
             cx.notify();
         });
         div()
-            .child(self.closed_by_button("setup-add-title", cx))
+            .child(self.closed_by_button(if known { "setup-edit" } else { "setup-add-title" }, cx))
             .child(
                 div()
                     .mt(px(20.))
@@ -276,7 +276,7 @@ impl Setup {
             .child(buttons().child(self.cancel(cx)).child(self.button(
                 "setup-add",
                 Look::Primary,
-                i18n::text("setup-add"),
+                i18n::text(if known { "common-save" } else { "setup-add" }),
                 true,
                 cx,
                 Self::add_machine,
@@ -656,7 +656,8 @@ impl Setup {
     /// 「インストール先：A、B」, where there is more than one machine to tell apart.
     fn on_machines(&self, text: &str, machines: &[u64]) -> Option<Div> {
         let install = self.install.as_ref()?;
-        (install.workers().count() > 1).then(|| {
+        // Over the settings, the page is of the one machine, and it is named there all the same.
+        (self.over.is_some() || install.workers().count() > 1).then(|| {
             let names = machines.iter().map(|id| install.name(*id));
             said(i18n::text_with(text, [("machines", i18n::listed(names).into())])).mt(px(2.))
         })

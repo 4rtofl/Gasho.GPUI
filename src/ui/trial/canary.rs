@@ -38,13 +38,13 @@ use super::super::markdown_view::{Md, Paragraph, Reply};
 use super::super::pickers::Tools;
 use super::super::plus_menu::PlusItem;
 use super::super::reply_card::NotSent;
-use super::super::settings::{self, Page, Settings, island, item_look, language, modal, themes};
+use super::super::settings::{self, Page, Settings, island, item_look, language, machines, modal, themes};
 use super::super::sidebar::view::SidebarView;
 use super::super::sidebar::{add_repo, tiles};
 use super::super::{
     Detail, Launcher, Live, Picks, Root, Route, SidebarState, agent_tools, composer, dialogs, media::Came, more_images,
-    question_bubble, rerouted as rerouted_note, scheduled, session_header as header, shortcuts, slash_commands, touch,
-    week_pace,
+    question_bubble, rerouted as rerouted_note, scheduled, session_header as header, shortcuts, sidebar,
+    slash_commands, touch, week_pace,
 };
 
 /// Where an image is among its frames (animated-images, 4rtofl/Gasho.Epic#1271, as are the four that follow): what
@@ -672,6 +672,62 @@ pub(in crate::ui) fn tab_settings_modal(
 
 pub(in crate::ui) fn settings_modal(root: &Root, page: &Page, cx: &Context<Root>) -> Option<AnyElement> {
     modal::render(root, page, cx)
+}
+
+/// 端末 is a category of the settings, in place of 「バージョン」, rather than a screen of the sidebar's
+/// (4rtofl/Gasho.Epic#2165)…
+pub(in crate::ui) const DEVICES_IN_SETTINGS: bool = true;
+
+/// …which what led to the screen opens…
+pub(in crate::ui) fn open_devices(root: &mut Root, cx: &mut Context<Root>) {
+    root.go(Route::Settings, cx);
+    root.show_machines(cx);
+}
+
+/// …whether it is what is shown…
+pub(in crate::ui) fn machines_shown(root: &Root, cx: &App) -> bool {
+    root.machines_shown(cx)
+}
+
+/// …what it holds…
+pub(in crate::ui) fn machine_sections(page: &Page, cx: &Context<Root>) -> Vec<Div> {
+    machines::sections(page, cx)
+}
+
+/// …and what it is found by.
+pub(in crate::ui) fn devices_words() -> Cow<'static, str> {
+    // The versions are in it too, which were a category of their own.
+    Cow::Owned(format!(
+        "{} {}",
+        i18n::text("machines-words"),
+        i18n::text("settings-versions")
+    ))
+}
+
+/// Another category of the settings is shown, or this one again: 「端末」 begins at its list.
+pub(in crate::ui) fn settings_category_picked(root: &mut Root, cx: &mut Context<Root>) {
+    root.open_machine(None, cx);
+    root.devices_reload(cx);
+}
+
+/// 「更新」 at 「設定」 in the sidebar, where 端末 had it.
+pub(in crate::ui) fn settings_badge(live: &Live) -> Option<String> {
+    sidebar::devices_badge(live)
+}
+
+/// What else is registered from the machine of the device `id`, whose registrations go with its own.
+pub(in crate::ui) fn registered_beside(root: &Root, id: &str, cx: &App) -> Vec<String> {
+    root.registered_beside(id, cx)
+}
+
+/// What the dialog that revokes a registration asks.
+pub(in crate::ui) fn revoke_title(name: &str) -> Option<String> {
+    Some(i18n::text_with("machines-unregister-title", [("name", name.into())]))
+}
+
+/// What 「端末を追加」 says over the code: what to do with it, and the address to write with it.
+pub(in crate::ui) fn register_device_note(server: &str) -> Div {
+    machines::device_note(server)
 }
 
 /// Among them, what the agents' new sessions start with is in one category…

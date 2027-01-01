@@ -29,26 +29,8 @@ together-summary-can-close = Se pot actualiza: { $names }
 
 ## The dialog that asks before the updates start
 
-together-ask-all-to = { $count ->
-    [one] Actualizați { $count } element la { $version }?
-    [few] Actualizați { $count } elemente la { $version }?
-   *[other] Actualizați { $count } de elemente la { $version }?
-}
-# Where they do not all go to one version.
-together-ask-all = { $count ->
-    [one] Actualizați { $count } element?
-    [few] Actualizați { $count } elemente?
-   *[other] Actualizați { $count } de elemente?
-}
-together-ask-together = Toate se actualizează în același timp. Până la final (1–2 minute), Gasho nu poate fi folosit. Sesiunile rulează în continuare.
-together-ask-back = Ce nu pornește corect revine automat la versiunea anterioară.
-# Only when this app is one of them.
-together-ask-app-last = La final, această aplicație se redeschide. Dacă aveți text netrimis, aplicația întreabă mai întâi.
 # The last line of the dialog of one card's update.
 together-ask-lock = Până la final, Gasho nu poate fi folosit.
-together-ask-senju = Actualizați gasho-senju de pe „{ $name }” la { $version }?
-together-ask-senju-does = Instalează { $version }, trece la ea și repornește gasho-senju. Dacă nu reușește, nu se modifică nimic.
-together-ask-senju-meanwhile = În timpul repornirii (câteva secunde), sesiunile nu pot controla acest Senju.
 # Under a working server in the list, where something waits on it.
 together-ask-inputs = { $count ->
     [one] { $count } prompt așteaptă să fie trimis. Trecerea are loc după trimitere. Dacă tot așteaptă după 5 minute, actualizarea acestui server de lucru se anulează.
@@ -60,21 +42,10 @@ together-ask-requests = { $count ->
     [few] { $count } cereri de permisiune așteaptă răspuns. După repornire nu mai puteți răspunde din Gasho, așa că răspundeți în terminal sau în aplicația oficială.
    *[other] { $count } de cereri de permisiune așteaptă răspuns. După repornire nu mai puteți răspunde din Gasho, așa că răspundeți în terminal sau în aplicația oficială.
 }
-# The tooltip of the versions in the list, which open the changes.
-together-ask-changes = Vezi modificările pe GitHub
 together-ask-run = Actualizează
 
 ## The panel over the whole window while the updates run
 
-together-lock-title = { $count ->
-    [one] Se actualizează { $count } element
-    [few] Se actualizează { $count } elemente
-   *[other] Se actualizează { $count } de elemente
-}
-# Of one card's update. { $name }: what is updated, which ends in Latin letters…
-together-lock-title-one = Se actualizează: { $name }
-# …or does not.
-together-lock-title-one-close = Se actualizează: { $name }
 together-lock-sub = Până la final, Gasho nu poate fi folosit. Sesiunile rulează în continuare.
 together-lock-leaving = Se redeschide cu { $version }…
 together-lock-failed = Unele nu au putut fi actualizate la { $version }

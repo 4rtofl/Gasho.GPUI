@@ -137,13 +137,16 @@ pub(in crate::ui) fn first(live: &Live) -> Vec<Item> {
     let name = |item: &Item| item.plugin.clone().unwrap_or_default();
     of_plugins.sort_by(|a, b| gasho_gpui::worktree::by_name(&name(a), &name(b)));
     items.extend(of_plugins);
-    items.push(page(
-        "devices",
-        "sidebar-devices",
-        "key-round",
-        Route::Devices,
-        super::devices_badge(live),
-    ));
+    // In Gasho Canary it is in the settings (4rtofl/Gasho.Epic#2165), and the order kept keeps its place.
+    if !super::super::trial::DEVICES_IN_SETTINGS {
+        items.push(page(
+            "devices",
+            "sidebar-devices",
+            "key-round",
+            Route::Devices,
+            super::devices_badge(live),
+        ));
+    }
     items.push(page(
         "plugins",
         "sidebar-plugins",

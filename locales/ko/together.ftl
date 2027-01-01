@@ -21,32 +21,15 @@ together-summary-can-close = 업데이트 가능: { $names }
 
 ## The dialog that asks before the updates start
 
-together-ask-all-to = { $count }개를 { $version } 버전으로 업데이트하시겠습니까?
-# Where they do not all go to one version.
-together-ask-all = { $count }개를 업데이트하시겠습니까?
-together-ask-together = 동시에 업데이트합니다. 끝날 때까지(1~2분) Gasho를 사용할 수 없습니다. 세션은 계속 실행됩니다.
-together-ask-back = 제대로 시작되지 않은 항목은 자동으로 이전 버전으로 되돌립니다.
-# Only when this app is one of them.
-together-ask-app-last = 마지막으로 이 앱을 다시 엽니다. 아직 보내지 않은 글이 있으면 그 전에 물어봅니다.
 # The last line of the dialog of one card's update.
 together-ask-lock = 끝날 때까지 Gasho를 사용할 수 없습니다.
-together-ask-senju = ‘{ $name }’의 gasho-senju를 { $version } 버전으로 업데이트하시겠습니까?
-together-ask-senju-does = { $version } 버전을 설치하고 새 버전으로 전환한 다음 gasho-senju를 다시 시작합니다. 문제가 생기면 아무것도 변경하지 않습니다.
-together-ask-senju-meanwhile = 다시 시작하는 동안(몇 초)에는 세션이 이 Senju를 제어할 수 없습니다.
 # Under a working server in the list, where something waits on it.
 together-ask-inputs = 전송을 기다리는 프롬프트가 { $count }개 있습니다. 모두 보낸 뒤에 전환합니다. 5분이 지나도 남아 있으면 이 작업 서버의 업데이트를 취소합니다.
 together-ask-requests = 답변을 기다리는 권한 요청이 { $count }개 있습니다. 다시 시작한 뒤에는 Gasho에서 답변할 수 없으므로 터미널이나 공식 앱에서 답변하세요.
-# The tooltip of the versions in the list, which open the changes.
-together-ask-changes = 변경 사항을 GitHub에서 보기
 together-ask-run = 업데이트
 
 ## The panel over the whole window while the updates run
 
-together-lock-title = { $count }개 업데이트 중
-# Of one card's update. { $name }: what is updated, which ends in Latin letters…
-together-lock-title-one = { $name } 업데이트 중
-# …or does not.
-together-lock-title-one-close = { $name } 업데이트 중
 together-lock-sub = 끝날 때까지 Gasho를 사용할 수 없습니다. 세션은 계속 실행됩니다.
 together-lock-leaving = { $version } 버전으로 다시 여는 중…
 together-lock-failed = { $version } 버전으로 업데이트하지 못한 항목이 있습니다

@@ -1046,7 +1046,7 @@ impl Setup {
 }
 
 /// That `what` was not installed on `machine`, with why as the machine said it.
-fn not_installed(what: &str, machine: &str, why: &str) -> String {
+pub(in crate::ui) fn not_installed(what: &str, machine: &str, why: &str) -> String {
     let args = [("product", what.into()), ("machine", machine.into())];
     let text = i18n::text_with("setup-not-installed", args);
     match why.trim() {
@@ -1056,7 +1056,7 @@ fn not_installed(what: &str, machine: &str, why: &str) -> String {
 }
 
 /// What the person is to run at the terminal of `machine`.
-pub(super) fn at_terminal(machine: &str, commands: &[&str]) -> Div {
+pub(in crate::ui) fn at_terminal(machine: &str, commands: &[&str]) -> Div {
     div()
         .flex()
         .flex_col()
@@ -1086,6 +1086,9 @@ pub(super) fn at_terminal(machine: &str, commands: &[&str]) -> Div {
 impl Render for Setup {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         self.sync_dialog(window, cx);
+        if self.over.is_some() {
+            return div().size_full().child(self.host.clone());
+        }
         // The keys are the setup's, whatever the screen under it had them in.
         if !self.host.read(cx).is_open() && !self.focus.contains_focused(window, cx) {
             window.focus(&self.focus, cx);
