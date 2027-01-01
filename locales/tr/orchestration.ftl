@@ -119,8 +119,7 @@ orchestration-effort-range-about = Genellikle { $usual }, zor işlerde { $hard }
 
 orchestration-models = Modellerin güçlü yönleri
 orchestration-models-about = Orkestratör, iş için model seçerken bunu okur. Tüm cihazlarda aynıdır.
-orchestration-models-fold = Şu anda kullanılamayan modelleri gizle
-orchestration-models-show-all = Şu anda kullanılamayan { $count } modeli göster
+orchestration-models-others = Diğer modeller ({ $count })
 orchestration-models-none = Henüz bir şey yazılmadı
 orchestration-tags = Güçlü yönleri (virgülle ayırın)
 orchestration-tags-example = ör. hız, araştırma

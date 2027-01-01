@@ -125,11 +125,7 @@ orchestration-effort-range-about = Tavallisesti { $usual }, vaikeissa töissä {
 
 orchestration-models = Mallien vahvuudet
 orchestration-models-about = Orkestroija lukee nämä, kun se valitsee työlle mallin. Sama kaikilla laitteilla.
-orchestration-models-fold = Piilota mallit, jotka eivät ole nyt käytettävissä
-orchestration-models-show-all = { $count ->
-    [one] Näytä myös { $count } malli, joka ei ole nyt käytettävissä
-   *[other] Näytä myös { $count } mallia, jotka eivät ole nyt käytettävissä
-}
+orchestration-models-others = Muut mallit ({ $count })
 orchestration-models-none = Vahvuuksia ei ole vielä kirjattu
 orchestration-tags = Vahvuudet (erota pilkuilla)
 orchestration-tags-example = Esim. nopea, selvitystyö

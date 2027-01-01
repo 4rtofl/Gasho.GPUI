@@ -123,12 +123,7 @@ orchestration-effort-range-about = Obvykle { $usual }, u náročné práce { $ha
 
 orchestration-models = Silné stránky modelů
 orchestration-models-about = Orchestrátor to čte, když vybírá model pro práci. Na všech zařízeních stejné.
-orchestration-models-fold = Skrýt modely, které teď nejsou dostupné
-orchestration-models-show-all = { $count ->
-    [one] Zobrazit i { $count } model, který teď není dostupný
-    [few] Zobrazit i { $count } modely, které teď nejsou dostupné
-   *[other] Zobrazit i { $count } modelů, které teď nejsou dostupné
-}
+orchestration-models-others = Další modely ({ $count })
 orchestration-models-none = Zatím nic není vyplněné
 orchestration-tags = Silné stránky (oddělené čárkami)
 orchestration-tags-example = Příklad: rychlost, průzkum

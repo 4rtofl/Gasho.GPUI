@@ -119,8 +119,7 @@ orchestration-effort-range-about = Általában { $usual }, nehéz munkánál { $
 
 orchestration-models = A modellek erősségei
 orchestration-models-about = Az orkesztrátor ezt olvassa el, amikor modellt választ a munkához. Minden eszközön azonos.
-orchestration-models-fold = A most nem használható modellek elrejtése
-orchestration-models-show-all = { $count } most nem használható modell megjelenítése
+orchestration-models-others = További modellek ({ $count })
 orchestration-models-none = Még nincs megadva semmi
 orchestration-tags = Erősségek (vesszővel elválasztva)
 orchestration-tags-example = pl. gyorsaság, kutatás
