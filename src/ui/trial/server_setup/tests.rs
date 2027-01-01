@@ -565,6 +565,29 @@ fn a_relay_that_takes_nothing_from_tailscale_says_what_to_write(app: &mut TestAp
     end(&root, cx, dir);
 }
 
+// 4rtofl/Gasho.GPUI#1262, 完了の条件 3: the same is to be done of them all.
+#[test]
+fn what_keeps_the_app_and_a_machine_out_is_said_once() {
+    let relay = (1, place("100.101.102.103", "Ubuntu 24.04"));
+    let workers = ["build", "gpu"].map(|host| place(host, "Ubuntu 24.04"));
+    let mut install = Install::new(relay, (2..).zip(workers).collect());
+    install.start();
+    install.ended(1, Part::Relay, Ok(Outcome::Installed));
+    install.start();
+    let why = install::shut_out("100.101.102.103");
+    install.app_registered(Err(why.clone()));
+    install.ended(2, Part::Daemon, Err(why.clone()));
+    install.ended(3, Part::Daemon, Err("no space left".into()));
+    assert_eq!(
+        screens::core_troubles(&install),
+        [
+            why,
+            screens::not_installed("Daemon", "build", ""),
+            screens::not_installed("Daemon", "gpu", "no space left"),
+        ]
+    );
+}
+
 // 設定 › 端末 (4rtofl/Gasho.Epic#2165): where this app added a machine it says how it is connected to, and starts its
 // gasho-daemon again; of any other it says neither.
 #[gpui::test]
