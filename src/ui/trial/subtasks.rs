@@ -230,7 +230,8 @@ pub(in crate::ui) fn follow_subtasks(root: &mut Root, cx: &mut Context<Root>) {
         return;
     };
     live.subtasks.stops.follow(&live.machines.list);
-    if subtask_talk(&live.subtasks) != wanted {
+    let is_another = subtask_talk(&live.subtasks) != wanted;
+    if is_another {
         if live.put_subtask_away() {
             Root::forget_hidden_later(cx);
         }
@@ -243,6 +244,9 @@ pub(in crate::ui) fn follow_subtasks(root: &mut Root, cx: &mut Context<Root>) {
         return;
     };
     at.on(root, |root| root.follow_subtask(cx));
+    if is_another {
+        root.mark_open_session_read(cx);
+    }
 }
 
 impl Live {
