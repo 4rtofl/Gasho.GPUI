@@ -1011,9 +1011,14 @@ fn the_run_tells_the_one_it_updates_and_those_still_to_come() {
 #[cfg(feature = "canary")]
 #[test]
 fn devices_of_gasho_canary_name_neither_the_gasho_server_nor_a_working_server() {
-    use gasho_gpui_core::i18n::{ENGLISH, JAPANESE, text, use_language_on_this_thread};
+    use gasho_gpui_core::i18n::{ENGLISH, JAPANESE, plain, text_with, use_language_on_this_thread};
     use gasho_gpui_core::trial::devices_text;
 
+    // With all that any of them fills in.
+    let text = |id: &str| {
+        let words = ["version", "elapsed", "ago"].map(|name| (name, "1".into()));
+        text_with(id, words.into_iter().chain([("count", plain(2))]))
+    };
     for id in [
         "common-gasho-server",
         "devices-agy-needs-hub",
