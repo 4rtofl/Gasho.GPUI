@@ -98,10 +98,7 @@ fn the_features_said_name_no_beta_features() {
         features: FEATURES.to_vec(),
     })
     .unwrap();
-    assert_eq!(
-        said,
-        serde_json::json!({"type": "features", "features": taken})
-    );
+    assert_eq!(said, serde_json::json!({"type": "features", "features": taken}));
 }
 
 // What gasho-hub still tells of the Beta features and the channel, for the apps that read them (Gasho.Mobile), is
