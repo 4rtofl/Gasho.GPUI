@@ -368,6 +368,7 @@ pub(super) fn root_for_test(open_machine: &str, open_session: &str, cx: &mut Con
         inputs,
         code: None,
         focus: cx.focus_handle(),
+        esc_is_back: cfg!(target_os = "android"),
         composer,
         plus_for_test: Vec::new(),
         sidebar: SidebarState::restore(&config::Sidebar::default()),
