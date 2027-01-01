@@ -217,6 +217,41 @@ settings-versions-update = Zaktualizuj do { $version }
 settings-versions-newer = Wydano { $version }
 settings-versions-open-updates = Otwiera aktualizacje na ekranie „Urządzenia”
 
+## モニタ
+
+settings-monitor = Monitor
+settings-monitor-words = sprzęt monitor CPU GPU pamięć dysk sieć obciążenie użycie
+settings-monitor-every = Aktualizacja co 2 sekundy
+settings-monitor-outdated = Zaktualizuj gasho-daemon i serwer Gasho, aby zobaczyć wartości.
+settings-monitor-outdated-direct = Zaktualizuj gasho-daemon, aby zobaczyć wartości.
+settings-monitor-behind = Aktualizacja jest wstrzymana, gdy okno jest za innym oknem.
+settings-monitor-stopped = Aktualizacja się zatrzymała.
+settings-monitor-cores = { $count ->
+    [one] { $count } rdzeń
+    [few] { $count } rdzenie
+    [many] { $count } rdzeni
+   *[other] { $count } rdzeni
+}
+settings-monitor-load = Obciążenie { $load }
+settings-monitor-disk = Dysk
+settings-monitor-network = Sieć
+settings-monitor-read = Odczyt { $speed }
+settings-monitor-written = Zapis { $speed }
+settings-monitor-received = Odebrane { $speed }
+settings-monitor-sent = Wysłane { $speed }
+settings-monitor-speed = { $amount }/s
+settings-monitor-highest = Maksimum { $speed }
+settings-monitor-graph = Ostatnie 5 minut: { $values }
+settings-monitor-range = od { $low } do { $high }
+settings-monitor-gpus-unreadable = Nie można odczytać wartości GPU
+settings-monitor-no-gpu = Brak GPU
+settings-monitor-gpu-driver = Nie można odczytać użycia, ponieważ nvidia-smi jest niedostępne
+settings-monitor-gpu-permission = Nie można odczytać użycia bez uprawnień
+settings-monitor-gpu-unsupported = Nie można odczytać użycia tego GPU
+settings-monitor-unreadable = Nie można odczytać
+settings-monitor-disk-space-unreadable = Nie można odczytać zajętego miejsca
+settings-monitor-disk-speed-unreadable = Nie można odczytać szybkości odczytu i zapisu
+
 ## Errors
 
 settings-file-missing = Nie znaleziono pliku ustawień.

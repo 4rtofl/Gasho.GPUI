@@ -192,6 +192,36 @@ settings-versions-update = Kemas kini kepada { $version }
 settings-versions-newer = { $version } sudah dikeluarkan
 settings-versions-open-updates = Buka kemas kini pada skrin Peranti
 
+## モニタ
+
+settings-monitor = Monitor
+settings-monitor-words = perkakasan monitor CPU GPU memori cakera rangkaian beban penggunaan
+settings-monitor-every = Dikemas kini setiap 2 saat
+settings-monitor-outdated = Kemas kini gasho-daemon dan pelayan Gasho untuk melihatnya.
+settings-monitor-outdated-direct = Kemas kini gasho-daemon untuk melihatnya.
+settings-monitor-behind = Kemas kini dijeda selagi tetingkap berada di belakang tetingkap lain.
+settings-monitor-stopped = Kemas kini telah terhenti.
+settings-monitor-cores = { $count } teras
+settings-monitor-load = Beban { $load }
+settings-monitor-disk = Cakera
+settings-monitor-network = Rangkaian
+settings-monitor-read = Baca { $speed }
+settings-monitor-written = Tulis { $speed }
+settings-monitor-received = Diterima { $speed }
+settings-monitor-sent = Dihantar { $speed }
+settings-monitor-speed = { $amount }/s
+settings-monitor-highest = Maksimum { $speed }
+settings-monitor-graph = 5 minit lalu: { $values }
+settings-monitor-range = { $low } hingga { $high }
+settings-monitor-gpus-unreadable = Nilai GPU tidak dapat dibaca
+settings-monitor-no-gpu = Tiada GPU
+settings-monitor-gpu-driver = Penggunaan tidak dapat dibaca kerana nvidia-smi tidak tersedia
+settings-monitor-gpu-permission = Penggunaan tidak dapat dibaca tanpa kebenaran
+settings-monitor-gpu-unsupported = Penggunaan GPU ini tidak dapat dibaca
+settings-monitor-unreadable = Tidak dapat dibaca
+settings-monitor-disk-space-unreadable = Ruang yang digunakan tidak dapat dibaca
+settings-monitor-disk-speed-unreadable = Kelajuan baca dan tulis tidak dapat dibaca
+
 ## Errors
 
 settings-file-missing = Fail tetapan tidak ditemui.

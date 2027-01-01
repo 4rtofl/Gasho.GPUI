@@ -57,6 +57,8 @@ pub(in crate::ui) enum Category {
     Language,
     /// Gasho Canary's alone, in place of 「バージョン」 (4rtofl/Gasho.Epic#2165), and after the last for the reason above.
     Devices,
+    /// Gasho Canary's alone (the trial feature monitor), and after the last for the reason above.
+    Monitor,
 }
 
 impl Category {
@@ -98,12 +100,13 @@ impl Category {
             Self::Orchestration => "settings-orchestration-words",
             Self::About => "settings-versions-words",
             Self::Devices => return trial::devices_words(),
+            Self::Monitor => "settings-monitor-words",
         };
         i18n::text(id)
     }
 }
 
-/// neutral-600: the tiles of 「一般」 and 「バージョン」.
+/// neutral-600: the tiles of 「一般」, 「バージョン」 and 「モニタ」.
 const NEUTRAL_600: u32 = 0x525252;
 
 /// fuchsia-700: the tile of 「プラグイン」.
@@ -124,6 +127,7 @@ const GROUPS: [(Option<&str>, &[Category]); 5] = [
             Category::Language,
             Category::Notify,
             Category::Devices,
+            Category::Monitor,
         ],
     ),
     (
@@ -318,6 +322,15 @@ pub(super) fn categories(
     } else {
         about
     });
+    rows.extend(trial::monitor_name().map(|name| Row {
+        id: Category::Monitor,
+        name,
+        icon: "gauge",
+        tile: NEUTRAL_600,
+        value: String::new(),
+        default: false,
+        words: String::new(),
+    }));
     rows
 }
 

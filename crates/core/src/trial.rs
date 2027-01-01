@@ -12,6 +12,8 @@ mod canary;
 #[cfg(feature = "canary")]
 pub mod machines;
 #[cfg(feature = "canary")]
+pub mod monitor;
+#[cfg(feature = "canary")]
 pub mod orchestration;
 #[cfg(not(feature = "canary"))]
 mod stable;

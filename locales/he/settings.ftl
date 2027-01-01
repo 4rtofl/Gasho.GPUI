@@ -264,6 +264,40 @@ settings-versions-newer = יצאה גרסה { $version }
 # Their tooltip.
 settings-versions-open-updates = פתיחת העדכונים במסך המכשירים
 
+## モニタ
+
+settings-monitor = ניטור
+settings-monitor-words = חומרה ניטור מעבד זיכרון דיסק רשת עומס שימוש CPU GPU
+settings-monitor-every = מתעדכן כל 2 שניות
+settings-monitor-outdated = אחרי עדכון של gasho-daemon ושל שרת Gasho הערכים יופיעו כאן.
+settings-monitor-outdated-direct = אחרי עדכון של gasho-daemon הערכים יופיעו כאן.
+settings-monitor-behind = העדכון מושהה כל עוד החלון נמצא מאחורי חלון אחר.
+settings-monitor-stopped = העדכון נעצר.
+settings-monitor-cores = { $count ->
+    [one] ליבה אחת
+    [two] 2 ליבות
+   *[other] { $count } ליבות
+}
+settings-monitor-load = עומס { $load }
+settings-monitor-disk = דיסק
+settings-monitor-network = רשת
+settings-monitor-read = קריאה { $speed }
+settings-monitor-written = כתיבה { $speed }
+settings-monitor-received = התקבל { $speed }
+settings-monitor-sent = נשלח { $speed }
+settings-monitor-speed = { $amount }/שנ׳
+settings-monitor-highest = שיא { $speed }
+settings-monitor-graph = 5 הדקות האחרונות: { $values }
+settings-monitor-range = מ-{ $low } עד { $high }
+settings-monitor-gpus-unreadable = אי אפשר לקרוא את ערכי ה-GPU
+settings-monitor-no-gpu = אין GPU
+settings-monitor-gpu-driver = אי אפשר לקרוא את אחוז השימוש כי nvidia-smi לא זמין
+settings-monitor-gpu-permission = אי אפשר לקרוא את אחוז השימוש בלי הרשאה
+settings-monitor-gpu-unsupported = אי אפשר לקרוא את אחוז השימוש של ה-GPU הזה
+settings-monitor-unreadable = אי אפשר לקרוא
+settings-monitor-disk-space-unreadable = אי אפשר לקרוא את השטח שבשימוש
+settings-monitor-disk-speed-unreadable = אי אפשר לקרוא את מהירות הקריאה והכתיבה
+
 ## Errors
 
 settings-file-missing = קובץ ההגדרות לא נמצא.

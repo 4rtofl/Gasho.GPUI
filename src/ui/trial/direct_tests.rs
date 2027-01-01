@@ -3,10 +3,12 @@
 // SPDX-License-Identifier: MPL-2.0
 
 //! The app on gasho-daemon's direct way (4rtofl/Gasho.Epic#2164): the numbers are of 4rtofl/Gasho.GPUI#1231's completion
-//! conditions, and with "#1261" of 4rtofl/Gasho.GPUI#1261's. Its session's commands and its connecting again are in `crates/core/tests/suite/direct.rs`.
+//! conditions, and with "#1261" of 4rtofl/Gasho.GPUI#1261's. Its session's commands and its connecting again are in
+//! `crates/core/tests/suite/direct.rs`. Those named `monitor_…` are of 4rtofl/Gasho.GPUI#1259.
 
 use std::os::unix::net::UnixListener;
 use std::path::{Path, PathBuf};
+use std::sync::Arc;
 use std::sync::mpsc::Receiver;
 use std::time::Duration;
 
@@ -14,11 +16,12 @@ use gasho_gpui::direct::is_direct;
 use gasho_gpui::i18n;
 use gasho_gpui::terminal::Status;
 use gasho_gpui::trial::update_together::Stand;
-use gpui::{Entity, Modifiers, SharedString, TestAppContext, VisualTestContext, px, size};
+use gpui::{Entity, Modifiers, SharedString, TestAppContext, TestDispatcher, VisualTestContext, px, size};
 use serde_json::{Value, json};
 
 use super::super::anim::set_motion_reduced;
 use super::super::connection_tests::{online, register, saved, to_register};
+use super::super::detail::layer_tests::Written;
 use super::super::dialogs::{MenuAction, menu_actions};
 use super::super::parts::{run_until, window_for_test};
 use super::super::reconnect::tests::{end, started, tried};
@@ -463,6 +466,74 @@ fn a_registered_app_has_its_gasho_server_s_screens(app: &mut TestAppContext) {
     }
     run_until(cx, |_| hub.routes().contains(&"GET /api/devices".to_owned()));
     end(&root, cx, dir);
+}
+
+/// [`snapshot`] of a gasho-daemon whose machine can be watched.
+fn monitored(id: &str) -> Value {
+    let mut snapshot = snapshot(id);
+    snapshot["machines"][0]["canMonitor"] = json!(true);
+    snapshot
+}
+
+/// The window drawn until what opens or closes is in its place.
+fn settle(root: &Entity<Root>, cx: &mut VisualTestContext) {
+    for _ in 0..3 {
+        cx.executor().advance_clock(Duration::from_millis(500));
+        root.update(cx, |_, cx| cx.notify());
+        cx.run_until_parked();
+    }
+}
+
+/// 「モニタ」 opened, in the window in front.
+fn open_monitor(root: &Entity<Root>, cx: &mut VisualTestContext) {
+    cx.update(|_, cx| set_motion_reduced(cx, true));
+    root.update(cx, |root, cx| root.window_activation_changed(true, cx));
+    go(root, Route::Settings, cx);
+    settle(root, cx);
+    click(root, "settings-category:モニタ", cx);
+    settle(root, cx);
+}
+
+#[gpui::test]
+fn monitor_values_come_from_gasho_daemon_alone(app: &mut TestAppContext) {
+    let machine = Machine::new();
+    let (root, cx) = open(app, &machine.dir);
+    let mut socket = machine.accept_as(&monitored("old-id"), &root, cx);
+    open_monitor(&root, cx);
+    let watched = json!({"type": "monitor.watch", "machine": "old-id"});
+    assert_eq!(socket.sent("monitor.watch"), watched);
+    assert!(!drawn(cx, "monitor-cpu-value"));
+    let told = |sample: Value| json!({"type": "machine.monitor", "machine": "old-id", "sample": sample});
+    socket.tell(&told(json!({"at": 0, "cpu": {"usage": 12}})));
+    run_until(cx, |cx| drawn(cx, "monitor-cpu-value"));
+    assert!(!drawn(cx, "monitor-memory-value"));
+
+    // gasho-daemon starts again: it is told again what is watched.
+    drop(socket);
+    run_until(cx, |cx| !online(&root, cx));
+    let mut socket = machine.accept_as(&monitored("old-id"), &root, cx);
+    assert_eq!(socket.sent("monitor.watch"), watched);
+    socket.tell(&told(json!({"at": 60_000, "memory": {"total": 4, "used": 1}})));
+    run_until(cx, |cx| drawn(cx, "monitor-memory-value"));
+
+    root.update(cx, |root, cx| root.close_settings(cx));
+    settle(&root, cx);
+    assert_eq!(socket.sent("monitor.watch"), json!({"type": "monitor.watch"}));
+    end(&root, cx, machine.dir.clone());
+}
+
+/// There is no Gasho server to be updated.
+#[test]
+fn monitor_of_an_older_gasho_daemon_alone_says_to_update_it_by_itself() {
+    let written = Arc::new(Written::default());
+    let mut app = TestAppContext::build_with_text_system(TestDispatcher::new(0), None, written.clone());
+    let machine = Machine::new();
+    let (root, cx) = open(&mut app, &machine.dir);
+    let _socket = machine.accept(&root, cx);
+    open_monitor(&root, cx);
+    assert!(written.drew("gasho-daemon を更新すると見られます。"));
+    assert!(!written.drew("gasho-daemon と Gasho サーバーを更新すると見られます。"));
+    end(&root, cx, machine.dir.clone());
 }
 
 // #1261, 1 and 2

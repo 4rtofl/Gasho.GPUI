@@ -192,6 +192,36 @@ settings-versions-update = { $version } sürümüne güncelle
 settings-versions-newer = { $version } yayımlandı
 settings-versions-open-updates = Cihazlar ekranındaki güncellemeleri aç
 
+## モニタ
+
+settings-monitor = İzleme
+settings-monitor-words = donanım izleme monitör CPU GPU bellek disk ağ yük kullanım
+settings-monitor-every = Her 2 saniyede bir güncellenir
+settings-monitor-outdated = Görmek için gasho-daemon’u ve Gasho sunucusunu güncelleyin.
+settings-monitor-outdated-direct = Görmek için gasho-daemon’u güncelleyin.
+settings-monitor-behind = Pencere başka bir pencerenin arkasındayken güncelleme duraklatılır.
+settings-monitor-stopped = Güncelleme durdu.
+settings-monitor-cores = { $count } çekirdek
+settings-monitor-load = Yük { $load }
+settings-monitor-disk = Disk
+settings-monitor-network = Ağ
+settings-monitor-read = Okuma { $speed }
+settings-monitor-written = Yazma { $speed }
+settings-monitor-received = Alınan { $speed }
+settings-monitor-sent = Gönderilen { $speed }
+settings-monitor-speed = { $amount }/sn
+settings-monitor-highest = En yüksek { $speed }
+settings-monitor-graph = Son 5 dakika: { $values }
+settings-monitor-range = { $low } ile { $high } arası
+settings-monitor-gpus-unreadable = GPU değerleri okunamıyor
+settings-monitor-no-gpu = GPU yok
+settings-monitor-gpu-driver = nvidia-smi kullanılamadığı için kullanım okunamıyor
+settings-monitor-gpu-permission = İzin olmadığı için kullanım okunamıyor
+settings-monitor-gpu-unsupported = Bu GPU’nun kullanımı okunamıyor
+settings-monitor-unreadable = Okunamıyor
+settings-monitor-disk-space-unreadable = Kullanılan alan okunamıyor
+settings-monitor-disk-speed-unreadable = Okuma ve yazma hızı okunamıyor
+
 ## Errors
 
 settings-file-missing = Ayar dosyası bulunamadı.
