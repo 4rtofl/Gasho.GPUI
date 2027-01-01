@@ -15,10 +15,16 @@ pub(in crate::ui) struct ServerSetup {
     _none: (),
 }
 
+impl ServerSetup {
+    fn is_shown(&self) -> bool {
+        false
+    }
+}
+
 pub(in crate::ui) fn open_server_setup(_: &mut Root, _: &mut Context<Root>) {}
 
-pub(in crate::ui) fn server_setup_shown(_: &Root) -> bool {
-    false
+pub(in crate::ui) fn server_setup_shown(root: &Root) -> bool {
+    root.setup.is_shown()
 }
 
 pub(in crate::ui) fn server_setup_view(_: &Root) -> Option<AnyView> {

@@ -16,7 +16,7 @@ use gpui::{Animation, AnyElement, IntoElement, div, img, prelude::*, px};
 use crate::ui::anim::Motion;
 use crate::ui::icons::{ANTIGRAVITY_COLOR, icon, setup_pictures};
 use crate::ui::session_tabs::mark_of;
-use crate::ui::theme::{FOREGROUND, MUTED_FG, alpha, rgb};
+use crate::ui::theme::{FOREGROUND, MUTED_FG, rgb};
 
 pub(super) fn logo(size: f32) -> impl IntoElement {
     img(setup_pictures::LOGO).flex_none().size(px(size))
@@ -137,9 +137,4 @@ pub(super) fn servers() -> impl IntoElement {
         .child(img(setup_pictures::SERVERS).absolute().inset_0().size_full())
         // Where less motion is asked for, it stands where both machines' agents can be seen in turn.
         .child(motion.reduced_to(0.05))
-}
-
-/// The line between two parts of a list, or round one.
-pub(super) fn faint() -> gpui::Rgba {
-    alpha(FOREGROUND(), 0x1a)
 }
