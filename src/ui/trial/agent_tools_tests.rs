@@ -448,7 +448,7 @@ mod canary {
 
     // 完了の条件 6
     #[test]
-    fn the_orchestration_is_under_a_line_and_sent_with_the_message_that_turns_it_on_or_off() {
+    fn the_orchestration_is_under_the_line_and_sent_with_the_message_that_turns_it_on_or_off() {
         for agent in ["claude", "codex", "antigravity"] {
             let mut app = TestAppContext::single();
             let (root, cx) = window(&mut app, all(agent, json!({})));
@@ -470,18 +470,6 @@ mod canary {
             send(&root, cx, "ひとりで");
             assert_eq!(switched(next()), json!({"orchestration": false}), "{agent}");
         }
-    }
-
-    // 完了の条件 6: there is no line with nothing over it.
-    #[test]
-    fn the_orchestration_alone_has_no_line_over_it() {
-        let mut app = TestAppContext::single();
-        let operations = ["model", "orchestration"];
-        let (root, cx) = window(&mut app, machine(FEATURES, "antigravity", &operations, &json!({})));
-        assert_eq!(names(&root, cx), ["オーケストレーション"]);
-        click(&root, cx, "pick-tools");
-        assert!(bounds(&root, cx, "orchestration-row").is_some());
-        assert!(cx.debug_bounds("tools-line").is_none());
     }
 
     // 完了の条件 7
@@ -700,51 +688,132 @@ mod canary {
         machine
     }
 
-    // 4rtofl/Gasho.GPUI#786's 1: under the goal, the last over the line of the orchestration, which is the only one.
+    /// The rows of the menu of the tools with their names, in its order.
+    static EVERY: [(&str, &str); 6] = [
+        ("ultracode-row", "Ultracode"),
+        ("fast-row", "Fast"),
+        ("plan-row", "Plan"),
+        ("goal-row", "ゴール"),
+        ("simplify-row", "回答を簡略化"),
+        ("orchestration-row", "オーケストレーション"),
+    ];
+
+    /// Opens the menu of the tools, which has the rows `has` of [`EVERY`] alone, one under the other, and the line over
+    /// the row `under` alone: none without it.
+    fn has_the_line_over(
+        root: &Entity<Root>,
+        cx: &mut VisualTestContext,
+        has: &[(&'static str, &str)],
+        under: Option<&str>,
+        what: &str,
+    ) {
+        let said: Vec<_> = has.iter().map(|(_, name)| *name).collect();
+        assert_eq!(names(root, cx), said, "{what}");
+        assert_eq!(title(root, cx), said.join("・"), "{what}");
+        click(root, cx, "pick-tools");
+        assert!(bounds(root, cx, "tools-picker").is_some(), "the menu of {what} is open");
+        let rows: Vec<_> = (has.iter())
+            .map(|(row, _)| cx.debug_bounds(row).unwrap_or_else(|| panic!("{what}: {row}")))
+            .collect();
+        let line = cx.debug_bounds("tools-line");
+        assert_eq!(line.is_some(), under.is_some(), "{what}");
+        for (at, pair) in rows.windows(2).enumerate() {
+            if Some(has[at + 1].0) == under {
+                let line = line.unwrap_or_else(|| panic!("the line of {what}"));
+                assert!(
+                    pair[0].bottom() < line.top() && line.bottom() < pair[1].top(),
+                    "{what}: {line:?} between {pair:?}"
+                );
+            } else {
+                // No room for a line.
+                let between = pair[1].top() - pair[0].bottom();
+                assert!(between.abs() < px(6.), "{what}: {pair:?}");
+            }
+        }
+    }
+
+    // 4rtofl/Gasho.GPUI#1226's 1: the goal says its name alone, as the others.
     #[test]
-    fn simplify_is_under_the_goal_and_over_the_line_of_the_orchestration() {
-        let every = [
-            ("ultracode-row", "Ultracode"),
-            ("fast-row", "Fast"),
-            ("plan-row", "Plan"),
-            ("goal-row", "ゴール"),
-            ("simplify-row", "回答を簡略化"),
-            ("orchestration-row", "オーケストレーション"),
-        ];
+    fn every_row_of_the_menu_is_as_high_as_the_others() {
+        let mut app = TestAppContext::single();
+        let (root, cx) = window(&mut app, that_simplifies(all("claude", json!({})), "claude"));
+        click(&root, cx, "pick-tools");
+        assert!(bounds(&root, cx, "tools-picker").is_some());
+        let heights = EVERY.map(|(row, _)| cx.debug_bounds(row).unwrap_or_else(|| panic!("{row}")).size.height);
+        assert!(
+            heights.iter().all(|height| (*height - heights[0]).abs() < px(0.5)),
+            "{heights:?}"
+        );
+    }
+
+    // 4rtofl/Gasho.GPUI#1226's 2 and 3: the agents' own tools are over the line, and Gasho's under it, in Qwen Code
+    // 「回答を簡略化」 alone.
+    #[test]
+    fn the_line_is_between_the_tools_of_the_agents_and_those_of_gasho() {
         for (agent, has) in [
-            ("claude", &every[..]),
-            ("codex", &every[1..]),
-            ("antigravity", &every[2..]),
-            ("qwen", &every[2..5]),
+            ("claude", &EVERY[..]),
+            ("codex", &EVERY[1..]),
+            ("antigravity", &EVERY[2..]),
+            ("qwen", &EVERY[2..5]),
         ] {
             let mut app = TestAppContext::single();
             let (root, cx) = window(&mut app, that_simplifies(all(agent, json!({})), agent));
-            let said: Vec<_> = has.iter().map(|(_, name)| *name).collect();
-            assert_eq!(names(&root, cx), said, "{agent}");
-            assert_eq!(title(&root, cx), said.join("・"), "{agent}");
-            click(&root, cx, "pick-tools");
-            assert!(
-                bounds(&root, cx, "tools-picker").is_some(),
-                "the menu of {agent} is open"
-            );
-            let rows: Vec<_> = (has.iter())
-                .map(|(row, _)| cx.debug_bounds(row).unwrap_or_else(|| panic!("{agent}: {row}")))
-                .collect();
-            let line = cx.debug_bounds("tools-line");
-            assert_eq!(line.is_some(), agent != "qwen", "{agent}");
-            for (at, pair) in rows.windows(2).enumerate() {
-                let between = pair[1].top() - pair[0].bottom();
-                if has[at + 1].0 == "orchestration-row" {
-                    let line = line.unwrap_or_else(|| panic!("the line of {agent}"));
-                    assert!(
-                        pair[0].bottom() < line.top() && line.bottom() < pair[1].top(),
-                        "{agent}: {line:?} between {pair:?}"
-                    );
-                } else {
-                    // No room for a line.
-                    assert!(between.abs() < px(6.), "{agent}: {pair:?}");
-                }
-            }
+            has_the_line_over(&root, cx, has, Some("simplify-row"), agent);
+        }
+    }
+
+    // 4rtofl/Gasho.GPUI#1226's 4: an agent that does not take 「回答を簡略化」.
+    #[test]
+    fn the_line_is_over_the_orchestration_without_simplify() {
+        let has = [EVERY[0], EVERY[1], EVERY[2], EVERY[3], EVERY[5]];
+        for (agent, has) in [("claude", &has[..]), ("codex", &has[1..]), ("antigravity", &has[2..])] {
+            let mut app = TestAppContext::single();
+            let (root, cx) = window(&mut app, all(agent, json!({})));
+            has_the_line_over(&root, cx, has, Some("orchestration-row"), agent);
+        }
+    }
+
+    // 4rtofl/Gasho.GPUI#1226's 5: a line with nothing on one of its sides is not drawn.
+    #[test]
+    fn there_is_no_line_with_the_tools_of_the_agents_or_of_gasho_alone() {
+        let cases: [(&[&str], &[(&str, &str)]); 4] = [
+            (&["model", "plan", "goal"], &EVERY[2..4]),
+            (&["model", "simplify"], &EVERY[4..5]),
+            (&["model", "orchestration"], &EVERY[5..]),
+            (&["model", "simplify", "orchestration"], &EVERY[4..]),
+        ];
+        for (operations, has) in cases {
+            let mut app = TestAppContext::single();
+            let (root, cx) = window(&mut app, machine(FEATURES, "antigravity", operations, &json!({})));
+            has_the_line_over(&root, cx, has, None, &operations.join("・"));
+        }
+    }
+
+    // 4rtofl/Gasho.GPUI#1226's 6: down over the line to the last row, and up over it to the first.
+    #[test]
+    fn the_keys_come_to_every_row_over_and_under_the_line() {
+        let mut app = TestAppContext::single();
+        let (root, cx) = window(&mut app, that_simplifies(all("claude", json!({})), "claude"));
+        assert!(bounds(&root, cx, "pick-tools").is_some());
+        cx.update(|window, cx| {
+            let tools = root.read(cx).composer.read(cx).toolbar_focus.tools.clone();
+            window.focus(&tools, cx);
+        });
+        cx.run_until_parked();
+        let switched = |cx: &mut VisualTestContext| -> Vec<bool> {
+            assert!(bounds(&root, cx, "tools-picker").is_some(), "the menu stays open");
+            tools(&root, cx).into_iter().map(|(_, on)| on).collect()
+        };
+        cx.simulate_keystrokes("enter");
+        for (at, (_, name)) in EVERY.iter().enumerate() {
+            cx.simulate_keystrokes(if at == 0 { "space" } else { "down space" });
+            let on: Vec<_> = (0..EVERY.len()).map(|row| row <= at).collect();
+            assert_eq!(switched(cx), on, "down to {name}");
+        }
+        for (at, (_, name)) in EVERY.iter().enumerate().rev() {
+            cx.simulate_keystrokes(if at + 1 == EVERY.len() { "enter" } else { "up enter" });
+            let on: Vec<_> = (0..EVERY.len()).map(|row| row < at).collect();
+            assert_eq!(switched(cx), on, "up to {name}");
         }
     }
 
