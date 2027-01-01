@@ -283,6 +283,51 @@ fn a_password_that_is_not_right_is_asked_for_again_and_a_right_one_is_not() {
 }
 
 #[test]
+fn a_password_is_there_for_each_ssh_that_runs_at_once() {
+    let lan = Lan::new(&[("studio", "auth=password")]);
+    let to = place("studio", "").target();
+    let password = |_| Answer::Password(Password::new(SECRET));
+    lan.connect("studio", password).unwrap();
+    std::thread::scope(|scope| {
+        let runs: Vec<_> = (0..4)
+            .map(|_| scope.spawn(|| lan.ssh.run(&to, "sleep 0.2; echo here\n")))
+            .collect();
+        for run in runs {
+            assert_eq!(run.join().unwrap().as_deref(), Ok("here\n"));
+        }
+    });
+}
+
+#[test]
+fn a_password_changed_on_the_machine_since_is_asked_for_again() {
+    let lan = Lan::new(&[("studio", "auth=password")]);
+    let password = |_| Answer::Password(Password::new(SECRET));
+    lan.connect("studio", password).unwrap();
+    fs::write(lan.dir.join("secret"), "another").unwrap();
+    let mut asked = 0;
+    let connected = lan.connect("studio", |ask| {
+        asked += 1;
+        assert!(matches!(ask, Ask::Password { .. }), "{ask:?}");
+        Answer::Password(Password::new("another"))
+    });
+    assert!(connected.is_ok(), "{connected:?}");
+    assert_eq!(asked, 1);
+}
+
+#[test]
+fn an_ssh_that_is_not_waited_for_any_more_ends() {
+    let lan = Lan::new(&[("build-01", "")]);
+    let (ssh, running) = lan.ssh.stoppable();
+    let to = place("build-01", "").target();
+    let (ends, ended) = mpsc::channel();
+    std::thread::spawn(move || ends.send(ssh.run(&to, "exec sleep 60\n")));
+    std::thread::sleep(std::time::Duration::from_millis(200));
+    drop(running);
+    let came = ended.recv_timeout(std::time::Duration::from_secs(10));
+    assert!(matches!(came, Ok(Err(_))), "{came:?}");
+}
+
+#[test]
 fn a_machine_that_does_not_answer_says_so() {
     let lan = Lan::new(&[]);
     let Err(Trouble::Unreachable(why)) = lan.connect("gone", nothing_asked) else {

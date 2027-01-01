@@ -175,6 +175,15 @@ struct Met {
     fingerprints: HashSet<String>,
 }
 
+impl Met {
+    /// `password` was not right for `prompt`: another given meanwhile stays.
+    fn forget(&mut self, prompt: &str, password: &Password) {
+        if self.passwords.get(prompt) == Some(password) {
+            self.passwords.remove(prompt);
+        }
+    }
+}
+
 /// What came of one `ssh`.
 struct Ended {
     ok: bool,
@@ -370,9 +379,16 @@ impl Ssh {
             given_up: status.is_none(),
             asked_password: turn.asked_password,
         };
-        // Right, whatever came of the command, unless ssh says otherwise.
-        if !ended.given_up && !ended.err.contains("Permission denied (") {
-            self.met().passwords.extend(turn.given);
+        if !ended.given_up {
+            let mut met = self.met();
+            if ended.err.contains("Permission denied (") {
+                for (prompt, password) in &turn.given {
+                    met.forget(prompt, password);
+                }
+            } else {
+                // Right, whatever came of the command.
+                met.passwords.extend(turn.given);
+            }
         }
         Ok(ended)
     }
@@ -397,8 +413,15 @@ impl Ssh {
             Prompt::Password => {
                 turn.asked_password = true;
                 let refused = turn.given.remove(prompt);
-                // Right before, it may have been changed on the machine since: it is given once.
-                let known = self.met().passwords.remove(prompt).filter(|_| refused.is_none());
+                // Right before, it may have been changed on the machine since: it is given once. It stays for the other ssh
+                // that runs meanwhile.
+                let known = match &refused {
+                    None => self.met().passwords.get(prompt).cloned(),
+                    Some(refused) => {
+                        self.met().forget(prompt, refused);
+                        None
+                    }
+                };
                 let password = match known {
                     Some(password) => password,
                     None => {
