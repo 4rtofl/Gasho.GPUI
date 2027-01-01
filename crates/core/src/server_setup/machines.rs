@@ -212,7 +212,7 @@ impl Machines {
         user.clone_into(&mut place.user);
         place.port = port;
         place.name = (!name.is_empty() && name != host).then(|| name.to_owned());
-        let rejoin = other && std::mem::replace(&mut machine.added, machine.added && !other);
+        let rejoin = other && std::mem::take(&mut machine.added);
         if rejoin && self.relay == Some(id) {
             self.relay = None;
         }
