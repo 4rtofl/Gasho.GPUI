@@ -82,9 +82,9 @@ pub type Opened = Box<dyn Fn(String) + Send + Sync>;
 
 - `log`：アプリの実行ログの 1 行（[run-log.md](run-log.md)）。`level` は `error`・`warn`・`info`・`debug` のどれか、`from` は行を書いた部分の名前、`text` は秘密を隠した文です。時刻と長さの上限は、殻が決めます。ページの [`log`](web-host.md#実行ログ) と同じ中身です
 - 既定の実装は何もしないので、殻は、残すようにするまで書かなくてかまいません（残すのは [4rtofl/Gasho.Epic#2242](https://github.com/4rtofl/Gasho.Epic/issues/2242)）
-- 画面のスレッドのほか、どのスレッドからも呼びます。panic したスレッドからも呼ぶので、待ったり panic したりしてはいけません。この中で、crate `log` のマクロを使ってはいけません（下の `forward` から、また `log` に戻ります）
+- 画面のスレッドのほか、どのスレッドからも呼びます。panic したスレッドからも呼ぶので、待ったり panic したりしてはいけません。この中で crate `log` のマクロを使うと、その行は、下の `forward` に渡しても `log` には戻らず、残りません
 - lib は、`app::run` の中で、最初の行（起動と版）を書き、panic を書くようにします
-- 依存の crate の警告は、crate `log` の logger に届きます。logger はプロセスに 1 つで、殻が先に登録します。殻の logger は、届いた `log::Record` を `gasho_gpui::runlog::forward` にも渡します。`forward` は、警告とエラーだけを `log` に渡し、ほかは捨てます
+- 依存の crate の警告は、crate `log` の logger に届きます。logger はプロセスに 1 つで、殻が先に登録します。殻の logger は、届いた `log::Record` を `gasho_gpui::runlog::forward` にも渡します。`forward` は、警告とエラーだけを `log` に渡し、ほかは捨てます。ほかの crate の行が値を含むときは、文の代わりに、書いた場所（ファイルと行）を渡します（[run-log.md](run-log.md#残さないもの)）
 
 ## 殻を通さないもの
 

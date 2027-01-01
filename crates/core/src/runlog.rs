@@ -81,27 +81,29 @@ pub fn write(level: Level, from: &str, text: &str) {
     kept::write(level, from, text);
 }
 
-/// Writes what `event` says of the connection to gasho-hub. While it is tried again, why it is gone is told once.
+/// Why the connection to gasho-hub is gone, as it was told last, until it is back.
+static LOST: Mutex<Option<String>> = Mutex::new(None);
+
+/// Writes what `event` says of the connection to gasho-hub. Why it is gone is [`lost`]'s.
 pub fn link(event: &Event) {
-    static LOST: Mutex<Option<String>> = Mutex::new(None);
-    let now = match event {
-        Event::Connected => None,
-        Event::Reconnecting { error } => Some(error.clone()),
-        Event::Unauthorized => Some("the device is not registered any more".to_owned()),
-        Event::Protocol(Some(mismatch)) => {
-            write(Level::Warn, "hub", &mismatch.to_string());
-            return;
+    match event {
+        Event::Connected => {
+            *LOST.lock().unwrap_or_else(PoisonError::into_inner) = None;
+            write(Level::Info, "hub", "connected");
         }
+        Event::Protocol(Some(mismatch)) => write(Level::Warn, "hub", &mismatch.to_string()),
         // Of what came, nothing: it may be a conversation's.
-        _ => return,
-    };
-    let mut lost = LOST.lock().unwrap_or_else(PoisonError::into_inner);
-    match &now {
-        None => write(Level::Info, "hub", "connected"),
-        Some(why) if *lost != now => write(Level::Warn, "hub", &format!("disconnected: {why}")),
-        Some(_) => {}
+        _ => {}
     }
-    *lost = now;
+}
+
+/// Writes why the connection to gasho-hub is gone: once, while it is tried again. `why` has nothing that gasho-hub wrote.
+pub fn lost(why: &str) {
+    let before = (LOST.lock().unwrap_or_else(PoisonError::into_inner)).replace(why.to_owned());
+    // No longer locked: a page or the app of Android is called with the line.
+    if before.as_deref() != Some(why) {
+        write(Level::Warn, "hub", &format!("disconnected: {why}"));
+    }
 }
 
 /// Writes where and why the app panicked, for the hook of a page and of Android: on a computer gasho-log has its own.
@@ -118,14 +120,21 @@ pub fn panicked(info: &std::panic::PanicHookInfo) {
     );
 }
 
-/// Writes what a crate told by the crate `log`, if it is a warning or an error: what is less may hold anything.
+/// Writes what a crate told by the crate `log`, if it is a warning or an error: what is less may hold anything. So may
+/// the values in one of another crate, as of a file or a URL it reads: only where it was told is kept of that.
 pub fn forward(record: &log::Record) {
     let level = match record.level() {
         log::Level::Error => Level::Error,
         log::Level::Warn => Level::Warn,
         _ => return,
     };
-    write(level, record.target(), &record.args().to_string());
+    let text = match record.args().as_str() {
+        None if !record.target().starts_with("gasho_gpui") => {
+            format!("at {}:{}", record.file().unwrap_or("?"), record.line().unwrap_or(0))
+        }
+        _ => record.args().to_string(),
+    };
+    write(level, record.target(), &text);
 }
 
 /// What the crates tell by the crate `log`, gpui among them.

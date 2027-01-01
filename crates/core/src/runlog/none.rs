@@ -14,5 +14,7 @@ pub fn hide(_secret: &str) {}
 
 pub fn link(_event: &Event) {}
 
+pub fn lost(_why: &str) {}
+
 #[cfg(target_family = "wasm")]
 pub fn panicked(_info: &std::panic::PanicHookInfo) {}

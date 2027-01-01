@@ -9,6 +9,7 @@
 //!
 //! Built on the other platforms for its tests alone.
 
+use std::cell::Cell;
 use std::pin::Pin;
 use std::sync::{Arc, PoisonError, RwLock};
 
@@ -53,7 +54,7 @@ pub trait Host: Send + Sync {
 
     /// Keeps a line of the app's log ([`crate::runlog`]), which has no secrets: of the `level` "error", "warn", "info" or
     /// "debug", said by the part `from` of the app. Called on any thread, one that panicked too: it neither waits nor
-    /// panics, nor tells anything by the crate `log`, which would come back here. Nothing is kept unless the shell does.
+    /// panics. What it tells by the crate `log` meanwhile is not given to it. Nothing is kept unless the shell does.
     fn log(&self, level: &str, from: &str, text: &str) {
         let _ = (level, from, text);
     }
@@ -109,8 +110,17 @@ pub fn set_badge(count: usize) -> Result<(), String> {
     host()?.set_badge(count)
 }
 
+/// Gives the shell a line of the app's log ([`crate::runlog`]).
 pub fn log(level: &str, from: &str, text: &str) {
+    thread_local! {
+        /// Whether this thread is giving the host a line: what is told of as it takes one would come back here.
+        static GIVING: Cell<bool> = const { Cell::new(false) };
+    }
+    if GIVING.replace(true) {
+        return;
+    }
     if let Ok(host) = host() {
         host.log(level, from, text);
     }
+    GIVING.set(false);
 }

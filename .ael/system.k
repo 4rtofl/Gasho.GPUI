@@ -192,7 +192,7 @@ ael.Component("hub_client") {
         ael.Use(ref.component("screen_state")) {purpose = "/ws/client の HubToClient・ClientToHub の型で読み書きする。"}
         ael.Use(ref.component("http_stack")) {purpose = "デスクトップで、HTTP・WebSocket・TLS で gasho-hub とやりとりする。"}
         ael.Use(ref.component("web_host")) {purpose = "wasm32 で、HTTP と WebSocket をページに頼む。"}
-        ael.Use(ref.component("run_log")) {purpose = "端末のトークンを、実行ログで隠すものに足す。"}
+        ael.Use(ref.component("run_log")) {purpose = "端末のトークンを、実行ログで隠すものに足す。つながったことと切れた理由を、実行ログに書く。"}
     ]
     forbids = [
         ael.Forbid(ref.component("gpui")) {per = [ref.decision("connection_on_its_own_thread")]}
@@ -539,7 +539,7 @@ ael.Component("run_log") {
     description = "Gasho Canary だけが持つ（4rtofl/Gasho.GPUI#1257、docs/run-log.md）。デスクトップでは、Gasho.Daemon の crate gasho-log でファイルに書く（crates/core/src/runlog/files.rs）。wasm32 ではページに、Android では殻に渡す（crates/core/src/runlog/page.rs・crates/core/src/runlog/android.rs）。Gasho では、何もしない crates/core/src/runlog/none.rs を代わりに組む。会話・入力欄の文・返答の中身は、ここに渡さない。"
     parent = ref.component("core")
     uses = [
-        ael.Use(ref.component("hub_client")) {purpose = "接続の出来事（ws::Event）から、切れた理由を読む。"}
+        ael.Use(ref.component("hub_client")) {purpose = "接続の出来事（ws::Event）から、つながったことと、プロトコルの版が合わないことを読む。"}
         ael.Use(ref.component("local_config")) {purpose = "設定ファイルを別の所に置いたときに、ログもその隣に置くために、その環境変数の名前を読む。"}
         ael.Use(ref.component("edition")) {purpose = "ログのフォルダーと行に出す、アプリの ID を読む。"}
         ael.Use(ref.component("web_host")) {purpose = "wasm32 で、行をページに渡す。"}

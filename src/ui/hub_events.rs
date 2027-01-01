@@ -162,7 +162,6 @@ impl Root {
     }
 
     pub(super) fn take_event(&mut self, event: ws::Event, after: &mut AfterEvents, cx: &mut Context<Self>) {
-        gasho_gpui::runlog::link(&event);
         if matches!(event, ws::Event::Connected | ws::Event::Reconnecting { .. }) {
             self.answers_lost(after, cx);
             trial::server_setup_lost(self, cx);

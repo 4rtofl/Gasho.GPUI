@@ -6,6 +6,8 @@
 //! and the WebSocket of gasho-hub with the device's cookie, the settings kept, files, notifications and the badge. It
 //! puts them on `globalThis.gashoHost` before it starts the app; docs/web-host.md is what the two agreed on.
 
+use std::cell::Cell;
+
 use js_sys::{Array, Function, Object, Promise, Reflect, Uint8Array};
 use wasm_bindgen::prelude::*;
 use wasm_bindgen_futures::JsFuture;
@@ -73,8 +75,8 @@ extern "C" {
     fn failed(this: &GashoHost, message: &str) -> Result<(), JsValue>;
 
     /// None in a page from before it took the lines of the log.
-    #[wasm_bindgen(method, getter, js_name = log)]
-    fn can_log(this: &GashoHost) -> Option<Function>;
+    #[wasm_bindgen(method, getter, catch, js_name = log)]
+    fn can_log(this: &GashoHost) -> Result<Option<Function>, JsValue>;
 
     #[wasm_bindgen(method, catch)]
     fn log(this: &GashoHost, line: &Object) -> Result<(), JsValue>;
@@ -127,7 +129,7 @@ pub fn failed(message: &str) {
 fn log_host() -> Option<GashoHost> {
     let host = host().ok()?;
     let known = host.version().as_f64() == Some(f64::from(VERSION));
-    (known && host.can_log().is_some()).then_some(host)
+    (known && host.can_log().ok().flatten().is_some()).then_some(host)
 }
 
 pub fn takes_log() -> bool {
@@ -136,10 +138,18 @@ pub fn takes_log() -> bool {
 
 /// Gives the page a line of the app's log ([`crate::runlog`]), to keep with the time it came, where it takes them.
 pub fn log(level: &str, from: &str, text: &str) {
+    thread_local! {
+        /// Whether this thread is giving the host a line: what is told of as it takes one would come back here.
+        static GIVING: Cell<bool> = const { Cell::new(false) };
+    }
+    if GIVING.replace(true) {
+        return;
+    }
     if let Some(host) = log_host() {
         let line = object(&[("level", level.into()), ("from", from.into()), ("text", text.into())]);
         host.log(&line).ok();
     }
+    GIVING.set(false);
 }
 
 /// Tells the page of a panic too, after what the hook set before does (the browser's console).
