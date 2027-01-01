@@ -3,7 +3,7 @@
 // SPDX-License-Identifier: MPL-2.0
 
 //! The run log of Gasho Canary itself (crates/core/src/runlog.rs, docs/run-log.md): 4rtofl/Gasho.GPUI#1257's completion
-//! conditions 1, 5, 6, 8, 9 and 10. Those of the files alone are in crates/core/tests/suite/run_log.rs.
+//! conditions 1, 5, 8, 9 and 10. Those of the files alone are in crates/core/tests/suite/run_log.rs.
 
 // Gasho has no such log (scripts/stable-deps.test.ts).
 #![cfg(feature = "canary")]
@@ -175,9 +175,9 @@ mod open {
         }
     }
 
-    // 完了の条件 1・6・8
+    // 完了の条件 1・8。gasho-hub が書いた文は、会話でも、形で分からない登録コードでもありうるので残らない
     #[test]
-    fn the_log_has_the_start_with_the_version_and_why_the_connection_was_cut_without_the_token() {
+    fn the_log_has_the_start_with_the_version_and_the_codes_of_the_cuts_without_what_the_hub_wrote() {
         let home = temp_dir("run-log-open");
         let open = Open::start(home.clone(), &logs(&home));
         let start = open.line("the start", |line| line["from"] == "start");
@@ -192,18 +192,21 @@ mod open {
         let at = start["at"].as_str().unwrap();
         assert!(at.len() == 24 && at.ends_with('Z') && at.starts_with("20"), "{at}");
 
-        let session = "0b7e8d52-6a53-4c0e-9f5e-1f4f0c8f7a11";
-        open.connected()
-            .close_with(4000, &format!("{TOKEN} in /home/a/repo of {session}"));
+        let wrote = ["打ち合わせの内容は社外秘", "abcd2345", TOKEN];
+        open.connected().close_with(4000, &wrote.join(" "));
         let cut = open.line("why it was cut", |line| {
             line["from"] == "hub" && line["level"] == "warn"
         });
-        let text = cut["text"].as_str().unwrap();
-        for part in ["4000", "/home/a/repo", session] {
-            assert!(text.contains(part), "{part}: {text}");
+        assert_eq!(cut["text"], "disconnected: closed (4000)");
+        // What it always says itself is kept.
+        open.connected().close_with(4401, "registration revoked");
+        open.line("why it ended", |line| {
+            line["text"] == "disconnected: closed (4401: registration revoked)"
+        });
+        let held = open.held();
+        for words in wrote {
+            assert!(!held.contains(words), "{words}: {held}");
         }
-        open.connected();
-        assert!(!open.held().contains(TOKEN), "{}", open.held());
     }
 
     // 完了の条件 5

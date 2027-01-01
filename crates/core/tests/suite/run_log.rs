@@ -80,7 +80,10 @@ fn lines(dir: &Path) -> Vec<Line> {
     (names(dir).iter().map(|name| held(dir, name)))
         .flat_map(|text| {
             let read = |line: &str| Line::parse(line).unwrap_or_else(|| panic!("{line}"));
-            text.lines().map(read).collect::<Vec<_>>()
+            // Before the line of a panic there is an empty one, where the line before it was whole.
+            (text.lines().filter(|line| !line.is_empty()))
+                .map(read)
+                .collect::<Vec<_>>()
         })
         .collect()
 }
@@ -193,7 +196,7 @@ fn past_the_total_the_oldest_files_go_first_and_the_one_being_written_stays() {
 fn a_log_that_cannot_be_written_stops_nothing() {
     if is_again() {
         runlog::start();
-        runlog::link(&Event::Reconnecting { error: "cut".into() });
+        runlog::lost("cut");
         log::error!("a warning of a crate's");
         runlog::hide("a-secret-told-meanwhile");
         runlog::stopped();
@@ -223,33 +226,43 @@ fn a_log_that_cannot_be_written_stops_nothing() {
     }
 }
 
-// 完了の条件 6。設定から読んだトークンは tests/run_log.rs
+// 完了の条件 6。アプリが組み立てたエラーで確かめる
 #[test]
-fn the_token_of_a_registration_is_hidden_from_then_on_and_folders_and_sessions_stay() {
+fn the_token_of_a_registration_or_of_the_settings_is_hidden_in_an_error_and_folders_and_sessions_stay() {
     // Of no form by which a token is known.
-    const TOKEN: &str = "plain-words-that-are-a-token";
+    const GIVEN: &str = "plain-words-that-are-a-token";
+    const KEPT: &str = "other-words-that-are-a-token";
     let dir = temp_dir("run-log-token");
     let server = Server::start(|request| match request.route().as_str() {
         "GET /api/health" => health(1),
+        "GET /api/me" => Reply::json(200, r#"{"id":"d1","name":"desk"}"#),
         "POST /api/pair" => Reply::json(201, r#"{"id":"d1","name":"desk"}"#)
-            .header("set-cookie", &format!("gasho_device=d1.{TOKEN}; Path=/")),
+            .header("set-cookie", &format!("gasho_device=d1.{GIVEN}; Path=/")),
         _ => not_found(),
     });
     let (agent, config) = (agent(), dir.join("gpui.json"));
     let paired = block_on(session::pair(&agent, &config, &server.url, "desk", "ABCDEF23"));
-    assert_eq!(paired.unwrap().device.token, TOKEN);
+    assert_eq!(paired.unwrap().device.token, GIVEN);
+    let settings = serde_json::json!({ "server": server.url, "deviceId": "d1", "token": KEPT, "name": "desk" });
+    fs::write(&config, settings.to_string()).unwrap();
+    let connected = block_on(session::connect(&agent, &config));
+    assert_eq!(connected.unwrap().unwrap().device.token, KEPT);
 
     let logs = dir.join("logs");
     let (log, _) = log_at(&logs, NOW, |_| {});
     let session = "0b7e8d52-6a53-4c0e-9f5e-1f4f0c8f7a11";
-    log.write(
-        Level::Error,
-        "hub",
-        &format!("{TOKEN} refused in /home/a/repo of {session}, as gasho_device=d1.{TOKEN}"),
-    );
+    for token in [GIVEN, KEPT] {
+        let error = std::io::Error::other(format!("/home/a/repo of {session} is not read with {token}"));
+        log.write(Level::Error, "files", &format!("not read: {error}"));
+    }
     let all = held(&logs, "20270102-000.jsonl");
-    assert!(!all.contains(TOKEN), "{all}");
-    assert!(all.contains("/home/a/repo") && all.contains(session), "{all}");
+    assert!(!all.contains(GIVEN) && !all.contains(KEPT), "{all}");
+    for line in lines(&logs) {
+        assert!(
+            line.text.contains("/home/a/repo") && line.text.contains(session),
+            "{all}"
+        );
+    }
 }
 
 // 完了の条件 7
@@ -297,11 +310,16 @@ fn a_text_that_was_cut_within_a_letter_is_not_in_the_panic_s_line() {
     assert!(all.iter().all(|line| !line.text.contains("what was said")), "{all:?}");
 }
 
-// 完了の条件 9。gpui が出すものは tests/run_log.rs
+// 完了の条件 9。gpui が出すものは tests/run_log.rs、ファイルの中身を含むものは src/ui/media_tests.rs
 #[test]
 fn the_warnings_of_the_crates_are_kept_and_what_they_tell_besides_is_not() {
     if is_again() {
         runlog::start();
+        // Of a file or a URL it read, for all that is known: where it was told is kept.
+        let read = std::hint::black_box("private-project-name");
+        log::warn!(target: "usvg::parser", "Mask '{read}' has an invalid size.");
+        // Of this app's own crates: they choose what they say.
+        log::warn!(target: "gasho_gpui_core::hub", "{} tries", std::hint::black_box(3));
         log::error!(target: "gpui::window", "no window");
         log::warn!(target: "gpui::text_system", "no font");
         log::info!(target: "gpui::window", "what was typed");
@@ -319,9 +337,16 @@ fn the_warnings_of_the_crates_are_kept_and_what_they_tell_besides_is_not() {
     let told: Vec<_> = (all.iter().skip(1))
         .map(|line| (line.level, line.from.as_str(), line.text.as_str()))
         .collect();
+    let (_, from, text) = told[0];
+    assert!(
+        from == "usvg::parser" && text.starts_with("at ") && text.contains("run_log.rs:"),
+        "{told:?}"
+    );
+    assert!(!text.contains("private-project-name"), "{told:?}");
     assert_eq!(
-        told,
+        told[1..],
         [
+            (Level::Warn, "gasho_gpui_core::hub", "3 tries"),
             (Level::Error, "gpui::window", "no window"),
             (Level::Warn, "gpui::text_system", "no font"),
         ]
@@ -333,14 +358,12 @@ fn the_warnings_of_the_crates_are_kept_and_what_they_tell_besides_is_not() {
 fn why_the_connection_is_gone_is_told_once_until_it_changes_or_is_back() {
     if is_again() {
         runlog::start();
-        let lost = |error: &str| runlog::link(&Event::Reconnecting { error: error.into() });
         runlog::link(&Event::Connected);
-        lost("closed (1001)");
-        lost("refused");
-        lost("refused");
+        runlog::lost("closed (1001)");
+        runlog::lost("not opened: refused");
+        runlog::lost("not opened: refused");
         runlog::link(&Event::Connected);
-        lost("refused");
-        runlog::link(&Event::Unauthorized);
+        runlog::lost("not opened: refused");
         return;
     }
     let dir = temp_dir("run-log-link");
@@ -358,14 +381,9 @@ fn why_the_connection_is_gone_is_told_once_until_it_changes_or_is_back() {
         [
             (Level::Info, "hub", "connected"),
             (Level::Warn, "hub", "disconnected: closed (1001)"),
-            (Level::Warn, "hub", "disconnected: refused"),
+            (Level::Warn, "hub", "disconnected: not opened: refused"),
             (Level::Info, "hub", "connected"),
-            (Level::Warn, "hub", "disconnected: refused"),
-            (
-                Level::Warn,
-                "hub",
-                "disconnected: the device is not registered any more"
-            ),
+            (Level::Warn, "hub", "disconnected: not opened: refused"),
         ]
     );
 }
