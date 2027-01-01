@@ -7,7 +7,7 @@
 //! and what is beside Gasho is installed and logged in to, a machine at a time. The dialogs are the setup's; what is
 //! under them is `ui/settings/machines.rs`, which reads the rest here.
 //!
-//! How a machine is connected to stays on this device ([`kept`]), and a password is kept nowhere.
+//! How a machine is connected to stays on this device ([`KeptMachines`]), and a password is kept nowhere.
 
 use std::time::Duration;
 
@@ -93,6 +93,9 @@ pub(in crate::ui) fn open_setup_over(root: &mut Root, cx: &mut Context<Root>) {
             }
         })
         .detach();
+    } else if let Some(over) = &root.setup.over {
+        // The setup may have added more meanwhile.
+        over.update(cx, |over, _| over.machines.read());
     }
     follow_over(root, cx);
 }
@@ -250,7 +253,6 @@ impl Setup {
 
     /// 「保存」 of it: its name is changed in Gasho too.
     pub(super) fn rewritten(&mut self, id: u64, cx: &mut Context<Self>) {
-        self.keep_machines();
         self.dialog = None;
         self.restage(cx);
         let Some(place) = self.machines.get(id).map(|machine| &machine.place) else {
@@ -273,9 +275,11 @@ impl Setup {
             self.dialog = None;
             self.restage(cx);
         }
-        let id = self.machines.joined(place, os, false);
-        self.machines.leave(id);
-        self.keep_machines();
+        let id = self.machines.change(|machines| {
+            let id = machines.joined(place, os, false);
+            machines.leave(id);
+            id
+        });
         match what {
             Joins::New { .. } => self.take_in(id, cx),
             Joins::Listed(_) => self.start_again(id, cx),
@@ -378,8 +382,7 @@ impl Setup {
     fn came_in(&mut self, machine: u64, came: Result<String, String>, cx: &mut Context<Self>) {
         match came {
             Ok(device) => {
-                self.machines.registered(machine, &device);
-                self.keep_machines();
+                (self.machines).change(|machines| machines.registered(machine, &device));
                 let told = self.told.iter().any(|told| told.id == device);
                 if let Some(over) = self.over.as_mut().filter(|_| told) {
                     over.coming.retain(|coming| coming.machine != machine);

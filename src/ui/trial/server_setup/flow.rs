@@ -48,7 +48,7 @@ impl Setup {
         cx.spawn(async move |this, cx| {
             let known = known.await;
             this.update(cx, |this, cx| {
-                this.machines.know(known);
+                this.machines.change(|machines| machines.know(known));
                 cx.notify();
             })
             .ok();
@@ -62,7 +62,7 @@ impl Setup {
             return;
         };
         if machine.added {
-            self.machines.leave(id);
+            self.machines.change(|machines| machines.leave(id));
         } else if self.joins(id) {
             self.joining = None;
         } else if self.joining.is_none() {
@@ -184,15 +184,14 @@ impl Setup {
         cx.notify();
     }
 
-    fn joined(&mut self, what: Joins, place: Place, os: String, cx: &mut Context<Self>) {
+    pub(super) fn joined(&mut self, what: Joins, place: Place, os: String, cx: &mut Context<Self>) {
         self.joining = None;
         if self.over.is_some() {
             return self.joined_over(what, place, os, cx);
         }
         let for_relay = what == Joins::New { for_relay: true };
         // A machine of the list may have been edited since to be another: it is the one connected to that is added.
-        self.machines.joined(place, os, for_relay);
-        self.keep_machines();
+        self.machines.change(|machines| machines.joined(place, os, for_relay));
         if for_relay {
             self.show(Dialog::Confirm { picking: false }, cx);
         } else if matches!(self.dialog, Some(Dialog::Connect)) {
@@ -228,11 +227,6 @@ impl Setup {
         }
     }
 
-    pub(super) fn keep_machines(&self) {
-        // The list is only longer to make again where it cannot be kept.
-        kept::save(&self.config, self.machines.kept()).ok();
-    }
-
     pub(super) fn open_add(&mut self, for_relay: bool, cx: &mut Context<Self>) {
         for field in [&self.fields.name, &self.fields.host, &self.fields.port] {
             Self::write(field, "", cx);
@@ -255,7 +249,7 @@ impl Setup {
         let [name, host, port] =
             [&self.fields.name, &self.fields.host, &self.fields.port].map(|field| Self::field_text(field, cx));
         let written = match of {
-            Some(id) => match self.machines.rewrite(id, &name, &host, &port) {
+            Some(id) => match (self.machines).change(|machines| machines.rewrite(id, &name, &host, &port)) {
                 Ok(()) => return self.rewritten(id, cx),
                 Err(fault) => Err(fault),
             },
@@ -301,13 +295,12 @@ impl Setup {
             &self.fields.port,
         ]
         .map(|field| Self::field_text(field, cx));
-        match self.machines.edit(id, &name, &user, &address, &port) {
+        match (self.machines).change(|machines| machines.edit(id, &name, &user, &address, &port)) {
             Ok(edited) => {
                 self.lost.remove(&id);
                 if self.joins(id) {
                     self.joining = None;
                 }
-                self.keep_machines();
                 self.dialog = None;
                 self.restage(cx);
                 let place = self.machines.get(id).map(|machine| machine.place.clone());
@@ -400,7 +393,7 @@ impl Setup {
     }
 
     pub(super) fn pick_relay(&mut self, id: u64, cx: &mut Context<Self>) {
-        self.machines.pick_relay(id);
+        self.machines.change(|machines| machines.pick_relay(id));
         self.show(Dialog::Confirm { picking: false }, cx);
     }
 
@@ -451,8 +444,7 @@ impl Setup {
             self.root.update(cx, |root, cx| root.register_by_setup(new, cx)).ok();
         }
         if let Ok(Outcome::Registered(device)) = &ended.came {
-            self.machines.registered(ended.machine, device);
-            kept::save(&self.config, self.machines.kept()).ok();
+            (self.machines).change(|machines| machines.registered(ended.machine, device));
         }
         install.ended(ended.machine, ended.part, ended.came);
         self.run_jobs();
@@ -539,8 +531,7 @@ impl Setup {
     }
 
     fn ask(&mut self, asked: Asked, message: impl FnOnce(String) -> ClientToHub) {
-        self.requests += 1;
-        let request_id = format!("{REQUEST}{}", self.requests);
+        let request_id = format!("{REQUEST}{}", REQUESTS.fetch_add(1, Ordering::Relaxed));
         self.asked.insert(request_id.clone(), asked);
         self.out.push(message(request_id));
     }

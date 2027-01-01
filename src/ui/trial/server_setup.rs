@@ -37,6 +37,7 @@ use std::cell::{Cell, RefCell};
 use std::collections::{HashMap, HashSet};
 use std::path::PathBuf;
 use std::rc::Rc;
+use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::mpsc;
 
 pub(in crate::ui) use art::{logo, product_mark, system_mark};
@@ -48,8 +49,7 @@ use gasho_gpui::hub::{self, Error};
 use gasho_gpui::i18n;
 use gasho_gpui::server_setup::hosts::{self, Place};
 use gasho_gpui::server_setup::install::{self, Install, Outcome, Part};
-use gasho_gpui::server_setup::kept;
-use gasho_gpui::server_setup::machines::Machines;
+use gasho_gpui::server_setup::kept::KeptMachines;
 use gasho_gpui::server_setup::software::{Product, Software, Terms};
 use gasho_gpui::server_setup::ssh::{Answer, Running, Ssh};
 use gasho_gpui::state::{AccountLogin, ClientToHub, CommandResult, HubToClient, MachineInfo};
@@ -221,16 +221,19 @@ pub(in crate::ui) fn server_setup_change(root: &mut Root, cx: &mut Context<Root>
 
 /// Takes a message that is the setup's: whether it was.
 pub(in crate::ui) fn server_setup_message(root: &mut Root, message: &HubToClient, cx: &mut Context<Root>) -> bool {
-    let Some(setup) = root.setup.view.clone().or_else(|| root.setup.over.clone()) else {
-        return false;
+    // Both may be there: each knows its own machines, and what it asked itself.
+    let tell = |cx: &mut Context<Root>, told: &dyn Fn(&mut Setup, &mut Context<Setup>)| {
+        for setup in root.setup.view.iter().chain(&root.setup.over) {
+            setup.update(cx, told);
+        }
     };
     match message {
         HubToClient::SetupTool { machine, tool } => {
-            setup.update(cx, |setup, cx| setup.tool_told(machine, (**tool).clone(), cx));
+            tell(cx, &|setup, cx| setup.tool_told(machine, (**tool).clone(), cx));
             true
         }
         HubToClient::CommandResult { request_id, result, .. } if request_id.starts_with(REQUEST) => {
-            setup.update(cx, |setup, cx| setup.answered(request_id, result, cx));
+            tell(cx, &|setup, cx| setup.answered(request_id, result, cx));
             true
         }
         _ => false,
@@ -351,8 +354,9 @@ impl Root {
     }
 }
 
-/// What the requests of the setup are known by.
+/// What the requests of the setup are known by, each with a number no other setup has used.
 const REQUEST: &str = "setup-";
+static REQUESTS: AtomicUsize = AtomicUsize::new(0);
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Page {
@@ -525,12 +529,10 @@ pub(in crate::ui) struct Setup {
     from_app: bool,
     /// This machine alone.
     quick: quick::Quick,
-    /// The app's settings, beside which the machines are kept.
-    config: PathBuf,
     ssh: Ssh,
     home: Option<PathBuf>,
     page: Page,
-    machines: Machines,
+    machines: KeptMachines,
     /// The machines ssh knows were read, or are.
     looked: bool,
     /// The machines that could not be connected to.
@@ -544,7 +546,6 @@ pub(in crate::ui) struct Setup {
     online: bool,
     told: Vec<MachineInfo>,
     asked: HashMap<String, Asked>,
-    requests: usize,
     out: Vec<ClientToHub>,
     /// The accounts there were before a login on a machine with none to use: the one that comes is made its default.
     to_default: Vec<(u64, Product, HashSet<String>)>,
@@ -607,8 +608,7 @@ impl Setup {
             over: is_over.then(Over::default),
             from_app: false,
             quick: quick::Quick::new(&config),
-            machines: Machines::new(kept::load(&config)),
-            config,
+            machines: KeptMachines::open(&config),
             ssh: Ssh::new(me),
             home: hosts::home(),
             page: Page::Welcome,
@@ -622,7 +622,6 @@ impl Setup {
             online: false,
             told: Vec::new(),
             asked: HashMap::new(),
-            requests: 0,
             out: Vec::new(),
             to_default: Vec::new(),
             dialog: None,
@@ -645,6 +644,7 @@ impl Setup {
         self.menu = None;
         self.scroll.set_offset(gpui::Point::default());
         if page == Page::Machines {
+            self.machines.read();
             self.look_for_machines(cx);
         }
         cx.notify();
