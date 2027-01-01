@@ -335,7 +335,7 @@ impl Root {
     }
 
     /// Whether something is written in the view the bubble shows ([`super::PluginView::written`]), which would go with it.
-    #[cfg(not(target_family = "wasm"))]
+    #[cfg(not(any(target_family = "wasm", target_os = "android")))]
     pub(in crate::ui) fn written_in_bubble(&self, cx: &App) -> bool {
         let Screen::Connected(live) = &self.screen else {
             return false;

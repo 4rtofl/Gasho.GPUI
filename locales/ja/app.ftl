@@ -371,3 +371,8 @@ app-direct-registers-both = この機械の gasho-daemon も一緒に登録し�
 app-direct-back = 登録せずに使う
 app-direct-moved = この機械の gasho-daemon が Gasho サーバーに登録されました。この端末も登録すると、続きから使えます。
 app-direct-not-registered = この機械の gasho-daemon を登録できませんでした: { $error }
+
+## Errors of the app of Android that holds this app (src/android_host.rs)
+
+# The host: what the app of Android gives this app, to keep the settings and to show the notifications.
+app-shell-no-host = アプリの殻がホストを渡していません

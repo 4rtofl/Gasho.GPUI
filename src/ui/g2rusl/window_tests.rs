@@ -4,7 +4,7 @@
 
 //! The cards of G2RUSL in the window (4rtofl/Gasho.GPUI#785): each test names the condition of the issue it is for
 //! (完了の条件). The texts are gasho-daemon's own (`tests/fixtures/g2rusl`). Those of 4rtofl/Gasho.GPUI#787 are in
-//! `window_tests/sound.rs`.
+//! `window_tests/sound.rs`, and those of 4rtofl/Gasho.GPUI#788 in `window_tests/scene.rs`.
 
 use std::rc::Rc;
 use std::time::Duration;
@@ -23,8 +23,10 @@ use super::says::Unsent;
 use crate::ui::anim::set_motion_reduced;
 use crate::ui::parts::drawn;
 use crate::ui::tab_stops::session_tests::{self as keys, at, hub, press_and_let_go, redraw, tab_until};
-use crate::ui::{Root, Route, Screen};
+use crate::ui::tests::hub_event;
+use crate::ui::{Root, Route, Screen, SidePanel};
 
+mod scene;
 mod sound;
 
 const BEATS: &str = include_str!("../../../tests/fixtures/g2rusl/beats.g2");
@@ -608,6 +610,46 @@ fn listed_turns() -> Value {
         {"index": 0, "uuid": "u1", "prompt": "見せて", "endTs": "2026-12-13T03:10:00Z"},
         {"index": 2, "uuid": "u2", "prompt": "続けて", "endTs": "2026-12-13T03:40:00Z"}
     ])
+}
+
+/// A window on a conversation of two turns, whose session handed work to the subtasks c1 and c2.
+fn with_subtasks(app: &mut TestAppContext) -> (Entity<Root>, &mut VisualTestContext) {
+    let (root, cx) = entries(app, two_turns(said("a1", "assistant", "分けます。")));
+    root.update(cx, |root, _| {
+        let Screen::Connected(live) = &mut root.screen else {
+            unreachable!("the tests' window is connected")
+        };
+        let subtask = |id: &str| {
+            json!({
+                "sessionId": id, "agent": "claude", "cwd": "/repo", "managed": true, "status": "idle",
+                "launchedBy": {"sessionId": "s1", "cwd": "/repo"}, "subtask": {"firstSessionId": id}
+            })
+        };
+        live.machines.list = serde_json::from_value(json!([{
+            "id": "m1", "name": "box", "connected": true, "sessions": [
+                {"sessionId": "s1", "agent": "claude", "cwd": "/repo", "managed": true, "status": "idle"},
+                subtask("c1"),
+                subtask("c2")
+            ]
+        }]))
+        .expect("a machine");
+        let mut transcript = live.detail.as_mut().expect("open").transcript_mut();
+        transcript.turns = serde_json::from_value(listed_turns()).expect("turns");
+    });
+    (root, cx)
+}
+
+/// Opens the subtask `session` in the panel beside the conversation open, and has gasho-hub answer with its `entries`.
+fn open_beside(root: &Entity<Root>, cx: &mut VisualTestContext, session: &str, entries: &Value) {
+    let session_id = session.to_owned();
+    root.update(cx, |root, cx| root.open_panel(SidePanel::Subtask { session_id }, cx));
+    settle(root, cx);
+    let page = json!({
+        "type": "transcript.page", "machine": "m1", "sessionId": session, "start": 0, "total": 4,
+        "entries": entries, "turns": listed_turns()
+    });
+    root.update(cx, |root, cx| root.ws_event(hub_event(page), cx));
+    settle(root, cx);
 }
 
 /// Shows the page `at`: the card is on the first alone.
@@ -1289,6 +1331,26 @@ fn a_picture_is_beside_the_rest_where_there_is_room_and_nothing_goes_out_of_a_na
     wide(&root, cx, 480.);
     let (picture, rest) = (shown(cx, "g2-picture"), shown(cx, "g2-rest"));
     assert!(picture.bottom() <= rest.top(), "{picture:?} over {rest:?}");
+}
+
+#[test]
+fn the_units_of_small_values_are_12px_and_inside_a_narrow_card() {
+    let mut app = TestAppContext::single();
+    let (root, cx) = window(&mut app, SUN);
+    for width in [1400., 320.] {
+        wide(&root, cx, width);
+        let card = shown(cx, "g2-card").dilate(px(0.5));
+        for (figures, unit) in [("g2-figures-0", "g2-unit-0"), ("g2-figures-2", "g2-unit-2")] {
+            let (figures, unit) = (shown(cx, figures), shown(cx, unit));
+            // As high as a line of 12px.
+            assert!((unit.size.height - px(12. * 1.15)).abs() < px(1.), "{width}: {unit:?}");
+            assert!(unit.left() >= figures.left() && unit.right() <= figures.right() + px(0.5));
+            assert!(
+                figures.left() >= card.left() && figures.right() <= card.right(),
+                "{width}: {figures:?} in {card:?}"
+            );
+        }
+    }
 }
 
 // 完了の条件 7: beside many controls, the picture is where it is seen as the conversation is scrolled.

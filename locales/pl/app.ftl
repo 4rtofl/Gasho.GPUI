@@ -332,3 +332,8 @@ app-direct-registers-both = Zarejestrowany zostanie też gasho-daemon na tym kom
 app-direct-back = Używaj bez rejestracji
 app-direct-moved = gasho-daemon na tym komputerze zarejestrowano na serwerze Gasho. Zarejestruj też to urządzenie, aby kontynuować pracę.
 app-direct-not-registered = Nie udało się zarejestrować gasho-daemon na tym komputerze: { $error }
+
+## Errors of the app of Android that holds this app (src/android_host.rs)
+
+# The host: what the app of Android gives this app, to keep the settings and to show the notifications.
+app-shell-no-host = Aplikacja na Androida nie podała hosta

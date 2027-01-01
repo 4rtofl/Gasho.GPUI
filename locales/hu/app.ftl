@@ -317,3 +317,8 @@ app-direct-registers-both = A gépen futó gasho-daemon is regisztrálva lesz, a
 app-direct-back = Használat regisztráció nélkül
 app-direct-moved = A gépen futó gasho-daemon regisztrálva lett egy Gasho-szerveren. A folytatáshoz regisztrálja ezt az eszközt is.
 app-direct-not-registered = Nem sikerült regisztrálni a gépen futó gasho-daemont: { $error }
+
+## Errors of the app of Android that holds this app (src/android_host.rs)
+
+# The host: what the app of Android gives this app, to keep the settings and to show the notifications.
+app-shell-no-host = Az Android-alkalmazás nem adott meg hostot

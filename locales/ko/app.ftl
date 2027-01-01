@@ -317,3 +317,8 @@ app-direct-registers-both = 이 컴퓨터의 gasho-daemon도 함께 등록되며
 app-direct-back = 등록하지 않고 사용
 app-direct-moved = 이 컴퓨터의 gasho-daemon이 Gasho 서버에 등록되었습니다. 이어서 사용하려면 이 기기도 등록하세요.
 app-direct-not-registered = 이 컴퓨터의 gasho-daemon을 등록하지 못했습니다: { $error }
+
+## Errors of the app of Android that holds this app (src/android_host.rs)
+
+# The host: what the app of Android gives this app, to keep the settings and to show the notifications.
+app-shell-no-host = Android 앱이 호스트를 제공하지 않았습니다

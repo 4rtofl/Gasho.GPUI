@@ -377,3 +377,8 @@ app-direct-registers-both = גם gasho-daemon במחשב הזה יירשם, וה
 app-direct-back = שימוש בלי רישום
 app-direct-moved = בשרת Gasho נרשם gasho-daemon שבמחשב הזה. אחרי רישום המכשיר הזה אפשר להמשיך מאותו מקום.
 app-direct-not-registered = הרישום של gasho-daemon במחשב הזה נכשל: { $error }
+
+## Errors of the app of Android that holds this app (src/android_host.rs)
+
+# The host: what the app of Android gives this app, to keep the settings and to show the notifications.
+app-shell-no-host = אפליקציית Android לא סיפקה מארח

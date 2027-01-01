@@ -4,7 +4,7 @@
 
 //! A 3D model read for the Viewer: the triangles of its surface, and what they are painted with. The process that reads
 //! a file (`reader.rs`) makes one of an stl (`stl.rs`), an obj (`obj.rs`) or a glb (`glb.rs`); the window draws it into
-//! a picture (`draw.rs`), again as it is turned (`model_pane.rs`).
+//! a picture (`draw.rs`, by `gasho_gpui::triangles`), again as it is turned (`model_pane.rs`).
 //!
 //! Whatever the format, x goes to the right, y up, and z toward whoever looks at the front.
 
@@ -22,6 +22,7 @@ use std::ops::Neg;
 use std::sync::OnceLock;
 
 use gasho_gpui::i18n;
+use gasho_gpui::triangles::{WHITE, unit};
 use serde::{Deserialize, Serialize};
 
 use super::formats::{Contents, extension};
@@ -100,7 +101,7 @@ pub(super) struct Model {
 
 /// Triangles painted alike.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
-struct Part {
+pub(super) struct Part {
     /// How many they are, after those of the parts before it.
     count: usize,
     paint: Paint,
@@ -213,7 +214,6 @@ struct Look {
     color: [u8; 4],
 }
 
-const WHITE: [u8; 4] = [255; 4];
 const UNPAINTED: Look = Look {
     normal: [0.; 3],
     place: [0.; 2],
@@ -410,18 +410,4 @@ fn three<'a>(words: &mut impl Iterator<Item = &'a [u8]>) -> Option<[f64; 3]> {
 /// A place of a program that has z up, with y up.
 fn upright<T: Neg<Output = T>>([x, y, z]: [T; 3]) -> [T; 3] {
     [x, z, -y]
-}
-
-fn minus(a: [f32; 3], b: [f32; 3]) -> [f32; 3] {
-    from_fn(|axis| a[axis] - b[axis])
-}
-
-fn dot(a: [f32; 3], b: [f32; 3]) -> f32 {
-    a[0] * b[0] + a[1] * b[1] + a[2] * b[2]
-}
-
-/// `a` made 1 long; none when it is of no length to tell which way it goes.
-fn unit(a: [f32; 3]) -> Option<[f32; 3]> {
-    let length = dot(a, a).sqrt();
-    (length > 0. && length.is_finite()).then(|| a.map(|side| side / length))
 }

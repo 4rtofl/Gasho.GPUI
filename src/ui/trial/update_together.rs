@@ -155,10 +155,10 @@ fn single_ask(target: Target) -> UpdateAsk {
     match target.kind.clone() {
         Kind::Hub => one(None, target),
         Kind::Daemon(id) => one(Some(id), target),
-        #[cfg(not(target_family = "wasm"))]
+        #[cfg(not(any(target_family = "wasm", target_os = "android")))]
         Kind::App => UpdateAsk::App(target.to),
-        // In a page, this app is not updated by itself, and so is not among them.
-        #[cfg(target_family = "wasm")]
+        // In a page and on Android, this app is not updated by itself, and so is not among them.
+        #[cfg(any(target_family = "wasm", target_os = "android"))]
         Kind::App => UpdateAsk::Together(TogetherAsk { targets: vec![target] }),
         Kind::Senju(_) => UpdateAsk::Together(TogetherAsk { targets: vec![target] }),
     }
@@ -437,14 +437,14 @@ pub(in crate::ui) fn update_together_result(
 }
 
 /// Whether the dialog asks of this app among others: the version it names stays the one offered meanwhile.
-#[cfg_attr(target_family = "wasm", allow(dead_code))]
+#[cfg_attr(any(target_family = "wasm", target_os = "android"), allow(dead_code))]
 pub(in crate::ui) fn update_together_asks_app(ask: &TogetherAsk) -> bool {
     ask.targets.iter().any(|target| target.kind == Kind::App)
 }
 
 /// Whether this app, downloaded and checked just now, waits for a run rather than opening again by itself.
-// In a page, the app is not updated by itself: nothing asks.
-#[cfg_attr(target_family = "wasm", allow(dead_code))]
+// In a page and on Android, the app is not updated by itself: nothing asks.
+#[cfg_attr(any(target_family = "wasm", target_os = "android"), allow(dead_code))]
 pub(in crate::ui) fn update_together_holds_app(root: &mut Root) -> bool {
     std::mem::take(&mut root.together.hold_app)
 }
@@ -1064,8 +1064,9 @@ impl Root {
     }
 }
 
-/// In a page, the app is not updated by itself (`no_updates.rs`): none of it is offered, and none is under way.
-#[cfg(target_family = "wasm")]
+/// In a page and on Android, the app is not updated by itself (`no_updates.rs`): none of it is offered, and none is under
+/// way.
+#[cfg(any(target_family = "wasm", target_os = "android"))]
 mod no_app_update {
     use gasho_gpui::trial::update_together::AppStand;
     use gpui::{App, Context};

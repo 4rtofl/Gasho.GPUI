@@ -317,3 +317,8 @@ app-direct-registers-both = gasho-daemon di mesin ini juga didaftarkan, dan grup
 app-direct-back = Pakai tanpa mendaftar
 app-direct-moved = gasho-daemon di mesin ini telah didaftarkan ke server Gasho. Daftarkan juga perangkat ini untuk melanjutkan.
 app-direct-not-registered = Gagal mendaftarkan gasho-daemon di mesin ini: { $error }
+
+## Errors of the app of Android that holds this app (src/android_host.rs)
+
+# The host: what the app of Android gives this app, to keep the settings and to show the notifications.
+app-shell-no-host = Aplikasi Android tidak memberikan host

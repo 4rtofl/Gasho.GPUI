@@ -291,6 +291,7 @@ app-session-missing-on 18b60bb1 2505c934
 app-session-not-gasho ac879c24 7e26e0d4
 app-session-starting ad783c14 a7b09e7d
 app-settings-not-kept 2272376e 51b91087
+app-shell-no-host eab1925e 9972311b
 app-sidebar-not-kept 5f7c25d9 17bb2c31
 app-skills-failed 59976f38 389346f3
 app-skills-loading 31566f5f f7340f22

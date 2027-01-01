@@ -383,3 +383,8 @@ app-direct-registers-both = يُسجَّل أيضًا gasho-daemon على هذه
 app-direct-back = الاستخدام دون تسجيل
 app-direct-moved = سُجّل gasho-daemon على هذه الآلة في خادم Gasho. يمكن المتابعة من حيث توقّف العمل بعد تسجيل هذا الجهاز أيضًا.
 app-direct-not-registered = تعذّر تسجيل gasho-daemon على هذه الآلة: { $error }
+
+## Errors of the app of Android that holds this app (src/android_host.rs)
+
+# The host: what the app of Android gives this app, to keep the settings and to show the notifications.
+app-shell-no-host = لم يوفّر تطبيق Android مضيفًا

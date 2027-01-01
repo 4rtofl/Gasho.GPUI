@@ -317,3 +317,8 @@ app-direct-registers-both = 此机器上的 gasho-daemon 也会一并注册，�
 app-direct-back = 不注册，直接使用
 app-direct-moved = 此机器上的 gasho-daemon 已注册到 Gasho 服务器。把此设备也注册后，即可继续使用。
 app-direct-not-registered = 无法注册此机器上的 gasho-daemon：{ $error }
+
+## Errors of the app of Android that holds this app (src/android_host.rs)
+
+# The host: what the app of Android gives this app, to keep the settings and to show the notifications.
+app-shell-no-host = Android 应用没有提供宿主

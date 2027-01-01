@@ -148,7 +148,7 @@ impl Root {
             Taken::Next(step @ Step::Open(_)) => {
                 self.connected(cx);
                 self.take_step(step, cx);
-                #[cfg(any(target_family = "wasm", all(test, target_os = "linux")))]
+                #[cfg(any(target_family = "wasm", target_os = "android", all(test, target_os = "linux")))]
                 self.ask_to_allow_notices(cx);
             }
             Taken::Next(step) => {

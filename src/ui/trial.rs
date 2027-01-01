@@ -41,9 +41,9 @@ mod update_together;
 
 pub(super) use update_together::*;
 
-#[cfg(all(feature = "canary", not(target_family = "wasm")))]
+#[cfg(all(feature = "canary", not(any(target_family = "wasm", target_os = "android"))))]
 mod file_viewer;
-#[cfg(not(all(feature = "canary", not(target_family = "wasm"))))]
+#[cfg(not(all(feature = "canary", not(any(target_family = "wasm", target_os = "android")))))]
 #[path = "trial/no_file_viewer.rs"]
 mod file_viewer;
 

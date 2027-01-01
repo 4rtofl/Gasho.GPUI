@@ -326,3 +326,8 @@ app-direct-registers-both = Καταχωρίζεται και το gasho-daemon 
 app-direct-back = Χρήση χωρίς καταχώριση
 app-direct-moved = Το gasho-daemon σε αυτόν τον υπολογιστή καταχωρίστηκε σε διακομιστή Gasho. Καταχωρίστε και αυτή τη συσκευή για να συνεχίσετε από εκεί που μείνατε.
 app-direct-not-registered = Η καταχώριση του gasho-daemon σε αυτόν τον υπολογιστή απέτυχε: { $error }
+
+## Errors of the app of Android that holds this app (src/android_host.rs)
+
+# The host: what the app of Android gives this app, to keep the settings and to show the notifications.
+app-shell-no-host = Η εφαρμογή Android δεν παρείχε host

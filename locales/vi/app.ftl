@@ -317,3 +317,8 @@ app-direct-registers-both = gasho-daemon trên máy này cũng được đăng k
 app-direct-back = Dùng mà không đăng ký
 app-direct-moved = gasho-daemon trên máy này đã được đăng ký với một máy chủ Gasho. Hãy đăng ký cả thiết bị này để tiếp tục từ chỗ đang dở.
 app-direct-not-registered = Không thể đăng ký gasho-daemon trên máy này: { $error }
+
+## Errors of the app of Android that holds this app (src/android_host.rs)
+
+# The host: what the app of Android gives this app, to keep the settings and to show the notifications.
+app-shell-no-host = Ứng dụng Android không cung cấp host

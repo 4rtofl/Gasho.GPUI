@@ -899,7 +899,7 @@ impl DockView {
                 }
                 Picture::Svg(bytes) => (ImageFormat::Svg, bytes),
             };
-            match super::read_image(format, bytes, svg) {
+            match super::media::read_image(format, bytes, svg) {
                 Ok(image) => PreviewImage::Ready(image),
                 Err(error) => PreviewImage::Failed(i18n::text_with(
                     "files-image-not-decoded",
@@ -1797,7 +1797,7 @@ pub(super) fn view_options(files: &Files, format_toggle: bool, cx: &Context<Root
 
 /// [`view_options`] under a file open in the Viewer: the keys come to them as to its other buttons, among `stops`, and
 /// they are read on the dark it lays over the window, dark in every theme.
-#[cfg(all(feature = "canary", not(target_family = "wasm")))]
+#[cfg(all(feature = "canary", not(any(target_family = "wasm", target_os = "android"))))]
 pub(super) fn view_options_on_viewer(
     files: &Files,
     shown: Option<bool>,

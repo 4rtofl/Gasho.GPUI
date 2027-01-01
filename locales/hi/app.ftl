@@ -320,3 +320,8 @@ app-direct-registers-both = इस मशीन का gasho-daemon भी स�
 app-direct-back = रजिस्टर किए बिना इस्तेमाल करें
 app-direct-moved = इस मशीन का gasho-daemon एक Gasho सर्वर पर रजिस्टर हो गया है। जहाँ छोड़ा था वहीं से जारी रखने के लिए यह डिवाइस भी रजिस्टर करें।
 app-direct-not-registered = इस मशीन का gasho-daemon रजिस्टर नहीं हो सका: { $error }
+
+## Errors of the app of Android that holds this app (src/android_host.rs)
+
+# The host: what the app of Android gives this app, to keep the settings and to show the notifications.
+app-shell-no-host = Android ऐप ने कोई होस्ट नहीं दिया

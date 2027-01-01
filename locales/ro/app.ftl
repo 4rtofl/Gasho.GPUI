@@ -329,3 +329,8 @@ app-direct-registers-both = Se înregistrează și gasho-daemon de pe acest calc
 app-direct-back = Folosește fără înregistrare
 app-direct-moved = gasho-daemon de pe acest calculator a fost înregistrat la un server Gasho. Înregistrați și acest dispozitiv pentru a continua de unde ați rămas.
 app-direct-not-registered = Nu s-a putut înregistra gasho-daemon de pe acest calculator: { $error }
+
+## Errors of the app of Android that holds this app (src/android_host.rs)
+
+# The host: what the app of Android gives this app, to keep the settings and to show the notifications.
+app-shell-no-host = Aplicația Android nu a furnizat un host

@@ -326,3 +326,8 @@ app-direct-registers-both = Le gasho-daemon de cette machine est associé en mê
 app-direct-back = Utiliser sans associer
 app-direct-moved = Le gasho-daemon de cette machine a été associé à un serveur Gasho. Associez aussi cet appareil pour reprendre où vous en étiez.
 app-direct-not-registered = Impossible d’associer le gasho-daemon de cette machine : { $error }
+
+## Errors of the app of Android that holds this app (src/android_host.rs)
+
+# The host: what the app of Android gives this app, to keep the settings and to show the notifications.
+app-shell-no-host = L’application Android n’a fourni aucun hôte

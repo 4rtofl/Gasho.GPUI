@@ -365,3 +365,8 @@ app-direct-registers-both = ilo lawa Gasho li kama jo e ilo gasho-daemon pi ilo 
 app-direct-back = o kepeken, o kama jo ala
 app-direct-moved = ilo lawa Gasho li kama jo e ilo gasho-daemon pi ilo ni. sina kama jo e ilo ni la sina ken awen pali.
 app-direct-not-registered = mi ken ala kama jo e ilo gasho-daemon pi ilo ni: { $error }
+
+## Errors of the app of Android that holds this app (src/android_host.rs)
+
+# The host: what the app of Android gives this app, to keep the settings and to show the notifications.
+app-shell-no-host = ilo selo li pana ala e ilo wile
