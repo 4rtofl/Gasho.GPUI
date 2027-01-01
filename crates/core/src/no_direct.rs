@@ -2,7 +2,7 @@
 //
 // SPDX-License-Identifier: MPL-2.0
 
-//! No direct way to gasho-daemon (4rtofl/Gasho.Epic#2164): in Gasho, and where there is no Unix socket. A device is
+//! No direct way to gasho-daemon (4rtofl/Gasho.Epic#2164): in Gasho, on Android, and where there is no Unix socket. A device is
 //! registered with a Gasho server, or connects to nothing.
 
 #[cfg(not(target_family = "wasm"))]

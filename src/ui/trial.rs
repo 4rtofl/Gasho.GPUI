@@ -49,9 +49,9 @@ mod file_viewer;
 
 pub(super) use file_viewer::*;
 
-#[cfg(all(feature = "canary", unix))]
+#[cfg(all(feature = "canary", unix, not(target_os = "android")))]
 mod direct;
-#[cfg(not(all(feature = "canary", unix)))]
+#[cfg(not(all(feature = "canary", unix, not(target_os = "android"))))]
 #[path = "trial/no_direct.rs"]
 mod direct;
 
