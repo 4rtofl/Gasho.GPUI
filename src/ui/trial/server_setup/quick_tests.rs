@@ -291,6 +291,7 @@ fn a_relay_added_later_takes_this_machine_with_what_was_set(app: &mut TestAppCon
     to_devices(&root, cx);
     click(&root, "direct-servers", cx);
     assert!(is_drawn("setup-machine-add", cx));
+    assert!(!is_drawn("settings-modal", cx), "the settings are not over it");
     press("setup-back-to-choose", cx);
     assert!(!is_drawn("setup", cx), "it leads back to Gasho");
     click(&root, "direct-servers", cx);

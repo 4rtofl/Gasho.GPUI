@@ -62,7 +62,7 @@ use super::super::input::{InputEvent, Placeholder, TextInput};
 use super::super::tab_stops::{Stop, Stops, focusable};
 use super::super::theme::{MUTED_FG, TwText as _};
 use super::super::{Link, NAME, Root, Screen, URL, touch};
-use super::register_from_direct;
+use super::{open_devices, register_from_direct};
 
 /// What the [`Root`] keeps of the setup.
 #[derive(Default)]
@@ -137,7 +137,7 @@ pub(in crate::ui) fn open_server_setup(root: &mut Root, cx: &mut Context<Root>) 
     cx.notify();
 }
 
-/// Opens the server setup from the app on its direct way, at the machines: it leads back to the app.
+/// Opens the server setup from 設定 › 端末 of the app on its direct way, at the machines: it leads back there.
 pub(in crate::ui) fn open_setup_from_app(root: &mut Root, cx: &mut Context<Root>) {
     let Ok(config) = root.path.clone() else {
         return;
@@ -149,6 +149,8 @@ pub(in crate::ui) fn open_setup_from_app(root: &mut Root, cx: &mut Context<Root>
         setup.go(Page::Machines, cx);
         setup
     });
+    // They are drawn over whatever the window shows.
+    root.close_settings(cx);
     root.setup.view = Some(view);
     root.setup.aside = false;
     cx.notify();
@@ -181,6 +183,7 @@ pub(in crate::ui) fn server_setup_view(root: &Root) -> Option<AnyView> {
 pub(in crate::ui) fn server_setup_back(root: &Root, cx: &Context<Root>) -> Option<AnyElement> {
     (root.setup.view.is_some() && root.setup.aside).then(|| {
         let back = screens::link("setup-back", i18n::text("setup-back"))
+            .debug_selector(|| "setup-back".into())
             .tw_text_sm()
             .text_color(MUTED_FG())
             .on_click(cx.listener(|root, _, _, cx| {
@@ -720,7 +723,7 @@ impl Setup {
             .ok();
     }
 
-    /// 「戻る」 from what was opened from the app: it goes on as it was, on its direct way.
+    /// 「戻る」 from what was opened from 設定 › 端末: that shows again, on the direct way.
     fn back_to_app(&mut self, cx: &mut Context<Self>) {
         let root = self.root.clone();
         cx.defer(move |cx| {
@@ -728,6 +731,8 @@ impl Setup {
                 root.setup.close();
                 if matches!(root.connection.controller.phase(), Phase::SignedOut { .. }) {
                     root.back_to_direct(cx);
+                } else {
+                    open_devices(root, cx);
                 }
                 cx.notify();
             })
