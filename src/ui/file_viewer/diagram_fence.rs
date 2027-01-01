@@ -606,7 +606,7 @@ pub(in crate::ui) fn hold(
     let laid = detail.file_viewing.fences.laid.take();
     let whole = within.is_none();
     let at_end = whole && detail.near_end();
-    let glide = whole.then(|| (detail.glide.clone(), detail.jumping));
+    let glide = whole.then(|| (detail.glide.clone(), detail.jumping.is_some()));
     let scroll = within.unwrap_or(&detail.scroll);
     held(detail, name.into(), laid, (scroll, under), at_end, glide)
 }
