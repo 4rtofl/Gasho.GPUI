@@ -688,8 +688,11 @@ mod canary {
         machine
     }
 
-    /// The rows of the menu of the tools with their names, in its order.
-    static EVERY: [(&str, &str); 6] = [
+    /// A row of the menu of the tools, by its selector, and its name.
+    type Row = (&'static str, &'static str);
+
+    /// The rows of the menu of the tools, in its order.
+    static EVERY: [Row; 6] = [
         ("ultracode-row", "Ultracode"),
         ("fast-row", "Fast"),
         ("plan-row", "Plan"),
@@ -703,7 +706,7 @@ mod canary {
     fn has_the_line_over(
         root: &Entity<Root>,
         cx: &mut VisualTestContext,
-        has: &[(&'static str, &str)],
+        has: &[Row],
         under: Option<&str>,
         what: &str,
     ) {
@@ -776,7 +779,7 @@ mod canary {
     // 4rtofl/Gasho.GPUI#1226's 5: a line with nothing on one of its sides is not drawn.
     #[test]
     fn there_is_no_line_with_the_tools_of_the_agents_or_of_gasho_alone() {
-        let cases: [(&[&str], &[(&str, &str)]); 4] = [
+        let cases: [(&[&str], &[Row]); 4] = [
             (&["model", "plan", "goal"], &EVERY[2..4]),
             (&["model", "simplify"], &EVERY[4..5]),
             (&["model", "orchestration"], &EVERY[5..]),
