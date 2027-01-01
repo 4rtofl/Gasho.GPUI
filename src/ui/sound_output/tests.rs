@@ -2,8 +2,9 @@
 //
 // SPDX-License-Identifier: MPL-2.0
 
-//! Condition 7 of 4rtofl/Gasho.GPUI#787 on Linux: where it has no library to play a sound with, and with a device that
-//! is another app's, is taken away or stands still, which functions of the tests stand in for alsa-lib's.
+//! Condition 7 of 4rtofl/Gasho.GPUI#787, and condition 4 of 4rtofl/Gasho.GPUI#729, on Linux: where it has no library to
+//! play a sound with, and with a device that is another app's, is taken away or stands still, which functions of the tests
+//! stand in for alsa-lib's. The Viewer's own sound is played on one that stands still in `file_viewer/tests.rs`.
 
 use std::cell::RefCell;
 use std::collections::VecDeque;
@@ -21,7 +22,7 @@ const NONBLOCK: c_int = 1;
 
 /// The device of a test, and what was asked of it.
 #[derive(Default)]
-struct Device {
+pub(in crate::ui) struct Device {
     is_busy: bool,
     /// How many frames it holds, whatever it is asked to.
     holds: c_ulong,
@@ -31,16 +32,29 @@ struct Device {
     rooms: VecDeque<c_int>,
     /// Told once there are no more of `rooms`. A device without it never has room again.
     stop: Option<Arc<AtomicBool>>,
+    /// What is done, once, while it is waited for after the last of `rooms`.
+    meanwhile: Option<Box<dyn FnOnce()>>,
     room: usize,
     mode: Option<c_int>,
     /// How long each wait was let be, in milliseconds.
-    waits: Vec<c_int>,
+    pub(in crate::ui) waits: Vec<c_int>,
     waits_once_stopped: usize,
     /// How long was slept, a time each.
     slept: Vec<Duration>,
     heard: Vec<f32>,
     recovered: usize,
-    ended: Vec<&'static str>,
+    pub(in crate::ui) ended: Vec<&'static str>,
+}
+
+impl Device {
+    /// One that takes `first` frames, and then stands still: `meanwhile` is done as it is waited for.
+    pub(in crate::ui) fn stands_still(first: c_int, meanwhile: Option<Box<dyn FnOnce()>>) -> Self {
+        Self {
+            rooms: [first].into(),
+            meanwhile,
+            ..Self::default()
+        }
+    }
 }
 
 thread_local! {
@@ -67,24 +81,28 @@ unsafe extern "C" fn get_params(_: Pcm, held: *mut c_ulong, _: *mut c_ulong) -> 
 }
 
 unsafe extern "C" fn wait(_: Pcm, timeout: c_int) -> c_int {
-    DEVICE.with_borrow_mut(|device| {
+    let (ready, meanwhile) = DEVICE.with_borrow_mut(|device| {
         device.waits.push(timeout);
         let stopped = device.stop.as_ref().is_some_and(|stop| stop.load(Ordering::Relaxed));
         device.waits_once_stopped += usize::from(stopped);
         if device.takes_nothing > 0 {
             device.takes_nothing -= 1;
             device.room = 0;
-            return 1;
+            return (1, None);
         }
         let Some(room) = device.rooms.pop_front() else {
             if let Some(stop) = &device.stop {
                 stop.store(true, Ordering::Relaxed);
             }
-            return 0;
+            return (0, device.meanwhile.take());
         };
         device.room = usize::try_from(room).unwrap_or(0);
-        room.min(1)
-    })
+        (room.min(1), None)
+    });
+    if let Some(meanwhile) = meanwhile {
+        meanwhile();
+    }
+    ready
 }
 
 unsafe extern "C" fn write(_: Pcm, from: *const c_void, frames: c_ulong) -> c_long {
@@ -156,9 +174,8 @@ fn play(device: Device) -> (Result<(), Unplayed>, Device) {
     (played, device)
 }
 
-/// As [`play`], with how many frames the device was said to hold each time it was given more.
-fn play_steps(device: Device) -> (Result<(), Unplayed>, Device, Vec<usize>) {
-    let stop = device.stop.clone().unwrap_or_default();
+/// Plays `source` on `device` until `stop` is set, or that fails.
+pub(in crate::ui) fn play_on(device: Device, source: &Shared, stop: &AtomicBool) -> (Result<(), Unplayed>, Device) {
     DEVICE.set(device);
     let alsa = Alsa {
         open,
@@ -172,11 +189,18 @@ fn play_steps(device: Device) -> (Result<(), Unplayed>, Device, Vec<usize>) {
         said,
         sleep,
     };
+    let played = alsa.play(source, stop);
+    (played, DEVICE.take())
+}
+
+/// As [`play`], with how many frames the device was said to hold each time it was given more.
+fn play_steps(device: Device) -> (Result<(), Unplayed>, Device, Vec<usize>) {
+    let stop = device.stop.clone().unwrap_or_default();
     let steps = Arc::new(Mutex::new(Steps::default()));
     let source: Shared = steps.clone();
-    let played = alsa.play(&source, &stop);
+    let (played, device) = play_on(device, &source, &stop);
     let held = std::mem::take(&mut lock(&steps).held);
-    (played, DEVICE.take(), held)
+    (played, device, held)
 }
 
 // It may hold more than it is asked to, and what it holds is not played once it is let go.
@@ -196,6 +220,8 @@ fn what_is_played_is_told_how_much_the_device_holds() {
 fn a_computer_without_the_library_that_plays_sounds_is_told_so() {
     let why = Alsa::load(c"libgasho-no-such-library.so.2").err();
     assert_eq!(why, Some(Unplayed::NoLibrary));
+    let said = Unplayed::NoLibrary.text();
+    assert!(said.contains("ライブラリ"), "{said}");
 }
 
 #[test]

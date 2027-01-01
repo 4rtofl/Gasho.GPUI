@@ -10,6 +10,7 @@ use std::f64::consts::TAU;
 
 use super::super::audio::PART;
 use super::Playback;
+use crate::ui::sound_output::Source as _;
 
 /// A tone of 440 Hz at half the loudest, of so many seconds at `rate`, read and being played.
 fn tone(rate: u32, seconds: u64) -> Playback {

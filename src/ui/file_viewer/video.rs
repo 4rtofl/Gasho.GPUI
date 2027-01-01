@@ -46,11 +46,11 @@ use super::super::focus_ring::{kept_down, watch_pointer};
 use super::super::tab_stops::Stops;
 use super::super::theme::{FOREGROUND, MUTED_FG, PRIMARY, RADIUS_XL, RED_400, SURFACE, TwText, alpha, rgb};
 use super::formats::Format;
-use super::output::Output;
-use super::playback::{Playback, Shared, lock};
+use super::playback::{Failed, Playback, Shared};
 use super::player_controls::{OnPress, Played, Press, controls, pressed_by, seeks};
 use super::reader::Failure;
 use super::{FileViewer, Remote, Stage};
+use crate::ui::sound_output::{Output, lock};
 
 pub(in crate::ui) use self::cover::{Covers, sent};
 pub(super) use self::serve::serve;
@@ -113,7 +113,7 @@ pub(super) struct VideoPane {
     waits: Option<Instant>,
     /// Why it cannot be read any more, and why it plays without its sound.
     failed: Option<SharedString>,
-    mute: Option<SharedString>,
+    mute: Option<Failed>,
     /// It is being dragged along.
     dragged: bool,
     /// The size its pictures are shown at, in the screen's pixels, and how many of them one of the window's is.
@@ -471,7 +471,7 @@ impl VideoPane {
         let mut playback = lock(&self.playback);
         // Only the device says that it failed: the pictures go on without it.
         if let Some(why) = playback.failed.take() {
-            self.mute = Some(i18n::text_with("viewer-video-silent", [("why", why.into())]).into());
+            self.mute = Some(why);
             // From what was heard last: the device had yet to play the rest of what it was given.
             let at = playback.at();
             playback.seek(at);
@@ -641,7 +641,9 @@ impl VideoPane {
             me.update(cx, |this, cx| this.press_viewed_video(press, window, cx))
                 .ok();
         });
-        let mute = (self.mute.clone()).or_else(|| self.facts.mute.as_ref().map(|why| why.text().into()));
+        let mute = (self.mute.as_ref())
+            .map(|why| i18n::text_with("viewer-video-silent", [("why", why.text().into())]).into())
+            .or_else(|| self.facts.mute.as_ref().map(|why| why.text().into()));
         let under = div()
             .flex_none()
             .children(self.failed.clone().map(|why| said(why, true)))

@@ -2,12 +2,18 @@
 //
 // SPDX-License-Identifier: MPL-2.0
 
-//! What plays a sound ([`Source`]) on the device the OS plays sounds with, from a thread of its own: through ALSA on
-//! Linux (`sound_output/alsa.rs`), and cpal on macOS and Windows (`sound_output/system.rs`). On the web, which has one
-//! thread, nothing plays it: it is as on a computer without a device. Gasho Canary's alone.
+//! What plays a sound ([`Source`]), a card's (`g2rusl/player.rs`) or the Viewer's (`file_viewer/playback.rs`), on the
+//! device the OS plays sounds with, from a thread of its own: through ALSA on Linux (`sound_output/alsa.rs`), and cpal on
+//! macOS and Windows (`sound_output/system.rs`). On the web, which has one thread, nothing plays it: it is as on a
+//! computer without a device. Gasho Canary's alone.
 
+use std::any::Any;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
+#[cfg(not(target_family = "wasm"))]
+use std::time::{Duration, Instant};
+
+use gasho_gpui::i18n;
 
 #[cfg(target_os = "linux")]
 mod alsa;
@@ -18,7 +24,7 @@ mod system;
 #[cfg(not(any(target_os = "linux", target_family = "wasm")))]
 use system::play;
 #[cfg(all(test, target_os = "linux"))]
-mod tests;
+pub(super) mod tests;
 
 /// Why a sound is not played: by its kind, as the language changes while the app runs.
 #[cfg_attr(not(target_os = "linux"), allow(dead_code))]
@@ -35,8 +41,25 @@ pub(super) enum Unplayed {
     Failed(String),
 }
 
-/// A sound to be played, which the window and the thread that plays it share.
-pub(super) trait Source: Send {
+impl Unplayed {
+    /// A sentence that says it, in the language in use.
+    pub(super) fn text(&self) -> String {
+        match self {
+            Self::NoDevice => i18n::text("viewer-sound-no-device"),
+            Self::Busy => i18n::text("viewer-sound-device-busy"),
+            Self::NoLibrary => i18n::text("viewer-sound-no-library"),
+            Self::NoAnswer => i18n::text("g2rusl-sound-no-answer"),
+            Self::Failed(error) => {
+                return i18n::text_with("viewer-sound-device-failed", [("error", error.clone().into())]);
+            }
+        }
+        .into_owned()
+    }
+}
+
+/// A sound to be played, which the window and the thread that plays it share. It is `Any` for a test to look at the sound
+/// its device was given.
+pub(super) trait Source: Any + Send {
     /// The frames a second it is made of: a device that can have as many does.
     #[cfg_attr(not(target_os = "linux"), allow(dead_code))]
     fn rate(&self) -> u32;
@@ -99,6 +122,41 @@ impl Output {
                 }
             });
         }
+        Self { stop }
+    }
+
+    /// Has `source` go on as a device would, and plays none of it: a video of the Viewer goes by it with no sound, or no
+    /// device.
+    #[cfg(not(target_family = "wasm"))]
+    pub(super) fn silent(source: Shared) -> Self {
+        /// The frames a second taken of it, and how often.
+        const RATE: u32 = 1000;
+        const EVERY: Duration = Duration::from_millis(5);
+        const LONGEST: Duration = Duration::from_secs(1);
+        let stop = Arc::new(AtomicBool::new(false));
+        let stopped = stop.clone();
+        #[cfg(test)]
+        if let Some(device) = DEVICE.get() {
+            // It has the time go by for this too, where it plays nothing.
+            let _ = device(source, stopped);
+            return Self { stop };
+        }
+        std::thread::spawn(move || {
+            let mut last = Instant::now();
+            let mut due = 0_f64;
+            let mut out = Vec::new();
+            while !stopped.load(Ordering::Relaxed) {
+                std::thread::sleep(EVERY);
+                // As many as the time that went by has, however long it slept, but none for the time the computer did,
+                // which the clock of Windows counts.
+                let now = Instant::now();
+                due += now.duration_since(last).min(LONGEST).as_secs_f64() * f64::from(RATE);
+                last = now;
+                out.resize(due as usize, 0.);
+                due -= out.len() as f64;
+                lock(&source).fill(&mut out, 1, RATE, 0);
+            }
+        });
         Self { stop }
     }
 }
