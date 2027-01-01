@@ -6945,8 +6945,9 @@ impl Root {
     /// Esc once nothing before it in [`Self::dismiss`] took it, `in_prompt` when the message box has the keys; whether
     /// it did anything.
     fn escape_last(&mut self, in_prompt: bool, cx: &mut Context<Self>) -> bool {
-        // As on gasho-web: Esc in the message box stops the work, keeping what is written there.
-        if in_prompt && self.open_busy() {
+        // As on gasho-web: Esc in the message box stops the work, keeping what is written there. Not the button back,
+        // pressed to leave: the message box keeps the focus as it closes the keyboard.
+        if in_prompt && !self.esc_is_back && self.open_busy() {
             self.interrupt(cx);
         } else if self.sidebar.drawer {
             self.close_drawer(cx);
