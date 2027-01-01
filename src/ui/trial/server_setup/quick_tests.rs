@@ -44,7 +44,7 @@ esac
 /// This machine, with a gasho-daemon installed in `dir` that has not been started.
 struct Installed {
     this: ThisMachine,
-    server: Server,
+    _server: Server,
     sockets: Receiver<HubSocket>,
     way: Receiver<DirectWay>,
 }
@@ -78,7 +78,7 @@ impl Installed {
         });
         Self {
             this,
-            server,
+            _server: server,
             sockets,
             way,
         }
