@@ -119,8 +119,7 @@ orchestration-effort-range-about = आम तौर पर { $usual } और म
 
 orchestration-models = मॉडल की खूबियाँ
 orchestration-models-about = काम सौंपने के लिए मॉडल चुनते समय ऑर्केस्ट्रेटर इन्हें पढ़ता है। यह सेटिंग हर डिवाइस पर एक जैसी रहती है।
-orchestration-models-fold = अभी अनुपलब्ध मॉडल छिपाएँ
-orchestration-models-show-all = अभी अनुपलब्ध { $count } मॉडल भी दिखाएँ
+orchestration-models-others = अन्य मॉडल ({ $count })
 orchestration-models-none = अभी कुछ नहीं लिखा गया है
 orchestration-tags = खूबियाँ (कॉमा से अलग करें)
 orchestration-tags-example = जैसे: तेज़, रिसर्च

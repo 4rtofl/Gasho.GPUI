@@ -149,12 +149,7 @@ orchestration-effort-range-about = בדרך כלל { $usual }, ו-{ $hard } לע
 
 orchestration-models = החוזקות של המודלים
 orchestration-models-about = המתזמר קורא אותן כשהוא בוחר מודל לעבודה. ההגדרה זהה בכל המכשירים.
-orchestration-models-fold = הסתרת המודלים שלא זמינים כרגע
-orchestration-models-show-all = { $count ->
-    [one] הצגת מודל אחד שלא זמין כרגע
-    [two] הצגת 2 מודלים שלא זמינים כרגע
-   *[other] הצגת { $count } מודלים שלא זמינים כרגע
-}
+orchestration-models-others = מודלים אחרים ({ $count })
 orchestration-models-none = עדיין לא נכתב כלום
 orchestration-tags = חוזקות (מופרדות בפסיקים)
 orchestration-tags-example = לדוגמה: מהירות, מחקר

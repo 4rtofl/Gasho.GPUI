@@ -1049,6 +1049,7 @@ fn sections(page: &Page, only: Category, cx: &Context<Root>) -> Vec<Div> {
         Category::Qwen => return agent_cards(page, QWEN, cx),
         Category::Defaults => return trial::default_sections(page, cx),
         Category::Orchestration => return trial::orchestration_cards(page, cx),
+        Category::Language => return trial::language_card(page, cx).into_iter().collect(),
         _ => {}
     }
     let mut shown = Vec::new();
@@ -1063,7 +1064,6 @@ fn sections(page: &Page, only: Category, cx: &Context<Root>) -> Vec<Div> {
     }
     if wanted(Category::Display) {
         shown.extend(trial::theme_card(page, cx));
-        shown.extend(trial::language_card(page, cx));
         shown.extend(trial::island_card(page, cx));
         shown.push(accordion(
             Section::Text,
@@ -4402,7 +4402,13 @@ mod screen_tests {
                 let Screen::Connected(live) = &root.screen else {
                     panic!("expected connected screen");
                 };
-                let rows = nav::categories(live, root.chat_text_size, &root.notify, root.ctrl_enter_send);
+                let rows = nav::categories(
+                    live,
+                    root.chat_text_size,
+                    &root.notify,
+                    root.ctrl_enter_send,
+                    trial::language_summary_of(root),
+                );
                 let general = rows.first().filter(|row| row.id == Category::General);
                 (
                     general.map(|row| row.value.clone()),
@@ -4452,7 +4458,13 @@ mod screen_tests {
                 let Screen::Connected(live) = &root.screen else {
                     panic!("expected connected screen");
                 };
-                let rows = nav::categories(live, root.chat_text_size, &root.notify, root.ctrl_enter_send);
+                let rows = nav::categories(
+                    live,
+                    root.chat_text_size,
+                    &root.notify,
+                    root.ctrl_enter_send,
+                    trial::language_summary_of(root),
+                );
                 (rows[0].id, rows.iter().any(|row| row.id == Category::General))
             })
         };

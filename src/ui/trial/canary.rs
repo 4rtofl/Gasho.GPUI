@@ -449,10 +449,18 @@ pub(in crate::ui) fn text_size_says() -> SharedString {
     i18n::text("settings-text-size-description-plugins").into()
 }
 
-/// The card in 設定 › 表示 that picks the language the screens are in (display-language, 4rtofl/Gasho.Epic#1286), which is
-/// found by these words too, and its field.
+/// The category 設定 › 言語 that picks the language the screens are in (display-language, 4rtofl/Gasho.Epic#1286,
+/// #2179), what its row says under its name, what 「設定を探す」 finds it by, and its field.
 pub(in crate::ui) fn language_card(page: &Page, cx: &Context<Root>) -> Option<Div> {
     Some(language::language_card(page, cx))
+}
+
+pub(in crate::ui) fn language_summary(page: &Page) -> Option<String> {
+    Some(language::summary(page.language))
+}
+
+pub(in crate::ui) fn language_summary_of(root: &Root) -> Option<String> {
+    Some(language::summary(&root.language))
 }
 
 pub(in crate::ui) fn language_words() -> String {

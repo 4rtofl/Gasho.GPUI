@@ -91,6 +91,8 @@ sidebar-launch-failed = 세션을 시작하지 못했습니다.
 sidebar-state-resuming = 재개 중
 sidebar-state-waiting = 확인 대기
 sidebar-state-failed = 오류
+sidebar-failed-tip-reason = { $name }: { $reason }
+sidebar-failed-tip-more = 그 외 { $count }개
 
 ## Why a worktree cannot be named so, or deleted, or a repository removed (src/worktree.rs)
 

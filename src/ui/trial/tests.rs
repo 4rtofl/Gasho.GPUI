@@ -280,6 +280,18 @@ fn gasho_is_in_japanese_with_no_languages_to_pick_from() {
     cx.run_until_parked();
     assert!(drawn(cx, "chat-text-size"), "「表示」 is the first category");
     assert!(!drawn(cx, "settings-card-language"));
+    assert!(drawn(cx, "settings-category-0"), "「表示」 is listed in Gasho");
+    assert!(
+        !drawn(cx, format!("settings-category-{}", Category::Language as usize).leak()),
+        "「言語」 is not listed in Gasho"
+    );
+    root.update(cx, |root, cx| {
+        root.change_settings(cx, |settings| settings.nav.show(Category::Language));
+        cx.notify();
+    });
+    cx.run_until_parked();
+    assert!(drawn(cx, "chat-text-size"), "falls back to 「表示」");
+    assert!(!drawn(cx, "settings-card-language"));
 }
 
 /// Gasho Canary: the screens open in the language picked, or else in the OS's, or else in English.

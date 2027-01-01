@@ -122,11 +122,7 @@ orchestration-effort-range-about = Normalerweise { $usual }, bei schwieriger Arb
 
 orchestration-models = Stärken der Modelle
 orchestration-models-about = Der Orchestrator liest sie, wenn er ein Modell für die Arbeit auswählt. Gleich auf allen Geräten.
-orchestration-models-fold = Derzeit nicht verfügbare Modelle ausblenden
-orchestration-models-show-all = { $count ->
-    [one] Auch { $count } derzeit nicht verfügbares Modell anzeigen
-   *[other] Auch { $count } derzeit nicht verfügbare Modelle anzeigen
-}
+orchestration-models-others = Andere Modelle ({ $count })
 orchestration-models-none = Noch keine Stärken eingetragen
 orchestration-tags = Stärken (durch Kommas getrennt)
 orchestration-tags-example = Beispiel: schnell, Recherche

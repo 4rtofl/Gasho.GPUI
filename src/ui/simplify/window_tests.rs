@@ -114,7 +114,7 @@ fn told(root: &Entity<Root>, on: bool, cx: &mut VisualTestContext) {
 
 // 完了の条件 1
 #[test]
-fn the_menu_of_the_tools_has_the_row_under_ultracode_and_fast() {
+fn the_menu_of_the_tools_has_the_row_under_the_line_under_ultracode_and_fast() {
     let mut app = TestAppContext::single();
     let (root, cx) = window(&mut app, claude(), json!([session("s1", false)]));
     assert_eq!(title(&root, cx), "Ultracode・Fast・回答を簡略化");
@@ -125,7 +125,8 @@ fn the_menu_of_the_tools_has_the_row_under_ultracode_and_fast() {
     let simplify = cx
         .debug_bounds("simplify-row")
         .expect("「回答を簡略化」 is in the menu");
-    assert!(ultracode.bottom() <= fast.top() && fast.bottom() <= simplify.top());
+    let line = cx.debug_bounds("tools-line").expect("the line is in the menu");
+    assert!(ultracode.bottom() <= fast.top() && fast.bottom() <= line.top() && line.bottom() <= simplify.top());
     assert!(simplify.bottom() <= menu.bottom() && simplify.right() <= menu.right());
     // Its switch keeps the menu open, as theirs.
     click(&root, "simplify-row", cx);

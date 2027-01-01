@@ -122,11 +122,7 @@ orchestration-effort-range-about = Normalt { $usual } og { $hard } til svært ar
 
 orchestration-models = Modellernes styrker
 orchestration-models-about = Orkestratoren læser dem, når den vælger en model til arbejdet. Ens på alle enheder.
-orchestration-models-fold = Skjul modeller, der ikke er tilgængelige nu
-orchestration-models-show-all = { $count ->
-    [one] Vis også { $count } model, der ikke er tilgængelig nu
-   *[other] Vis også { $count } modeller, der ikke er tilgængelige nu
-}
+orchestration-models-others = Andre modeller ({ $count })
 orchestration-models-none = Ingen styrker skrevet endnu
 orchestration-tags = Styrker (adskil med komma)
 orchestration-tags-example = Eksempel: hurtig, research

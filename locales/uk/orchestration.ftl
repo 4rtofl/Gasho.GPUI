@@ -124,13 +124,7 @@ orchestration-effort-range-about = Зазвичай { $usual }, а для скл
 
 orchestration-models = Сильні сторони моделей
 orchestration-models-about = Оркестратор читає це, коли вибирає модель для роботи. Однаково на всіх пристроях.
-orchestration-models-fold = Сховати недоступні зараз моделі
-orchestration-models-show-all = { $count ->
-    [one] Показати ще { $count } недоступну зараз модель
-    [few] Показати ще { $count } недоступні зараз моделі
-    [many] Показати ще { $count } недоступних зараз моделей
-   *[other] Показати ще { $count } недоступних зараз моделей
-}
+orchestration-models-others = Інші моделі ({ $count })
 orchestration-models-none = Ще нічого не вказано
 orchestration-tags = Сильні сторони (через кому)
 orchestration-tags-example = Наприклад: швидкість, дослідження

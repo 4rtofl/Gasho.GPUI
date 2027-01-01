@@ -46,7 +46,9 @@ use gasho_gpui::state::{
     SessionInfo, SessionRepo, SessionStatus, agent_name, agent_of, display_name,
 };
 use gasho_gpui::usage::{now_ms, relative_time};
-use gasho_gpui::worktree::{self, WorktreeEntry};
+use gasho_gpui::worktree;
+#[cfg(feature = "canary")]
+use gasho_gpui::worktree::WorktreeEntry;
 use gpui::{
     AnyElement, App, AvailableSpace, Bounds, Context, Div, FocusHandle, FontWeight, MouseButton, MouseDownEvent,
     Pixels, Point, ScrollEvent, ScrollHandle, SharedString, Size, Stateful, Window, canvas, deferred, div, point,
@@ -712,7 +714,7 @@ pub(super) fn unread_notified(machines: &Machines) -> impl Iterator<Item = (&str
 #[derive(Debug)]
 pub(super) struct Unread<'a> {
     sessions: HashSet<(&'a str, &'a str)>,
-    machines: &'a Machines,
+    pub(super) machines: &'a Machines,
 }
 
 impl<'a> Unread<'a> {
@@ -742,6 +744,7 @@ impl<'a> Unread<'a> {
     }
 
     /// Whether an error stopped one of the worktree's sessions, as [`Machines::stopped_by_error`] tells it of a session.
+    #[cfg(feature = "canary")]
     pub(super) fn stopped_in(&self, entry: &WorktreeEntry) -> bool {
         entry.connected
             && entry.sessions.iter().any(|s| {

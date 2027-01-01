@@ -720,7 +720,6 @@ composer-terminal-undelivered caa9341c 146ced8d
 composer-too-long 4ee4f16c 41b0a70c
 composer-tools-both 83eaa657 c54df18e
 composer-tools-goal 3ee7099e 4e322303
-composer-tools-goal-about 81801bb7 91cb1bbd
 composer-tools-heading 76389aaa 5d2c4dde
 composer-tools-simplify b6f12444 d236ea0b
 composer-tools-simplify-on 75b42075 a1ca4d95
@@ -1449,9 +1448,8 @@ orchestration-model-of-api f2b8ed8b d4e4acf9
 orchestration-model-reset 8592384d 9df50d5b
 orchestration-models 5692edf9 c65945b8
 orchestration-models-about 13ae60c3 83d0fa29
-orchestration-models-fold a12074be c2667e39
 orchestration-models-none ba29a92c a84f3140
-orchestration-models-show-all 69f14e04 bc98674d
+orchestration-models-others 11f30747 976efce9
 orchestration-near b65e84fc a64c5ec2
 orchestration-needs-update 5ba51276 2a46a9fc
 orchestration-no-account ff2f2ac5 ea25a5fc
@@ -2016,6 +2014,8 @@ sidebar-delete-outdated e4863090 ed1e3ce2
 sidebar-delete-outside df6b1da7 d04e3615
 sidebar-devices 4b6f69a2 c42206db
 sidebar-devices-update 3055a035 6fcbb0dd
+sidebar-failed-tip-more 03f614f2 042dcf31
+sidebar-failed-tip-reason 1d4697d4 20bf585e
 sidebar-filter-button 364c0d01 073061a2
 sidebar-filter-button-on 5d7b04db 1f93dce2
 sidebar-filter-by-hand 8b6be7d4 a21c0d5b

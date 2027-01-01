@@ -123,12 +123,7 @@ orchestration-effort-range-about = De obicei { $usual }, iar pentru sarcinile di
 
 orchestration-models = Punctele forte ale modelelor
 orchestration-models-about = Orchestratorul le citește când alege modelul pentru o sarcină. La fel pe toate dispozitivele.
-orchestration-models-fold = Ascunde modelele indisponibile acum
-orchestration-models-show-all = { $count ->
-    [one] Afișează { $count } model indisponibil acum
-    [few] Afișează { $count } modele indisponibile acum
-   *[other] Afișează { $count } de modele indisponibile acum
-}
+orchestration-models-others = Alte modele ({ $count })
 orchestration-models-none = Niciun punct forte notat deocamdată
 orchestration-tags = Puncte forte (separate prin virgulă)
 orchestration-tags-example = Exemplu: viteză, cercetare
