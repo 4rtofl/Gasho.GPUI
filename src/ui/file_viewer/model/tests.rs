@@ -11,6 +11,8 @@ use std::sync::atomic::AtomicBool;
 use std::time::{Duration, Instant};
 
 use gasho_gpui::attachment::base64_encode;
+
+use gasho_gpui_test_support::is_the_picture_kept;
 use image::{DynamicImage, GrayImage, ImageFormat, Luma, Rgba, RgbaImage};
 use serde_json::{Value, json};
 
@@ -1718,6 +1720,73 @@ fn what_is_beside_a_model_in_a_rough_picture_has_its_color() {
     }
     for beyond in [at(left - 2, 50), at(100, top - 2)] {
         assert_eq!(beyond, [0; 4]);
+    }
+}
+
+// 4rtofl/Gasho.GPUI#1243: what draws a model draws the solids of a card too, and it is seen as before.
+#[test]
+fn a_model_is_drawn_as_before_it_was_drawn_as_a_card_s_solids() {
+    let size = [80., 60.];
+    let turned = View::FRONT.turned([45., 30.]);
+    // Black all over, and dark at its corners, each of which faces another way.
+    let black = red_sheet(|lists, document| {
+        let normals = lists.floats(&[[-0.8, 0., 0.6], [0.8, 0., 0.6], [0., 0.6, 0.8], [0., -0.6, 0.8]]);
+        let colors = lists.floats(&[[0., 0., 0.], [0.02, 0., 0.1], [0.3, 0.2, 0.], [1., 1., 1.]]);
+        document["materials"][0]["pbrMetallicRoughness"]["baseColorFactor"] = json!([0, 0, 0, 1]);
+        for (mesh, name, list) in [(0, "NORMAL", normals), (1, "COLOR_0", colors)] {
+            document["meshes"][mesh]["primitives"][0]["attributes"][name] = json!(list);
+        }
+        document["nodes"][1] = json!({"mesh": 1, "translation": [0.6, 0.6, 0]});
+    });
+    // Seen through: one that faces the front, one that faces away, and one of both sides aslant through them.
+    let glass = red_sheet(|_, document| {
+        let pane = |color: [f32; 4], both: bool| json!({"alphaMode": "BLEND", "doubleSided": both, "pbrMetallicRoughness": {"baseColorFactor": color}});
+        document["materials"] = json!([
+            pane([1., 0., 0., 0.4], false),
+            pane([0., 0., 1., 0.5], true),
+            {"pbrMetallicRoughness": {"baseColorFactor": [0, 0.6, 0.1, 1]}}
+        ]);
+        let meshes = document["meshes"].as_array_mut().unwrap();
+        meshes.push(meshes[1].clone());
+        meshes[2]["primitives"][0]["material"] = json!(2);
+        document["nodes"] = json!([
+            {"mesh": 0, "translation": [0, 0, 1]},
+            {"mesh": 0, "translation": [0.4, 0.3, 0.5], "rotation": [0, 1, 0, 0]},
+            {"mesh": 1, "translation": [0, 0, 0.8], "rotation": [0, 0.38268343, 0, 0.9238795]},
+            {"mesh": 2, "translation": [-0.3, -0.3, 0], "rotation": [0, 1, 0, 0]}
+        ]);
+        document["scenes"][0]["nodes"] = json!([0, 1, 2, 3]);
+    });
+    let laid =
+        |picture: &[u8], change: fn(&mut Value)| model("glb", &sheets_of(picture, |_, document| change(document)));
+    let picture = laid(&png(), |_| {});
+    let squares = laid(&gray(128, |x, y| (x / 2 + y / 2) % 2 == 0), |_| {});
+    let cut = laid(&cut_out(64, |x| x % 16 < 9), |document| {
+        document["materials"][0]["alphaMode"] = json!("MASK");
+        document["materials"][0]["emissiveFactor"] = json!([0, 0.5, 0.2]);
+        document["materials"][1]["alphaMode"] = json!("BLEND");
+        document["materials"][1]["pbrMetallicRoughness"] =
+            json!({"baseColorTexture": {"index": 0}, "baseColorFactor": [1, 1, 0, 0.6]});
+    });
+    let near = |model: &Model| turned.zoomed(2.5, [12., -8.], size, model.half());
+    let cases = [
+        (
+            "viewer-block",
+            &model("stl", &stl("")),
+            View::FRONT.turned([-60., 50.]),
+            2,
+        ),
+        ("viewer-black", &black, turned, 2),
+        ("viewer-glass", &glass, turned, 2),
+        ("viewer-glass-moving", &glass, View::FRONT.turned([260., -20.]), 1),
+        ("viewer-picture", &picture, near(&picture), 2),
+        ("viewer-squares", &squares, turned, 1),
+        ("viewer-cut-out", &cut, turned, 2),
+    ];
+    for (name, model, view, smooth) in cases {
+        let frame = Frame::new(size, 1., smooth);
+        let (pixels, _) = draw(model, view, frame, &AtomicBool::new(false), later()).unwrap();
+        is_the_picture_kept(name, frame.width, &pixels);
     }
 }
 
