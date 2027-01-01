@@ -29,6 +29,8 @@ gasho-gpui-ui-kit = { path = "crates/ui-kit" }
 # too: at the same commit as there. Gasho Canary's alone.
 g2rusl = { git = "https://github.com/4rtofl/Gasho.Daemon", rev = "32dfad82dc7c1cf503bb3f85c0c9e90312ff87ff", optional = true }
 gpui = "0.3.0"
+# `image` makes the pictures gpui draws the solids of a card from (src/ui/g2rusl/scene.rs, Gasho Canary's alone), on
+# the web too.
 # Reads the frames of a GIF (src/ui/mod.rs), as gpui does but for one gone wrong, which gpui never comes to the end of.
 # For Gasho Canary, also the pixels of the images gpui does not read itself, as it holds them (src/ui/more_images, on the
 # web too), and for its Viewer the pictures gpui draws the pages of a PDF from (src/ui/file_viewer/page_pane.rs) and a
