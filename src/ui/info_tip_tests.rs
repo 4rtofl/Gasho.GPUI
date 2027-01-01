@@ -15,13 +15,14 @@ use gasho_gpui::worktree;
 
 use super::accounts::unified::Provider;
 use super::anim::set_motion_reduced;
-use super::devices::DeviceDialog;
+use super::devices::{DeviceDialog, DeviceRevoke};
 use super::dialogs::{Dialog, Repos};
 use super::parts::window_for_test;
 use super::settings::Category;
 use super::tab_stops::reveal;
 use super::tests::root_for_test;
 use super::{LaunchFlow, LaunchPlacement, Root, Route, Screen};
+use gasho_gpui::hub::DeviceInfo;
 
 const HOUR: f64 = 3_600_000.;
 
@@ -160,14 +161,14 @@ fn open(root: &Entity<Root>, cx: &mut VisualTestContext, dialog: Dialog) {
     });
 }
 
-fn device() -> DeviceDialog {
-    DeviceDialog {
+fn device() -> DeviceInfo {
+    DeviceInfo {
         id: "d1".into(),
-        name: "build".into(),
         kind: "machine".into(),
+        name: "build".into(),
+        created_at: 1.,
+        last_seen_at: None,
         current: false,
-        busy: false,
-        error: None,
     }
 }
 
@@ -262,6 +263,7 @@ fn no_category_of_the_settings_has_a_badge_of_where_it_is_kept() {
     for category in [
         Category::General,
         Category::Display,
+        Category::Language,
         Category::Notify,
         Category::Claude,
         Category::Codex,
@@ -301,6 +303,7 @@ fn the_cards_of_the_settings_have_their_marks_but_the_versions() {
     #[cfg(feature = "canary")]
     for (category, id) in [
         (Category::Display, "settings-theme"),
+        (Category::Language, "settings-language"),
         (Category::Sidebar, "settings-item-look"),
         (Category::Defaults, "defaults-agent"),
         (Category::Defaults, "defaults-claude"),
@@ -369,7 +372,7 @@ fn what_only_said_a_title_again_is_gone() {
     let mut app = TestAppContext::single();
     let (root, cx) = window(&mut app);
     let name = root.read_with(cx, |root, cx| root.devices.read(cx).name.clone());
-    open(&root, cx, Dialog::DeviceRename(device(), name));
+    open(&root, cx, Dialog::DeviceRename(DeviceDialog::new(&device()), name));
     let (title, field) = (at(cx, "device-rename-title"), at(cx, "device-rename-field"));
     assert_eq!(field.top() - title.bottom(), px(16.), "the device's name");
 
@@ -426,7 +429,7 @@ fn what_is_asked_to_confirm_is_said_in_the_dialog() {
         root.open_repo_unregister("m1", "/repo", "repo", cx);
     });
     said(cx, "a repository taken off");
-    open(&root, cx, Dialog::DeviceRevoke(device()));
+    open(&root, cx, Dialog::DeviceRevoke(DeviceRevoke::new(&device())));
     said(cx, "a device revoked");
     act(&root, cx, |root, _, cx| {
         root.close_modal(cx);
@@ -478,7 +481,7 @@ fn a_new_reaction_says_what_is_decided_later() {
         root.close_modal(cx);
         root.open_reaction_dialog(Some(("m1".into(), "a1".into())), window, cx);
     });
-    at(cx, "reaction-dialog");
+    at(cx, "modal-panel");
     assert_eq!(find(cx, "reaction-dialog-says"), None);
 }
 

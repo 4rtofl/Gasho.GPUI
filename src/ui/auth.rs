@@ -102,7 +102,11 @@ pub(super) fn code_input(window: &mut Window, cx: &mut Context<Root>) -> Entity<
                 filled.update(cx, |this, cx| this.code_filled(window, cx)).ok();
             })
             .on_submit(move |_, _, cx| {
-                root.update(cx, |this, cx| this.pair(cx)).ok();
+                // Not at once: `pair` reads the code, which cannot be read while the boxes handle the key.
+                let root = root.clone();
+                cx.defer(move |cx| {
+                    root.update(cx, |this, cx| this.pair(cx)).ok();
+                });
             })
     })
 }
@@ -374,16 +378,24 @@ pub(super) fn dashed(code: &str) -> String {
 
 #[cfg(all(test, target_os = "linux"))]
 mod tests {
+    use std::path::PathBuf;
+    use std::sync::mpsc;
+
+    use gasho_gpui::connection_controller::{HubEndpoint, Step};
+    use gasho_gpui::hub::Error;
     use gpui::{
-        ClipboardItem, Entity, FocusHandle, KeyUpEvent, Keystroke, TestAppContext, VisualTestContext, prelude::*, px,
-        size,
+        ClipboardItem, Context, Entity, FocusHandle, InputEvent as _, KeyDownEvent, KeyUpEvent, Keystroke, Modifiers,
+        MouseButton, Pixels, Point, TestAppContext, VisualTestContext, Window, point, prelude::*, px, size,
     };
 
+    use super::super::connection_tests::{hub, to_register};
     use super::super::input::TextInput;
-    use super::super::parts::window_for_test;
+    use super::super::parts::{run_until, window_for_test};
+    use super::super::reconnect::tests::{answers, end, started, tried};
+    use super::super::test_hub::{Reply, Server, closed_url, temp_dir};
     use super::super::tests::root_for_test;
-    use super::super::{NAME, Root, URL};
-    use super::{code_input, dashed};
+    use super::super::{NAME, Root, Screen, URL};
+    use super::{code_input, dashed, server_field};
 
     /// A window on the registration form, as `Root::new` makes its fields, the keys in the code.
     fn pairing(app: &mut TestAppContext) -> (Entity<Root>, &mut VisualTestContext) {
@@ -398,14 +410,7 @@ mod tests {
             window.activate_window();
             root.update(cx, |root, cx| {
                 root.code = Some(code_input(window, cx));
-                // The tests' root is not told of what is typed, as `Root::new`'s is.
-                for index in [URL, NAME] {
-                    let input = root.inputs[index].clone();
-                    cx.subscribe_in(&input, window, move |root, _, event, window, cx| {
-                        root.input_event(index, event, window, cx)
-                    })
-                    .detach();
-                }
+                hear_fields(root, window, cx);
                 if let Some(code) = &root.code {
                     code.update(cx, |code, cx| code.focus(window, cx));
                 }
@@ -416,9 +421,51 @@ mod tests {
         (root, cx)
     }
 
+    /// The tests' root is not told of what is typed, as `Root::new`'s is.
+    fn hear_fields(root: &Root, window: &mut Window, cx: &mut Context<Root>) {
+        for index in [URL, NAME] {
+            let input = root.inputs[index].clone();
+            cx.subscribe_in(&input, window, move |root, _, event, window, cx| {
+                root.input_event(index, event, window, cx)
+            })
+            .detach();
+        }
+    }
+
+    /// A window on the screen to connect again from, its URL that of no server, the keys in it.
+    fn unreached(app: &mut TestAppContext) -> (Entity<Root>, &mut VisualTestContext, PathBuf) {
+        let url = closed_url();
+        let (root, cx, dir) = started(app, &url);
+        cx.update(|window, cx| {
+            window.activate_window();
+            root.update(cx, |root, cx| {
+                root.inputs[URL] = cx.new(|cx| server_field(Some(&url), cx));
+                root.code = Some(code_input(window, cx));
+                hear_fields(root, window, cx);
+            });
+        });
+        cx.simulate_resize(size(px(800.), px(700.)));
+        redraw(&root, cx);
+        assert!(root.read_with(cx, |root, _| matches!(root.screen, Screen::Retry)));
+        assert!(has_focus(&root, URL, cx));
+        (root, cx, dir)
+    }
+
+    /// The middles of that screen's buttons, side by side at the end of its card: 「再接続」 and 「登録し直す」.
+    fn retry_and_to_pair(cx: &mut VisualTestContext) -> [Point<Pixels>; 2] {
+        let card = cx.debug_bounds("auth-card").expect("the card is drawn");
+        [-80., 80.].map(|aside| point(card.center().x + px(aside), card.bottom() - px(41.)))
+    }
+
     fn redraw(root: &Entity<Root>, cx: &mut VisualTestContext) {
         root.update(cx, |_, cx| cx.notify());
         cx.run_until_parked();
+    }
+
+    /// Whether the button `id` has the focus.
+    fn on(root: &Entity<Root>, id: &'static str, cx: &mut VisualTestContext) -> bool {
+        let focus = root.read_with(cx, |root, cx| root.auth_stops.get(id, cx));
+        cx.update(|window, _| focus.is_focused(window))
     }
 
     fn focus_of(root: &Entity<Root>, index: usize, cx: &mut VisualTestContext) -> FocusHandle {
@@ -502,12 +549,8 @@ mod tests {
         cx.simulate_input("desk");
         redraw(&root, cx);
         keys(&root, "tab", cx);
-        let on = |id: &'static str, cx: &mut VisualTestContext| {
-            let focus = root.read_with(cx, |root, cx| root.auth_stops.get(id, cx));
-            cx.update(|window, _| focus.is_focused(window))
-        };
         assert!(
-            on("show-server", cx),
+            on(&root, "show-server", cx),
             "「登録する」 cannot be pressed with half a code: not Tab's"
         );
 
@@ -522,9 +565,9 @@ mod tests {
         redraw(&root, cx);
         assert!(has_focus(&root, NAME, cx));
         keys(&root, "tab", cx);
-        assert!(on("pair", cx));
+        assert!(on(&root, "pair", cx));
         keys(&root, "tab", cx);
-        assert!(on("show-server", cx), "the render leaves the focus on it");
+        assert!(on(&root, "show-server", cx), "the render leaves the focus on it");
         cx.simulate_keystrokes("enter");
         cx.simulate_event(KeyUpEvent {
             keystroke: Keystroke::parse("enter").unwrap(),
@@ -533,6 +576,209 @@ mod tests {
         assert!(root.read_with(cx, |root, _| root.show_server));
         assert!(has_focus(&root, URL, cx));
         keys(&root, "tab", cx);
-        assert!(on("pair", cx), "the URL is drawn before 「登録する」 as it shows");
+        assert!(
+            on(&root, "pair", cx),
+            "the URL is drawn before 「登録する」 as it shows"
+        );
+    }
+
+    // 4rtofl/Gasho.GPUI#1200, 完了の条件 1.
+    #[gpui::test]
+    fn the_keys_go_to_the_code_however_soon_the_server_says_the_device_is_not_registered(app: &mut TestAppContext) {
+        for drawn_before_the_answer in [true, false] {
+            let server = Server::start(|request| match request.path.as_str() {
+                "/api/me" => Reply::json(401, r#"{"error":"this browser is not registered"}"#),
+                _ => answers(request),
+            });
+            let (root, cx, dir) = unreached(app);
+            root.update(cx, |root, cx| root.set_value(URL, &server.url, cx));
+            let [retry, _] = retry_and_to_pair(cx);
+            cx.simulate_mouse_down(retry, MouseButton::Left, Modifiers::none());
+            assert!(on(&root, "retry", cx), "the press gives it the keys");
+            if drawn_before_the_answer {
+                cx.simulate_mouse_up(retry, MouseButton::Left, Modifiers::none());
+                tried(&root, cx);
+            } else {
+                // A test's window is drawn after each update: what `Root::retry` does, and its answer, are one.
+                root.update(cx, |root, cx| {
+                    let url = root.value(URL, cx);
+                    let Some(Step::Check(attempt)) = root.connection.controller.retry(HubEndpoint::Url(url)) else {
+                        unreachable!("the server could not be reached")
+                    };
+                    root.screen = Screen::Connecting;
+                    root.checked(attempt, Err(Error::Unauthorized), cx);
+                    cx.notify();
+                });
+            }
+            assert!(to_register(&root, cx));
+            assert!(
+                code_has_focus(&root, cx),
+                "drawn before the answer: {drawn_before_the_answer}"
+            );
+            cx.simulate_input("ab");
+            redraw(&root, cx);
+            assert_eq!(code(&root, cx), "AB");
+            end(&root, cx, dir);
+        }
+    }
+
+    // 4rtofl/Gasho.GPUI#1200: 「登録し直す」 goes there at once, with nothing drawn between.
+    #[gpui::test]
+    fn the_keys_go_to_the_code_as_registering_again_is_chosen(app: &mut TestAppContext) {
+        let (root, cx, dir) = unreached(app);
+        let [_, to_pair] = retry_and_to_pair(cx);
+        cx.simulate_mouse_down(to_pair, MouseButton::Left, Modifiers::none());
+        assert!(on(&root, "to-pair", cx), "the press gives it the keys");
+        cx.simulate_mouse_up(to_pair, MouseButton::Left, Modifiers::none());
+        redraw(&root, cx);
+        assert!(to_register(&root, cx));
+        assert!(code_has_focus(&root, cx));
+        end(&root, cx, dir);
+    }
+
+    // 4rtofl/Gasho.GPUI#1200, 完了の条件 2. The registration's is in `tab_goes_through_the_boxes_the_name_and_the_buttons`.
+    #[gpui::test]
+    fn tab_goes_round_the_url_and_the_buttons_to_connect_again(app: &mut TestAppContext) {
+        let (root, cx, dir) = unreached(app);
+        for _ in 0..2 {
+            keys(&root, "tab", cx);
+            assert!(on(&root, "retry", cx), "the render leaves the focus on it");
+            keys(&root, "tab", cx);
+            assert!(on(&root, "to-pair", cx), "the render leaves the focus on it");
+            keys(&root, "tab", cx);
+            assert!(has_focus(&root, URL, cx));
+        }
+        keys(&root, "shift-tab", cx);
+        assert!(on(&root, "to-pair", cx));
+        end(&root, cx, dir);
+    }
+
+    /// The form for the server at `url`, the keys in the code, and the folder the registration is kept in.
+    fn pairing_with<'a>(app: &'a mut TestAppContext, url: &str) -> (Entity<Root>, &'a mut VisualTestContext, PathBuf) {
+        app.executor().allow_parking();
+        let dir = temp_dir("register-code");
+        let path = dir.join("gpui.json");
+        let (root, cx) = pairing(app);
+        root.update(cx, |root, cx| {
+            root.path = Ok(path);
+            root.set_value(URL, url, cx);
+        });
+        (root, cx, dir)
+    }
+
+    fn focus_code(root: &Entity<Root>, cx: &mut VisualTestContext) {
+        let code = root.read_with(cx, |root, _| root.code.clone().expect("the form has a code"));
+        cx.update(|window, cx| code.update(cx, |code, cx| code.focus(window, cx)));
+        redraw(root, cx);
+        assert!(code_has_focus(root, cx));
+    }
+
+    /// Enter as the platforms send it. `simulate_keystrokes` also writes a line break, in place of the character
+    /// selected in the box.
+    fn enter() -> KeyDownEvent {
+        KeyDownEvent {
+            keystroke: Keystroke::parse("enter").unwrap(),
+            is_held: false,
+            prefer_character_input: false,
+        }
+    }
+
+    fn press_enter(root: &Entity<Root>, cx: &mut VisualTestContext) {
+        cx.simulate_event(enter());
+        cx.simulate_event(KeyUpEvent {
+            keystroke: enter().keystroke,
+        });
+        redraw(root, cx);
+    }
+
+    fn registrations(server: &Server) -> usize {
+        server
+            .routes()
+            .iter()
+            .filter(|route| *route == "POST /api/pair")
+            .count()
+    }
+
+    // 完了の条件 1.
+    #[gpui::test]
+    fn enter_in_the_code_registers_nothing_until_the_code_and_the_name_are_whole(app: &mut TestAppContext) {
+        let (server, _sockets) = Server::start_hub(hub);
+        let (root, cx, dir) = pairing_with(app, &server.url);
+        let nothing_asked = |cx: &mut VisualTestContext| {
+            assert!(root.read_with(cx, |root, _| root.task.is_none()));
+            assert!(to_register(&root, cx));
+            assert_eq!(registrations(&server), 0);
+        };
+        cx.simulate_input("abc");
+        press_enter(&root, cx);
+        assert_eq!(code(&root, cx), "ABC");
+        assert!(code_has_focus(&root, cx));
+        nothing_asked(cx);
+
+        cx.simulate_input("def23");
+        redraw(&root, cx);
+        assert!(has_focus(&root, NAME, cx));
+        focus_code(&root, cx);
+        press_enter(&root, cx);
+        assert_eq!(code(&root, cx), "ABCDEF23", "whole, with no name yet");
+        nothing_asked(cx);
+        end(&root, cx, dir);
+    }
+
+    // 完了の条件 2.
+    #[gpui::test]
+    fn enter_in_a_whole_code_registers_once_however_often_it_is_pressed(app: &mut TestAppContext) {
+        let (asks, asked) = mpsc::channel();
+        let (answer, answers) = mpsc::channel::<()>();
+        let (server, _sockets) = Server::start_hub(move |request| {
+            if request.path == "/api/pair" {
+                asks.send(()).ok();
+                answers.recv().ok();
+            }
+            hub(request)
+        });
+        let (root, cx, dir) = pairing_with(app, &server.url);
+        cx.simulate_input("abcdef23");
+        redraw(&root, cx);
+        cx.simulate_input("desk");
+        focus_code(&root, cx);
+        // Both before what the first one asks for is done, then one while the server is asked.
+        cx.update(|window, cx| {
+            for _ in 0..2 {
+                window.dispatch_event(enter().to_platform_input(), cx);
+            }
+        });
+        run_until(cx, |_| asked.try_recv().is_ok());
+        press_enter(&root, cx);
+        drop(answer);
+        tried(&root, cx);
+        assert!(!to_register(&root, cx), "registered");
+        assert_eq!(registrations(&server), 1);
+        end(&root, cx, dir);
+    }
+
+    // 完了の条件 3.
+    #[gpui::test]
+    fn enter_in_the_name_and_the_button_register_as_before(app: &mut TestAppContext) {
+        for by_button in [false, true] {
+            let (server, _sockets) = Server::start_hub(hub);
+            let (root, cx, dir) = pairing_with(app, &server.url);
+            cx.simulate_input("abcdef23");
+            redraw(&root, cx);
+            press_enter(&root, cx);
+            assert!(to_register(&root, cx), "no name yet");
+            assert_eq!(registrations(&server), 0);
+            cx.simulate_input("desk");
+            redraw(&root, cx);
+            if by_button {
+                keys(&root, "tab", cx);
+                assert!(on(&root, "pair", cx));
+            }
+            press_enter(&root, cx);
+            tried(&root, cx);
+            assert!(!to_register(&root, cx), "registered");
+            assert_eq!(registrations(&server), 1);
+            end(&root, cx, dir);
+        }
     }
 }

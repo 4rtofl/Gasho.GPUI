@@ -191,7 +191,8 @@ mod tests {
     use serde_json::{Value, json};
 
     use super::super::parts::window_for_test;
-    use super::super::tests::{hub_event, root_for_test};
+    use super::super::test_hub::ws_hub;
+    use super::super::tests::{connect_for_test, hub_event, root_for_test};
     use super::super::{Route, ws};
     use super::*;
 
@@ -220,13 +221,17 @@ mod tests {
         })
     }
 
-    /// The snapshot of a connection: the sessions 設計 (s1) and 実装 (s2) on m1, and `notifications`.
+    /// The snapshot of a connection: the sessions 設計 (s1) and 実装 (s2) on m1, and 調査 (c1), which s1 handed work to and
+    /// which was active after all that is [`told`]; and `notifications`.
     fn snapshot(notifications: &[Value]) -> ws::Event {
         hub_event(json!({
             "type": "snapshot",
             "machines": [{"id": "m1", "name": "box", "connected": true, "sessions": [
                 {"sessionId": "s1", "managed": true, "cwd": "/repo", "status": "idle", "title": "設計"},
-                {"sessionId": "s2", "managed": true, "cwd": "/repo", "status": "idle", "title": "実装"}
+                {"sessionId": "s2", "managed": true, "cwd": "/repo", "status": "idle", "title": "実装"},
+                {"sessionId": "c1", "managed": true, "cwd": "/repo", "status": "idle", "title": "調査",
+                 "launchedBy": {"sessionId": "s1", "cwd": "/repo"}, "subtask": {"firstSessionId": "c1"},
+                 "lastActivityAt": now_ms()}
             ]}],
             "notifications": notifications
         }))
@@ -276,6 +281,72 @@ mod tests {
             connect_again(root, &all, cx);
             connect_again(root, &all, cx);
             assert!(shown.borrow().is_empty());
+        });
+    }
+
+    // 4rtofl/Gasho.GPUI#1126 の完了の条件 6.
+    #[cfg(feature = "canary")]
+    #[test]
+    fn that_a_subtask_in_no_tab_ended_its_turn_shows_though_it_is_marked_read_at_once() {
+        run(|root, shown, cx| {
+            let (url, next) = ws_hub(&["notification.read"]);
+            connect_for_test(root, &url, cx);
+            root.ws_event(snapshot(&[]), cx);
+            let live = told("live", "c1", false);
+            root.ws_event(hub_event(json!({"type": "notification", "notification": live})), cx);
+            assert_eq!(shown.take(), [done("調査")]);
+            assert_eq!(next(), json!({"type": "notification.read", "ids": ["live"]}));
+
+            // What came while the connection was lost.
+            connect_again(root, &[told("live", "c1", true), told("missed", "c1", false)], cx);
+            assert_eq!(shown.take(), [done("調査")]);
+            assert_eq!(next(), json!({"type": "notification.read", "ids": ["missed"]}));
+
+            // Turned off, it shows none, and is marked read all the same.
+            root.notify.kinds.retain(|kind| kind != "done");
+            let off = told("off", "c1", false);
+            root.ws_event(hub_event(json!({"type": "notification", "notification": off})), cx);
+            assert!(shown.borrow().is_empty());
+            assert_eq!(next(), json!({"type": "notification.read", "ids": ["off"]}));
+        });
+    }
+
+    // 4rtofl/Gasho.GPUI#1220 の完了の条件 5.
+    #[test]
+    fn what_a_subtask_asked_shows_as_it_comes_though_it_is_marked_read_once_answered() {
+        run(|root, shown, cx| {
+            let asked = |id, read| {
+                let mut asked = told(id, "c1", read);
+                asked["kind"] = json!("permission");
+                asked
+            };
+            // 調査, which has done nothing since it asked.
+            let c1 = |status| {
+                hub_event(json!({"type": "machine", "machine": {
+                    "id": "m1", "name": "box", "connected": true, "sessions": [
+                        {"sessionId": "c1", "managed": true, "cwd": "/repo", "status": status, "title": "調査",
+                         "launchedBy": {"sessionId": "s1", "cwd": "/repo"}}
+                    ]
+                }}))
+            };
+            let notice = || ("調査".to_owned(), "確認を待っています".to_owned());
+            let (url, next) = ws_hub(&["notification.read"]);
+            connect_for_test(root, &url, cx);
+            root.ws_event(snapshot(&[]), cx);
+            root.ws_event(c1("busy"), cx);
+            let live = asked("live", false);
+            root.ws_event(hub_event(json!({"type": "notification", "notification": live})), cx);
+            assert_eq!(shown.take(), [notice()]);
+            for status in ["waiting", "busy"] {
+                root.ws_event(c1(status), cx);
+            }
+            assert_eq!(next(), json!({"type": "notification.read", "ids": ["live"]}));
+            assert!(shown.borrow().is_empty());
+
+            // Asked and answered while the connection was lost.
+            connect_again(root, &[asked("live", true), asked("missed", false)], cx);
+            assert_eq!(shown.take(), [notice()]);
+            assert_eq!(next(), json!({"type": "notification.read", "ids": ["missed"]}));
         });
     }
 

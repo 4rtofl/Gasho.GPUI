@@ -16,7 +16,7 @@ use gpui::{
 use serde_json::{Value, json};
 
 use super::super::parts::{drawn, window_for_test};
-use super::super::tab_stops::session_tests::round_from_the_box;
+use super::super::tab_stops::session_tests::{at as focused, round_from_the_box, tab};
 use super::super::tests::{hub_event, root_for_test};
 use super::super::{Detail, INPUT, PAGE_QUERY, Popover, Root, Route, Screen, anim};
 
@@ -43,7 +43,7 @@ fn window(app: &mut TestAppContext, paged: bool) -> (Entity<Root>, &mut VisualTe
         live.follow_open_session();
         let detail = live.detail.as_mut().expect("the session is open");
         detail.skills = serde_json::from_value(json!([{"name": "pdf", "description": "PDF を読む"}])).expect("skills");
-        detail.transcript.entries = serde_json::from_value(json!([
+        detail.transcript_mut().entries = serde_json::from_value(json!([
             {"uuid": "u0", "role": "user", "blocks": [{"type": "text", "text": "調べて"}]},
             {"uuid": "a0", "role": "assistant", "blocks": [{"type": "text", "text": "段落。\n\n".repeat(60)}]},
             {"uuid": "u1", "role": "user", "blocks": [{"type": "text", "text": "直して"}]},
@@ -62,7 +62,7 @@ fn window(app: &mut TestAppContext, paged: bool) -> (Entity<Root>, &mut VisualTe
         ]))
         .expect("entries");
         if paged {
-            detail.transcript.turns = serde_json::from_value(json!([
+            detail.transcript_mut().turns = serde_json::from_value(json!([
                 {"index": 0, "uuid": "u0", "prompt": "調べて", "ts": "2026-12-13T03:00:00Z", "endTs": "2026-12-13T03:01:00Z"},
                 {"index": 2, "uuid": "u1", "prompt": "直して", "ts": "2026-12-13T03:02:00Z", "endTs": "2026-12-13T03:03:00Z"},
                 {"index": 4, "uuid": "u2", "prompt": "PDF にして", "ts": "2026-12-13T03:04:00Z", "endTs": "2026-12-13T03:05:00Z"}
@@ -410,7 +410,19 @@ fn tab_goes_by_the_bar_over_the_page_to_the_tabs_the_header_and_the_conversation
         parts.dedup();
         parts
     };
-    let wide = parts(&round_from_the_box(&root, cx, false));
+    let mut wide = parts(&round_from_the_box(&root, cx, false));
+    // The last control of the conversation, brought out from under the message box, leaves it by its end: whether the
+    // button to the latest is there is up to what is under that control. Its place is seen from the start below.
+    if wide.last().is_some_and(|part| part == "over") {
+        wide.pop();
+    }
+    detail(&root, cx, |d| d.scroll.set_offset(point(px(0.), px(0.))));
+    settle(&root, cx);
+    tab(&root, cx, true);
+    assert_eq!(focused(&root, cx), "over:to-latest");
+    tab(&root, cx, true);
+    let before = focused(&root, cx);
+    assert!(before.starts_with("session:"), "{before}");
     cx.simulate_resize(size(px(600.), px(900.)));
     // From its end, where the button to the latest is no stop: how near it the round above left it differs by the build.
     act(&root, cx, |root, _, cx| root.scroll_to_latest(cx));
@@ -425,7 +437,6 @@ fn tab_goes_by_the_bar_over_the_page_to_the_tabs_the_header_and_the_conversation
         #[cfg(feature = "canary")]
         "tabs:header-browser",
         "session",
-        "over",
     ];
     assert_eq!(wide, expected);
     assert_eq!(
@@ -455,9 +466,9 @@ fn line(i: usize) -> Value {
 fn the_conversation_stays_where_it_is_read_as_older_entries_come(app: &mut TestAppContext) {
     let (root, cx) = window(app, false);
     detail(&root, cx, |d| {
-        d.transcript.start = 20;
-        d.transcript.total = 28;
-        d.loading = Some(super::super::Loading::Older);
+        d.transcript_mut().start = 20;
+        d.transcript_mut().total = 28;
+        d.set_awaited(super::super::Page::Older);
         d.scroll.set_offset(point(px(0.), px(-300.)));
     });
     settle(&root, cx);

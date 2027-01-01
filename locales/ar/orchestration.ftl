@@ -153,14 +153,7 @@ orchestration-effort-range-about = عادةً { $usual }، و{ $hard } للعم�
 
 orchestration-models = نقاط قوة النماذج
 orchestration-models-about = يقرؤها المنسّق عند اختيار نموذج للعمل. وهي موحّدة على كل الأجهزة.
-orchestration-models-fold = إخفاء النماذج غير المتاحة الآن
-orchestration-models-show-all = { $count ->
-    [one] عرض نموذج واحد غير متاح الآن
-    [two] عرض نموذجين غير متاحين الآن
-    [few] عرض { $count } نماذج غير متاحة الآن
-    [many] عرض { $count } نموذجًا غير متاح الآن
-   *[other] عرض { $count } نموذج غير متاح الآن
-}
+orchestration-models-others = نماذج أخرى ({ $count })
 orchestration-models-none = لم يُكتب شيء بعد
 orchestration-tags = نقاط القوة (افصل بينها بفواصل)
 orchestration-tags-example = مثال: السرعة، البحث

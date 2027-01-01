@@ -21,6 +21,7 @@ tabs-background = 有 { $count } 個任務在背景執行
 tabs-order-not-saved = 無法儲存分頁的順序。{ $error }
 tabs-not-pinned = 無法釘選分頁。
 tabs-not-unpinned = 無法取消釘選分頁。
+tabs-reaction = Reaction
 
 ## The past conversations, under the button before the tabs
 

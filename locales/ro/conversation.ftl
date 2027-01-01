@@ -94,3 +94,5 @@ conversation-subtask-done = Finalizat
 conversation-subtask-stopped = Oprit
 conversation-subtask-unfinished = Nefinalizat
 conversation-subtask-not-started = Nu s-a putut porni: { $error }
+conversation-subtasks-used = Agenți cu sarcini delegate
+conversation-subtasks-more = Încă { $count }

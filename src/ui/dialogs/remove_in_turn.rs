@@ -363,7 +363,7 @@ impl Root {
                 self.open_worktree_remove(key, cx);
                 if let Some(Dialog::WorktreeRemove(d)) = &mut self.overlay.as_mut(cx).dialog {
                     d.delete_branch = again.delete_branch;
-                    d.error = Some(changes_error(changes).into());
+                    d.left = Some(changes_error(changes).into());
                     d.changes = Some(*changes);
                 }
             }
@@ -725,7 +725,7 @@ pub(super) mod tests {
                     };
                     assert_eq!((d.path.as_str(), d.changes), ("/first", Some(CHANGES)));
                     assert_eq!(
-                        d.error.as_deref(),
+                        d.left.as_deref(),
                         Some("未コミットの変更 2 件があるため、削除していません。削除すると、これらは失われます。")
                     );
                     assert!(!d.delete_branch, "as it was pressed");
@@ -824,7 +824,10 @@ pub(super) mod tests {
                     let Some(Dialog::WorktreeRemove(d)) = dialog(root, cx) else {
                         panic!("the dialog stays open");
                     };
-                    assert_eq!(d.busy.as_deref(), sent["requestId"].as_str());
+                    assert_eq!(
+                        d.busy.as_ref().map(|asked| asked.request_id.as_str()),
+                        sent["requestId"].as_str()
+                    );
                     assert!(!root.live_mut().unwrap().remove_in_turn.removing(&first));
 
                     answer(root, &sent, json!({"ok": true}), cx);

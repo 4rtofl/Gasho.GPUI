@@ -15,6 +15,8 @@
 //! [`Root`] again on each of its frames. GPUI draws a cached view drawn again with every cached view in it drawn
 //! again too (`AnyView::prepaint` draws them refreshing), and a notified view makes every view it is drawn in dirty: the
 //! parts that change apart from [`Root`] are therefore drawn by [`Shell`] where [`Root`] lays them out, and not in it.
+//! Not so what a cached view defers: a cached view in it is not drawn again, but from a place in the scene it may have
+//! left. A view that defers a cached one is therefore not cached itself (the detail of a plugin, in [`Shell::layers`]).
 //! The message box ([`ComposerView`]) is laid out after [`Root`], and the conversation after the box, which says where it
 //! goes, as the box's height decides it. They are painted the other way round, the conversation first: what the box
 //! draws over it (the button to the latest) and what [`Root`] draws lie over it. What lies over the conversation and
@@ -41,7 +43,6 @@ use super::composer::view::ComposerView;
 use super::detail::{self, WorkingSlot};
 use super::dock_panel::DockView;
 use super::focus_ring;
-use super::launcher::LaunchFormView;
 use super::reading;
 use super::session_tabs::view::SessionTabsView;
 use super::sidebar::view::SidebarView;
@@ -50,8 +51,12 @@ use super::trail::Way;
 use super::undo_toast::UndoToast;
 use super::{
     Back, Root, Route, Screen, accounts, attached_image, conversation_pick, dialogs, fonts, palette, plugins_grid,
-    session_pages, session_tabs, sidebar, tab_stops, touch, traffic_lights, window_controls,
+    session_pages, sidebar, tab_stops, touch, traffic_lights, window_controls,
 };
+
+/// Where the panel Gasho Canary lays over the window while all are updated at once (update-together) is deferred:
+/// over the dialogs and the menus, which other views than [`Root`] draw, and under the window's own buttons.
+pub(super) const UPDATE_LOCK_PRIORITY: usize = palette::PRIORITY;
 
 /// A value with how many times it was taken to be changed, for what is drawn from it to tell whether it changed.
 #[derive(Default)]
@@ -179,6 +184,11 @@ pub(super) struct Parts {
     /// ([`palette::PRIORITY`]): its layer is deferred as it is, and drawn after it.
     over_palette: Entity<Layer>,
     pub(super) palette_motion: Slots,
+    /// The parts that go on moving of the panel Gasho Canary lays over the window while all are updated at once
+    /// (update-together). [`Root`] draws the panel deferred over the dialogs, the menus and the palette
+    /// ([`UPDATE_LOCK_PRIORITY`]): its layer is deferred as it is, and drawn after it.
+    over_update_lock: Entity<Layer>,
+    pub(super) update_lock_motion: Slots,
     /// Where the conversation goes with the message box over its end ([`ComposerView`]), which lays out
     /// [`Self::conversation_spot`] in it.
     composer_spot: Spot,
@@ -227,7 +237,7 @@ pub(super) struct Parts {
     over_dock: Entity<Layer>,
     pub(super) dock_motion: Slots,
     /// What lies over the whole window: the viewer of the images, the accounts.
-    overlays: Entity<Part>,
+    pub(super) overlays: Entity<Part>,
     /// The parts of what lies over the window that go on moving, drawn over it: their frames draw it, and not the
     /// viewers and the accounts.
     over_overlays: Entity<Layer>,
@@ -248,6 +258,7 @@ impl Parts {
         let modal_motion = Slots::default();
         let launch_motion = Slots::default();
         let palette_motion = Slots::default();
+        let update_lock_motion = Slots::default();
         let composer_motion = Slots::default();
         let beneath_composer_motion = Slots::default();
         let turn_sheet_motion = Slots::default();
@@ -273,6 +284,8 @@ impl Parts {
             launch_motion,
             over_palette: cx.new(|_| Layer::new(palette_motion.clone())),
             palette_motion,
+            over_update_lock: cx.new(|_| Layer::new(update_lock_motion.clone())),
+            update_lock_motion,
             composer_spot: Spot::default(),
             over_composer: cx.new(|_| Layer::new(composer_motion.clone())),
             composer_motion,
@@ -334,6 +347,11 @@ impl Parts {
         self.working_slot.set(None);
     }
 
+    /// The conversation's last `under` pixels take no pointer ([`Slots::end_under`]).
+    pub(super) fn conversation_ends_under(&self, under: Pixels) {
+        self.conversation_motion.end_under(under);
+    }
+
     /// Forgets what moves in the tabs, as [`Self::screen_drawn`] does in the screen.
     pub(super) fn tabs_drawn(&self) {
         self.tabs_motion.clear();
@@ -387,6 +405,7 @@ impl Parts {
         self.sidebar_spot.forget();
         self.tabs_spot.forget();
         self.root_motion.clear();
+        self.update_lock_motion.clear();
     }
 
     /// Where the conversation goes, laid out as it is in the message box's column: [`Shell`] draws it there.
@@ -400,14 +419,14 @@ impl Parts {
         self.composer_spot.hold().flex_1().min_h_0().into_any_element()
     }
 
-    /// Where the tabs go, over the screen under them: [`Shell`] draws them there.
-    pub(super) fn tabs(&self) -> AnyElement {
+    /// Where the tabs go, `height` high, over the screen under them: [`Shell`] draws them there.
+    pub(super) fn tabs(&self, height: f32) -> AnyElement {
         traffic_lights::tabs_laid_out();
         self.tabs_spot
             .hold()
             .flex_none()
             .w_full()
-            .h(px(session_tabs::ROW))
+            .h(px(height))
             .into_any_element()
     }
 
@@ -472,6 +491,14 @@ impl Parts {
     #[cfg(all(test, target_os = "linux"))]
     pub(super) fn conversation_place(&self) -> Option<Place> {
         self.conversation_at()()
+    }
+
+    /// The room the message box last laid out for the conversation.
+    pub(super) fn conversation_room(&self) -> gpui::Size<Pixels> {
+        self.conversation_spot
+            .get()
+            .map(|place| place.bounds.size)
+            .unwrap_or_default()
     }
 
     /// Where the message box last laid out the conversation, while [`Root`] lays the box out.
@@ -711,12 +738,12 @@ impl Shell {
     /// The window's view, opened after the update `back`, if one did not go through.
     pub fn new(back: Option<Back>, window: &mut Window, cx: &mut Context<Self>) -> Self {
         let root = cx.new(|cx| Root::new(back, window, cx));
-        Self::over(root, window)
+        Self::over(root, window, cx)
     }
 
     /// The view of `window` over `root`, from the side that the language in use is read from.
-    fn over(root: Entity<Root>, window: &mut Window) -> Self {
-        reading::turn(window);
+    fn over(root: Entity<Root>, window: &mut Window, cx: &mut App) -> Self {
+        reading::turn(window, cx);
         Self { root, typed: None }
     }
 }
@@ -733,6 +760,7 @@ impl Render for Shell {
         let shell = focus_ring::watch_input(div())
             .key_context("Gasho")
             .track_focus(&root.focus)
+            .map(|shell| super::trial::lock_keys(shell, &self.root, window))
             .map(|shell| super::trial::watch_keys(shell, &self.root, window))
             .map(|shell| super::key_actions::take_copy(shell, &self.root, window))
             .map(|shell| super::trial::take_keys(shell, &self.root, window))
@@ -837,6 +865,7 @@ impl Shell {
         let parts = &root.parts;
         // On macOS: where the window's three buttons lie over it, and where it is dragged by.
         let lights = traffic_lights::lay(root, window);
+        let controls = window_controls::shown() && !super::trial::takes_full_screen(root, cx);
         el
             // Before all the rest, for a click to know the drag it ends: gpui tells the last drawn of the mouse first.
             .child(follow_sorted(&self.root))
@@ -867,16 +896,15 @@ impl Shell {
                 let overlay = AnyView::from(root.overlay.clone());
                 b.child(overlay.cached(StyleRefinement::default().absolute().inset_0()))
             })
-            // Deferred next after the other dialogs, whose place it takes.
-            .children(
-                root.launch_dialog()
-                    .map(|form| AnyView::from(form.clone()).cached(StyleRefinement::default().absolute().inset_0())),
-            )
             .child(parts.over_root.clone())
             .child(parts.moving_in_sidebar())
             .child(parts.moving_in_tabs(&parts.over_tabs))
             .children(root.screen_view().map(|view| parts.screen_over_root(view)))
-            .child(AnyView::from(parts.plugin_detail.clone()).cached(StyleRefinement::default().absolute().inset_0()))
+            // Not from gpui's cache, as the others are: its dialog is deferred, and the view of the plugin's settings in it
+            // is drawn from the cache. gpui 0.3.0 would not draw that view again with the detail, but from where it was in
+            // the scene as it was last drawn itself, and not in the last frame: what is there now may open a layer and not
+            // close it, which ends a debug build (4rtofl/Gasho.GPUI#1181).
+            .child(div().absolute().inset_0().child(parts.plugin_detail.clone()))
             .children(super::trial::header_layer(root))
             .child(parts.dock_over_root(root.dock.clone()))
             .children(super::trial::plugin_layer(root))
@@ -894,8 +922,11 @@ impl Shell {
                 b.child(deferred(parts.over_modals.clone()).with_priority(dialogs::MODAL_PRIORITY))
                     .child(deferred(parts.over_palette.clone()).with_priority(palette::PRIORITY))
             })
-            .when(root.launch_dialog().is_some(), |b| {
+            .when(root.launch_dialog(), |b| {
                 b.child(deferred(parts.over_launch.clone()).with_priority(dialogs::MODAL_PRIORITY))
+            })
+            .when(super::trial::update_lock_shown(root), |b| {
+                b.child(deferred(parts.over_update_lock.clone()).with_priority(UPDATE_LOCK_PRIORITY))
             })
             .when(lights.is_some(), |b| {
                 // With no sidebar, the window is dragged by its top, as high as the row the buttons are on.
@@ -910,7 +941,7 @@ impl Shell {
                 })
                 .when(!window_controls::shown(), |b| b.child(window_controls::tell()))
             })
-            .when(window_controls::shown(), |b| {
+            .when(controls, |b| {
                 // The top bar over a narrow window's page is as high as the buttons at its right.
                 let connected = matches!(root.screen, Screen::Connected(_));
                 let narrow = connected && sidebar::is_narrow(f32::from(touch::room(window).width));
@@ -1120,9 +1151,6 @@ impl Root {
         if self.overlay_shown(cx) {
             App::notify(cx, self.overlay.entity_id());
         }
-        if let Some(form) = self.launch_dialog() {
-            App::notify(cx, form.entity_id());
-        }
         if super::trial::settings_modal_open(self) {
             App::notify(cx, self.settings.entity_id());
         }
@@ -1153,15 +1181,12 @@ impl Root {
 
     /// Whether a palette or a dialog that [`OverlayHost`] draws is open.
     fn overlay_shown(&self, cx: &App) -> bool {
-        matches!(self.screen, Screen::Connected(_)) && self.overlay.read(cx).open()
+        self.launch_dialog() || matches!(self.screen, Screen::Connected(_)) && self.overlay.read(cx).open()
     }
 
-    /// The launch form open as a dialog.
-    fn launch_dialog(&self) -> Option<&Entity<LaunchFormView>> {
-        match &self.screen {
-            Screen::Connected(live) if live.launch_open.dialog => Some(&self.launch.dialog),
-            _ => None,
-        }
+    /// Whether the launch form is open as a dialog.
+    fn launch_dialog(&self) -> bool {
+        matches!(&self.screen, Screen::Connected(live) if live.launch_open.dialog)
     }
 
     /// The screen shown, of those that are views of their own.
@@ -1305,7 +1330,10 @@ pub(super) fn window_for_test(
         app.executor().allow_parking();
         app.executor().forbid_parking();
     }
-    let (shell, cx) = app.add_window_view(|window, cx| Shell::over(cx.new(root), window));
+    let (shell, cx) = app.add_window_view(|window, cx| {
+        let root = cx.new(root);
+        Shell::over(root, window, cx)
+    });
     let root = shell.read_with(cx, |shell, _| shell.root.clone());
     // What `Root::new` listens to of its window.
     cx.update(|window, cx| {
@@ -1431,6 +1459,7 @@ mod tests {
     use serde_json::{Value, json};
 
     use gasho_gpui::plugin::PluginCatalog;
+    use gasho_gpui::selectable_list::Key;
 
     use super::super::dialogs::{Dialog, EndOutside, Repos};
     use super::super::tests::{hub_event, root_for_test};
@@ -1506,11 +1535,21 @@ mod tests {
                 let media = &mut root.detail_mut().unwrap().media;
                 media.put("/a.png", Outcome::Failed);
             }));
+            // An image opens over the window with nothing read for it: the pill over the conversation goes, and comes back.
+            assert!(drawn_again(&root, &drawn, cx, |root, cx| root.open_viewer(
+                vec!["/a.png".into()],
+                0,
+                cx
+            )));
+            assert!(!drawn_again(&root, &drawn, cx, |root, cx| root.toggle_viewer_size(cx)));
+            assert!(drawn_again(&root, &drawn, cx, |root, cx| root.close_viewer(cx)));
             assert!(drawn_again(&root, &drawn, cx, |root, cx| root
                 .toggle_popover(Popover::SentPrompts, cx)));
             assert!(drawn_again(&root, &drawn, cx, |root, cx| root.scroll_to_latest(cx)));
             assert!(drawn_again(&root, &drawn, cx, |root, _| {
-                root.detail_mut().unwrap().transcript_error = Some("見つかりません".into());
+                root.detail_mut()
+                    .unwrap()
+                    .set_not_read(super::super::Page::Latest, "見つかりません");
             }));
             // The message box grew: the conversation makes room for it under its end.
             assert!(drawn_again(&root, &drawn, cx, |root, cx| root.composer_resized(
@@ -1548,7 +1587,7 @@ mod tests {
             assert!(drawn_again(&root, &drawn, cx, |root, cx| root.open_session("m1", "s2", cx)));
             // Its conversation read, the pages wait no more.
             assert!(drawn_again(&root, &drawn, cx, |root, _| {
-                let transcript = &mut root.detail_mut().unwrap().transcript;
+                let mut transcript = root.detail_mut().unwrap().transcript_mut();
                 transcript.loaded = true;
                 transcript.asked_turns = true;
             }));
@@ -1673,7 +1712,7 @@ mod tests {
         let (root, cx) = window_with(&mut app, 1400., |root, cx| {
             serving(root, working());
             live(root).show_dialog(Dialog::Repos(Repos::default()), cx);
-            root.overlay.as_mut(cx).palette = Some(0);
+            root.overlay.as_mut(cx).open_palette();
         });
         let moving = root.read_with(cx, |root, _| {
             let parts = &root.parts;
@@ -1734,16 +1773,13 @@ mod tests {
                     pending: vec![],
                     ended_so_far: vec![],
                     warnings: vec![],
-                    error: None,
                 }),
                 cx,
             );
         });
         root.update(cx, |_, cx| cx.notify());
-        let cancel = cx
-            .debug_bounds("end-outside-cancel")
-            .expect("the dialog's button is drawn");
-        let view = root.read_with(cx, |root, _| root.overlay.entity_id());
+        let cancel = cx.debug_bounds("confirm-cancel").expect("the dialog's button is drawn");
+        let view = root.read_with(cx, |root, cx| root.confirming_view(cx).expect("the dialog"));
         let still = drawn_times(&root, cx);
         let asked = anim::hover_frames::times(view);
 
@@ -2190,13 +2226,13 @@ mod tests {
                 sessions.push(s);
             }
             live(root).route = super::super::Route::Home;
-            root.overlay.as_mut(cx).palette = Some(0);
+            root.overlay.as_mut(cx).open_palette();
         });
         root.update(cx, |root, cx| root.set_value(PALETTE, "セッション", cx));
         let mut times = Vec::new();
         for _ in 0..15 {
             let start = std::time::Instant::now();
-            root.update(cx, |root, cx| root.step_palette(1, cx));
+            root.update(cx, |root, cx| root.step_palette(Key::Down, cx));
             cx.run_until_parked();
             times.push(start.elapsed().as_micros());
         }
@@ -2219,7 +2255,7 @@ mod tests {
                 s.session_id = format!("s{i}");
                 sessions.push(s);
             }
-            root.overlay.as_mut(cx).palette = Some(0);
+            root.overlay.as_mut(cx).open_palette();
         });
         root.update(cx, |root, cx| root.set_value(PALETTE, "セッション", cx));
         let scroll = root.read_with(cx, |root, cx| root.overlay.read(cx).palette_scroll.clone());
@@ -2227,16 +2263,16 @@ mod tests {
         assert!(last >= 199);
         assert!(scroll.bounds_for_item(0).is_some());
         assert!(scroll.bounds_for_item(last).is_none());
-        root.update(cx, |root, cx| root.step_palette(-1, cx));
+        root.update(cx, |root, cx| root.step_palette(Key::Up, cx));
         assert!(
             scroll.bounds_for_item(last).is_some(),
             "active={:?} top={:?} bounds={:?}",
-            root.read_with(cx, |r, cx| r.overlay.read(cx).palette),
+            root.read_with(cx, |r, cx| r.overlay.read(cx).palette.clone()),
             scroll.logical_scroll_top(),
             scroll.viewport_bounds()
         );
         assert!(scroll.bounds_for_item(0).is_none());
-        root.update(cx, |root, cx| root.step_palette(1, cx));
+        root.update(cx, |root, cx| root.step_palette(Key::Down, cx));
         assert!(scroll.bounds_for_item(0).is_some());
         root.update(cx, |root, cx| root.set_value(PALETTE, "no-match", cx));
         assert_eq!(
@@ -2255,7 +2291,7 @@ mod tests {
             session["cwd"] = json!(folder);
             session["name"] = json!("会話の名前");
             serving(root, session);
-            root.overlay.as_mut(cx).palette = Some(0);
+            root.overlay.as_mut(cx).open_palette();
         });
         root.update(cx, |root, cx| root.set_value(PALETTE, "会話の名前", cx));
         cx.run_until_parked();
@@ -2271,7 +2307,7 @@ mod tests {
         let mut app = TestAppContext::single();
         let (root, cx) = window_with(&mut app, 1400., |root, cx| {
             serving(root, idle());
-            root.overlay.as_mut(cx).palette = Some(0);
+            root.overlay.as_mut(cx).open_palette();
         });
         let view = root.read_with(cx, |root, cx| root.overlay.read(cx).palette_scroll.viewport_bounds());
         // The first is under its group's heading, the second is not.
@@ -2301,7 +2337,7 @@ mod tests {
             let mut app = TestAppContext::single();
             let (_, cx) = window_with(&mut app, width, |root, cx| {
                 serving(root, idle());
-                root.overlay.as_mut(cx).palette = Some(0);
+                root.overlay.as_mut(cx).open_palette();
             });
             cx.run_until_parked();
             let frame = cx.debug_bounds("palette-frame").expect("drawn");
@@ -2319,12 +2355,12 @@ mod tests {
         let mut app = TestAppContext::single();
         let (root, cx) = window_with(&mut app, 1400., |root, cx| {
             serving(root, idle());
-            root.overlay.as_mut(cx).palette = Some(0);
+            root.overlay.as_mut(cx).open_palette();
         });
         cx.run_until_parked();
         let esc = cx.debug_bounds("spotlight-search-close").expect("drawn");
         cx.simulate_click(esc.center(), gpui::Modifiers::none());
-        assert_eq!(root.read_with(cx, |root, cx| root.overlay.read(cx).palette), None);
+        assert!(!root.read_with(cx, |root, cx| root.palette_open(cx)));
     }
 
     // gasho-web's palette: one highlight, `inset-x-1.5` in the list, under the row picked; it glides to the next by
@@ -2336,12 +2372,12 @@ mod tests {
             app.update(|cx| anim::set_motion_reduced(cx, reduce));
             let (root, cx) = window_with(&mut app, 1400., |root, cx| {
                 serving(root, idle());
-                root.overlay.as_mut(cx).palette = Some(0);
+                root.overlay.as_mut(cx).open_palette();
             });
             let (first, highlight) = palette_now(&root, cx, "palette-row-0");
             assert_eq!(highlight, first, "under the row picked as it opens");
 
-            root.update(cx, |root, cx| root.step_palette(1, cx));
+            root.update(cx, |root, cx| root.step_palette(Key::Down, cx));
             let (second, highlight) = palette_now(&root, cx, "palette-row-1");
             assert_ne!(
                 first.size.height, second.size.height,
@@ -2374,7 +2410,7 @@ mod tests {
             let mut app = TestAppContext::single();
             let (root, cx) = window_with(&mut app, 1400., |root, cx| {
                 serving(root, idle());
-                root.overlay.as_mut(cx).palette = Some(0);
+                root.overlay.as_mut(cx).open_palette();
             });
             root.update(cx, |root, cx| root.set_value(PALETTE, query, cx));
             // Drawn once more, as it finds whether it overflows.
@@ -2409,18 +2445,18 @@ mod tests {
                 s.session_id = format!("s{i}");
                 sessions.push(s);
             }
-            root.overlay.as_mut(cx).palette = Some(0);
+            root.overlay.as_mut(cx).open_palette();
         });
         let view = |root: &Entity<Root>, cx: &mut VisualTestContext| {
             root.read_with(cx, |root, cx| root.overlay.read(cx).palette_scroll.viewport_bounds())
         };
         for _ in 0..20 {
-            root.update(cx, |root, cx| root.step_palette(1, cx));
+            root.update(cx, |root, cx| root.step_palette(Key::Down, cx));
         }
         let (row, _) = palette_now(&root, cx, "palette-row-20");
         assert_eq!(row.bottom(), view(&root, cx).bottom() - px(4.));
         for _ in 0..20 {
-            root.update(cx, |root, cx| root.step_palette(-1, cx));
+            root.update(cx, |root, cx| root.step_palette(Key::Up, cx));
         }
         let (row, _) = palette_now(&root, cx, "palette-row-0");
         assert_eq!(row.top(), view(&root, cx).top() + px(4.));
@@ -2448,7 +2484,7 @@ mod tests {
         let mut app = TestAppContext::single();
         let (root, cx) = window_with(&mut app, 1400., |root, cx| {
             serving(root, working());
-            root.overlay.as_mut(cx).palette = Some(0);
+            root.overlay.as_mut(cx).open_palette();
         });
         let (over_palette, laid_out) = palette_found(&root, cx);
         assert_eq!(laid_out, palette_dots());
@@ -2473,7 +2509,7 @@ mod tests {
         let (root, cx) = window_with(&mut app, 1400., |root, cx| {
             serving(root, working());
             live(root).machines.notifications = vec![not_read()];
-            root.overlay.as_mut(cx).palette = Some(0);
+            root.overlay.as_mut(cx).open_palette();
         });
         let (over_palette, laid_out) = palette_found(&root, cx);
         assert_eq!(laid_out, palette_dots().map(|dot| format!("{dot}-bell")));
@@ -2487,7 +2523,7 @@ mod tests {
         let (root, cx) = window_with(&mut app, 1400., |root, cx| {
             serving(root, working());
             live(root).machines.notifications = vec![not_read()];
-            root.overlay.as_mut(cx).palette = Some(0);
+            root.overlay.as_mut(cx).open_palette();
         });
         let (over_palette, laid_out) = palette_found(&root, cx);
         let bells = palette_dots().map(|dot| format!("{dot}-bell"));
@@ -2591,7 +2627,11 @@ mod tests {
         let (root, cx) = window(&mut app, 1400., |root| {
             let live = live(root);
             // The inputs sent show over the message box with the pages of the conversation.
-            live.detail.as_mut().expect("the session is open").transcript.turns = Some(vec![
+            live.detail
+                .as_mut()
+                .expect("the session is open")
+                .transcript_mut()
+                .turns = Some(vec![
                 serde_json::from_value(json!({"index": 0, "uuid": "e0", "prompt": "最初"})).unwrap(),
             ]);
             live.machines.list = vec![
@@ -2869,7 +2909,7 @@ mod tests {
                 unreachable!()
             };
             let detail = live.detail.as_mut().unwrap();
-            detail.transcript.turns = Some(vec![
+            detail.transcript_mut().turns = Some(vec![
                 serde_json::from_value(json!({"index": 0, "uuid": "e0", "prompt": "最初"})).unwrap(),
             ]);
             detail.paging.list_open = true;

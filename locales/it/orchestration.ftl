@@ -125,11 +125,7 @@ orchestration-effort-range-about = Di solito { $usual }, e { $hard } per i lavor
 
 orchestration-models = Punti di forza dei modelli
 orchestration-models-about = L’orchestratore li legge quando sceglie il modello a cui affidare un lavoro. Uguale su tutti i dispositivi.
-orchestration-models-fold = Nascondi i modelli al momento non disponibili
-orchestration-models-show-all = { $count ->
-    [one] Mostra { $count } modello al momento non disponibile
-   *[other] Mostra { $count } modelli al momento non disponibili
-}
+orchestration-models-others = Altri modelli ({ $count })
 orchestration-models-none = Ancora nessun punto di forza indicato
 orchestration-tags = Punti di forza (separati da virgole)
 orchestration-tags-example = Es.: velocità, ricerca

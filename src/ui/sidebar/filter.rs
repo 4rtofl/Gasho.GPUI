@@ -13,6 +13,7 @@ use std::collections::HashSet;
 
 use gasho_gpui::i18n;
 use gasho_gpui::motion::{CubicBezier, Tween};
+use gasho_gpui::sidebar_ui_state::{grouping_name, groupings};
 use gasho_gpui::worktree::RepoChoice;
 use gasho_gpui::worktree::grouping::Grouping;
 use gpui::{
@@ -67,45 +68,24 @@ pub(in crate::ui) enum FilterItem {
     Manage,
 }
 
-/// The groupings offered, with the ids of their items and of their names' texts (gasho-web's `worktree-groupings.ts`).
-/// An older gasho-hub keeps no headings: 「手で決めた状態」 is not offered.
-fn groupings(manual_offered: bool) -> impl Iterator<Item = (Grouping, &'static str, &'static str)> {
-    [
-        (Grouping::Flat, "group-flat", "sidebar-filter-flat"),
-        (Grouping::Repo, "group-repo", "sidebar-filter-by-repo"),
-        (Grouping::Status, "group-status", "sidebar-filter-by-status"),
-        (Grouping::Manual, "group-manual", "sidebar-filter-by-hand"),
-    ]
-    .into_iter()
-    .filter(move |(grouping, ..)| *grouping != Grouping::Manual || manual_offered)
+/// The id of the item of `grouping`.
+fn grouping_id(grouping: Grouping) -> &'static str {
+    match grouping {
+        Grouping::Flat => "group-flat",
+        Grouping::Repo => "group-repo",
+        Grouping::Status => "group-status",
+        Grouping::Manual => "group-manual",
+    }
 }
 
 /// The menu's items, in the order they show, which the keys go through.
 pub(in crate::ui) fn items(choices: &[RepoChoice], manual_offered: bool) -> Vec<FilterItem> {
     std::iter::once(FilterItem::Repo(None))
         .chain(choices.iter().map(|c| FilterItem::Repo(Some(c.key.clone()))))
-        .chain(groupings(manual_offered).map(|(g, ..)| FilterItem::Grouping(g)))
+        .chain(groupings(manual_offered).map(FilterItem::Grouping))
         .chain([FilterItem::Nest])
         .chain(trial::registers_in_filter().then_some(FilterItem::Manage))
         .collect()
-}
-
-/// What the menu's button says of itself: what the list is narrowed to and how it is grouped, where it is.
-pub(super) fn label(choices: &[RepoChoice], narrowed: &HashSet<String>, grouping: Grouping) -> String {
-    let picked: Vec<&str> = choices
-        .iter()
-        .filter(|c| narrowed.contains(&c.key))
-        .map(|c| c.name.as_str())
-        .collect();
-    let picked = (!picked.is_empty())
-        .then(|| i18n::text_with("sidebar-filter-on-repos", [("repos", i18n::listed(picked).into())]));
-    let grouped = groupings(true)
-        .find(|(g, ..)| *g == grouping && *g != Grouping::Flat)
-        .map(|(.., name)| i18n::text_with("sidebar-filter-on-grouping", [("grouping", i18n::text(name).into())]));
-    match i18n::listed(picked.into_iter().chain(grouped)) {
-        states if states.is_empty() => i18n::text("sidebar-filter-button").into(),
-        states => i18n::text_with("sidebar-filter-button-on", [("states", states.into())]),
-    }
 }
 
 /// The menu's button, `on` while the list is narrowed or grouped, saying `label`, with the menu while `open`.
@@ -241,11 +221,12 @@ fn menu(filter: Filter, cx: &Context<Root>) -> impl IntoElement + use<> {
             }))
             .scrollbars()
     });
-    let groupings = groupings(filter.manual_offered).map(|(grouping, id, text)| {
+    let groupings = groupings(filter.manual_offered).map(|grouping| {
+        let id = grouping_id(grouping);
         item(
             id.into(),
             radio(SharedString::from(format!("{id}-mark")), filter.grouping == grouping).into_any_element(),
-            i18n::text(text).into_any_element(),
+            grouping_name(grouping).into_any_element(),
             FilterItem::Grouping(grouping),
         )
     });
@@ -301,7 +282,8 @@ fn menu(filter: Filter, cx: &Context<Root>) -> impl IntoElement + use<> {
                 FilterItem::Manage,
             )))
         })
-        .scrollbars();
+        .scrollbars()
+        .inside_corners(RADIUS_XL, RADIUS_XL, 1.);
     let (corner, offset) = if filter.below {
         (Anchor::TopRight, point(px(0.), px(GAP)))
     } else {

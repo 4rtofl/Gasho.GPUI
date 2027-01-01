@@ -19,6 +19,7 @@ composer-model-api-note = Model připojení k API (nelze přepnout)
 
 composer-model-others = Další modely
 composer-switches-on-send = Přepne se při odeslání
+composer-switches-on-send-simplify = Přepne se při odeslání (Zjednodušit odpovědi: zapnuto)
 composer-switches-on-send-to = Při odeslání se přepne na { $names }
 composer-effort-low = Upřednostňuje rychlost
 composer-effort-medium = Standardní
@@ -28,6 +29,9 @@ composer-effort-max = Přemýšlí co nejdůkladněji
 composer-effort-and-ultracode = Effort a Ultracode
 composer-tools-heading = Nástroje
 composer-tools-both = Ultracode a Fast
+composer-tools-simplify = Zjednodušit odpovědi
+composer-tools-simplify-on = Zjednodušit odpovědi (zapnuto)
+composer-tools-goal = Cíl
 
 ## The message box
 
@@ -130,6 +134,7 @@ composer-schedule-change = Změnit
 composer-schedule-cancel = Zrušit
 composer-schedule-dismiss = Odebrat
 composer-schedule-no-files = Zprávu s přílohami nelze naplánovat. Přílohy odeberte, nebo zprávu neplánujte.
+composer-schedule-no-goal = Cíl nelze naplánovat. Vypněte Cíl, nebo zprávu neplánujte.
 composer-schedule-past = Čas odeslání už uplynul. Vyberte jiný.
 composer-schedule-not-kept = Naplánování se nezdařilo.
 composer-schedule-not-canceled = Zrušení se nezdařilo.

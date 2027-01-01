@@ -222,8 +222,14 @@ pub(in crate::ui) fn layer(root: &Root) -> Option<AnyElement> {
 /// place where it is not held; and it is drawn again.
 pub(in crate::ui) fn follow(root: &mut Root, cx: &mut Context<Root>) {
     let over_session = match &root.screen {
-        Screen::Connected(live) if matches!(live.route, Route::Session { .. }) => (live.detail.as_ref())
-            .map(|detail| (detail.transcript.machine.clone(), detail.transcript.session_id.clone())),
+        Screen::Connected(live) if matches!(live.route, Route::Session { .. }) => {
+            (live.detail.as_ref()).map(|detail| {
+                (
+                    detail.transcript().machine.clone(),
+                    detail.transcript().session_id.clone(),
+                )
+            })
+        }
         _ => None,
     };
     let alone = root.panel_alone();

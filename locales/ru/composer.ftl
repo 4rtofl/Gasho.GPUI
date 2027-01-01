@@ -19,6 +19,7 @@ composer-model-api-note = Модель API-подключения (сменит�
 
 composer-model-others = Другие модели
 composer-switches-on-send = Сменится при отправке
+composer-switches-on-send-simplify = Сменится при отправке (Упрощать ответы: вкл.)
 composer-switches-on-send-to = При отправке сменится на { $names }
 composer-effort-low = Главное — скорость
 composer-effort-medium = Обычный уровень
@@ -28,6 +29,9 @@ composer-effort-max = Думает максимально тщательно
 composer-effort-and-ultracode = Effort и Ultracode
 composer-tools-heading = Инструменты
 composer-tools-both = Ultracode и Fast
+composer-tools-simplify = Упрощать ответы
+composer-tools-simplify-on = Упрощать ответы (вкл.)
+composer-tools-goal = Цель
 
 ## The message box
 
@@ -135,6 +139,7 @@ composer-schedule-change = Изменить
 composer-schedule-cancel = Отменить
 composer-schedule-dismiss = Скрыть
 composer-schedule-no-files = Сообщение с вложениями нельзя запланировать. Уберите вложения или не планируйте отправку.
+composer-schedule-no-goal = Цель нельзя запланировать. Выключите «Цель» или не планируйте отправку.
 composer-schedule-past = Время отправки уже прошло. Выберите другое.
 composer-schedule-not-kept = Не удалось запланировать.
 composer-schedule-not-canceled = Не удалось отменить.

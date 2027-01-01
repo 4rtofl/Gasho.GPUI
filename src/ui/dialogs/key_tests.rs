@@ -11,7 +11,6 @@ use gpui::{Entity, FocusHandle, Keystroke, TestAppContext, VisualTestContext, si
 use serde_json::{Value, json};
 
 use super::super::INPUT;
-use super::super::input::InputEvent;
 use super::super::parts::window_for_test;
 use super::super::test_hub::ws_hub;
 use super::super::tests::{connect_for_test, hub_event, root_for_test};
@@ -113,7 +112,7 @@ fn dialog<T>(root: &Entity<Root>, cx: &mut VisualTestContext, read: impl FnOnce(
 }
 
 /// The field or the control of the dialog that has the focus.
-fn at(root: &Entity<Root>, cx: &mut VisualTestContext) -> Option<Stop> {
+pub(super) fn at(root: &Entity<Root>, cx: &mut VisualTestContext) -> Option<Stop> {
     cx.update(|window, cx| {
         let root = root.read(cx);
         let field = (0..root.inputs.len())
@@ -140,17 +139,9 @@ fn type_in(root: &Entity<Root>, cx: &mut VisualTestContext, field: AddField, tex
     input.update(cx, |input, cx| input.set_text(text, cx));
 }
 
-/// Tab (Shift+Tab, `back`): in a field, its own, which the tests' window does not hear from it.
+/// Tab (Shift+Tab, `back`).
 fn tab(root: &Entity<Root>, cx: &mut VisualTestContext, back: bool) -> Option<Stop> {
-    match at(root, cx) {
-        Some(Stop::Field(field)) => act(root, cx, |root, window, cx| {
-            root.input_event(field, &InputEvent::Tab { back }, window, cx)
-        }),
-        Some(Stop::AccountAdd(field)) => act(root, cx, |root, window, cx| {
-            root.account_add_event(field, &InputEvent::Tab { back }, window, cx)
-        }),
-        _ => press(root, cx, if back { "shift-tab" } else { "tab" }),
-    }
+    press(root, cx, if back { "shift-tab" } else { "tab" });
     at(root, cx)
 }
 

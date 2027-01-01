@@ -19,6 +19,7 @@ composer-model-api-note = Model koneksi API (tidak dapat diganti)
 
 composer-model-others = Model lain
 composer-switches-on-send = Berganti saat Anda mengirim
+composer-switches-on-send-simplify = Berganti saat Anda mengirim (Sederhanakan balasan: aktif)
 composer-switches-on-send-to = Berganti ke { $names } saat Anda mengirim
 composer-effort-low = Mengutamakan kecepatan
 composer-effort-medium = Standar
@@ -28,6 +29,9 @@ composer-effort-max = Berpikir sesaksama mungkin
 composer-effort-and-ultracode = Effort dan Ultracode
 composer-tools-heading = Alat
 composer-tools-both = Ultracode dan Fast
+composer-tools-simplify = Sederhanakan balasan
+composer-tools-simplify-on = Sederhanakan balasan (aktif)
+composer-tools-goal = Tujuan
 
 ## The message box
 
@@ -110,6 +114,7 @@ composer-schedule-change = Ubah
 composer-schedule-cancel = Batalkan
 composer-schedule-dismiss = Hapus
 composer-schedule-no-files = Tidak dapat menjadwalkan pesan yang berisi lampiran. Keluarkan lampirannya, atau jangan jadwalkan pesan.
+composer-schedule-no-goal = Tidak dapat menjadwalkan tujuan. Nonaktifkan Tujuan, atau jangan jadwalkan pesan.
 composer-schedule-past = Waktu pengirimannya sudah lewat. Pilih waktu lain.
 composer-schedule-not-kept = Gagal menjadwalkan.
 composer-schedule-not-canceled = Gagal membatalkan.

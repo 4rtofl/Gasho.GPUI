@@ -16,23 +16,24 @@ use gasho_gpui::folders::{
 };
 use gasho_gpui::i18n::{self, FluentValue};
 use gasho_gpui::launch::{LaunchFlow, account_choices, agent_choices, launch_account, offers_agent_choice};
-use gasho_gpui::state::{AgentAccount, CLAUDE, CODEX, ClientToHub, CommandResult, MachineInfo, agent_name};
+use gasho_gpui::state::{
+    AgentAccount, CLAUDE, CODEX, ClientToHub, CommandResult, MachineAgents as _, MachineInfo, agent_name,
+};
 use gasho_gpui::usage::{account_usage_line, now_ms};
 use gpui::{
-    AnyElement, App, Context, Div, Entity, FocusHandle, Font, FontWeight, SharedString, Stateful, StyledText, TextRun,
-    Window, div, prelude::*, px,
+    AnyElement, App, Context, Div, Entity, Font, FontWeight, SharedString, Stateful, StyledText, TextRun, Window, div,
+    prelude::*, px,
 };
 
 use super::accounts::account_choice_name;
 use super::anim::{self, GroupHoverExt, HoverColorsExt, Hovered, Slots};
 use super::dialogs::{
-    Control, DIALOG_TIP, DialogFocus, Stop, field_label, modal, notice_box, pressable_button, primary, secondary,
-    tipped_label,
+    Control, DIALOG_TIP, DialogFocus, Stop, field_label, pressable_button, primary, secondary, sent_field, tipped_label,
 };
 use super::fonts::mono_text;
 use super::icons::icon;
 use super::info_tip::info_tip_at;
-use super::select::{OnPick, SelectOption, select};
+use super::select::{OnPick, SelectOption, select_in_dialog};
 use super::theme::*;
 use super::{CLONE_AS, CLONE_REPO, FOLDER, FOLDER_NAME, LAUNCH_NAME, Live, Root, Screen, ScrollFocus, trial};
 
@@ -114,7 +115,8 @@ pub(super) fn visible_fields(live: &Live, view: &LaunchFormView, cx: &App) -> &'
     let Some(machine) = selected_machine(live, launcher) else {
         return &[];
     };
-    if launcher.started.is_some() {
+    // What was sent is passed over while it waits, as the dialogs' ([`Dialog::visible_fields`]).
+    if launcher.started.is_some() || launcher.busy() {
         return &[];
     }
     let typed = picked_folder(launcher, machine).is_none();
@@ -145,7 +147,7 @@ pub(super) fn stops(live: &Live, view: &LaunchFormView, cx: &App) -> Vec<(Stop, 
     }
     let agent = launcher.effective_agent(machine, live);
     stops.push(control(Control::LaunchMachine, !busy));
-    stops.push((Stop::Field(LAUNCH_NAME), true));
+    stops.push((Stop::Field(LAUNCH_NAME), !busy));
     if offers_agent_choice(machine) {
         stops.push(control(Control::LaunchAgent, !busy));
     }
@@ -213,8 +215,7 @@ fn render(root: &Root, live: &Live, view: &LaunchFormView, cx: &Context<Root>) -
     match placement {
         LaunchPlacement::Modal => {
             root.parts.launch_motion.clear();
-            let form = content(live, view, &root.parts.launch_motion, drawn);
-            modal("launcher", 576., form, None, cx)
+            content(live, view, &root.parts.launch_motion, drawn).into_any_element()
         }
         LaunchPlacement::Home => div()
             .id("home-launch-panel")
@@ -258,9 +259,8 @@ impl Drawn<'_> {
     }
 
     /// The focus of a field that picks: a handle of its own while it is not reached (kept under a dialog).
-    fn handle(&self, control: Control) -> FocusHandle {
-        self.get(control)
-            .map_or_else(|| self.cx.focus_handle(), |focus| focus.handle.clone())
+    fn handle(&self, control: Control) -> ScrollFocus {
+        (self.get(control).cloned()).unwrap_or_else(|| ScrollFocus::new(self.cx.focus_handle()))
     }
 
     /// What picking the `i`th option does, none while something waits for its answer.
@@ -389,7 +389,7 @@ fn render_form(
     // The working server and the name, side by side (`grid gap-3 sm:grid-cols-2`).
     let ids: Vec<String> = candidates.iter().map(|m| m.id.clone()).collect();
     let selected = candidates.iter().position(|m| m.id == machine.id);
-    let machine_field = select(
+    let machine_field = select_in_dialog(
         "launch-machine",
         drawn.handle(Control::LaunchMachine),
         candidates.iter().map(|m| SelectOption::new(m.name.clone())).collect(),
@@ -418,7 +418,7 @@ fn render_form(
                     .debug_selector(|| "launch-name-label".into())
                     .flex_1()
                     .min_w_0()
-                    .child(inputs[LAUNCH_NAME].clone()),
+                    .child(sent_field(&inputs[LAUNCH_NAME], busy)),
             ),
     );
 
@@ -433,7 +433,7 @@ fn render_form(
                 if problem.is_some() { option.disabled() } else { option }
             })
             .collect();
-        let field = select(
+        let field = select_in_dialog(
             "launch-agent",
             drawn.handle(Control::LaunchAgent),
             options,
@@ -475,7 +475,7 @@ fn render_form(
             .map(|a| SelectOption::new(account_label(a, usage(a))))
             .collect();
         let ids: Vec<String> = accounts.iter().map(|a| a.id.clone()).collect();
-        form = form.child(field_label(i18n::text("common-account")).child(select(
+        form = form.child(field_label(i18n::text("common-account")).child(select_in_dialog(
             "launch-account",
             drawn.handle(Control::LaunchAccount),
             options,
@@ -511,7 +511,7 @@ fn render_form(
         Some(tip) => tipped_label(label, tip),
         None => field_label(label),
     };
-    let mut folders = div().flex().flex_col().gap_2().child(label.child(select(
+    let mut folders = div().flex().flex_col().gap_2().child(label.child(select_in_dialog(
         "launch-folder",
         drawn.handle(Control::LaunchFolder),
         options,
@@ -519,7 +519,7 @@ fn render_form(
         drawn.pick(move |this, i, cx| this.pick_launch_folder(values[i].clone(), cx)),
     )));
     if picked.is_none() {
-        folders = folders.child(inputs[FOLDER].clone());
+        folders = folders.child(sent_field(&inputs[FOLDER], busy));
     }
     if can_make {
         let tool_button = |id: &'static str, name: &'static str, label: &'static str, tool: Tool, control: Control| {
@@ -589,7 +589,10 @@ fn render_form(
             let ready = !busy && !name.is_empty() && !composing;
             folders = folders.child(
                 tool_panel()
-                    .child(field_label(i18n::text("clone-launch-new-folder-name")).child(inputs[FOLDER_NAME].clone()))
+                    .child(
+                        field_label(i18n::text("clone-launch-new-folder-name"))
+                            .child(sent_field(&inputs[FOLDER_NAME], busy)),
+                    )
                     .child(
                         tool_footer(child_path(&cwd, if name.is_empty() { "…" } else { &name })).child(
                             pressable_button(
@@ -622,8 +625,10 @@ fn render_form(
             };
             folders = folders.child(
                 tool_panel()
-                    .child(field_label(i18n::text("clone-launch-repo")).child(inputs[CLONE_REPO].clone()))
-                    .child(field_label(i18n::text("clone-launch-clone-name")).child(inputs[CLONE_AS].clone()))
+                    .child(field_label(i18n::text("clone-launch-repo")).child(sent_field(&inputs[CLONE_REPO], busy)))
+                    .child(
+                        field_label(i18n::text("clone-launch-clone-name")).child(sent_field(&inputs[CLONE_AS], busy)),
+                    )
                     .child(
                         tool_footer(child_path(&cwd, &target)).child(pressable_button(
                             tool_action(
@@ -663,7 +668,12 @@ fn render_form(
         let pick = path.clone();
         let shown = offer && picked.as_ref() != Some(&path);
         folders = folders.child(
-            notice_box(EMERALD)
+            div()
+                .px_3()
+                .py_2()
+                .rounded(px(RADIUS_LG))
+                .bg(soft(EMERALD))
+                .tw_text_sm()
                 .flex()
                 .flex_wrap()
                 .items_center()

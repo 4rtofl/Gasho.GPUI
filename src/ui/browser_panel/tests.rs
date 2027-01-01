@@ -121,12 +121,10 @@ fn frame(seq: u64, asked: &Value) -> Value {
         "cssWidth": asked["width"], "cssHeight": asked["height"], "data": PIXEL})
 }
 
-/// Why the data could not be cleared, as the dialog says it.
-fn data_error(root: &Entity<Root>, cx: &mut VisualTestContext) -> Option<SharedString> {
-    root.read_with(cx, |root, cx| match &root.overlay.read(cx).dialog {
-        Some(Dialog::BrowserData(d)) => d.error.clone(),
-        _ => panic!("the dialog is open"),
-    })
+/// 「消す」 of the dialog pressed: why it could not be done, as the dialog says it.
+fn clear_data(root: &Entity<Root>, cx: &mut VisualTestContext) -> Option<SharedString> {
+    click(root, cx, "confirm-run");
+    root.read_with(cx, |root, cx| root.confirming_error(cx))
 }
 
 /// What the panel says in the page's place.
@@ -625,7 +623,7 @@ fn the_data_kept_is_cleared_only_once_the_dialog_is_answered() {
     // What comes next is this, and no clearing.
     browser(&root, cx).update(cx, |browser, cx| browser.pick_width(PageWidth::Phone, cx));
     assert_eq!(hub()["type"], "browser.resize");
-    root.update(cx, |root, cx| root.clear_browser_data(cx));
+    assert_eq!(clear_data(&root, cx), None);
     let asked = hub();
     assert_eq!(
         (&asked["type"], &asked["view"]),
@@ -637,7 +635,7 @@ fn the_data_kept_is_cleared_only_once_the_dialog_is_answered() {
         json!({"type": "browser.data.cleared", "view": "v1", "requestId": asked["requestId"], "error": "消せません。"}),
     );
     assert!(asks(&root, cx), "it says why");
-    root.update(cx, |root, cx| root.clear_browser_data(cx));
+    assert_eq!(clear_data(&root, cx), None);
     let asked = hub();
     tell(
         &root,
@@ -686,14 +684,11 @@ fn the_data_of_another_session_than_the_dialog_s_is_not_cleared() {
     let hub = hub(&root, cx, &["browser.open", "browser.data.clear", "browser.resize"]);
     asks_of_s1_and_goes_to_s2(&root, cx, &hub);
     // No browser is open beside s2, then its own is.
-    root.update(cx, |root, cx| root.clear_browser_data(cx));
-    assert_eq!(data_error(&root, cx), Some(i18n::text("browser-data-not-open").into()));
+    assert_eq!(clear_data(&root, cx), Some(i18n::text("browser-data-not-open").into()));
     root.update(cx, |root, cx| root.toggle_browser(cx));
     redraw(&root, cx);
     opens_as(&root, cx, &hub, "s2", "v2");
-    root.update(cx, |root, cx| root.clear_browser_data(cx));
-    redraw(&root, cx);
-    assert_eq!(data_error(&root, cx), Some(i18n::text("browser-data-not-open").into()));
+    assert_eq!(clear_data(&root, cx), Some(i18n::text("browser-data-not-open").into()));
     // What comes next is this, and no clearing.
     browser(&root, cx).update(cx, |browser, cx| browser.pick_width(PageWidth::Phone, cx));
     let told = hub();
@@ -713,7 +708,7 @@ fn the_data_is_cleared_of_the_dialog_s_session_once_it_is_back() {
     root.update(cx, |root, cx| root.open_session("m1", "s1", cx));
     redraw(&root, cx);
     opens_as(&root, cx, &hub, "s1", "v3");
-    root.update(cx, |root, cx| root.clear_browser_data(cx));
+    assert_eq!(clear_data(&root, cx), None);
     let asked = hub();
     assert_eq!(
         (&asked["type"], &asked["view"]),

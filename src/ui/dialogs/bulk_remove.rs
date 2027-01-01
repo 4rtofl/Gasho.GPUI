@@ -9,15 +9,16 @@ use std::collections::VecDeque;
 use gasho_gpui::i18n;
 use gasho_gpui::state::{CommandResult, MachineInfo, MachineList, WorktreeChanges, not_connected};
 use gasho_gpui::worktree::{self, WorktreeEntry, is_inside, remove_problem};
-use gpui::{App, Context, FontWeight, SharedString, div, prelude::*, px};
+use gasho_gpui_ui_kit::confirm::{ConfirmNow, ConfirmText, Failure};
+use gpui::{App, Context, SharedString, div, prelude::*, px};
 
 use super::super::scrollbar::ScrollbarsExt;
 use super::super::theme::*;
 use super::super::tooltip;
 use super::remove_in_turn::{Again, RemoveInTurn, ToRemove};
 use super::{
-    Control, Dialog, DialogFocus, Root, Route, Screen, Stop, changes_text, checkbox, danger, lost, other_agent,
-    pressable_button, removal_text, secondary, shows_removed_worktree, stops_work,
+    Answer, Confirmed, Dialog, Root, Route, Screen, changes_text, checkbox, lost, other_agent, removal_text, says,
+    shows_removed_worktree, stops_work, tab_stops,
 };
 
 /// Removing the worktrees selected together, one after another (gasho-web's `BatchRemoveDialog`). Those that cannot be
@@ -29,6 +30,8 @@ pub struct BulkRemove {
     delete_branch: bool,
     pending: VecDeque<usize>,
     in_flight: Option<(usize, String)>,
+    /// Who waits for the last of them.
+    answer: Option<Answer>,
     /// How many this press removes, while it does (gasho-web's `busy.of`).
     of: usize,
     /// The warnings of those this press removed, told together once it is done.
@@ -138,6 +141,7 @@ impl BulkRemove {
             delete_branch: true,
             pending: VecDeque::new(),
             in_flight: None,
+            answer: None,
             of: 0,
             warnings: Vec::new(),
         }
@@ -167,6 +171,42 @@ impl BulkRemove {
         self.targets.iter().enumerate().filter(|(_, t)| t.outcome.retryable())
     }
 
+    fn with_changes(&self) -> usize {
+        self.candidates().filter(|(_, t)| t.outcome.changes().is_some()).count()
+    }
+
+    /// Whether a branch can go with one of them.
+    pub(super) fn has_branch(&self) -> bool {
+        self.removable().any(|t| t.entry.branch.is_some())
+    }
+
+    /// What the dialog says and its button, as they are now.
+    pub(super) fn now(&self) -> ConfirmNow {
+        let count = self.candidates().count();
+        let confirm = if self.with_changes() > 0 {
+            i18n::text("dialogs-worktree-remove-forced").into()
+        } else {
+            i18n::text_with("dialogs-bulk-remove-run", [("count", i18n::plain(count))])
+        };
+        let title = [("count", i18n::plain(self.removable().count()))];
+        let working = [("done", i18n::plain(self.done())), ("of", i18n::plain(self.of))];
+        ConfirmNow {
+            text: ConfirmText {
+                title: i18n::text_with("dialogs-bulk-remove-title", title).into(),
+                confirm: confirm.into(),
+                working: i18n::text_with("dialogs-bulk-remove-running", working).into(),
+            },
+            ready: count > 0,
+        }
+    }
+
+    /// This press is over with some of them left, whose rows say why.
+    fn over(&mut self) {
+        if let Some(answer) = self.answer.take() {
+            answer.failed(Failure::InBody);
+        }
+    }
+
     fn start(&mut self) {
         self.pending = self.candidates().map(|(i, _)| i).collect();
         self.of = self.pending.len();
@@ -190,29 +230,18 @@ impl BulkRemove {
         for i in self.pending.drain(..) {
             self.targets[i].outcome = Outcome::Failed(not_connected().into(), None);
         }
+        self.over();
     }
 }
 
-/// What Tab goes through in the dialog, as [`Dialog::stops`]: its checkbox, its cancel, and its button removing them.
-pub(super) fn stops(d: &BulkRemove, stops: &mut Vec<(Stop, bool)>) {
+/// What the dialog says under its title.
+pub(super) fn body(d: &BulkRemove, branch: &tab_stops::Stop, cx: &Context<Root>) -> impl IntoElement {
     let busy = d.busy();
-    let count = d.candidates().count();
-    if d.removable().any(|t| t.entry.branch.is_some()) {
-        stops.push((Stop::Control(Control::DeleteBranch), !busy));
-    }
-    stops.push((Stop::Control(Control::Cancel), !busy));
-    stops.push((Stop::Control(Control::Confirm), !busy && count > 0));
-}
-
-pub(super) fn render(d: &BulkRemove, focus: &DialogFocus, cx: &Context<Root>) -> impl IntoElement {
-    let busy = d.busy();
-    let count = d.candidates().count();
-    let ready = !busy && count > 0;
     let removable = d.removable().count();
     let sessions = d.removable().map(|t| t.inside).sum::<usize>();
     let other_agent = d.removable().any(|t| t.other_agent);
     let working = d.removable().flat_map(|t| &t.sessions).any(|(_, working)| *working);
-    let with_changes = d.candidates().filter(|(_, t)| t.outcome.changes().is_some()).count();
+    let with_changes = d.with_changes();
     let list = |id, max_h: f32| {
         div()
             .id(id)
@@ -283,37 +312,12 @@ pub(super) fn render(d: &BulkRemove, focus: &DialogFocus, cx: &Context<Root>) ->
             .child(name(i, t))
             .child(div().tw_text_xs().child(reason))
     });
-    let label = if busy {
-        i18n::text_with(
-            "dialogs-bulk-remove-running",
-            [("done", i18n::plain(d.done())), ("of", i18n::plain(d.of))],
-        )
-    } else if with_changes > 0 {
-        i18n::text("dialogs-worktree-remove-forced").into()
-    } else {
-        i18n::text_with("dialogs-bulk-remove-run", [("count", i18n::plain(count))])
-    };
-
     div()
         .flex()
         .flex_col()
+        .text_color(FOREGROUND())
         .child(
-            div()
-                .tw_text_base()
-                .font_weight(FontWeight::SEMIBOLD)
-                .child(i18n::text_with(
-                    "dialogs-bulk-remove-title",
-                    [("count", i18n::plain(removable))],
-                )),
-        )
-        .child(
-            div()
-                .mt_2()
-                .flex()
-                .flex_col()
-                .gap(px(6.))
-                .tw_text_sm()
-                .text_color(MUTED_FG())
+            says()
                 .child(removal_text(sessions, other_agent, working))
                 .when(sessions > 0, |b| b.child(i18n::text("dialogs-bulk-remove-kept"))),
         )
@@ -330,12 +334,12 @@ pub(super) fn render(d: &BulkRemove, focus: &DialogFocus, cx: &Context<Root>) ->
             )
             .child(list("bulk-remove-excluded", 160.).children(left_out).scrollbars())
         })
-        .when(d.removable().any(|t| t.entry.branch.is_some()), |b| {
+        .when(d.has_branch(), |b| {
             b.child(checkbox(
                 "bulk-remove-branch",
                 d.delete_branch,
                 !busy,
-                focus.get(&Control::DeleteBranch),
+                branch,
                 i18n::text("dialogs-bulk-remove-branches"),
                 cx,
                 |this, cx| {
@@ -355,27 +359,6 @@ pub(super) fn render(d: &BulkRemove, focus: &DialogFocus, cx: &Context<Root>) ->
                     )),
             )
         })
-        .child(
-            div()
-                .mt_5()
-                .flex()
-                .justify_end()
-                .gap_2()
-                .child(pressable_button(
-                    secondary("bulk-remove-close", i18n::text("common-cancel"), !busy),
-                    focus.get(&Control::Cancel),
-                    !busy,
-                    cx,
-                    |this, _, cx| this.close_modal(cx),
-                ))
-                .child(pressable_button(
-                    danger("bulk-remove-run", label, ready),
-                    focus.get(&Control::Confirm),
-                    ready,
-                    cx,
-                    |this, _, cx| this.confirm_bulk_remove(cx),
-                )),
-        )
 }
 
 impl Root {
@@ -403,10 +386,10 @@ impl Root {
         }
     }
 
-    fn confirm_bulk_remove(&mut self, cx: &mut Context<Self>) {
+    pub(super) fn confirm_bulk_remove(&mut self, cx: &mut Context<Self>) -> Confirmed {
         let background = self.removes_in_background();
         let Some(d) = self.bulk_remove(cx).filter(|d| !d.busy()) else {
-            return;
+            return Confirmed::NotStarted;
         };
         if background {
             let what = d
@@ -423,11 +406,16 @@ impl Root {
             let delete_branch = d.delete_branch;
             self.close_modal(cx);
             self.remove_in_turn(what, delete_branch, cx);
-            return;
+            return Confirmed::NotStarted;
         }
-        self.change_bulk_remove(cx, BulkRemove::start);
+        let (answer, awaited) = Answer::new();
+        self.change_bulk_remove(cx, |d| {
+            d.start();
+            d.answer = Some(answer);
+        });
         self.send_next_removal(cx);
         cx.notify();
+        awaited.confirmed(cx)
     }
 
     // Git operations on worktrees of the same repository can contend for its locks.
@@ -475,9 +463,14 @@ impl Root {
         if !warnings.is_empty() {
             self.notice = Some(warnings.join(" ").into());
         }
-        if all {
-            self.close_modal(cx);
+        if !all {
+            self.change_bulk_remove(cx, BulkRemove::over);
+            return;
         }
+        if let Some(answer) = self.change_bulk_remove(cx, |d| d.answer.take()).flatten() {
+            answer.done();
+        }
+        self.close_modal(cx);
     }
 
     pub(super) fn bulk_remove_result(&mut self, request_id: &str, result: &CommandResult, cx: &mut Context<Self>) {

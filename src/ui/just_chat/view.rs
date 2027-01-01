@@ -9,7 +9,7 @@
 use gpui::{Context, Empty, Entity, Render, WeakEntity, Window, prelude::*};
 
 use super::super::input::TextInput;
-use super::super::{Root, Screen, parts::Parts, touch, window_controls};
+use super::super::{Root, Screen, parts::Parts, window_controls};
 use super::ChatPage;
 
 pub(in crate::ui) struct JustChatView {
@@ -53,7 +53,7 @@ impl Render for JustChatView {
                 if let Some(detail) = &live.detail {
                     detail.transcript_cache.sweep(false);
                 }
-                let width = f32::from(touch::room(window).width);
+                let width = f32::from(root.laid_out_in(window).width);
                 let page = super::page::render(root, live, view, width, cx);
                 Parts::dragged_by_its_top(page)
             })

@@ -24,6 +24,7 @@ tabs-background = { $count } attività in esecuzione in background
 tabs-order-not-saved = Impossibile salvare l’ordine delle schede. { $error }
 tabs-not-pinned = Impossibile bloccare la scheda.
 tabs-not-unpinned = Impossibile sbloccare la scheda.
+tabs-reaction = Reaction
 
 ## The past conversations, under the button before the tabs
 

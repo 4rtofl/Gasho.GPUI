@@ -19,6 +19,7 @@ composer-model-api-note = API-yhteyden malli (ei vaihdettavissa)
 
 composer-model-others = Muut mallit
 composer-switches-on-send = Vaihtuu, kun lähetät
+composer-switches-on-send-simplify = Vaihtuu, kun lähetät (Yksinkertaista vastaukset: päällä)
 composer-switches-on-send-to = Kun lähetät, käyttöön vaihtuu { $names }
 composer-effort-low = Nopeus edellä
 composer-effort-medium = Normaali
@@ -28,6 +29,9 @@ composer-effort-max = Harkitsee niin huolellisesti kuin voi
 composer-effort-and-ultracode = Effort ja Ultracode
 composer-tools-heading = Työkalut
 composer-tools-both = Ultracode ja Fast
+composer-tools-simplify = Yksinkertaista vastaukset
+composer-tools-simplify-on = Yksinkertaista vastaukset (päällä)
+composer-tools-goal = Tavoite
 
 ## The message box
 
@@ -122,6 +126,7 @@ composer-schedule-change = Muuta
 composer-schedule-cancel = Peruuta
 composer-schedule-dismiss = Ohita
 composer-schedule-no-files = Viestiä, jossa on liitteitä, ei voi ajastaa. Poista liitteet tai älä ajasta.
+composer-schedule-no-goal = Tavoitetta ei voi ajastaa. Poista Tavoite käytöstä tai älä ajasta.
 composer-schedule-past = Lähetysaika on jo mennyt. Valitse toinen aika.
 composer-schedule-not-kept = Ajastus ei onnistunut.
 composer-schedule-not-canceled = Peruutus ei onnistunut.

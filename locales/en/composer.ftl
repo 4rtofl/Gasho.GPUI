@@ -19,6 +19,8 @@ composer-model-api-note = The API connection’s model (can’t be switched)
 
 composer-model-others = Other models
 composer-switches-on-send = Switches when you send
+# The same, with the tool composer-tools-simplify on.
+composer-switches-on-send-simplify = Switches when you send (Simplify replies: on)
 # { $names }: the model and the effort level picked, or one of them.
 composer-switches-on-send-to = Switches to { $names } when you send
 composer-effort-low = Puts speed first
@@ -29,6 +31,11 @@ composer-effort-max = Thinks as carefully as it can
 composer-effort-and-ultracode = Effort and Ultracode
 composer-tools-heading = Tools
 composer-tools-both = Ultracode and Fast
+# A switch: the agent writes shorter replies, with no cards in them.
+composer-tools-simplify = Simplify replies
+composer-tools-simplify-on = Simplify replies (on)
+# A switch: the next message, that one alone, is what the agent goes on until it reaches.
+composer-tools-goal = Goal
 
 ## The message box
 
@@ -141,6 +148,7 @@ composer-schedule-cancel = Cancel
 composer-schedule-dismiss = Dismiss
 # The message being written is to be sent at once again.
 composer-schedule-no-files = Can’t schedule a message with attachments. Remove them, or don’t schedule it.
+composer-schedule-no-goal = Can’t schedule a goal. Turn Goal off, or don’t schedule the message.
 composer-schedule-past = The time to send it has passed. Choose another time.
 composer-schedule-not-kept = Couldn’t schedule it.
 composer-schedule-not-canceled = Couldn’t cancel it.

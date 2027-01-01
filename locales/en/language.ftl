@@ -4,7 +4,7 @@
 
 ### The language the screens are in (src/ui/settings/language.rs).
 
-## The card in 設定 › 表示
+## 設定 › 言語
 
 language = Language
 language-description = The language of Gasho’s screens. What is said in conversations stays as it is. This setting is for this device only.
@@ -46,6 +46,7 @@ language-name-ro = Romanian
 language-name-fi = Finnish
 language-name-sv = Swedish
 language-name-vi = Vietnamese
+language-name-tok = Toki Pona
 language-name-tr = Turkish
 language-name-el = Greek
 language-name-ru = Russian

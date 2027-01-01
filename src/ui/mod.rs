@@ -8,7 +8,11 @@
 mod accordion;
 mod accounts;
 mod agent_activity;
+#[cfg(feature = "canary")]
+mod agent_tools;
 mod anchored_list;
+#[cfg(feature = "canary")]
+mod animated_image;
 #[cfg(not(target_family = "wasm"))]
 mod app_update;
 #[cfg(target_family = "wasm")]
@@ -30,21 +34,25 @@ mod connection;
 #[cfg(all(test, target_os = "linux"))]
 mod connection_tests;
 mod conversation_pick;
+mod conversation_reads;
+#[cfg(all(test, target_os = "linux"))]
+mod conversation_reads_tests;
 mod desktop_notices;
 mod detail;
 mod devices;
 mod dialogs;
 mod dock_panel;
+mod effects;
 mod effort_slider;
-mod enter;
 mod file_reads;
 #[cfg(all(test, target_os = "linux"))]
 mod file_reads_tests;
 #[cfg(all(feature = "canary", not(target_family = "wasm")))]
 pub mod file_viewer;
 mod files_panel;
-mod focus_ring;
 mod footer;
+#[cfg(feature = "canary")]
+mod g2rusl;
 mod gauge;
 mod graph_panel;
 mod heatmap;
@@ -55,7 +63,6 @@ mod image_size;
 mod info_tip;
 #[cfg(all(test, target_os = "linux"))]
 mod info_tip_tests;
-mod input;
 mod just_chat;
 mod key_actions;
 mod key_bindings;
@@ -63,11 +70,13 @@ mod key_bindings;
 mod key_tests;
 mod launcher;
 mod lazy_rows;
-mod markdown_view;
-mod md_input;
+#[cfg(all(test, target_os = "linux"))]
+mod machines_tests;
 mod media;
 #[cfg(all(test, target_os = "linux"))]
 mod media_tests;
+#[cfg(feature = "canary")]
+mod more_images;
 #[cfg(target_family = "wasm")]
 mod on_web;
 mod overlay_host;
@@ -98,11 +107,9 @@ mod reply_visuals;
 #[cfg(feature = "canary")]
 mod rerouted;
 mod resize_edge;
-mod rich_text;
 #[cfg(feature = "canary")]
 mod scheduled;
 mod screens;
-mod scrollbar;
 mod search_bar;
 mod select;
 #[cfg(feature = "canary")]
@@ -114,15 +121,20 @@ mod sheet;
 #[cfg(feature = "canary")]
 mod shortcuts;
 mod sidebar;
+#[cfg(feature = "canary")]
+mod simplify;
 mod skeleton;
 #[cfg(feature = "canary")]
 mod slash_commands;
 mod sortable;
+#[cfg(feature = "canary")]
+mod sound_output;
 mod split_button;
 mod spotlight_card;
 mod stat_card;
 mod stepper;
 mod sticky;
+mod suggestions;
 mod tab_stops;
 mod tabs;
 mod terminal;
@@ -131,8 +143,6 @@ mod terminals;
 #[cfg(all(test, target_os = "linux"))]
 mod terminals_tests;
 mod toolbar_keys;
-mod tooltip;
-mod touch;
 pub mod traffic_lights;
 mod trail;
 mod trial;
@@ -146,6 +156,7 @@ pub mod window_controls;
 
 pub use app_update::Back;
 pub use gasho_gpui_ui_kit::fonts;
+use gasho_gpui_ui_kit::{enter, focus_ring, input, rich_text, tooltip};
 pub use parts::Shell;
 
 /// gasho-gpui-ui-kit's moving parts, and what asks the OS for less motion.
@@ -164,6 +175,22 @@ pub mod icons {
     pub use gasho_gpui_ui_kit::icons::*;
 }
 
+/// gasho-gpui-ui-kit's Markdown, with what it is given of the app.
+mod markdown_view {
+    mod shown;
+
+    pub(super) use gasho_gpui_ui_kit::markdown_view::*;
+    pub(super) use shown::{FindPicture, Reply, Session, figure_data, ref_key, reply_picture, shown};
+}
+
+/// gasho-gpui-ui-kit's scrollbars, tested on the conversation's boxes.
+mod scrollbar {
+    #[cfg(all(test, target_os = "linux"))]
+    mod conversation;
+
+    pub(super) use gasho_gpui_ui_kit::scrollbar::*;
+}
+
 /// gasho-gpui-ui-kit's theme, with what takes the plugins of gasho-gpui-core or a tooltip.
 mod theme {
     #[cfg(feature = "canary")]
@@ -179,6 +206,28 @@ mod theme {
     // In Gasho Canary, the tests of 設定 › 表示 alone take it, on Linux.
     #[cfg(any(all(test, target_os = "linux"), not(feature = "canary")))]
     pub(super) use plugins::of_plugins;
+}
+
+/// gasho-gpui-ui-kit's screens used by touch, with what tells it of the device, the message box's room and its buttons.
+pub mod touch {
+    #[cfg(target_family = "wasm")]
+    mod device;
+    pub(super) mod prompt;
+    pub(super) mod row;
+    #[cfg(all(test, target_os = "linux", feature = "canary"))]
+    mod tests;
+
+    #[cfg(target_family = "wasm")]
+    pub use device::tell;
+    #[cfg(all(test, target_os = "linux", feature = "canary"))]
+    pub(super) use gasho_gpui_ui_kit::touch::set_on as set_for_test;
+    pub(super) use gasho_gpui_ui_kit::touch::*;
+
+    // gasho-gpui-ui-kit does not know what the app draws a field in.
+    const _: () = assert!(
+        menu::PRIORITY > super::palette::PRIORITY,
+        "a field's menu is drawn over the palette"
+    );
 }
 
 use std::borrow::Cow;
@@ -206,27 +255,30 @@ use gasho_gpui::launch::{Launch, LaunchFlow, form_account, launch_account, launc
 use gasho_gpui::model;
 use gasho_gpui::notify::{self, Press};
 use gasho_gpui::outside::{self, OutsideDismissed};
-use gasho_gpui::palette::{PaletteIndex, PaletteItem, step};
+use gasho_gpui::palette::{PaletteIndex, PaletteItem};
 use gasho_gpui::pending;
 use gasho_gpui::plugin::{PluginAt, PluginInfo};
 use gasho_gpui::question::QuestionDraft;
 #[cfg(feature = "canary")]
 use gasho_gpui::question_bubbles::QuestionBubbles;
+use gasho_gpui::session_ui_state::{MAX_INPUT, PendingInput, PendingState, WakeError, over_limit};
+use gasho_gpui::sidebar_ui_state::{HeldList, Placed, SidebarInput, SidebarUiState};
 use gasho_gpui::slash;
 use gasho_gpui::state::{
     ANTIGRAVITY, CLAUDE, CODEX, CatalogModel, ClientToHub, CommandResult, FEATURES, GashoNotification,
     HiddenTranscripts, HubToClient, KEEP_HIDDEN, MachineInfo, Machines, PastConversation, PermissionDecision, PlanMode,
-    QuestionAnswer, SentFileKind, SessionInfo, SessionProfile, SessionStatus, SkillInfo, Transcript, TranscriptBlock,
+    QuestionAnswer, SentImage as _, SessionInfo, SessionProfile, SessionStatus, SkillInfo, Transcript, TranscriptBlock,
     TranscriptEntry, TranscriptRole, Watching, WorktreeHeading, agent_of, agent_speaker, display_name, not_connected,
     result_lost,
 };
+use gasho_gpui::store::conversation::{Conversation, Page};
 use gasho_gpui::terminal_controller::TerminalController;
 use gasho_gpui::transcript_group;
 use gasho_gpui::turns;
 use gasho_gpui::usage::{self, now_ms};
 use gasho_gpui::working::{self, Working};
-use gasho_gpui::worktree::grouping::{self, Group, Grouping};
-use gasho_gpui::worktree::{self, Row, WorktreeEntry};
+use gasho_gpui::worktree::grouping::Grouping;
+use gasho_gpui::worktree::{self, WorktreeEntry};
 use gasho_gpui::ws;
 #[cfg(all(test, target_os = "linux"))]
 use gasho_gpui_test_support as test_hub;
@@ -240,7 +292,7 @@ use composer::view::ComposerView;
 use composer::{PermissionCard, permission_card};
 use detail::view::TranscriptView;
 use file_reads::FileReads;
-use input::{HistoryNav, InputEvent, Nav, Placeholder, TextInput};
+use input::{HistoryNav, InputEvent, Placeholder, TextInput};
 use launcher::{LaunchForms, LaunchOpen, LaunchPlacement, Launcher, Tool};
 use overlay_host::{OVERLAY_FIELDS, OverlayHost};
 use parts::Versioned;
@@ -254,15 +306,6 @@ const PAGE: u64 = 50;
 
 /// How near the end of the transcript it must be scrolled to follow what comes, as on gasho-web.
 const FOLLOW: f32 = 120.;
-
-/// The most characters an input may have.
-pub const MAX_INPUT: usize = 20_000;
-
-/// How long an input is, as its counter shows it: in UTF-16 units, as gasho-web's `text.length` counts it (an emoji
-/// such as 😀 is 2).
-pub fn input_len(text: &str) -> usize {
-    text.encode_utf16().count()
-}
 
 /// How long a card whose answer was taken keeps its buttons disabled (gasho-web's `useAnswer`): its request leaves the
 /// session's list meanwhile, and the card with it.
@@ -291,11 +334,6 @@ enum Answer {
     Sent { request_id: String },
     /// Not taken, for the reason the card says.
     Failed(SharedString),
-}
-
-/// Whether the message box holds more than can be sent: counted as its counter shows it.
-pub fn over_limit(text: &str) -> bool {
-    input_len(text) > MAX_INPUT
 }
 
 /// How old the plan usage gasho-hub knows may be: for the footer, and while its details are open.
@@ -639,9 +677,20 @@ fn shown_images(block: &TranscriptBlock) -> impl Iterator<Item = &str> {
         TranscriptBlock::ToolUse { sent: Some(sent), .. } if !sent.attach => sent.files.as_slice(),
         _ => &[],
     };
+    files.iter().filter(|f| f.is_image()).map(|f| f.path.as_str())
+}
+
+/// The paths of the images a SendUserFile call sent that are read again where they were read before: those to be shown,
+/// and those offered as files that are offered to be saved where they could not be read, which are not to be opened, nor
+/// offered so, by what they were.
+fn images_read_again(block: &TranscriptBlock) -> impl Iterator<Item = &str> {
+    let (files, offered) = match block {
+        TranscriptBlock::ToolUse { sent: Some(sent), .. } => (sent.files.as_slice(), sent.attach),
+        _ => (&[][..], false),
+    };
     files
         .iter()
-        .filter(|f| f.kind == SentFileKind::Image)
+        .filter(move |f| f.is_image() && (!offered || trial::saved_unread(f)))
         .map(|f| f.path.as_str())
 }
 
@@ -655,7 +704,7 @@ fn attached_images(entry: &TranscriptEntry) -> impl Iterator<Item = &str> {
     texts
         .iter()
         .filter_map(|block| match block {
-            TranscriptBlock::Text { text } => Some(text.lines()),
+            TranscriptBlock::Text { text, .. } => Some(text.lines()),
             _ => None,
         })
         .flatten()
@@ -690,8 +739,12 @@ pub enum Popover {
     /// The effort level on a slider, in a chat's message box.
     EffortSlider,
     SentPrompts,
-    /// The usage details, over the footer.
+    /// The usage limits details, over the footer.
     Usage,
+    /// The context window details, over the footer.
+    Context,
+    /// The connection and machine memory details, over a phone's footer.
+    Memory,
     /// The repositories in the session's folder, from the header's "複数のリポジトリ…".
     Repos,
     /// The "＋" menu at the left of the message box's toolbar (4rtofl/Gasho.Epic#849).
@@ -705,6 +758,11 @@ pub enum Popover {
 }
 
 impl Popover {
+    /// Whether it is one of the details opened from the session footer.
+    pub(super) fn is_footer(self) -> bool {
+        matches!(self, Self::Usage | Self::Context | Self::Memory)
+    }
+
     /// Whether it took the keys from the message box as it opened, for the window's own ([`key_actions`]).
     fn takes_keys(self) -> bool {
         match self {
@@ -713,15 +771,15 @@ impl Popover {
             Self::PanelGroup => true,
             #[cfg(feature = "canary")]
             Self::HeaderMore => false,
-            Self::History | Self::Usage | Self::Repos => false,
+            Self::History | Self::Usage | Self::Context | Self::Memory | Self::Repos => false,
         }
     }
 
-    /// Whether Tab stays in it while it is open. The usage details only show, and what the header gathers is buttons Tab
-    /// goes through.
+    /// Whether Tab stays in it while it is open. The footer details only show, and what the header gathers is buttons
+    /// Tab goes through.
     fn holds_tab(self) -> bool {
         match self {
-            Self::Usage => false,
+            Self::Usage | Self::Context | Self::Memory => false,
             #[cfg(feature = "canary")]
             Self::HeaderMore => false,
             _ => true,
@@ -749,8 +807,15 @@ pub struct Picks {
     model: Option<String>,
     effort: Option<String>,
     ultracode: Option<bool>,
-    /// Claude Code's Fast.
+    /// Claude Code's Fast, or Codex's.
     fast: Option<bool>,
+    /// These four Gasho Canary alone offers ([`trial::agent_tools`]).
+    plan: Option<bool>,
+    /// Of the next message alone: gone as it is sent.
+    goal: Option<bool>,
+    orchestration: Option<bool>,
+    /// 「回答を簡略化」.
+    simplify: Option<bool>,
     /// For a session of an agent that lists its own models: one of them, and one of its effort levels.
     agent_model: Option<String>,
     agent_effort: Option<String>,
@@ -775,6 +840,15 @@ impl Picks {
         if self.fast == Some(session.fast) {
             self.fast = None;
         }
+        if self.plan == Some(session.plan) {
+            self.plan = None;
+        }
+        if self.orchestration == Some(session.orchestration) {
+            self.orchestration = None;
+        }
+        if self.simplify == Some(session.simplify) {
+            self.simplify = None;
+        }
         if self.agent_model.is_some() && self.agent_model == session.model {
             self.agent_model = None;
         }
@@ -792,6 +866,9 @@ impl Picks {
                 "effort" if self.effort == sent.effort => self.effort = None,
                 "ultracode" if self.ultracode == sent.ultracode => self.ultracode = None,
                 "fast" if self.fast == sent.fast => self.fast = None,
+                "plan" if self.plan == sent.plan => self.plan = None,
+                "orchestration" if self.orchestration == sent.orchestration => self.orchestration = None,
+                // "goal" is gone since the message was sent: one picked is for the next.
                 _ => {}
             }
         }
@@ -1031,6 +1108,8 @@ impl Sending {
 /// shows it.
 struct Unsent {
     text: String,
+    /// Whether the text was a goal ([`Picks::goal`]), as it is again once put back.
+    goal: Option<bool>,
     attachments: AttachmentQueue,
     thumbs: HashMap<u64, Arc<gpui::RenderImage>>,
     after: u64,
@@ -1060,6 +1139,17 @@ pub struct OutsideBanner {
 }
 
 impl Pending {
+    /// What it is to the screen, which says how far it has got.
+    fn input(&self) -> PendingInput<'_> {
+        PendingInput {
+            text: &self.text,
+            files: &self.files,
+            state: self.state,
+            while_working: self.while_working,
+            page: self.page,
+        }
+    }
+
     /// Typed into the session, or kept by gasho-hub until the session is idle (`queued`) (`settlePending`). A shell
     /// command, and any other message typed while the session works, stays shown while it works.
     fn settle(&mut self, queued: bool, shell: bool, session_busy: bool, now: Instant) {
@@ -1077,34 +1167,24 @@ impl Pending {
     }
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum PendingState {
-    Sending,
-    /// gasho-hub took it, to send once the session is idle.
-    Queued,
-    Sent,
-}
-
 /// The images of a SendUserFile call shown over the whole window.
 pub struct Viewer {
     paths: Vec<String>,
     index: usize,
     /// The image is shown at its own size, to scroll around in, rather than fit to the window.
     actual: bool,
-    /// Where the image is shown, as last laid out: what it fits in.
+    /// Where the image is shown, as last laid out, with the buttons under it: what the two fit in.
     stage: Option<Bounds<Pixels>>,
+    /// Its frames, where it has several (the trial feature animated-images).
+    playback: trial::Playback,
 }
 
 /// The screen of one session: its transcript, its permission requests, and the input to send it.
 struct Detail {
     /// Tells this session's screen from those opened before it, for [`parts::Parts`] to tell when another is drawn.
     id: u64,
-    transcript: Transcript,
-    /// The `transcript.get` not answered yet.
-    loading: Option<Loading>,
-    older_error: Option<SharedString>,
-    /// Why the latest page could not be read, said in the conversation (gasho-web's `TranscriptState.error`).
-    transcript_error: Option<SharedString>,
+    /// Changed only by the reducer ([`Live::conversation_takes`]).
+    conversation: Conversation,
     prepend_anchor: Cell<Option<(usize, Pixels)>>,
     /// Files attached in the composer, waiting to be sent with the next input.
     attachments: AttachmentQueue,
@@ -1141,6 +1221,9 @@ struct Detail {
     awaiting: bool,
     /// What became of the last input or answer.
     notice: Option<SharedString>,
+    /// The request of the last input whose switches were not all made, and why, as `notice` says it: that stays as this
+    /// input is delivered and worked on, which comes at once after it was told.
+    unswitched: Option<(String, SharedString)>,
     error: Option<SharedString>,
     /// The connection was lost before the result of a chat's input came.
     sent_unknown: bool,
@@ -1152,11 +1235,15 @@ struct Detail {
     /// either changes.
     seen_state: Option<(bool, SessionStatus)>,
     scroll: ScrollHandle,
+    /// Where it was scrolled to as its working server went, above its end ([`Self::images_go`]).
+    read_above: Cell<Option<Pixels>>,
     /// How many times the transcript was scrolled to its end from here ([`Self::scroll_to_bottom`],
     /// [`Self::glide_to_end`]).
     scrolled: u64,
     /// The transcript scrolling smoothly to its end, while it does.
     glide: Rc<Cell<Option<detail::Glide>>>,
+    /// Whether the message box was last drawn with the button to the latest message.
+    to_latest_drawn: Cell<bool>,
     working_rows: u8,
     /// Whether the working server was connected as `working_rows` was last told.
     working_online: bool,
@@ -1165,8 +1252,8 @@ struct Detail {
     sent_highlight: Option<usize>,
     /// The list of the messages sent was just opened: it scrolls to the one being read once its items are laid out.
     sent_center: Rc<Cell<bool>>,
-    /// The transcript glides to a message picked from the list of those sent.
-    jumping: bool,
+    /// The row of the message picked from the list of those sent that the transcript glides to.
+    jumping: Option<usize>,
     /// How tall the message box over the end of the conversation is, without what says that the working server is offline
     /// (`offline_room`): the conversation makes room for it under its end.
     composer_height: Pixels,
@@ -1181,6 +1268,9 @@ struct Detail {
     /// The images Claude sent in this session, by their path on the working server, and those of its replies drawn as
     /// pictures, by that path or their address on the web.
     media: media::Images,
+    /// The paths whose files were read to be of another format than the one of their names, which this app draws none of
+    /// ([`trial::never_drawn`]). It is not said of them as they are read again either.
+    misnamed: HashSet<String>,
     /// The session's folder, as the list of sessions says, from which the images of Claude's replies are found.
     cwd: Option<String>,
     /// The GitHub repositories the numbers in its replies are of, as the list of sessions says: the session's, which
@@ -1209,17 +1299,10 @@ struct Detail {
     /// The conversation was clicked since the message box was: the box is left as gasho-web's is as its focus goes
     /// (the "/" and ":" lists put away, its border at rest), though the keys still go to it.
     left_box: bool,
-    /// The row of the "/" list Enter picks.
-    /// The "/" list's row chosen by ↑↓ or the pointer: none until then.
-    slash_active: Option<usize>,
+    slash_list: suggestions::SlashRows,
     slash_scroll: ScrollHandle,
-    /// The text the "/" list was closed at with Esc: it stays closed until the text changes.
-    slash_closed: Option<String>,
-    /// The row of the ":" list Enter picks.
-    emoji_active: usize,
+    emoji_list: suggestions::EmojiRows,
     emoji_scroll: ScrollHandle,
-    /// The ":" and name the ":" list was closed at with Esc: it stays closed until another one is typed.
-    emoji_closed: Option<emoji::Query>,
     viewer: Option<Viewer>,
     /// An image the user sent, open over the whole window.
     attached: Option<attached_image::AttachedViewer>,
@@ -1235,7 +1318,7 @@ struct Detail {
     /// The `requestId` of the `session.wake` not answered yet.
     waking: Option<String>,
     /// Why the last `session.wake` failed, said in the note of the hibernated session.
-    wake_error: Option<composer::WakeError>,
+    wake_error: Option<WakeError>,
     /// The code block copied last, by its key, while its button says so.
     copied: Option<String>,
     /// Ends what [`Detail::copied`] says, once its time is up.
@@ -1253,6 +1336,9 @@ struct Detail {
     /// The `schedule.create` and `schedule.cancel` not answered yet.
     #[cfg(feature = "canary")]
     scheduling: Vec<scheduled::Waiting>,
+    /// The frames of the images Claude sent that have several (animated-images).
+    #[cfg(feature = "canary")]
+    playbacks: animated_image::Playbacks,
     /// The file open in the Viewer, and the file panel's that it opens (file-viewer).
     #[cfg(all(feature = "canary", not(target_family = "wasm")))]
     file_viewing: file_viewer::FileViewing,
@@ -1267,6 +1353,8 @@ struct Detail {
     reply_cards: reply_card::Cards,
     /// What is picked of the conversation's text, to be copied.
     text_picks: conversation_pick::TextPicks,
+    /// How high the rows of its conversation are, for those out of view to be left out.
+    row_heights: detail::rows_in_view::RowHeights,
     /// What is picked of the text of the cards over the message box, which does not go on into the conversation.
     card_picks: conversation_pick::TextPicks,
 }
@@ -1295,12 +1383,6 @@ impl From<media::Came> for MediaEntry {
     }
 }
 
-#[derive(Clone, Copy, PartialEq, Eq)]
-enum Loading {
-    Last,
-    Older,
-}
-
 impl Detail {
     /// The control of a card of questions that has the focus, and the list of its questions when it is in it.
     fn focused_question(&self, window: &Window) -> Option<QuestionFocus<'_>> {
@@ -1327,10 +1409,7 @@ impl Detail {
         static NEXT: AtomicU64 = AtomicU64::new(0);
         Self {
             id: NEXT.fetch_add(1, Ordering::Relaxed),
-            transcript: Transcript::new(machine, session_id),
-            loading: None,
-            older_error: None,
-            transcript_error: None,
+            conversation: Conversation::new(Transcript::new(machine, session_id)),
             prepend_anchor: Cell::new(None),
             attachments: AttachmentQueue::default(),
             attachment_thumbs: HashMap::new(),
@@ -1350,21 +1429,25 @@ impl Detail {
             interrupting: None,
             awaiting,
             notice: None,
+            unswitched: None,
             error: None,
             scroll: ScrollHandle::new(),
+            read_above: Cell::new(None),
             scrolled: 0,
             glide: Rc::default(),
+            to_latest_drawn: Cell::default(),
             working_rows: 0,
             working_online: true,
             sent_prompts_scroll: ScrollHandle::new(),
             sent_highlight: None,
             sent_center: Rc::default(),
-            jumping: false,
+            jumping: None,
             composer_height: px(0.),
             composer_online: true,
             offline_room: Rc::default(),
             toggled: Versioned::default(),
             media: media::Images::of(machine, session_id),
+            misnamed: HashSet::new(),
             cwd: None,
             reading: Reading::default(),
             github_refs: Rc::default(),
@@ -1383,12 +1466,10 @@ impl Detail {
             closed_state: None,
             last_said: RefCell::default(),
             seen_state: None,
-            slash_active: None,
+            slash_list: suggestions::slash_rows(),
             slash_scroll: ScrollHandle::new(),
-            slash_closed: None,
-            emoji_active: 0,
+            emoji_list: suggestions::emoji_rows(),
             emoji_scroll: ScrollHandle::new(),
-            emoji_closed: None,
             viewer: None,
             attached: None,
             stopping: None,
@@ -1409,12 +1490,15 @@ impl Detail {
             #[cfg(all(feature = "canary", not(target_family = "wasm")))]
             file_viewing: file_viewer::FileViewing::default(),
             #[cfg(feature = "canary")]
+            playbacks: animated_image::Playbacks::default(),
+            #[cfg(feature = "canary")]
             send_tick: None,
             #[cfg(feature = "canary")]
             handoff: composer::handoff::Card::default(),
             transcript_cache: detail::TranscriptCache::default(),
             reply_cards: reply_card::Cards::default(),
             text_picks: conversation_pick::TextPicks::default(),
+            row_heights: detail::rows_in_view::RowHeights::default(),
             card_picks: conversation_pick::TextPicks::default(),
         }
     }
@@ -1449,7 +1533,7 @@ impl Detail {
     /// Scrolls the transcript smoothly to where its end is now, as a browser scrolls by `behavior: "smooth"`; at once
     /// where the OS asks for less motion, as gasho-web scrolls by `behavior: "auto"` there.
     fn glide_to_end(&mut self, now: Instant, reduced: bool) {
-        self.jumping = false;
+        self.jumping = None;
         if reduced {
             self.glide.set(None);
             self.scroll_to_bottom();
@@ -1479,7 +1563,7 @@ impl Detail {
             self.scroll.set_offset(gpui::point(offset.x, to));
         } else {
             self.glide.set(Some(detail::Glide::new(offset.y, to, now)));
-            self.jumping = true;
+            self.jumping = Some(row);
         }
     }
 
@@ -1487,7 +1571,7 @@ impl Detail {
     fn near_end(&self) -> bool {
         // On its way to a message sent, as gasho-web's `jumpGoesOn`: its first frames are still near the end, where what
         // comes would take it back.
-        if self.jumping && self.glide.get().is_some() {
+        if self.jumping.is_some() && self.glide.get().is_some() {
             return false;
         }
         let scroll = &self.scroll;
@@ -1495,21 +1579,18 @@ impl Detail {
     }
 
     fn can_load_older(&self) -> bool {
-        self.transcript.loaded && self.transcript.start > 0 && self.loading.is_none()
+        self.transcript().loaded && self.transcript().start > 0 && self.awaited().is_none()
     }
 
     fn should_prefetch_older(&self) -> bool {
         self.can_load_older()
-            && self.older_error.is_none()
+            && self.not_read(Page::Older).is_none()
             && detail::near_transcript_top(self.scroll.offset().y, self.scroll.bounds().size.height)
     }
 
     /// An input whose result was lost is not said here: it is kept to put back ([`Unsent`]).
     fn connection_lost(&mut self) {
-        if self.loading == Some(Loading::Older) {
-            self.older_error = Some(result_lost().into());
-        }
-        let waited = self.loading == Some(Loading::Last)
+        let waited = self.awaited() == Some(Page::Latest)
             || self.answers.values().any(|a| matches!(a, Answer::Sending { .. }))
             || self.interrupting.is_some()
             || self.stopping.is_some()
@@ -1521,7 +1602,6 @@ impl Detail {
         // Its card says it itself.
         #[cfg(feature = "canary")]
         self.handoff.connection_lost();
-        self.loading = None;
         self.answers.retain(|_, a| !matches!(a, Answer::Sending { .. }));
         self.interrupting = None;
         self.stopping = None;
@@ -1622,7 +1702,7 @@ impl Live {
     fn open_session(&self) -> Option<(&MachineInfo, &SessionInfo)> {
         let detail = self.detail.as_ref()?;
         self.machines
-            .session(&detail.transcript.machine, &detail.transcript.session_id)
+            .session(&detail.transcript().machine, &detail.transcript().session_id)
     }
 
     fn removable_session_machine(&self) -> Option<&MachineInfo> {
@@ -1644,8 +1724,9 @@ impl Live {
         self.machines.list.iter().any(|m| m.id == *machine && m.connected)
     }
 
-    /// The images already read that new entries of `message` send again, perhaps changed under the same path.
-    fn resent_images(&self, message: &HubToClient) -> Vec<String> {
+    /// The images and the videos already read that new entries of `message` send again, perhaps changed under the same
+    /// path.
+    fn resent_files(&self, message: &HubToClient) -> Vec<String> {
         let (
             Some(detail),
             HubToClient::TranscriptAppend {
@@ -1657,42 +1738,44 @@ impl Live {
         else {
             return vec![];
         };
-        if !detail.transcript.is_for(machine, session_id) {
+        if !detail.transcript().is_for(machine, session_id) {
             return vec![];
         }
-        let new = entries.iter().filter(|e| !detail.transcript.shows(&e.uuid));
+        let new = entries.iter().filter(|e| !detail.transcript().shows(&e.uuid));
         new.flat_map(|e| &e.blocks)
-            .flat_map(shown_images)
-            .filter(|path| detail.media.get(path).is_some())
+            .flat_map(move |block| {
+                let images = images_read_again(block).filter(move |path| detail.media.get(path).is_some());
+                images.chain(trial::read_videos(detail, block))
+            })
             .map(str::to_owned)
             .collect()
     }
 
     fn connection_lost(&mut self, cx: &mut App) {
+        self.machines.connection_lost();
         // The dialog open tells how it went.
         self.removing.clear();
         self.worktree_history.connection_lost();
         // gasho-web's HibernationNotice: a wake left without its answer is said in the session's note, not under the box.
         let wake_lost = match (&self.detail, self.open_session()) {
             (Some(detail), Some((_, session))) if detail.waking.is_some() => {
-                Some(composer::WakeError::new(result_lost().into(), session))
+                Some(WakeError::new(result_lost().into(), session))
             }
             _ => None,
         };
-        if let Some(detail) = &mut self.detail {
-            if wake_lost.is_some() {
-                detail.waking = None;
-                detail.wake_error = wake_lost;
-            }
-            detail.connection_lost();
-            detail.github_refs_lost();
+        if let Some(detail) = &mut self.detail
+            && wake_lost.is_some()
+        {
+            detail.waking = None;
+            detail.wake_error = wake_lost;
         }
+        self.detail_connection_lost();
         self.launch_connection_lost(cx);
         if let Some(dialog) = &mut self.overlay.as_mut(cx).dialog {
             dialog.connection_lost();
         }
         self.cloneable.connection_lost(Instant::now());
-        trial::subtasks_lost(&mut self.subtasks);
+        trial::subtasks_lost(self);
     }
 
     /// Follows the open session in the list: asks for its transcript once a session opened as soon as it was started
@@ -1714,7 +1797,7 @@ impl Live {
         }
         if listed && detail.awaiting {
             detail.awaiting = false;
-            self.load(Loading::Last);
+            self.load(Page::Latest);
             self.read_extras(USAGE_MAX_AGE_MS);
         }
     }
@@ -1724,7 +1807,8 @@ impl Live {
     /// the panel; it sends the appends of those only. Then asks for what is to be read of the posts' sessions.
     fn sync_watch(&mut self) {
         let at_work = self.posts_at_work();
-        let open = (self.detail.as_ref()).map(|d| (d.transcript.machine.as_str(), d.transcript.session_id.as_str()));
+        let open =
+            (self.detail.as_ref()).map(|d| (d.transcript().machine.as_str(), d.transcript().session_id.as_str()));
         let mut shown: Vec<(&str, &str)> = (open.into_iter())
             .chain(
                 at_work
@@ -1773,8 +1857,9 @@ impl Live {
         match self.detail.take() {
             Some(detail) => {
                 #[cfg(feature = "canary")]
-                self.handoffs_left.extend(detail.handoff.left(&detail.transcript));
-                self.hidden.hide(detail.transcript, Instant::now());
+                self.handoffs_left
+                    .extend(detail.handoff.left(detail.conversation.transcript()));
+                self.hidden.hide(detail.conversation.into_transcript(), Instant::now());
                 true
             }
             None => false,
@@ -1866,7 +1951,7 @@ impl Live {
     /// Gasho did not start it. Before the first list of the working servers, nothing is known to be missing.
     fn not_shown(&self, now: Instant) -> Option<pages::NotShown> {
         let detail = self.detail.as_ref().filter(|_| self.machines.received)?;
-        let (machine_id, session_id) = (&detail.transcript.machine, &detail.transcript.session_id);
+        let (machine_id, session_id) = (&detail.transcript().machine, &detail.transcript().session_id);
         let machine = self.machines.list.iter().find(|m| m.id == *machine_id);
         let session = machine.and_then(|m| m.sessions.iter().find(|s| s.session_id == *session_id));
         let starting = self
@@ -1946,64 +2031,16 @@ impl Live {
         if detail.skills_request.is_some() || detail.skills_at.is_some_and(|at| at.elapsed() < SKILLS_FRESH) {
             return;
         }
-        let request_id = format!("gpui-skills-{}", detail.transcript.session_id);
+        let request_id = format!("gpui-skills-{}", detail.transcript().session_id);
         let message = ClientToHub::SessionSkills {
             request_id: request_id.clone(),
             machine: id,
-            session_id: detail.transcript.session_id.clone(),
+            session_id: detail.transcript().session_id.clone(),
         };
         if self.send(&message).is_ok()
             && let Some(detail) = &mut self.detail
         {
             detail.skills_request = Some(request_id);
-        }
-    }
-
-    /// Asks for the last entries of the open transcript, or for those before the ones shown.
-    fn load(&mut self, which: Loading) {
-        self.load_page(which, PAGE);
-    }
-
-    /// Asks for `limit` entries before the ones shown.
-    fn load_older(&mut self, limit: u64) {
-        self.load_page(Loading::Older, limit);
-    }
-
-    fn load_page(&mut self, which: Loading, limit: u64) {
-        let Some(detail) = &self.detail else {
-            return;
-        };
-        if detail.loading.is_some() {
-            return;
-        }
-        let transcript = &detail.transcript;
-        let before = match which {
-            Loading::Last => None,
-            Loading::Older if detail.can_load_older() => Some(transcript.start),
-            Loading::Older => return,
-        };
-        // The pages list all the turns: the latest page brings them (older pages have them already).
-        let turns = which == Loading::Last;
-        let message = ClientToHub::TranscriptGet {
-            machine: transcript.machine.clone(),
-            session_id: transcript.session_id.clone(),
-            before,
-            limit,
-            turns,
-        };
-        let sent = self.send(&message);
-        if let Some(detail) = &mut self.detail {
-            match sent {
-                Ok(()) => {
-                    detail.loading = Some(which);
-                    detail.transcript.asked_turns |= turns;
-                    // Asked for again, as gasho-web's `requestPage`: why it could not be read is no longer said.
-                    detail.older_error = None;
-                    detail.transcript_error = None;
-                }
-                Err(e) if which == Loading::Older => detail.older_error = Some(e.to_string().into()),
-                Err(e) => detail.transcript_error = Some(e.to_string().into()),
-            }
         }
     }
 
@@ -2027,152 +2064,71 @@ impl Live {
     /// A new connection: the open transcript may have grown meanwhile, and gasho-hub appends only once asked.
     fn snapshot_for_detail(&mut self) {
         trial::reload_subtask(self);
-        let Some(detail) = &mut self.detail else {
+        if self.detail.is_none() {
             return;
-        };
-        detail.loading = None;
-        self.load(Loading::Last);
+        }
+        self.load_again();
         self.read_extras(USAGE_MAX_AGE_MS);
     }
 
     fn message_for_open_detail(&mut self, message: HubToClient) -> bool {
-        let layout = detail::Layout::of(self);
-        let Some(detail) = self.detail.as_mut() else {
-            return false;
+        let (changed, message) = self.conversation_message(message);
+        let (Some(detail), Some(HubToClient::CommandResult { request_id, result, .. })) =
+            (self.detail.as_mut(), message)
+        else {
+            return changed;
         };
-        match message {
-            HubToClient::TranscriptPage {
-                machine,
-                session_id,
-                entries,
-                start,
-                total,
-                error,
-                turns,
-            } => {
-                // Asked for before the session was opened again: the page asked for since comes after it.
-                let Some(loading) = detail.loading else {
-                    return false;
-                };
-                let older = loading == Loading::Older;
-                let previous = (older && error.is_none()).then(|| detail::row_ids(&detail.transcript.entries, layout));
-                let previous_len = detail.transcript.entries.len();
-                if !detail
-                    .transcript
-                    .apply_page(&machine, &session_id, entries, start, total, error.as_deref(), older)
-                {
-                    return false;
-                }
-                detail.loading = None;
-                if error.is_none() {
-                    // A page read again after the connection came back: the older pages may be read again too.
-                    detail.older_error = None;
-                    detail.transcript_error = None;
-                    if turns.is_some() {
-                        detail.transcript.turns = turns;
-                    }
-                }
-                if let Some(error) = error {
-                    if older {
-                        detail.older_error = Some(error.into());
-                    } else {
-                        detail.transcript_error = Some(error.into());
-                    }
-                } else if let Some(previous) = previous {
-                    let added = detail.transcript.entries.len() - previous_len;
-                    let rows = detail::row_ids(&detail.transcript.entries, layout);
-                    detail
-                        .prepend_anchor
-                        .set(detail::prepend_anchor(&detail.scroll, &previous, &rows, added));
-                } else {
-                    detail.scroll_to_bottom();
-                    return true;
-                }
+        if detail.skills_request.take_if(|r| *r == request_id).is_some() {
+            // A read again that failed keeps the skills read before.
+            if result.ok || detail.skills.is_none() {
+                detail.skills = Some(result.skills.clone().unwrap_or_default());
             }
-            HubToClient::TranscriptTurn {
-                machine,
-                session_id,
-                turn,
-            } => {
-                let before = detail.transcript.turns.as_ref().map_or(0, Vec::len);
-                if !detail.transcript.apply_turn(&machine, &session_id, turn) {
-                    return false;
-                }
-                // A turn begun may use a skill added since the skills were read: they are read again, as gasho-web
-                // does.
-                if detail.transcript.turns.as_ref().map_or(0, Vec::len) > before {
-                    self.read_skills();
-                }
-                return true;
+            detail.skills_at = result.ok.then(Instant::now);
+            detail.skills_error = (!result.ok).then(|| {
+                result
+                    .error
+                    .clone()
+                    .unwrap_or_else(|| i18n::text("app-skills-not-loaded").into())
+            });
+        } else if detail.stopping.take_if(|(r, _)| *r == request_id).is_some() {
+            detail.stop_said = if result.ok {
+                result.warning.clone().map(|warning| (warning.into(), false))
+            } else {
+                let error = (result.error.clone()).unwrap_or_else(|| i18n::text("app-task-not-stopped").into());
+                Some((error.into(), true))
+            };
+        } else if detail.waking.take_if(|r| *r == request_id).is_some() {
+            // In the note of the hibernated session, as gasho-web's HibernationNotice says it.
+            let session = self
+                .machines
+                .session(&detail.transcript().machine, &detail.transcript().session_id);
+            if let (false, Some(error), Some((_, session))) = (result.ok, &result.error, session) {
+                detail.wake_error = Some(WakeError::new(error.clone(), session));
             }
-            HubToClient::TranscriptAppend {
-                machine,
-                session_id,
-                entries,
-            } => {
-                let at_bottom = detail.near_end();
-                if detail.transcript.apply_append(&machine, &session_id, entries) {
-                    if at_bottom {
-                        detail.scroll_to_bottom();
-                    }
-                    return true;
-                }
+        } else if detail.cancelling.take_if(|(r, _)| *r == request_id).is_some() {
+            detail.said(&result, i18n::text("app-cancel-failed"));
+        } else if detail.history.reading.as_deref() == Some(&request_id)
+            || detail.history.resuming.as_ref().is_some_and(|(r, _)| *r == request_id)
+        {
+            if let Some(session_id) = detail.history.result(&request_id, &result) {
+                detail.open_next = Some((detail.transcript().machine.clone(), session_id));
             }
-            HubToClient::CommandResult { request_id, result, .. } => {
-                if detail.skills_request.take_if(|r| *r == request_id).is_some() {
-                    // A read again that failed keeps the skills read before.
-                    if result.ok || detail.skills.is_none() {
-                        detail.skills = Some(result.skills.clone().unwrap_or_default());
-                    }
-                    detail.skills_at = result.ok.then(Instant::now);
-                    detail.skills_error = (!result.ok).then(|| {
-                        result
-                            .error
-                            .clone()
-                            .unwrap_or_else(|| i18n::text("app-skills-not-loaded").into())
-                    });
-                } else if detail.stopping.take_if(|(r, _)| *r == request_id).is_some() {
-                    detail.stop_said = if result.ok {
-                        result.warning.clone().map(|warning| (warning.into(), false))
-                    } else {
-                        let error = (result.error.clone()).unwrap_or_else(|| i18n::text("app-task-not-stopped").into());
-                        Some((error.into(), true))
-                    };
-                } else if detail.waking.take_if(|r| *r == request_id).is_some() {
-                    // In the note of the hibernated session, as gasho-web's HibernationNotice says it.
-                    let session = self
-                        .machines
-                        .session(&detail.transcript.machine, &detail.transcript.session_id);
-                    if let (false, Some(error), Some((_, session))) = (result.ok, &result.error, session) {
-                        detail.wake_error = Some(composer::WakeError::new(error.clone(), session));
-                    }
-                } else if detail.cancelling.take_if(|(r, _)| *r == request_id).is_some() {
-                    detail.said(&result, i18n::text("app-cancel-failed"));
-                } else if detail.history.reading.as_deref() == Some(&request_id)
-                    || detail.history.resuming.as_ref().is_some_and(|(r, _)| *r == request_id)
-                {
-                    if let Some(session_id) = detail.history.result(&request_id, &result) {
-                        detail.open_next = Some((detail.transcript.machine.clone(), session_id));
-                    }
-                } else if let Some(answer) = detail
-                    .answers
-                    .values_mut()
-                    .find(|a| matches!(a, Answer::Sending { request_id: r, .. } if *r == request_id))
-                {
-                    *answer = if result.ok {
-                        Answer::Sent { request_id }
-                    } else {
-                        Answer::Failed(
-                            (result.error.clone())
-                                .unwrap_or_else(|| i18n::text("app-not-answered").into())
-                                .into(),
-                        )
-                    };
-                } else if detail.interrupting.take_if(|r| *r == request_id).is_some() {
-                    detail.said(&result, i18n::text("app-task-not-stopped"));
-                }
-            }
-            _ => {}
+        } else if let Some(answer) = detail
+            .answers
+            .values_mut()
+            .find(|a| matches!(a, Answer::Sending { request_id: r, .. } if *r == request_id))
+        {
+            *answer = if result.ok {
+                Answer::Sent { request_id }
+            } else {
+                Answer::Failed(
+                    (result.error.clone())
+                        .unwrap_or_else(|| i18n::text("app-not-answered").into())
+                        .into(),
+                )
+            };
+        } else if detail.interrupting.take_if(|r| *r == request_id).is_some() {
+            detail.said(&result, i18n::text("app-task-not-stopped"));
         }
         false
     }
@@ -2210,11 +2166,64 @@ impl MediaState {
             session: live
                 .detail
                 .as_ref()
-                .map(|d| (d.transcript.machine.clone(), d.transcript.session_id.clone())),
+                .map(|d| (d.transcript().machine.clone(), d.transcript().session_id.clone())),
             online: files.online,
             thumbnails: files.thumbnails,
         }
     }
+}
+
+/// The image of the file `bytes`, or why there is none.
+fn read_image(
+    format: gpui::ImageFormat,
+    bytes: Vec<u8>,
+    svg_renderer: gpui::SvgRenderer,
+) -> Result<Arc<gpui::RenderImage>, String> {
+    match format {
+        gpui::ImageFormat::Gif => read_gif(bytes),
+        _ => (gpui::Image::from_bytes(format, bytes).to_image_data(svg_renderer)).map_err(|error| error.to_string()),
+    }
+}
+
+/// How many errors in a row a GIF is read past. The next frame may be read after one (its data was not of its size), but
+/// where the file is cut short, or is no longer a GIF, the same error comes back for ever.
+const GIF_ERRORS: usize = 64;
+
+/// The frames of the GIF `bytes` that can be read, as gpui reads them; but gpui reads past every error, and so never
+/// comes to the end of a GIF gone wrong, and takes as much memory as a file says its picture is large.
+fn read_gif(bytes: Vec<u8>) -> Result<Arc<gpui::RenderImage>, String> {
+    use image::{AnimationDecoder as _, ImageDecoder as _};
+
+    let read = image::codecs::gif::GifDecoder::new(std::io::Cursor::new(bytes));
+    let mut gif = read.map_err(|error| error.to_string())?;
+    let (width, height) = gif.dimensions();
+    if width == 0 || height == 0 {
+        return Err("GIF has no size".into());
+    }
+    let mut limits = image::Limits::no_limits();
+    // Three pictures of 4 bytes a pixel: the frame, what it is drawn over, and the two together.
+    limits.max_alloc = Some(3 * 4 * attachment::MAX_THUMBNAIL_PIXELS);
+    gif.set_limits(limits).map_err(|error| error.to_string())?;
+    let mut frames = Vec::new();
+    let mut errors = 0;
+    for frame in gif.into_frames() {
+        match frame {
+            Ok(mut frame) => {
+                // gpui draws BGRA.
+                for pixel in frame.buffer_mut().as_chunks_mut::<4>().0 {
+                    pixel.swap(0, 2);
+                }
+                frames.push(frame);
+                errors = 0;
+            }
+            Err(_) if errors == GIF_ERRORS => break,
+            Err(_) => errors += 1,
+        }
+    }
+    if frames.is_empty() {
+        return Err("GIF could not be decoded: all frames failed".into());
+    }
+    Ok(Arc::new(gpui::RenderImage::new(frames)))
 }
 
 enum Link {
@@ -2384,6 +2393,8 @@ pub struct Root {
     edge_focus: resize_edge::EdgeFocus,
     /// The buttons of the screens before the connection Tab comes to, with their fields.
     auth_stops: tab_stops::Stops,
+    /// The buttons and close controls of the warning banners shown above the page.
+    banner_stops: tab_stops::Stops,
     /// The moves made now replace the place rather than leave it on the trail ([`Self::replacing`]).
     replace_moves: bool,
     home: Entity<home::HomeView>,
@@ -2399,6 +2410,9 @@ pub struct Root {
     /// The same a turn at a time, where it has its turns.
     pages_view: Entity<SessionPagesView>,
     devices: Entity<devices::DevicesView>,
+    /// Updating all at once, in Gasho Canary (update-together): its run, which the panel over the window shows, and
+    /// what the cards of the 端末 screen say of it.
+    together: trial::Together,
     plugins: Entity<plugins::PluginsView>,
     /// How many sessions wait for a confirmation, on the app icon.
     app_badge: AppBadge,
@@ -2453,6 +2467,8 @@ impl Root {
             eprintln!("Gasho の設定を写せませんでした: {e}");
         }
         let saved = path.as_deref().ok().and_then(|path| config::load(path).ok().flatten());
+        #[cfg(feature = "canary")]
+        g2rusl::remember(saved.as_ref().map_or(&[], |c| &c.sent_cards));
         // The theme in use when the app was left, from the first frame on (gasho-web's index.html).
         theme::set(&trial::theme_at_start(saved.as_ref()));
         #[cfg(feature = "canary")]
@@ -2697,6 +2713,7 @@ impl Root {
             panel_edge: resize_edge::Edge::default(),
             edge_focus: resize_edge::EdgeFocus::new(cx),
             auth_stops: tab_stops::Stops::default(),
+            banner_stops: tab_stops::Stops::default(),
             replace_moves: false,
             home,
             launch,
@@ -2706,6 +2723,7 @@ impl Root {
             transcript_view,
             pages_view,
             devices,
+            together: trial::Together::default(),
             plugins,
             app_badge: AppBadge::default(),
             desktop: desktop_notices::os(cx),
@@ -2950,7 +2968,13 @@ impl Root {
                     .show(gasho_gpui::dashboard::waiting_count(&live.machines.list), cx);
             }
         }
+        // Once those kept in the settings are in the list ([`Self::remember_worktrees`]).
+        self.check_worktrees(cx);
         self.chat_sync(cx);
+        // Before the open session's, which may be such a subtask: each is sent once.
+        if after.sync_notification_reads {
+            self.mark_read_what_needs_no_person(cx);
+        }
         if after.restore {
             self.restore_selected(cx);
         }
@@ -2969,7 +2993,7 @@ impl Root {
                 .iter()
                 .any(|e| e.key == key && !e.sessions.is_empty())
             {
-                self.replacing(cx, |this, cx| this.open_worktree(&key, cx));
+                self.replacing(cx, |this, cx| this.visit_worktree(&key, true, cx));
             }
         }
         self.leave_closed_session(cx);
@@ -2990,6 +3014,10 @@ impl Root {
             _ => MediaState::default(),
         };
         let asked = std::mem::take(&mut after.media);
+        let gone = !media_now.online && media_was.online;
+        if gone && let Some(detail) = self.detail_ref() {
+            detail.images_go();
+        }
         if media_now.online && !media_was.online {
             self.read_failed_media_again(cx);
         } else if asked || media_now != media_was {
@@ -3070,6 +3098,7 @@ impl Root {
                 trial::plugin_views_lost(self, cx);
                 self.panel_connection_lost(cx);
                 self.devices.update(cx, |devices, _| devices.page.connection_lost());
+                self.together.connection_lost();
                 self.change_plugins(cx, plugins::Plugins::connection_lost);
                 self.change_settings(cx, settings::Settings::connection_lost);
                 self.change_accounts(cx, accounts::Accounts::connection_lost);
@@ -3155,7 +3184,7 @@ impl Root {
                 after.plugins_changed |= matches!(message, HubToClient::Plugins { .. } | HubToClient::Snapshot { .. });
                 // What the machines did not take: of the open session, and the answers.
                 let version = live.machines.list.version();
-                let message = live.machines.apply(message);
+                let message = live.machines_take(message);
                 if let Some(known) = known {
                     let in_front = desktop_notices::in_front(desktop_notices::ON_WEB, self.window_active, cx);
                     Self::show_missed(&self.desktop, &self.notify, &known, &live.machines, in_front, cx);
@@ -3201,9 +3230,6 @@ impl Root {
                     });
                     live.remember_starting(machine, result, cx.background_executor().now());
                 }
-                for machine in live.machines.take_stale() {
-                    live.send(&ClientToHub::MachineGet { machine }).ok();
-                }
                 let reload_devices =
                     matches!(live.route, Route::Devices) && (snapshot || device_count != live.machines.list.len());
                 let panel_connected = check_panel_connection && live.panel_machine_connected();
@@ -3219,10 +3245,8 @@ impl Root {
                     ) => Some((request_id.clone(), result.clone())),
                     _ => None,
                 };
-                // A year of tokens per day for the home's heatmap, again on each connection.
                 if snapshot {
                     live.list_unread = false;
-                    live.send(&ClientToHub::TokenDaysGet).ok();
                 }
                 let open = match &message {
                     Some(HubToClient::CommandResult { request_id, result, .. }) => live
@@ -3262,7 +3286,7 @@ impl Root {
                     }
                     _ => None,
                 };
-                let resent = message.as_ref().map(|m| live.resent_images(m)).unwrap_or_default();
+                let resent = message.as_ref().map(|m| live.resent_files(m)).unwrap_or_default();
                 let taken = match &message {
                     Some(HubToClient::CommandResult { request_id, result, .. }) if result.ok => {
                         Some(request_id.clone())
@@ -3286,7 +3310,7 @@ impl Root {
                 let open_next = live.detail.as_mut().and_then(|d| d.open_next.take());
                 if let Some(route) = leave_to {
                     live.hand_tab_launch(&route);
-                    self.replacing(cx, |this, cx| this.go(route, cx));
+                    self.replacing(cx, |this, cx| this.restore_route(route, cx));
                 }
                 if after.machines_changed {
                     self.follow_cleared(cx);
@@ -3360,12 +3384,17 @@ impl Root {
                     if let Some(detail) = self.detail_mut() {
                         for path in resent {
                             detail.media.forget(&path);
+                            trial::forget_cover(detail, &path);
                         }
                     }
+                    // Only Gasho Canary reads those offered as files again, which are not read with those shown.
+                    #[cfg(feature = "canary")]
+                    self.read_viewed_image(cx);
                 }
                 if let Some((request_id, result)) = answered {
                     #[cfg(feature = "canary")]
                     {
+                        g2rusl::answered(self, &request_id, &result, cx);
                         self.scheduled_result(&request_id, &result, cx);
                         self.handoff_result(&request_id, &result, cx);
                         self.add_repo_result(&request_id, &result, cx);
@@ -3509,24 +3538,32 @@ impl Root {
             tab_stops::reveal(stop.bounds(), &stop.within);
         }
         if let Some(detail) = &live.detail {
-            let scroll = if live.shown_turns().is_some() {
-                &detail.paging.scroll
+            // Out from under the message box, which lies over the end of either, with what is said over it.
+            let (scroll, covered) = if live.shown_turns().is_some() {
+                (&detail.paging.scroll, px(detail::under_composer(live)))
             } else {
-                &detail.scroll
+                (&detail.scroll, detail.composer_height + detail.offline_room.get())
             };
-            self.reveal_in_conversation(detail, scroll, window, cx);
+            self.reveal_in_conversation(detail, scroll, covered, window, cx);
         }
         if let Some(detail) = trial::beside(&live.subtasks) {
-            self.reveal_in_conversation(detail, &detail.scroll, window, cx);
+            self.reveal_in_conversation(detail, &detail.scroll, px(0.), window, cx);
         }
     }
 
-    /// As [`Self::reveal_focused`], a control of the conversation `detail`, which `scroll` scrolls, or of what is asked
-    /// in it.
-    fn reveal_in_conversation(&self, detail: &Detail, scroll: &ScrollHandle, window: &Window, cx: &App) {
+    /// As [`Self::reveal_focused`], a control of the conversation `detail`, which `scroll` scrolls with something over its
+    /// last `covered` pixels, or of what is asked in it.
+    fn reveal_in_conversation(
+        &self,
+        detail: &Detail,
+        scroll: &ScrollHandle,
+        covered: Pixels,
+        window: &Window,
+        cx: &App,
+    ) {
         let stop = (detail.stops.focused_stop(window)).or_else(|| self.marked_focused(detail, window, cx));
         if let Some(stop) = stop {
-            tab_stops::reveal(stop.bounds(), [scroll]);
+            tab_stops::reveal_above(stop.bounds(), scroll, covered);
         } else if let Some(stop) = detail.over.focused_stop(window) {
             tab_stops::reveal(stop.bounds(), &stop.within);
         } else if let Some((focus, inner)) = detail.focused_question(window) {
@@ -3652,11 +3689,7 @@ impl Root {
             Screen::Pair => self.pair(cx),
             Screen::Retry => self.retry(cx),
             Screen::Connected(_) => match index {
-                PALETTE => {
-                    if let Some(row) = self.overlay.read(cx).palette {
-                        self.run_palette_row(row, window, cx);
-                    }
-                }
+                PALETTE => self.enter_palette(window, cx),
                 FOLDER | LAUNCH_NAME => self.launch(cx),
                 FOLDER_NAME => self.make_folder(cx),
                 CLONE_REPO | CLONE_AS => self.clone_in_launcher(cx),
@@ -3686,7 +3719,7 @@ impl Root {
     fn keep_draft(&mut self, cx: &mut App) {
         let Some((key, attachments, thumbs, picks)) = self.detail_mut().map(|d| {
             (
-                (d.transcript.machine.clone(), d.transcript.session_id.clone()),
+                (d.transcript().machine.clone(), d.transcript().session_id.clone()),
                 std::mem::take(&mut d.attachments),
                 std::mem::take(&mut d.attachment_thumbs),
                 std::mem::take(&mut d.picks),
@@ -3728,13 +3761,27 @@ impl Root {
     }
 
     fn show_session(&mut self, machine: &str, session_id: &str, route: Route, cx: &mut Context<Self>) {
+        self.see_failure(machine, session_id, cx);
+        self.display_session(machine, session_id, route, cx);
+    }
+
+    fn see_failure(&mut self, machine: &str, session_id: &str, cx: &mut Context<Self>) {
+        if let Screen::Connected(live) = &mut self.screen
+            && live.machines.mark_failure_seen(machine, session_id)
+        {
+            self.sidebar_shows(cx);
+            cx.notify();
+        }
+    }
+
+    fn display_session(&mut self, machine: &str, session_id: &str, route: Route, cx: &mut Context<Self>) {
         let ordinary = matches!(route, Route::Session { .. });
         if ordinary {
             self.reactions.show_run = None;
         }
         let same = self
             .detail_ref()
-            .is_some_and(|d| d.transcript.machine == machine && d.transcript.session_id == session_id);
+            .is_some_and(|d| d.transcript().machine == machine && d.transcript().session_id == session_id);
         let mut carried = None;
         if !same {
             self.devices.update(cx, |devices, _| devices.page.leave());
@@ -3752,7 +3799,10 @@ impl Root {
         };
         live.tab_launch_error = None;
         live.drop_hidden_launch(&route);
-        live.leave_launcher(cx);
+        // The screen that comes has the focus, and not what opened the form.
+        if live.leave_launcher(cx) {
+            self.dialog_opener = None;
+        }
         if same {
             live.route = route;
             self.reload(cx);
@@ -3779,7 +3829,7 @@ impl Root {
             .map(|(machine, session)| Reading::of(machine, session))
             .unwrap_or_default();
         if let Some(kept) = live.hidden.show(machine, session_id, Instant::now()) {
-            opened.transcript = kept;
+            opened.conversation = Conversation::new(kept);
         }
         #[cfg(feature = "canary")]
         live.take_back_handoff(&mut opened);
@@ -3789,7 +3839,7 @@ impl Root {
             Self::forget_hidden_later(cx);
         }
         if !awaiting {
-            live.load(Loading::Last);
+            live.load(Page::Latest);
             live.read_extras(USAGE_MAX_AGE_MS);
         }
         self.popover = None;
@@ -3809,6 +3859,9 @@ impl Root {
         if let Some(panel) = carried {
             self.panel = panel;
         }
+        if ordinary {
+            self.remember_run(machine, session_id, cx);
+        }
         self.set_value(INPUT, &draft_text, cx);
         self.sync_forms(cx);
         if ordinary && (self.select_open() || remembered) {
@@ -3825,14 +3878,13 @@ impl Root {
         let Screen::Connected(live) = &mut self.screen else {
             return;
         };
-        let Some(detail) = &mut live.detail else {
+        let Some(detail) = &live.detail else {
             return;
         };
-        if detail.loading.is_some() || (detail.transcript.loaded && detail.transcript_error.is_none()) {
+        if detail.awaited().is_some() || (detail.transcript().loaded && detail.not_read(Page::Latest).is_none()) {
             return;
         }
-        detail.transcript_error = None;
-        live.load(Loading::Last);
+        live.load(Page::Latest);
         cx.notify();
     }
 
@@ -3864,14 +3916,17 @@ impl Root {
 
     /// Asks again for the entries before those shown, after asking for them failed.
     fn retry_older(&mut self, cx: &mut Context<Self>) {
-        self.load_older_if(|detail| detail.can_load_older() && detail.older_error.is_some(), cx);
+        self.load_older_if(
+            |detail| detail.can_load_older() && detail.not_read(Page::Older).is_some(),
+            cx,
+        );
     }
 
     fn load_older_if(&mut self, ready: impl FnOnce(&Detail) -> bool, cx: &mut Context<Self>) {
         if let Screen::Connected(live) = &mut self.screen
             && live.detail.as_ref().is_some_and(ready)
         {
-            live.load(Loading::Older);
+            live.load(Page::Older);
             cx.notify();
         }
     }
@@ -3885,7 +3940,10 @@ impl Root {
         let over = over_limit(&raw_text);
         let request_id = self.request_id();
         let key = match self.detail_ref() {
-            Some(detail) => (detail.transcript.machine.clone(), detail.transcript.session_id.clone()),
+            Some(detail) => (
+                detail.transcript().machine.clone(),
+                detail.transcript().session_id.clone(),
+            ),
             None => return,
         };
         let Screen::Connected(live) = &mut self.screen else {
@@ -3936,10 +3994,19 @@ impl Root {
                 && gasho_gpui::trial::PROMPT_TOOLS
                 && pickers::fast_offered(machine, session, &next, catalog)
         });
+        let tools = trial::agent_tools(machine, session, picks);
+        let switched = |tool: Option<pickers::Switch>| tool.and_then(pickers::Switch::switched);
+        let fast = fast.or(switched(tools.fast));
+        let (plan, goal, orchestration, simplify) = (
+            switched(tools.plan),
+            switched(tools.goal),
+            switched(tools.orchestration),
+            switched(tools.simplify),
+        );
         let attachments = (!detail.attachments.is_empty()).then(|| detail.attachments.clone());
         let file_names = detail.attachments.names();
         let sent_picks = detail.picks.clone();
-        let after = detail.transcript.start + detail.transcript.entries.len() as u64;
+        let after = detail.transcript().start + detail.transcript().entries.len() as u64;
         // Sent while Claude is stopped, it shows at once as the newest page (gasho-web's `newPage`).
         let page = live.sends_new_page() && turns::begins_turn(&text);
         let (machine_id, session_id, input) = (key.0.clone(), key.1.clone(), text.clone());
@@ -3956,6 +4023,10 @@ impl Root {
             effort,
             ultracode,
             fast,
+            plan,
+            goal,
+            orchestration,
+            simplify,
             agent_model: own.model,
             agent_effort: own.effort,
             files: attachments.map(|a| a.to_input_files()),
@@ -3973,6 +4044,7 @@ impl Root {
         detail.error = None;
         detail.sent_unknown = false;
         detail.attach_error = None;
+        detail.picks.goal = None;
         detail.scroll_to_bottom();
         // Emptied at once, and in the history at once (gasho-web's `submit`): another can be written and sent while this
         // one's result is awaited, and what it held comes back should it not be taken.
@@ -4021,7 +4093,7 @@ impl Root {
             }
             // The bubble of the input tells of the loss: it is not said again once that goes.
             if let Some(detail) = self.detail_mut()
-                && detail.transcript.is_for(&sending.key.0, &sending.key.1)
+                && detail.transcript().is_for(&sending.key.0, &sending.key.1)
             {
                 detail.error.take_if(|error| error.as_str() == result_lost());
             }
@@ -4030,7 +4102,7 @@ impl Root {
                 && session.profile == Some(SessionProfile::Chat)
             {
                 if let Some(detail) = &mut live.detail
-                    && detail.transcript.is_for(&sending.key.0, &sending.key.1)
+                    && detail.transcript().is_for(&sending.key.0, &sending.key.1)
                 {
                     detail.notice = None;
                     detail.sent_unknown = true;
@@ -4043,6 +4115,7 @@ impl Root {
             let unsent = Unsent {
                 waited,
                 text: sending.text,
+                goal: sending.picks.goal,
                 attachments: sending.attachments,
                 thumbs: sending.thumbs,
                 after: sending.after,
@@ -4056,7 +4129,7 @@ impl Root {
 
     /// What is said over the box of `detail`'s inputs whose results were lost.
     fn unsent_view(&self, detail: &Detail, cx: &App) -> Option<detail::UnsentView> {
-        let transcript = &detail.transcript;
+        let transcript = detail.transcript();
         let list = (self.composer.read(cx).unsent).get(&(transcript.machine.clone(), transcript.session_id.clone()))?;
         let first = list.first()?;
         Some(detail::UnsentView {
@@ -4081,6 +4154,7 @@ impl Root {
             return;
         };
         let text = std::mem::take(&mut first.text);
+        let goal = first.goal;
         let mut over = None;
         if let Screen::Connected(live) = &mut self.screen
             && let Some(detail) = &mut live.detail
@@ -4110,6 +4184,10 @@ impl Root {
             }
         });
         if !text.is_empty() {
+            let empty = {
+                let input = self.message_box(cx).read(cx);
+                input.text().is_empty() && !input.is_composing()
+            };
             let typed = self.message_box(cx).read(cx).text().trim_end().to_owned();
             let value = if typed.is_empty() {
                 text
@@ -4119,6 +4197,10 @@ impl Root {
             self.history_edited(cx);
             self.message_box(cx)
                 .update(cx, |input, cx| input.set_text_at(&value, value.len(), cx));
+            if empty && let Some(detail) = self.detail_mut() {
+                // What was typed since is not the goal (matches `handle_input_result`).
+                detail.picks.goal = goal.or(detail.picks.goal);
+            }
         }
         if let Some(over) = over {
             self.say_attach_error(over.into(), cx);
@@ -4190,7 +4272,10 @@ impl Root {
         let seen = (machine.connected, session.status);
         let states = [false, true].map(|paged| State::of(machine, session, paged));
         if let Some(detail) = &mut live.detail {
-            if detail.seen_state.replace(seen).is_some_and(|before| before != seen) {
+            let unswitched = detail.unswitched.as_ref().map(|(_, why)| why);
+            if detail.seen_state.replace(seen).is_some_and(|before| before != seen)
+                && detail.notice.as_ref() != unswitched
+            {
                 detail.notice = None;
             }
             detail.closed_state.take_if(|closed| !states.contains(&Some(*closed)));
@@ -4200,7 +4285,7 @@ impl Root {
     /// The open session's `(machine, session_id)`.
     fn open_key(&self) -> Option<(String, String)> {
         self.detail_ref()
-            .map(|d| (d.transcript.machine.clone(), d.transcript.session_id.clone()))
+            .map(|d| (d.transcript().machine.clone(), d.transcript().session_id.clone()))
     }
 
     /// Drops what was picked in the sessions' message boxes that they now run with ([`Picks::settle`]).
@@ -4211,7 +4296,7 @@ impl Root {
         if let Some(detail) = &mut live.detail
             && let Some((machine, session)) = live
                 .machines
-                .session(&detail.transcript.machine, &detail.transcript.session_id)
+                .session(&detail.transcript().machine, &detail.transcript().session_id)
         {
             detail
                 .picks
@@ -4237,7 +4322,7 @@ impl Root {
         let Some(detail) = &mut live.detail else {
             return;
         };
-        let transcript = &detail.transcript;
+        let transcript = detail.transcript();
         let key = (transcript.machine.clone(), transcript.session_id.clone());
         let mut delivered = Vec::new();
         if let Some(list) = self.pending_inputs.get_mut(&key) {
@@ -4256,7 +4341,8 @@ impl Root {
                 }
             }
         });
-        if !delivered.is_empty() {
+        let unswitched = detail.unswitched.as_ref().map(|(request, _)| request);
+        if delivered.iter().any(|request| Some(request) != unswitched) {
             detail.notice = None;
         }
     }
@@ -4310,7 +4396,7 @@ impl Root {
                 .is_some_and(|(_, s)| s.status == SessionStatus::Busy),
             _ => false,
         };
-        let is_open = self.detail_ref().is_some_and(|d| d.transcript.is_for(&key.0, &key.1));
+        let is_open = self.detail_ref().is_some_and(|d| d.transcript().is_for(&key.0, &key.1));
         if result.ok {
             let shell = transcript_group::is_shell_input(&sending.text);
             let mut page = false;
@@ -4332,6 +4418,9 @@ impl Root {
                 self.settle_open_pending(cx);
                 if let Some(detail) = self.detail_mut() {
                     detail.said(result, "");
+                    detail.unswitched = (result.warning.clone())
+                        .filter(|_| gasho_gpui::trial::PROMPT_TOOLS && !result.unapplied.is_empty())
+                        .map(|why| (request_id.to_owned(), why.into()));
                     detail.picks.unapplied(&sending.picks, &result.unapplied);
                 }
                 // Sent from an earlier page, the latest is shown (its own page showed as it was sent).
@@ -4351,30 +4440,40 @@ impl Root {
         // Everything is put back, so that nothing typed is lost: the text into an empty box, the files where none are.
         if is_open {
             let composing = self.message_box(cx).read(cx).is_composing();
-            if self.message_box(cx).read(cx).text().is_empty() && !composing {
+            let empty = self.message_box(cx).read(cx).text().is_empty() && !composing;
+            if empty {
                 self.message_box(cx)
                     .update(cx, |input, cx| input.set_text(&sending.typed, cx));
             }
             if let Some(detail) = self.detail_mut() {
+                // What was typed since is not the goal.
+                if empty {
+                    detail.picks.goal = sending.picks.goal.or(detail.picks.goal);
+                }
                 if detail.attachments.is_empty() {
                     detail.attachments = sending.attachments;
                     detail.attachment_thumbs = sending.thumbs;
                 }
                 // A command put back opens no "/" list, which would be over what the bubble says of it.
-                detail.slash_closed = Some(sending.typed);
+                detail
+                    .slash_list
+                    .close_at(slash::query(&sending.typed).map(str::to_owned));
                 detail.said(result, i18n::text("app-not-sent"));
                 detail.attach_error = None;
             }
             cx.notify();
         } else {
             self.update_composer(cx, |composer| {
-                let draft = composer.drafts.entry(key).or_insert_with(|| Draft {
+                let draft = composer.drafts.entry(key.clone()).or_insert_with(|| Draft {
                     text: String::new(),
                     attachments: AttachmentQueue::default(),
                     thumbs: HashMap::new(),
                 });
                 if draft.text.is_empty() {
                     draft.text = sending.typed;
+                    if sending.picks.goal.is_some() {
+                        composer.kept_picks.entry(key).or_default().goal = sending.picks.goal;
+                    }
                 }
                 if draft.attachments.is_empty() {
                     draft.attachments = sending.attachments;
@@ -4433,7 +4532,7 @@ impl Root {
         }
         let detail = live.detail.as_ref()?;
         let (machine, session) = live.open_session()?;
-        working::shown(machine, session, &live.machines.events, &detail.transcript.entries)
+        working::shown(machine, session, &live.machines.events, &detail.transcript().entries)
     }
 
     fn sync_working(&mut self, cx: &mut Context<Self>) -> Option<Working> {
@@ -4536,7 +4635,7 @@ impl Root {
                 .await;
             this.update(cx, |this, cx| {
                 let open = match &this.screen {
-                    Screen::Connected(live) => live.detail.as_ref().map(|d| &d.transcript),
+                    Screen::Connected(live) => live.detail.as_ref().map(|d| d.transcript()),
                     _ => None,
                 };
                 let mut changed = false;
@@ -4626,7 +4725,7 @@ impl Root {
         }
         let Some((machine, session_id)) = self
             .detail_ref()
-            .map(|d| (d.transcript.machine.clone(), d.transcript.session_id.clone()))
+            .map(|d| (d.transcript().machine.clone(), d.transcript().session_id.clone()))
         else {
             return;
         };
@@ -4661,7 +4760,7 @@ impl Root {
             this.update(cx, |this, cx| {
                 if !this
                     .detail_ref()
-                    .is_some_and(|d| d.transcript.is_for(&machine, &session_id))
+                    .is_some_and(|d| d.transcript().is_for(&machine, &session_id))
                 {
                     return;
                 }
@@ -4694,8 +4793,8 @@ impl Root {
     fn attach_paths(&mut self, paths: Vec<PathBuf>, cx: &mut Context<Self>) {
         let Some((machine, session_id, existing_count, existing_bytes, existing_dedup)) = self.detail_ref().map(|d| {
             (
-                d.transcript.machine.clone(),
-                d.transcript.session_id.clone(),
+                d.transcript().machine.clone(),
+                d.transcript().session_id.clone(),
                 d.attachments.len(),
                 d.attachments.total_bytes(),
                 d.attachments
@@ -4737,8 +4836,8 @@ impl Root {
         }
         let Some((machine, session_id, existing_count, existing_bytes)) = self.detail_ref().map(|d| {
             (
-                d.transcript.machine.clone(),
-                d.transcript.session_id.clone(),
+                d.transcript().machine.clone(),
+                d.transcript().session_id.clone(),
                 d.attachments.len(),
                 d.attachments.total_bytes(),
             )
@@ -4780,7 +4879,7 @@ impl Root {
                 let Some(detail) = this.detail_ref() else {
                     return;
                 };
-                if !detail.transcript.is_for(&machine, &session_id) {
+                if !detail.transcript().is_for(&machine, &session_id) {
                     return;
                 }
                 let mut names_taken: HashSet<String> =
@@ -4828,7 +4927,7 @@ impl Root {
         let can_attach = self.can_attach_open();
         if !self
             .detail_ref()
-            .is_some_and(|d| d.transcript.is_for(machine, session_id))
+            .is_some_and(|d| d.transcript().is_for(machine, session_id))
         {
             return;
         }
@@ -4908,6 +5007,10 @@ impl Root {
         {
             self.parts.picked.update(cx, |_, cx| cx.notify());
         }
+        // Drawn without its rows out of view, it goes on with those that the pick, or the focus just given, needs.
+        if let Some(conversation) = detail.text_picks.drawn_in_part() {
+            App::notify(cx, conversation);
+        }
         if self.keys_go_out(window, cx) || trial::file_text_focused(self, window, cx) {
             window.focus(&self.focus, cx);
         }
@@ -4915,8 +5018,25 @@ impl Root {
 
     /// The pick of the conversation's text let go of: the plugins' views offered for it (the trial feature
     /// wasm-plugins).
-    fn release_text(&mut self, event: &gpui::MouseUpEvent, _: &mut Window, cx: &mut Context<Self>) {
-        trial::text_picked(self, event.position, cx);
+    fn release_text(&mut self, event: &gpui::MouseUpEvent, window: &mut Window, cx: &mut Context<Self>) {
+        let at = event.position;
+        let in_part = (self.detail_ref().map(|detail| detail.text_picks.clone()))
+            .filter(|picks| picks.picked() && picks.drawn_in_part().is_some());
+        let Some(picks) = in_part else {
+            trial::text_picked(self, at, cx);
+            return;
+        };
+        // The rows between the pick's ends are drawn in the next frame, after which what is picked is known: unless
+        // something else is by then, or another conversation is open.
+        let turn = picks.turn();
+        cx.on_next_frame(window, move |_, window, cx| {
+            cx.on_next_frame(window, move |root, _, cx| {
+                let open = (root.detail_ref()).is_some_and(|detail| detail.text_picks.place() == picks.place());
+                if open && picks.turn() == turn {
+                    trial::text_picked(root, at, cx);
+                }
+            });
+        });
     }
 
     /// A press out of the conversation lets go of what was picked of it, as a press elsewhere in a page does.
@@ -4978,8 +5098,8 @@ impl Root {
         if detail.saving_file.is_some() {
             return;
         }
-        let machine = detail.transcript.machine.clone();
-        let session_id = detail.transcript.session_id.clone();
+        let machine = detail.transcript().machine.clone();
+        let session_id = detail.transcript().session_id.clone();
         detail.saving_file = Some((op_id, path.clone()));
         detail.error = None;
         detail.notice = None;
@@ -5039,8 +5159,8 @@ impl Root {
         if detail.saving_file.is_some() {
             return;
         }
-        let machine = detail.transcript.machine.clone();
-        let session_id = detail.transcript.session_id.clone();
+        let machine = detail.transcript().machine.clone();
+        let session_id = detail.transcript().session_id.clone();
         detail.saving_file = Some((op_id, path));
         detail.error = None;
         detail.notice = None;
@@ -5077,7 +5197,7 @@ impl Root {
                 Ok(Ok(None)) | Err(_) => {
                     this.update(cx, |this, cx| {
                         if let Some(detail) = this.detail_mut()
-                            && detail.transcript.is_for(&machine, &session_id)
+                            && detail.transcript().is_for(&machine, &session_id)
                             && detail.saving_file.as_ref().is_some_and(|(id, _)| *id == op_id)
                         {
                             detail.saving_file = None;
@@ -5090,7 +5210,7 @@ impl Root {
                 Ok(Err(e)) => {
                     this.update(cx, |this, cx| {
                         if let Some(detail) = this.detail_mut()
-                            && detail.transcript.is_for(&machine, &session_id)
+                            && detail.transcript().is_for(&machine, &session_id)
                             && let Some((_, path)) = detail.saving_file.take_if(|(id, _)| *id == op_id)
                         {
                             let error = ("error", e.to_string().into());
@@ -5106,7 +5226,7 @@ impl Root {
             let result = cx.background_executor().spawn(work(picked.clone())).await;
             this.update(cx, |this, cx| {
                 if let Some(detail) = this.detail_mut()
-                    && detail.transcript.is_for(&machine, &session_id)
+                    && detail.transcript().is_for(&machine, &session_id)
                     && let Some((_, path)) = detail.saving_file.take_if(|(id, _)| *id == op_id)
                 {
                     match result {
@@ -5176,8 +5296,8 @@ impl Root {
         };
         let message = ClientToHub::PermissionAnswer {
             request_id: request_id.clone(),
-            machine: detail.transcript.machine.clone(),
-            session_id: detail.transcript.session_id.clone(),
+            machine: detail.transcript().machine.clone(),
+            session_id: detail.transcript().session_id.clone(),
             permission_id: permission_id.to_owned(),
             decision,
             answers,
@@ -5268,13 +5388,14 @@ impl Render for Root {
         self.sync_history_focus(window, cx);
         self.sync_viewer_focus(window, cx);
         self.focus_opened_dialog(window, cx);
+        self.sync_hosted(window, cx);
         if let Some(opener) = self.closed_opener(cx) {
             self.focus_back(&opener, window, cx);
         }
         // After what gives the focus back as it closes, which the settings were opened from.
         trial::sync_settings_modal(self, window, cx);
         trial::focus_plugin_panel(self, window, cx);
-        let room = touch::room(window);
+        let room = self.laid_out_in(window);
         let window_width = f32::from(room.width);
         let height = f32::from(room.height);
         let was_high = std::mem::replace(&mut self.sidebar.window_height, height);
@@ -5334,6 +5455,7 @@ impl Render for Root {
             && !self.terminal_focused(window, cx)
             && !trial::panel_keeps_focus(self, window, cx)
             && !self.dialog_control_focused(window, cx)
+            && !self.confirming_focused(window, cx)
             && !self.clone_palette_focused(window, cx)
             // Not once the home is left: its controls, no longer drawn, keep the focus and get no key.
             && !(matches!(&self.screen, Screen::Connected(live) if home::home_shown(live))
@@ -5341,7 +5463,9 @@ impl Render for Root {
             && !self.home.read(cx).notifications.focused(window, cx)
             && !self.settings_page(cx).focused(window)
             && !self.screen_control_focused(window, cx)
+            && !self.undo_toast_focused(window, cx)
             && !trial::plugin_views_focused(self, window, cx)
+            && !trial::update_lock_focused(self, window)
             && !trial::header_focused(self, window, cx)
             && !self.edge_focus.has(window)
             && !on_tile
@@ -5383,11 +5507,14 @@ impl Render for Root {
                 Some(&first) if !settings && !(card_takes_keys && first == INPUT) => {
                     window.focus(&self.focus(first, cx), cx)
                 }
-                // No field: the window's keys come here, for the shortcuts.
+                // No field: the dialog's keys come to it still.
+                _ if let Some(rest) = self.dialog_rest(cx) => window.focus(&rest, cx),
+                // The window's keys come here, for the shortcuts.
                 _ if !self.focus.is_focused(window) => window.focus(&self.focus, cx),
                 _ => {}
             }
         }
+        trial::sync_update_lock(self, window, cx);
         self.sync_slash(cx);
         self.sync_placeholder(cx);
         self.clone_palette_frame(cx);
@@ -5481,7 +5608,8 @@ impl Render for Root {
                     width: main_width - beside.map_or(0., |dock| dock.width),
                     at_edge: beside.is_none(),
                 };
-                detail::render(live, detail, view, self.parts.tabs(), conversation, footer_room, cx).into_any_element()
+                let tabs = self.parts.tabs(session_tabs::reaction_tab::height(live));
+                detail::render(live, detail, view, tabs, conversation, footer_room, cx).into_any_element()
             }
             (Route::Worktree { machine, path }, _, _) => {
                 // From all of them: narrowing the sidebar leaves the page open as it is.
@@ -5506,8 +5634,8 @@ impl Render for Root {
             (Route::Accounts, _, _) => self.parts.screen(),
             (Route::Home | Route::Session { .. }, _, _) => self.parts.screen(),
         };
-        let chat_stopped =
-            just_chat::stopped(live).map(|text| pages::render_chat_stopped(text, self.sidebar.narrow, cx));
+        let chat_stopped = just_chat::stopped(live)
+            .map(|text| pages::render_chat_stopped(text, self.sidebar.narrow, &self.banner_stops, cx));
         // The page of a session not shown has no row of tabs to have it under.
         let dock = match (dock, self.dock_layout(main_width, cx)) {
             (Some(dock), Some(layout)) if window_controls::shown() => Some(dock_panel::lowered(dock, layout)),
@@ -5521,18 +5649,17 @@ impl Render for Root {
             .h_full()
             .flex()
             .flex_col()
-            .children(
-                live.protocol
-                    .map(|mismatch| pages::render_protocol(mismatch, &live.route, self.sidebar.narrow, cx)),
-            )
+            .children(live.protocol.map(|mismatch| {
+                pages::render_protocol(mismatch, &live.route, self.sidebar.narrow, &self.banner_stops, cx)
+            }))
             .children(
                 live.list_unread
-                    .then(|| pages::render_list_unread(live, self.sidebar.narrow)),
+                    .then(|| pages::render_list_unread(live, self.sidebar.narrow, &self.banner_stops, cx)),
             )
             .children(
                 self.notice
                     .clone()
-                    .map(|notice| pages::render_notice(notice, self.sidebar.narrow, cx)),
+                    .map(|notice| pages::render_notice(notice, self.sidebar.narrow, &self.banner_stops, cx)),
             )
             .children(chat_stopped)
             // On macOS, beside the folded sidebar, a page with no row of tabs is under a row of the window's buttons.
@@ -5564,21 +5691,23 @@ impl Render for Root {
         );
         // Beside the page, or, in a window narrower than [`sidebar::NARROW`], a drawer over it that egpui draws: the
         // viewers and the accounts, which `Shell` draws after the conversation, lie under it as they do over the page.
-        let page = page.child(self.parts.sidebar(self.sidebar.drawn_width)).child(main);
-        page.children(menu)
+        // Its size is the one the window is laid out in, behind a video over the whole screen too.
+        let beside = div()
+            .flex_none()
+            .w(room.width)
+            .h(room.height)
+            .flex()
+            .child(self.parts.sidebar(self.sidebar.drawn_width))
+            .child(main);
+        page.child(beside)
+            .children(menu)
+            .children(trial::update_lock_panel(self, cx))
     }
 }
 
 /// Whether the work going on says how long it has been going on: what it says changes each second.
 fn timed(working: Option<&Working>) -> bool {
     working.is_some_and(|work| work.started_at.is_some())
-}
-
-/// The key of the worktree whose page or session is open, when the sidebar lists it.
-fn open_worktree_key(live: &Live, entries: &[WorktreeEntry]) -> Option<String> {
-    route_worktree_key(live)
-        .flatten()
-        .filter(|key| entries.iter().any(|e| e.key == *key))
 }
 
 /// The key of the worktree whose page or session the route opens: `Some(None)` for a screen of no worktree, `None`
@@ -5634,6 +5763,29 @@ impl Root {
             if !ids.is_empty() {
                 self.mark_read(ids, cx);
             }
+        }
+    }
+
+    /// Marks read the notifications for an orchestrator alone ([`Machines::for_orchestrator_alone`]) and those of a
+    /// request settled ([`Machines::request_settled`]), whose desktop notifications were shown as they came. Once their
+    /// sessions are gone, nothing tells them from the others, and the home would list them.
+    fn mark_read_what_needs_no_person(&mut self, cx: &mut Context<Self>) {
+        let Screen::Connected(live) = &self.screen else {
+            return;
+        };
+        if !matches!(live.link, Link::Online) {
+            return;
+        }
+        let ids: Vec<String> = (live.machines.notifications.iter())
+            .filter(|n| !n.read && (live.machines.for_orchestrator_alone(n) || live.machines.request_settled(n)))
+            .map(|n| n.id.clone())
+            .collect();
+        if !ids.is_empty()
+            && self.mark_read(ids.clone(), cx)
+            && let Screen::Connected(live) = &mut self.screen
+        {
+            // Not left to gasho-hub's answer: they would be sent again each time the sessions change before it.
+            live.machines_take(HubToClient::NotificationRead { ids });
         }
     }
 
@@ -5706,11 +5858,12 @@ struct ListInputs {
     folded_groups: BTreeMap<Grouping, Vec<String>>,
     group_order: BTreeMap<Grouping, Vec<String>>,
     row_order: BTreeMap<Grouping, BTreeMap<String, Vec<String>>>,
-    held: Option<sidebar::sorting::Held>,
+    held: Option<HeldList>,
     /// [`session_tabs::unread_notified`]: with the machines, which of the palette's dots are bells.
     unread: Vec<(String, String)>,
     /// [`Machines::failures`]: with the machines, which of them have the mark of an error.
-    failures: HashSet<(String, String)>,
+    failures: HashMap<(String, String), gasho_gpui::state::TurnFailure>,
+    seen_failures: HashMap<(String, String), f64>,
     /// The order of the sidebar's items the palette lists its pages in, while the trial feature `sidebar-items` is on.
     sidebar_items: Option<gasho_gpui::state::SidebarItems>,
     /// [`reactions::shown`]: the palette has 「Reactions」 in place of 「自動処理」.
@@ -5751,6 +5904,7 @@ impl ListInputs {
                 .map(|(machine, session_id)| (machine.to_owned(), session_id.to_owned()))
                 .collect(),
             failures: live.machines.failures().clone(),
+            seen_failures: live.machines.seen_failures().clone(),
             sidebar_items: sidebar::items::kept(live).cloned(),
             reactions: reactions::shown(live),
             language: i18n::in_use(),
@@ -5781,6 +5935,7 @@ impl ListInputs {
             held,
             unread,
             failures,
+            seen_failures,
             sidebar_items,
             reactions,
             language,
@@ -5814,6 +5969,7 @@ impl ListInputs {
             && *row_order == sidebar.row_order
             && *held == sidebar.held
             && failures == live.machines.failures()
+            && seen_failures == live.machines.seen_failures()
             && unread
                 .iter()
                 .map(|(machine, session_id)| (machine.as_str(), session_id.as_str()))
@@ -5823,14 +5979,17 @@ impl ListInputs {
 
 /// The sidebar's rows as it shows them, and the palette's commands once it is opened, kept by [`Root::lists`].
 struct Lists {
-    /// The repositories the list can be narrowed to, and the keys of those it is narrowed to.
-    repos: Vec<worktree::RepoChoice>,
-    narrowed: HashSet<String>,
-    entries: Arc<Vec<WorktreeEntry>>,
-    open: Option<String>,
-    rows: Vec<Row>,
-    groups: Vec<Group>,
+    sidebar: SidebarUiState,
     palette: OnceCell<Palette>,
+}
+
+/// What reads the rows need not know that they are kept with the palette.
+impl std::ops::Deref for Lists {
+    type Target = SidebarUiState;
+
+    fn deref(&self) -> &SidebarUiState {
+        &self.sidebar
+    }
 }
 
 /// The palette's commands, and the rows of them the last search shows.
@@ -5841,37 +6000,9 @@ struct Palette {
 }
 
 impl Lists {
-    /// The key of the worktree under (`step` 1) or over (-1) the open one, as the sidebar shows them; the first or the
-    /// last while none of them is open. None past the ends (gasho-web's `rowFrom`).
-    fn worktree_from(&self, step: isize) -> Option<&str> {
-        let keys: Vec<&str> = self
-            .rows
-            .iter()
-            .chain(self.groups.iter().flat_map(|group| &group.rows))
-            .map(|r| self.entries[r.index].key.as_str())
-            .collect();
-        let at = self.open.as_deref().and_then(|o| keys.iter().position(|k| *k == o));
-        match at {
-            Some(at) => at.checked_add_signed(step).and_then(|i| keys.get(i)).copied(),
-            None if step > 0 => keys.first().copied(),
-            None => keys.last().copied(),
-        }
-    }
-
     fn of(root: &Root, live: &Live, cx: &App) -> Self {
-        let all = live.machines.list.worktrees();
-        let repos = worktree::repo_choices(all);
-        let narrowed = worktree::narrowed(&repos, &root.sidebar_view.read(cx).repos);
-        let entries = root.sidebar_entries(live, &narrowed, cx);
-        let open = open_worktree_key(live, &entries);
-        let (rows, groups) = root.sidebar_rows(live, &entries, open.as_deref(), cx);
         Self {
-            repos,
-            narrowed,
-            entries,
-            open,
-            rows,
-            groups,
+            sidebar: SidebarUiState::new(&root.sidebar_input(live, cx), route_worktree_key(live).flatten()),
             palette: OnceCell::new(),
         }
     }
@@ -5917,22 +6048,34 @@ impl Root {
         lists
     }
 
-    /// The keys of the repositories the list is narrowed to ([`worktree::narrowed`]).
-    fn narrowed(&self, live: &Live, cx: &App) -> HashSet<String> {
-        worktree::narrowed(
-            &worktree::repo_choices(live.machines.list.worktrees()),
-            &self.sidebar_view.read(cx).repos,
-        )
+    /// What the sidebar's list is worked out from.
+    fn sidebar_input<'a>(&self, live: &'a Live, cx: &'a App) -> SidebarInput<'a> {
+        let sidebar = self.sidebar_view.read(cx);
+        SidebarInput {
+            worktrees: live.machines.list.shared_worktrees(),
+            headings: headings(live),
+            several: live.machines.list.len() > 1,
+            grouping: sidebar.grouping,
+            picked_repos: &sidebar.repos,
+            unnested: sidebar.unnested,
+            folded: &sidebar.folded,
+            folded_groups: &sidebar.folded_groups,
+            dragged: sidebar.dragged(),
+            held: sidebar.held.as_ref(),
+            placed: sidebar
+                .placing
+                .iter()
+                .map(|p| Placed {
+                    key: &p.key,
+                    heading: p.heading.as_deref(),
+                })
+                .collect(),
+        }
     }
 
-    /// `entries`, not nested under those they were started from while "worktree を入れ子にする" is off.
-    fn nested(&self, mut entries: Vec<WorktreeEntry>, cx: &App) -> Vec<WorktreeEntry> {
-        if self.sidebar_view.read(cx).unnested {
-            for entry in &mut entries {
-                entry.launched_from = None;
-            }
-        }
-        entries
+    /// The keys of the repositories the list is narrowed to ([`worktree::narrowed`]).
+    fn narrowed(&self, live: &Live, cx: &App) -> HashSet<String> {
+        self.sidebar_input(live, cx).narrowed()
     }
 
     /// The sidebar's rows, from `lists`.
@@ -5941,110 +6084,21 @@ impl Root {
             entries: &lists.entries,
             rows: &lists.rows,
             groups: &lists.groups,
-            grouping: self.shown_grouping(live, cx),
-            manual_offered: headings(live).is_some(),
+            grouping: lists.grouping,
+            manual_offered: lists.manual_offered,
             open: lists.open.as_deref(),
             repos: &lists.repos,
             narrowed: &lists.narrowed,
             several: live.machines.list.len() > 1,
             selection: &self.sidebar_view.read(cx).selection,
             removals: &live.remove_in_turn,
-            ordered: self.has_order(self.shown_grouping(live, cx), cx),
+            ordered: lists.ordered,
         }
     }
 
-    /// The grouping the sidebar shows: the one picked, but the worktrees ungrouped while 「手で決めた状態」 is picked
-    /// and gasho-hub keeps no headings (an older one), as in Web.
+    /// The grouping the sidebar shows ([`SidebarInput::shown_grouping`]).
     fn shown_grouping(&self, live: &Live, cx: &App) -> Grouping {
-        match self.sidebar_view.read(cx).grouping {
-            Grouping::Manual if headings(live).is_none() => Grouping::Flat,
-            grouping => grouping,
-        }
-    }
-
-    fn sidebar_entries(&self, live: &Live, narrowed: &HashSet<String>, cx: &App) -> Arc<Vec<WorktreeEntry>> {
-        let sidebar = self.sidebar_view.read(cx);
-        let grouping = self.shown_grouping(live, cx);
-        let all = live.machines.list.shared_worktrees();
-        let ordered = grouping == Grouping::Flat && (sidebar.held.is_some() || !sidebar.order.is_empty());
-        let placing = grouping == Grouping::Manual && !sidebar.placing.is_empty();
-        if !ordered && !placing && narrowed.is_empty() && !sidebar.unnested {
-            return all.clone();
-        }
-        let mut entries = all.to_vec();
-        if grouping == Grouping::Manual {
-            // A row dropped under another heading shows there while gasho-hub has not answered yet.
-            for placing in &sidebar.placing {
-                if let Some(entry) = entries.iter_mut().find(|e| e.key == placing.key) {
-                    entry.heading = placing.heading.clone();
-                }
-            }
-        }
-        let entries = if grouping == Grouping::Flat {
-            self.in_order(entries, cx)
-        } else {
-            entries
-        };
-        Arc::new(self.nested(worktree::narrow(entries, narrowed), cx))
-    }
-
-    /// `entries` as held, then in the order dragged into.
-    fn in_order(&self, entries: Vec<WorktreeEntry>, cx: &App) -> Vec<WorktreeEntry> {
-        let sidebar = self.sidebar_view.read(cx);
-        let held = sidebar.held.as_ref().map_or(&[][..], |h| h.order.as_slice());
-        worktree::arrange(worktree::arrange(entries, held), &sidebar.order)
-    }
-
-    /// What puts the categories of `grouping` and their rows in order: the orders dragged into, and `held`.
-    fn order_of<'a>(
-        &'a self,
-        live: &'a Live,
-        grouping: Grouping,
-        held: Option<&'a [grouping::Held]>,
-        cx: &'a App,
-    ) -> grouping::Order<'a> {
-        let sidebar = self.sidebar_view.read(cx);
-        static NONE: BTreeMap<String, Vec<String>> = BTreeMap::new();
-        grouping::Order {
-            headings: headings(live).unwrap_or_default(),
-            categories: sidebar.group_order.get(&grouping).map_or(&[], Vec::as_slice),
-            rows: sidebar.row_order.get(&grouping).unwrap_or(&NONE),
-            held,
-        }
-    }
-
-    fn sidebar_rows(
-        &self,
-        live: &Live,
-        entries: &[WorktreeEntry],
-        open: Option<&str>,
-        cx: &App,
-    ) -> (Vec<Row>, Vec<Group>) {
-        let sidebar = self.sidebar_view.read(cx);
-        let grouping = self.shown_grouping(live, cx);
-        if grouping == Grouping::Flat {
-            return (worktree::rows(entries, &sidebar.folded, open), Vec::new());
-        }
-        let groups = grouping::groups(
-            grouping,
-            entries,
-            live.machines.list.len() > 1,
-            sidebar.folded_groups.get(&grouping).map_or(&[], Vec::as_slice),
-            &sidebar.folded,
-            open,
-            self.order_of(
-                live,
-                grouping,
-                sidebar
-                    .held
-                    .as_ref()
-                    .and_then(|h| h.categories.as_ref())
-                    .filter(|(held, _)| *held == grouping)
-                    .map(|(_, categories)| categories.as_slice()),
-                cx,
-            ),
-        );
-        (Vec::new(), groups)
+        self.sidebar_input(live, cx).shown_grouping()
     }
 
     /// What gasho-hub answered to a `worktree.place`: the row goes back where it was when it was refused.
@@ -6120,7 +6174,7 @@ impl Root {
 
     /// The worktrees of all working servers, as held, and in the order dragged into where there is one.
     fn arranged(&self, live: &Live, cx: &App) -> Vec<WorktreeEntry> {
-        self.in_order(live.machines.list.worktrees().to_vec(), cx)
+        self.sidebar_input(live, cx).arranged()
     }
 
     /// Keeps the worktrees with sessions, so that they stay in the list once their sessions are gone, as gasho-web's
@@ -6142,16 +6196,62 @@ impl Root {
         self.write_sidebar(cx).ok();
     }
 
+    /// Forgets the worktrees kept whose working server says they are gone, and asks it about the others when something
+    /// came that may have removed one ([`worktree::Checks`]).
+    fn check_worktrees(&mut self, cx: &mut Context<Self>) {
+        let Some(Machines { list, checks, .. }) = self.live_mut().map(|live| &mut live.machines) else {
+            return;
+        };
+        let gone = checks.take_gone(list, list.kept());
+        self.forget_worktrees(&gone, cx);
+        let Some(Machines { list, checks, .. }) = self.live_mut().map(|live| &mut live.machines) else {
+            return;
+        };
+        for (machine, paths) in checks.questions(list, list.kept()) {
+            let sent = self.send_command(|request_id| ClientToHub::WorktreeCheck {
+                request_id,
+                machine: machine.clone(),
+                paths: paths.clone(),
+            });
+            if let (Ok(request_id), Some(live)) = (sent, self.live_mut()) {
+                live.machines.checks.asked(&machine, request_id, paths);
+            }
+        }
+    }
+
     /// Takes the worktree `key` removed off the list: it shows again while it has sessions.
     pub(super) fn forget_worktree(&mut self, key: &str, cx: &mut Context<Self>) {
-        let Some(kept) = self.sidebar_view.read(cx).kept.without(key) else {
+        self.forget_worktrees(&[key.to_owned()], cx);
+    }
+
+    /// [`Self::forget_worktree`] of each of `keys`, the settings written once.
+    fn forget_worktrees(&mut self, keys: &[String], cx: &mut Context<Self>) {
+        let Some(kept) = self.sidebar_view.read(cx).kept.without(keys) else {
             return;
         };
         if let Screen::Connected(live) = &mut self.screen {
             live.machines.list.keep(kept.clone());
         }
         self.sidebar_view.as_mut(cx).kept = kept;
-        self.write_sidebar(cx).ok();
+        // Those alone are taken off the settings as they are now, which another window may have written to since.
+        let Ok(path) = &self.path else {
+            return;
+        };
+        let Ok(Some(mut saved)) = config::load(path) else {
+            return;
+        };
+        if let Some(others) = saved.sidebar.kept.without(keys) {
+            saved.sidebar.kept = others;
+            if config::save(path, &saved).is_err() {
+                return;
+            }
+        }
+        // What could not be written before is still to be.
+        if let Some(written) = &mut self.kept_sidebar
+            && let Some(others) = written.kept.without(keys)
+        {
+            written.kept = others;
+        }
     }
 
     /// Keeps how the sidebar was left, so that the app opens it the same next time, and tells when it cannot.
@@ -6262,7 +6362,9 @@ impl Root {
         };
         // The home's own form goes with the home, as gasho-web's goes once another page shows in its place.
         if route != Route::Home || live.route != Route::Home {
-            live.leave_launcher(cx);
+            if live.leave_launcher(cx) {
+                self.dialog_opener = None;
+            }
         } else {
             live.close_launcher(cx);
         }
@@ -6427,12 +6529,16 @@ impl Root {
         // The place the app starts at, as gasho-web's page loaded: none before it.
         self.replacing(cx, |this, cx| match tab {
             Some(tab) => this.go(tab, cx),
-            None => this.open_worktree(&key, cx),
+            None => this.visit_worktree(&key, true, cx),
         });
     }
 
     /// Opens a worktree of the sidebar: the session it had open last, or the one used last, or its page without one.
     fn open_worktree(&mut self, key: &str, cx: &mut Context<Self>) {
+        self.visit_worktree(key, false, cx);
+    }
+
+    fn visit_worktree(&mut self, key: &str, restoring: bool, cx: &mut Context<Self>) {
         let Screen::Connected(live) = &self.screen else {
             return;
         };
@@ -6454,7 +6560,22 @@ impl Root {
                 path: entry.path.clone(),
             },
         };
-        self.go(route, cx);
+        if restoring {
+            self.restore_route(route, cx);
+        } else {
+            self.go(route, cx);
+        }
+    }
+
+    /// Automatic navigation does not acknowledge a failure, even when it brings the session into view.
+    fn restore_route(&mut self, route: Route, cx: &mut Context<Self>) {
+        if let Route::Session { machine, session_id } = &route {
+            if !trial::go_over(self, &route, cx) {
+                self.display_session(machine, session_id, route.clone(), cx);
+            }
+        } else {
+            self.go(route, cx);
+        }
     }
 
     /// The keys of the worktrees' rows as the sidebar shows them, and the key of the open one among them.
@@ -6705,6 +6826,17 @@ impl Root {
         }
     }
 
+    /// How large the sidebar and the page are laid out: as what is seen of the window, but, behind a video that has the
+    /// window be the whole screen, as that was before. In a larger window, what is read near the end of a conversation
+    /// would be further up in it, and stay there once the window is back.
+    fn laid_out_in(&self, window: &Window) -> gpui::Size<Pixels> {
+        if trial::video_has_window() {
+            gpui::size(px(self.sidebar.window_width), px(self.sidebar.window_height))
+        } else {
+            touch::room(window)
+        }
+    }
+
     /// The top of the conversation's column is the window's top right, where the window's buttons are.
     fn controls_room(&self) -> bool {
         window_controls::shown() && !self.sidebar.narrow
@@ -6778,6 +6910,11 @@ impl Root {
             .chain(self.accounts_page(cx).inputs().filter(move |_| unobscured))
             .chain(unobscured.then(|| self.panel_file_input(cx)).flatten())
             .chain(unobscured.then(|| trial::panel_field(self, cx)).flatten())
+            .chain(
+                (!self.palette_open(cx) && !self.dialog_open(cx) && !settings_over)
+                    .then(|| trial::file_field(self, cx))
+                    .flatten(),
+            )
             .chain(
                 (unobscured && self.plugins_open())
                     .then(|| self.plugins_page(cx).inputs())
@@ -6880,11 +7017,7 @@ impl Root {
         self.popover = None;
         self.sidebar_view.as_mut(cx).close_menus();
         self.palette_opener = window.focused(cx);
-        {
-            let mut overlay = self.overlay.as_mut(cx);
-            overlay.palette = Some(0);
-            overlay.palette_scroll = palette::scroll();
-        }
+        self.overlay.as_mut(cx).open_palette();
         self.set_value(PALETTE, "", cx);
         window.focus(&self.focus(PALETTE, cx), cx);
         cx.notify();
@@ -6906,12 +7039,6 @@ impl Root {
         }
     }
 
-    fn hover_palette(&mut self, row: usize, cx: &mut Context<Self>) {
-        if self.overlay.read(cx).palette.is_some_and(|active| active != row) {
-            self.overlay.as_mut(cx).palette = Some(row);
-        }
-    }
-
     fn palette_rows<R>(&self, cx: &App, read: impl FnOnce(&[PaletteEntry], &[usize]) -> R) -> R {
         let Screen::Connected(live) = &self.screen else {
             return read(&[], &[]);
@@ -6922,15 +7049,6 @@ impl Root {
             &palette.entries,
             &palette.found(self.field(PALETTE, cx).read(cx).text()),
         )
-    }
-
-    fn step_palette(&mut self, by: isize, cx: &mut Context<Self>) {
-        let len = self.palette_rows(cx, |_, rows| rows.len());
-        let mut overlay = self.overlay.as_mut(cx);
-        if let Some(active) = overlay.palette {
-            overlay.palette = Some(step(active.min(len.saturating_sub(1)), len, by));
-            overlay.palette_follow = true;
-        }
     }
 
     /// Closes the palette and does what its row `row` does.
@@ -7228,7 +7346,6 @@ impl Root {
             detail.stop_viewing();
         }
         self.menu = None;
-        self.dialog_focus.launch_opened = placement == LaunchPlacement::Modal;
         cx.notify();
     }
 
@@ -7410,7 +7527,7 @@ impl Root {
         let Screen::Connected(live) = &mut self.screen else {
             return None;
         };
-        let transcript = &live.detail.as_ref()?.transcript;
+        let transcript = live.detail.as_ref()?.transcript();
         let (machine, session_id) = to.unwrap_or_else(|| (transcript.machine.clone(), transcript.session_id.clone()));
         let message = build(request_id.clone(), machine, session_id);
         let sent = live.send(&message);
@@ -7847,7 +7964,9 @@ impl Root {
                         live.read_extras(USAGE_DETAILS_MAX_AGE_MS);
                     }
                 }
-                Popover::Model
+                Popover::Context
+                | Popover::Memory
+                | Popover::Model
                 | Popover::Effort
                 | Popover::Tools
                 | Popover::EffortSlider
@@ -8164,12 +8283,10 @@ impl Root {
         }
         let message = ClientToHub::SessionWake {
             request_id: request_id.clone(),
-            machine: detail.transcript.machine.clone(),
-            session_id: detail.transcript.session_id.clone(),
+            machine: detail.transcript().machine.clone(),
+            session_id: detail.transcript().session_id.clone(),
         };
-        let sent = live
-            .send(&message)
-            .map_err(|e| composer::WakeError::new(e.to_string(), session));
+        let sent = live.send(&message).map_err(|e| WakeError::new(e.to_string(), session));
         let Some(detail) = &mut live.detail else {
             return;
         };
@@ -8247,6 +8364,10 @@ impl Root {
             let pick = match tool {
                 pickers::Tool::Ultracode => &mut detail.picks.ultracode,
                 pickers::Tool::Fast => &mut detail.picks.fast,
+                pickers::Tool::Plan => &mut detail.picks.plan,
+                pickers::Tool::Goal => &mut detail.picks.goal,
+                pickers::Tool::Orchestration => &mut detail.picks.orchestration,
+                pickers::Tool::Simplify => &mut detail.picks.simplify,
             };
             *pick = Some(!pick.unwrap_or(now));
         }
@@ -8284,6 +8405,7 @@ impl Root {
                 index,
                 actual: false,
                 stage: None,
+                playback: Default::default(),
             });
         }
         self.read_viewed_image(cx);
@@ -8293,7 +8415,12 @@ impl Root {
     fn step_viewer(&mut self, by: isize, cx: &mut Context<Self>) {
         if let Some(viewer) = self.detail_mut().and_then(|d| d.viewer.as_mut()) {
             let len = viewer.paths.len() as isize;
-            viewer.index = (viewer.index as isize + by).rem_euclid(len.max(1)) as usize;
+            let index = (viewer.index as isize + by).rem_euclid(len.max(1)) as usize;
+            if index != viewer.index {
+                // The keys are not for the image it was at, while the next one is read.
+                viewer.playback = Default::default();
+            }
+            viewer.index = index;
             viewer.actual = false;
         }
         self.read_viewed_image(cx);
@@ -8370,7 +8497,10 @@ impl Root {
         let Some(detail) = self.detail_mut() else {
             return;
         };
-        let turned = std::mem::replace(&mut detail.composer_online, online) != online;
+        // Told for the first time, as the conversation opened is first shown whole, its working server neither went nor came
+        // back.
+        let first = detail.composer_height == px(0.);
+        let turned = std::mem::replace(&mut detail.composer_online, online) != online && !first;
         if detail.composer_height != height {
             if !turned && detail.near_end() {
                 detail.scroll_to_bottom();
@@ -8455,164 +8585,6 @@ impl Root {
         true
     }
 
-    /// What the "/" list shows for what is written now, or `None` while it shows nothing: there is no "/" query, the
-    /// session takes no input or lists no skills, Esc closed it, or no skill has the name and there is nothing to say
-    /// (gasho-web's `slashShown`, but for the focus, which [`Self::render`] looks at).
-    fn slash_matches(&self, cx: &App) -> Option<detail::SlashView> {
-        let Screen::Connected(live) = &self.screen else {
-            return None;
-        };
-        let (machine, session) = live.open_session()?;
-        // gasho-web's MessageInput, a chat's box, lists no skills after "/"; nor does a box that is `disabled` (the
-        // working server offline).
-        if session.profile == Some(SessionProfile::Chat)
-            || !machine.connected
-            || !machine.can_do(session.agent(), "skills")
-        {
-            return None;
-        }
-        let detail = live.detail.as_ref()?;
-        let text = self.message_box(cx).read(cx).text();
-        let query = slash::query(text)?;
-        if detail.slash_closed.as_deref() == Some(text) {
-            return None;
-        }
-        let skills = detail.skills.as_deref().filter(|_| machine.can_list_skills);
-        let found: Vec<(SkillInfo, usize)> = slash::matches(skills.unwrap_or_default(), query)
-            .into_iter()
-            .map(|m| (m.skill.clone(), m.at))
-            .collect();
-        // gasho-web's `commandsNote`: said while no skill is listed at all.
-        let note: Option<SharedString> = if !machine.can_list_skills {
-            Some(i18n::text("app-skills-outdated").into())
-        } else if skills.is_some_and(|s| !s.is_empty()) {
-            None
-        } else if let Some(error) = &detail.skills_error {
-            Some(i18n::text_with("app-skills-failed", [("error", error.as_str().into())]).into())
-        } else if detail.skills_request.is_some() || skills.is_none() {
-            Some(i18n::text("app-skills-loading").into())
-        } else {
-            None
-        };
-        (!found.is_empty() || note.is_some()).then_some(detail::SlashView {
-            found,
-            typed: query.len(),
-            note,
-        })
-    }
-
-    /// Keeps the "/" list's row on the first one when the query changes, and gives the keys to the "/" or ":" list
-    /// while it has rows.
-    fn sync_slash(&mut self, cx: &mut Context<Self>) {
-        let query = slash::query(self.message_box(cx).read(cx).text()).map(str::to_owned);
-        let before = self.composer.read(cx).slash_query.clone();
-        if query != before {
-            // The skills are read again as the list opens, unless they were a moment ago (gasho-web's
-            // `onCommandsOpen`).
-            if before.is_none()
-                && query.is_some()
-                && let Screen::Connected(live) = &mut self.screen
-            {
-                live.read_skills();
-            }
-            self.update_composer(cx, |composer| composer.slash_query = query);
-            if let Some(detail) = self.detail_mut() {
-                detail.slash_active = None;
-                composer::scroll_to_suggestion(&detail.slash_scroll, 0);
-            }
-        }
-        self.sync_emoji(cx);
-        let listing = self.emoji_matches(cx).is_some() || self.slash_matches(cx).is_some_and(|m| !m.found.is_empty());
-        // gasho-web leaves the Markdown of a shell command as typed (`shellMode ? [] : markdownLooks`).
-        let shell = self.shell_input_open(cx);
-        self.message_box(cx).update(cx, |input, cx| {
-            input.set_intercept(listing);
-            input.set_markdown(!shell, cx);
-        });
-    }
-
-    /// The emoji the ":" list shows for the name typed, or `None` while it shows nothing: no name is typed, none has
-    /// it, or Esc closed it.
-    fn emoji_matches(&self, cx: &App) -> Option<Vec<emoji::Match>> {
-        let detail = self.detail_ref()?;
-        // `!disabled`: none while the working server is offline.
-        if let Screen::Connected(live) = &self.screen
-            && live.open_session().is_some_and(|(m, _)| !m.connected)
-        {
-            return None;
-        }
-        let composer = self.composer.read(cx);
-        let typed = composer.emoji_typed.as_ref()?;
-        if detail.emoji_closed.as_ref() == Some(typed) {
-            return None;
-        }
-        (!composer.emoji_found.is_empty()).then(|| composer.emoji_found.clone())
-    }
-
-    /// Reads the ":" and name before the message box's cursor, as gasho-web's `prompt-input.tsx` does. Only a change of
-    /// the text finds one: a cursor moved into a name, or back to one closed by Esc, would make the next Enter put an
-    /// emoji in place of the part before it instead of a line break. None while the IME converts (the name is its own
-    /// until it is written), and read again once it has.
-    fn sync_emoji(&mut self, cx: &mut Context<Self>) {
-        // A shell command is not prose (gasho-web's `!shellMode`).
-        let shell = self.shell_input_open(cx);
-        let composer = self.composer.read(cx);
-        let input = composer.input.read(cx);
-        let (text, at, composing) = (input.text(), input.selected_range(), input.is_composing());
-        let found = (!composing && !shell && at.is_empty())
-            .then(|| emoji::query(&text[..at.start]))
-            .flatten();
-        let changed = text != composer.emoji_seen.0 || composer.emoji_seen.1 && !composing;
-        let typed = match found {
-            Some(found) if composer.emoji_typed.as_ref() == Some(&found) => Some(found),
-            found if changed => found,
-            _ => None,
-        };
-        let other = typed != composer.emoji_typed;
-        if changed {
-            let seen = (text.to_owned(), composing);
-            self.update_composer(cx, |composer| composer.emoji_seen = seen);
-        }
-        if other {
-            if let Some(detail) = self.detail_mut() {
-                detail.emoji_active = 0;
-                composer::scroll_to_suggestion(&detail.emoji_scroll, 0);
-                if typed.is_none() {
-                    detail.emoji_closed = None;
-                }
-            }
-            self.update_composer(cx, |composer| {
-                composer.emoji_found = typed.as_ref().map_or_else(Vec::new, |t| emoji::matches(&t.name));
-                composer.emoji_typed = typed;
-            });
-        }
-    }
-
-    fn emoji_nav(&mut self, nav: Nav, cx: &mut Context<Self>) {
-        let Some(found) = self.emoji_matches(cx) else {
-            return;
-        };
-        let typed = self.composer.read(cx).emoji_typed.clone();
-        let Some(detail) = self.detail_mut() else {
-            return;
-        };
-        let len = found.len();
-        match nav {
-            Nav::Up | Nav::Down => {
-                let step = if nav == Nav::Up { len - 1 } else { 1 };
-                detail.emoji_active = (detail.emoji_active.min(len - 1) + step) % len;
-                composer::scroll_to_suggestion(&detail.emoji_scroll, detail.emoji_active);
-            }
-            Nav::Tab | Nav::Enter => {
-                let at = detail.emoji_active.min(len - 1);
-                self.pick_emoji(found[at].emoji, cx);
-                return;
-            }
-            Nav::Close => detail.emoji_closed = typed,
-        }
-        self.composer_shows(cx);
-    }
-
     /// Puts `emoji` in place of the ":" and name before the message box's cursor.
     fn pick_emoji(&mut self, emoji: &str, cx: &mut Context<Self>) {
         let input = self.message_box(cx).read(cx);
@@ -8631,65 +8603,6 @@ impl Root {
         self.composer_shows(cx);
     }
 
-    fn hover_emoji(&mut self, row: usize, cx: &mut Context<Self>) {
-        if let Some(detail) = self.detail_mut()
-            && detail.emoji_active != row
-        {
-            detail.emoji_active = row;
-            self.composer_shows(cx);
-        }
-    }
-
-    /// The keys of the "/" list: Enter with no row chosen sends what was typed ([`Root::slash_nav`]), or does it where it
-    /// is a command the box does itself.
-    fn slash_key(&mut self, nav: Nav, window: &mut Window, cx: &mut Context<Self>) {
-        let chosen = self.detail_ref().is_some_and(|d| d.slash_active.is_some());
-        if nav == Nav::Enter && !chosen && trial::take_command(self, window, cx) {
-            return;
-        }
-        self.slash_nav(nav, cx);
-    }
-
-    /// gasho-web's: no row is chosen until ↑↓ (or the pointer) choose one. Enter puts the chosen row, and sends what was
-    /// typed while none is, since Claude Code's own commands (/review, /help) are not in the list. Tab puts the chosen
-    /// row, or the first.
-    fn slash_nav(&mut self, nav: Nav, cx: &mut Context<Self>) {
-        let Some(found) = self.slash_matches(cx).map(|m| m.found) else {
-            return;
-        };
-        let text = self.message_box(cx).read(cx).text().to_owned();
-        let Some(detail) = self.detail_mut() else {
-            return;
-        };
-        let len = found.len();
-        let chosen = detail.slash_active.filter(|_| len > 0).map(|at| at.min(len - 1));
-        match nav {
-            Nav::Up | Nav::Down if len > 0 => {
-                let down = nav == Nav::Down;
-                let next = match chosen {
-                    None if down => 0,
-                    None => len - 1,
-                    Some(at) if down => (at + 1) % len,
-                    Some(at) => (at + len - 1) % len,
-                };
-                detail.slash_active = Some(next);
-                composer::scroll_to_suggestion(&detail.slash_scroll, next);
-            }
-            Nav::Tab | Nav::Enter => {
-                let at = if nav == Nav::Tab { chosen.or(Some(0)) } else { chosen };
-                match at.and_then(|at| found.get(at)) {
-                    Some((skill, _)) => self.pick_skill(skill, cx),
-                    None if nav == Nav::Enter => self.send_input(cx),
-                    None => {}
-                }
-                return;
-            }
-            Nav::Close => detail.slash_closed = Some(text),
-            Nav::Up | Nav::Down => {}
-        }
-        self.composer_shows(cx);
-    }
-
     fn pick_skill(&mut self, skill: &SkillInfo, cx: &mut Context<Self>) {
         self.history_edited(cx);
         self.box_rewritten(cx);
@@ -8700,7 +8613,7 @@ impl Root {
     fn history_edited(&self, cx: &mut App) {
         if let Some(key) = self
             .detail_ref()
-            .map(|d| (d.transcript.machine.clone(), d.transcript.session_id.clone()))
+            .map(|d| (d.transcript().machine.clone(), d.transcript().session_id.clone()))
         {
             self.update_composer(cx, |composer| {
                 if let Some(history) = composer.prompt_histories.get_mut(&key) {
@@ -8713,7 +8626,7 @@ impl Root {
     fn recall_history(&mut self, nav: HistoryNav, cx: &mut Context<Self>) {
         let Some(key) = self
             .detail_ref()
-            .map(|d| (d.transcript.machine.clone(), d.transcript.session_id.clone()))
+            .map(|d| (d.transcript().machine.clone(), d.transcript().session_id.clone()))
         else {
             return;
         };
@@ -8769,15 +8682,6 @@ impl Root {
         self.outside_notices.remove(worktree_key);
         cx.notify();
     }
-
-    fn hover_slash(&mut self, row: usize, cx: &mut Context<Self>) {
-        if let Some(detail) = self.detail_mut()
-            && detail.slash_active != Some(row)
-        {
-            detail.slash_active = Some(row);
-            self.composer_shows(cx);
-        }
-    }
 }
 
 fn decode_thumbnail(
@@ -8800,7 +8704,7 @@ fn decode_thumbnail(
             let as_wide = gpui::SvgSize::Size(gpui::size(edge, edge));
             renderer.render_parsed(&svg, as_wide).ok()?
         }
-        gpui::ImageFormat::Gif => decode(attachment::first_gif_frame(bytes)?).0?,
+        gpui::ImageFormat::Gif => read_gif(attachment::first_gif_frame(bytes)?).ok()?,
         _ => {
             let (decoded, file) = decode(std::mem::take(bytes));
             *bytes = file;
@@ -8972,6 +8876,7 @@ mod history_tests {
 
 #[cfg(all(test, target_os = "linux"))]
 mod tests {
+    use super::input::Nav;
     use super::*;
     use gasho_gpui::media_controller::{Media, Outcome};
 
@@ -8983,12 +8888,16 @@ mod tests {
             let root = cx.new(|cx| root_for_test("m1", "s1", cx));
             root.update(cx, |root, cx| {
                 let detail = root.detail_mut().unwrap();
-                detail.transcript.loaded = true;
-                detail.transcript.entries = ["直して", "テストも"]
+                detail.transcript_mut().loaded = true;
+                detail.transcript_mut().entries = ["直して", "テストも"]
                     .map(|text| TranscriptEntry {
                         uuid: text.into(),
                         role: TranscriptRole::User,
-                        blocks: vec![TranscriptBlock::Text { text: text.into() }].into(),
+                        blocks: vec![TranscriptBlock::Text {
+                            text: text.into(),
+                            cards: Vec::new(),
+                        }]
+                        .into(),
                         ..TranscriptEntry::default()
                     })
                     .to_vec();
@@ -9048,6 +8957,7 @@ mod tests {
                             reactions_last: None,
                             session_header_hidden: false,
                             ctrl_enter_send: false,
+                            sent_cards: Vec::new(),
                             island_header: false,
                             language: None,
                             plugin_kept: Default::default(),
@@ -9098,13 +9008,13 @@ mod tests {
             let Screen::Connected(live) = &mut root.screen else {
                 panic!("expected connected screen");
             };
-            live.detail.as_mut().unwrap().loading = Some(Loading::Last);
+            live.detail.as_mut().unwrap().set_awaited(Page::Latest);
             live.message_for_detail(page);
             let detail = live.detail.as_ref().unwrap();
-            assert!(detail.loading.is_none());
-            assert!(detail.transcript.entries[1].unreadable);
+            assert!(detail.awaited().is_none());
+            assert!(detail.transcript().entries[1].unreadable);
             assert_eq!(
-                transcript_group::group(&detail.transcript.entries),
+                transcript_group::group(&detail.transcript().entries),
                 [
                     Item::Entry {
                         entry: 0,
@@ -9213,6 +9123,21 @@ mod tests {
         bytes
     }
 
+    /// A GIF of one pixel, black and white in turn, with a frame for each of `delays` (in 100ths of a second).
+    pub(super) fn gif(delays: &[u16]) -> Vec<u8> {
+        let mut bytes = b"GIF89a\x01\0\x01\0\x80\0\0\0\0\0\xff\xff\xff".to_vec();
+        for (i, delay) in delays.iter().enumerate() {
+            bytes.extend([0x21, 0xf9, 4, 4]);
+            bytes.extend(delay.to_le_bytes());
+            bytes.extend([0, 0]);
+            bytes.extend([0x2c, 0, 0, 0, 0, 1, 0, 1, 0, 0]);
+            // The pixel's color, in LZW.
+            bytes.extend([2, 2, if i.is_multiple_of(2) { 0x44 } else { 0x4c }, 1, 0]);
+        }
+        bytes.push(0x3b);
+        bytes
+    }
+
     /// Connects `root` to the hub at `url` (a [`super::test_hub::ws_hub`]), as it connects once it has signed in.
     pub(super) fn connect_for_test(root: &mut Root, url: &str, cx: &mut Context<Root>) {
         use std::{sync::mpsc, time::Duration};
@@ -9276,8 +9201,8 @@ mod tests {
             // turns, as gasho-web's `fallback` (the pages show once it has them).
             detail: Some({
                 let mut detail = Detail::new(open_machine, open_session, false);
-                detail.transcript.loaded = true;
-                detail.transcript.asked_turns = true;
+                detail.transcript_mut().loaded = true;
+                detail.transcript_mut().asked_turns = true;
                 detail
             }),
             worktree_history: History::default(),
@@ -9369,6 +9294,7 @@ mod tests {
             panel_edge: resize_edge::Edge::default(),
             edge_focus: resize_edge::EdgeFocus::new(cx),
             auth_stops: tab_stops::Stops::default(),
+            banner_stops: tab_stops::Stops::default(),
             replace_moves: false,
             launch,
             home: {
@@ -9397,6 +9323,7 @@ mod tests {
                 let root = cx.weak_entity();
                 cx.new(|cx| devices::DevicesView::new(root, cx))
             },
+            together: trial::Together::default(),
             plugins: {
                 let root = cx.weak_entity();
                 cx.new(|cx| plugins::PluginsView::new(root, cx))
@@ -9563,27 +9490,24 @@ mod tests {
                     error,
                     turns: None,
                 };
-                live.detail.as_mut().unwrap().loading = Some(Loading::Last);
+                live.detail.as_mut().unwrap().set_awaited(Page::Latest);
                 live.message_for_detail(page(50, None));
-                live.load(Loading::Older);
+                live.load(Page::Older);
                 assert!(!live.detail.as_ref().unwrap().can_load_older());
-                live.load(Loading::Older);
+                live.load(Page::Older);
 
                 live.message_for_detail(page(0, Some("履歴を取得できませんでした".into())));
                 let detail = live.detail.as_ref().unwrap();
-                assert_eq!(detail.transcript.start, 50);
-                assert_eq!(
-                    detail.older_error.as_ref().map(SharedString::as_str),
-                    Some("履歴を取得できませんでした")
-                );
+                assert_eq!(detail.transcript().start, 50);
+                assert_eq!(detail.not_read(Page::Older), Some("履歴を取得できませんでした"));
 
                 root.retry_older(cx);
                 let Screen::Connected(live) = &mut root.screen else {
                     panic!("expected connected screen");
                 };
                 let detail = live.detail.as_ref().unwrap();
-                assert!(detail.loading == Some(Loading::Older));
-                assert!(detail.older_error.is_none());
+                assert!(detail.awaited() == Some(Page::Older));
+                assert!(detail.not_read(Page::Older).is_none());
 
                 let expected = json!({
                     "type": "transcript.get", "machine": "m1", "sessionId": "s1", "before": 50, "limit": PAGE
@@ -9592,8 +9516,8 @@ mod tests {
                 assert_eq!(sent_rx.recv_timeout(Duration::from_secs(5)).unwrap(), expected);
                 live.message_for_detail(page(0, None));
                 assert!(!live.detail.as_ref().unwrap().can_load_older());
-                live.load(Loading::Older);
-                assert!(live.detail.as_ref().unwrap().loading.is_none());
+                live.load(Page::Older);
+                assert!(live.detail.as_ref().unwrap().awaited().is_none());
                 if let Some((client, _)) = live.ws.take() {
                     client.join();
                 }
@@ -9652,8 +9576,8 @@ mod tests {
                     ..MachineInfo::default()
                 }]
                 .into();
-                live.load(Loading::Last);
-                assert!(live.detail.as_ref().unwrap().transcript.asked_turns);
+                live.load(Page::Latest);
+                assert!(live.detail.as_ref().unwrap().transcript().asked_turns);
                 assert_eq!(
                     sent_rx.recv_timeout(Duration::from_secs(5)).unwrap(),
                     json!({"type": "transcript.get", "machine": "m1", "sessionId": "s1", "limit": PAGE, "turns": true})
@@ -9675,7 +9599,7 @@ mod tests {
                 live.message_for_detail(page);
                 assert_eq!(live.shown_turns().map(<[_]>::len), Some(3));
                 // The latest page's entries are loaded: nothing more is read.
-                assert!(live.detail.as_ref().unwrap().loading.is_none());
+                assert!(live.detail.as_ref().unwrap().awaited().is_none());
 
                 // The first page is far back: what is before it is read at once.
                 root.go_page(0, cx);
@@ -9683,7 +9607,7 @@ mod tests {
                     panic!("expected connected screen");
                 };
                 let detail = live.detail.as_ref().unwrap();
-                assert!(detail.loading == Some(Loading::Older));
+                assert!(detail.awaited() == Some(Page::Older));
                 assert_eq!(detail.paging.current(3), 0);
                 assert_eq!(
                     sent_rx.recv_timeout(Duration::from_secs(5)).unwrap(),
@@ -9819,7 +9743,7 @@ mod tests {
                     ..MachineInfo::default()
                 }]
                 .into();
-                live.detail.as_mut().unwrap().transcript.turns = Some(vec![]);
+                live.detail.as_mut().unwrap().transcript_mut().turns = Some(vec![]);
 
                 // Read as the session opens.
                 live.read_extras(USAGE_MAX_AGE_MS);
@@ -9914,7 +9838,7 @@ mod tests {
                 ]))]
                 .into();
                 let detail = live.detail.as_mut().unwrap();
-                detail.transcript.turns = Some(
+                detail.transcript_mut().turns = Some(
                     serde_json::from_value(json!([
                         {"index": 0, "uuid": "e0", "prompt": "最初"},
                         {"index": 4, "uuid": "e4", "prompt": "最新"}
@@ -10314,15 +10238,15 @@ mod tests {
                         ["smile", "smirk", "smiley"],
                         "{before}"
                     );
-                    assert_eq!(root.detail_ref().unwrap().emoji_active, 0);
+                    assert_eq!(root.detail_ref().unwrap().emoji_list.highlighted(), Some(0));
 
                     // ↑↓ move the row, round the ends; Enter or Tab puts its emoji in place of ":sm".
                     root.emoji_nav(Nav::Down, cx);
-                    assert_eq!(root.detail_ref().unwrap().emoji_active, 1);
+                    assert_eq!(root.detail_ref().unwrap().emoji_list.highlighted(), Some(1));
                     root.emoji_nav(Nav::Up, cx);
                     root.emoji_nav(Nav::Up, cx);
                     let last = root.emoji_matches(cx).unwrap().len() - 1;
-                    assert_eq!(root.detail_ref().unwrap().emoji_active, last);
+                    assert_eq!(root.detail_ref().unwrap().emoji_list.highlighted(), Some(last));
                     root.emoji_nav(Nav::Down, cx);
                     root.emoji_nav(Nav::Down, cx);
                     root.emoji_nav(Nav::Enter, cx);
@@ -10621,7 +10545,7 @@ mod tests {
 
                 root.close_modal(cx);
                 assert!(matches!(&root.screen, Screen::Connected(live) if live.dialog(cx).is_none()));
-                assert!(root.detail_ref().unwrap().transcript.is_for("m1", "s1"));
+                assert!(root.detail_ref().unwrap().transcript().is_for("m1", "s1"));
                 root.remove_asked(cx);
                 assert_eq!(root.next_request, 0);
 
@@ -10782,8 +10706,9 @@ mod tests {
                     let entry = serde_json::json!({
                         "uuid": uuid, "ts": ts, "role": "user", "blocks": [{"type": "text", "text": text}]
                     });
-                    let transcript = &mut root.detail_mut().unwrap().transcript;
+                    let mut transcript = root.detail_mut().unwrap().transcript_mut();
                     transcript.entries.push(serde_json::from_value(entry).unwrap());
+                    drop(transcript);
                     root.settle_open_pending(cx);
                     root.composer.read(cx).unsent.get(&key).map_or(0, Vec::len)
                 };
@@ -10853,11 +10778,10 @@ mod tests {
                             worktree_path: "/repo".into(),
                             worktree_key: key_repo.clone(),
                             sessions: vec![],
-                            busy: Some("req-1".into()),
+                            busy: Some(dialogs::Asked::for_test("req-1")),
                             pending: vec![],
                             ended_so_far: vec![],
                             warnings: vec![],
-                            error: None,
                         }),
                         cx,
                     );
@@ -10893,11 +10817,10 @@ mod tests {
                             worktree_path: "/repo2".into(),
                             worktree_key: key_repo2.clone(),
                             sessions: vec![],
-                            busy: Some("req-2".into()),
+                            busy: Some(dialogs::Asked::for_test("req-2")),
                             pending: vec![],
                             ended_so_far: (0..100).map(|i| format!("prior-{i}")).collect(),
                             warnings: vec![],
-                            error: None,
                         }),
                         cx,
                     );
@@ -10987,11 +10910,10 @@ mod tests {
                                     working: false,
                                 },
                             ],
-                            busy: Some("req-b1".into()),
+                            busy: Some(dialogs::Asked::for_test("req-b1")),
                             pending: vec!["ext-2".into()],
                             ended_so_far: vec![],
                             warnings: vec![],
-                            error: None,
                         }),
                         cx,
                     );
@@ -11018,7 +10940,7 @@ mod tests {
                 let Some(dialogs::Dialog::EndOutside(d)) = live.dialog(cx) else {
                     panic!("dialog must stay open showing batch-2 send error");
                 };
-                assert!(d.error.is_some());
+                assert!(dialogs::told::last().is_some() && d.busy.is_none());
                 assert_eq!(d.ended_so_far, vec!["ext-1".to_owned()]);
                 assert_eq!(d.warnings, vec!["warn-1".to_owned()]);
                 assert_eq!(d.sessions.len(), 1);
@@ -11073,10 +10995,14 @@ mod tests {
                     let Some(dialogs::Dialog::EndOutside(d)) = live.dialog(cx) else {
                         panic!("dialog must remain open while retry request is in flight");
                     };
-                    assert!(d.error.is_none());
+                    assert_eq!(dialogs::told::last(), None);
                     assert_eq!(d.ended_so_far, vec!["ext-1".to_owned()]);
                     assert_eq!(d.warnings, vec!["warn-1".to_owned()]);
-                    d.busy.clone().expect("confirm_end_outside must issue retry request_id")
+                    let asked = d
+                        .busy
+                        .as_ref()
+                        .expect("confirm_end_outside must issue retry request_id");
+                    asked.request_id.clone()
                 };
                 let wire: serde_json::Value =
                     serde_json::from_str(&sent_rx.recv_timeout(std::time::Duration::from_secs(5)).unwrap()).unwrap();
@@ -11373,6 +11299,8 @@ mod tests {
     #[cfg(target_os = "linux")]
     #[test]
     fn the_launcher_s_name_takes_60_characters_and_says_who_names_it() {
+        // As the app's window does (`reading::turn`): there is none here.
+        gasho_gpui_ui_kit::texts::find_with(i18n::text);
         gpui_platform::headless().run(|cx| {
             let root = cx.new(|cx| restoring_root(None, cx));
             let sync = |root: &Root, cx: &mut Context<Root>| {
@@ -11451,7 +11379,7 @@ mod tests {
                         }),
                         cx,
                     );
-                    assert!(root.detail_ref().unwrap().transcript.is_for("m1", "s1"));
+                    assert!(root.detail_ref().unwrap().transcript().is_for("m1", "s1"));
                     assert!(matches!(route_of(root), Route::Session { session_id, .. } if session_id == "s1"));
                     assert!(root.launcher(cx).is_none());
                     assert!(!root.modal_open(cx));
@@ -11518,7 +11446,7 @@ mod tests {
                     assert!(!root.panel_alone());
                     assert!(root.alone_panel(root.dock.read(cx), 400., cx).is_none());
                     assert_eq!(route_of(root), session);
-                    assert!(root.detail_ref().unwrap().transcript.is_for("m1", "s1"));
+                    assert!(root.detail_ref().unwrap().transcript().is_for("m1", "s1"));
                     assert_eq!(root.visible_fields(cx), &[INPUT]);
 
                     // Opened while narrow: in the conversation's place at once; widened, beside it.
@@ -12061,6 +11989,41 @@ mod tests {
         });
     }
 
+    /// A TIFF, or an AVIF, which gasho-daemon lists as an image, offered as a file and opened, then sent again under its
+    /// name: it is not opened as it was.
+    #[cfg(feature = "canary")]
+    #[test]
+    fn gasho_canary_reads_again_a_tiff_or_an_avif_offered_as_a_file_that_is_sent_again() {
+        use serde_json::json;
+
+        gpui_platform::headless().run(|cx| {
+            let root = cx.new(|cx| root_for_test("m1", "s1", cx));
+            root.update(cx, |root, cx| {
+                let offered = |uuid: &str| {
+                    hub_event(json!({
+                        "type": "transcript.append", "machine": "m1", "sessionId": "s1",
+                        "entries": [{"uuid": uuid, "role": "assistant", "blocks": [{
+                            "type": "tool_use", "id": uuid, "name": "SendUserFile",
+                            "sent": {"files": [
+                                {"path": "/a.tiff", "kind": "file"}, {"path": "/b.avif", "kind": "image"}
+                            ], "attach": true}
+                        }]}]
+                    }))
+                };
+                root.ws_event(numbered_snapshot(true), cx);
+                root.ws_event(offered("a"), cx);
+                assert!(media_asked(root).is_empty(), "neither is opened yet");
+                for (path, mime) in [("/a.tiff", "image/tiff"), ("/b.avif", "image/avif")] {
+                    let broken = Outcome::Unsupported(mime.into());
+                    root.detail_mut().unwrap().media.put(path, broken);
+                }
+                root.ws_event(offered("b"), cx);
+                assert!(media_asked(root).is_empty(), "neither is kept as it was");
+            });
+            cx.spawn(async |cx| cx.update(|cx| cx.quit())).detach();
+        });
+    }
+
     // As gasho-web's `Picture`, which reads again once connected: it may have failed only because a server was away.
     #[test]
     fn an_image_that_could_not_be_read_is_read_again_once_gasho_hub_or_the_working_server_is_back() {
@@ -12116,7 +12079,7 @@ mod tests {
                 };
                 let detail = live.detail.as_ref().unwrap();
                 (
-                    detail.transcript.entries.clone(),
+                    detail.transcript().entries.clone(),
                     live.machines.clone(),
                     media_asked(root),
                     live.route.clone(),

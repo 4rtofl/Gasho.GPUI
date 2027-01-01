@@ -5,17 +5,17 @@
 //! The worktree landing page, the page of a session that is not shown, the bands above the page, and the padding of
 //! the pages.
 
-use crate::ui::theme::rgb;
 use crate::ui::touch::ScrollsDown as _;
 use gasho_gpui::edition;
 use gasho_gpui::hub::ProtocolMismatch;
 use gasho_gpui::i18n;
 use gasho_gpui::worktree::WorktreeEntry;
-use gpui::{AnyElement, Context, Div, FontWeight, SharedString, Stateful, div, prelude::*, px};
+use gasho_gpui_ui_kit::inline_notice::InlineNotice;
+use gpui::{AnyElement, App, Context, FontWeight, Pixels, SharedString, Window, div, prelude::*, px};
 use std::borrow::Cow;
 use std::time::Duration;
 
-use super::anim::{HoverColorsExt, Hovered, Slots, spinner};
+use super::anim::{HoverColorsExt, Slots, spinner};
 use super::devices::device_gone;
 use super::icons::icon;
 use super::parts::{Parts, under_tabs};
@@ -23,7 +23,7 @@ use super::scrollbar::ScrollbarsExt;
 use super::session_tabs::TabSort;
 use super::tab_stops::{KeyedExt, Stops, act};
 use super::theme::*;
-use super::{Live, OutsideBanner, Root, Route, session_tabs, window_controls};
+use super::{Live, OutsideBanner, Root, Route, session_tabs, traffic_lights, window_controls};
 
 /// The padding round a page's content, gasho-web's `p-4 md:p-6` (the home, the automations, the accounts and the
 /// Reactions' records): 16 in a window narrower than [`super::sidebar::NARROW`], 24 from there.
@@ -105,7 +105,7 @@ pub(super) fn render_worktree(
                 cx,
             ))
         })
-        .when(machine.is_some(), |b| b.child(parts.tabs()))
+        .when(machine.is_some(), |b| b.child(parts.tabs(session_tabs::ROW)))
         .child(under_tabs(
             div()
                 .id("worktree-page")
@@ -252,36 +252,32 @@ fn worktree_place(entry: &WorktreeEntry) -> String {
     }
 }
 
-/// A band above the page, as gasho-web's notices (`App.tsx`): 16 from the sides, 12 while the window is `narrow`. Its
-/// ground and its line are those of any card: what it tells of colors only its icon (4rtofl/Gasho.Epic#1753).
-pub(super) fn band(narrow: bool) -> Div {
-    div()
-        .flex_none()
-        .flex()
-        .items_center()
-        .gap_3()
-        .px(px(if narrow { 12. } else { 16. }))
+/// A band above the page that says `text`, something that went wrong or is to be seen to.
+fn warning_band(
+    id: &'static str,
+    text: impl Into<SharedString>,
+    narrow: bool,
+    stops: &Stops,
+    cx: &App,
+) -> InlineNotice {
+    InlineNotice::band(id, text)
+        .warning()
+        .narrow(narrow)
+        .keyed(stops, cx)
         // Atop the page's column, it ends where the window's buttons begin.
-        .when(super::window_controls::shown(), |b| {
-            b.pr(px(super::window_controls::WIDTH + if narrow { 12. } else { 16. }))
-        })
-        // In a narrow window it begins past the three buttons of macOS, which lie over the window's top left.
-        .when(narrow && super::traffic_lights::over_window(), |b| {
-            b.pl(px(super::traffic_lights::ROOM))
-        })
-        .py_2()
-        .border_b_1()
-        .border_color(border())
-        .bg(SURFACE())
-        .text_color(FOREGROUND())
-        .tw_text_xs()
+        .when(window_controls::shown(), |b| b.room(px(window_controls::WIDTH)))
+        .when_some(past_traffic_lights(narrow), InlineNotice::starts_at)
 }
 
-/// A [`band`] of something that went wrong or is to be seen to, `id` its selector, after an amber icon.
-fn warning_band(id: &'static str, narrow: bool) -> Div {
-    band(narrow)
-        .debug_selector(move || id.into())
-        .child(icon("circle-alert", 15., rgb(AMBER_400)).debug_selector(move || format!("{id}-icon")))
+/// Where a band begins in a narrow window on macOS: past its three buttons, which lie over the window's top left.
+fn past_traffic_lights(narrow: bool) -> Option<Pixels> {
+    (narrow && traffic_lights::over_window()).then(|| px(traffic_lights::ROOM))
+}
+
+/// What a press of a band's button does.
+fn on_press(cx: &Context<Root>, act: fn(&mut Root, &mut Context<Root>)) -> impl Fn(&mut Window, &mut App) + 'static {
+    let listener = cx.listener(move |root, _: &(), _, cx| act(root, cx));
+    move |window, cx| listener(&(), window, cx)
 }
 
 /// What is said when gasho-hub and this app do not go together, as gasho-web's `MISMATCH_TEXT`. This app's
@@ -293,26 +289,9 @@ fn protocol_text(mismatch: ProtocolMismatch) -> Cow<'static, str> {
     })
 }
 
-/// A band's button, `id` its selector too, with the text `label`.
-fn band_button(id: &'static str, label: &str) -> Hovered<Stateful<Div>> {
-    div()
-        .id(id)
-        .debug_selector(move || id.into())
-        .flex_none()
-        .px(px(10.))
-        .py_1()
-        .rounded(px(RADIUS_MD))
-        .border_1()
-        .border_color(input_border())
-        .font_weight(FontWeight::MEDIUM)
-        .cursor_pointer()
-        .hover_now(|b| b.bg(SURFACE_HOVER()))
-        .child(i18n::text(label))
-}
-
-/// [`band_button`] to this app's releases.
-fn releases_button(id: &'static str) -> Hovered<Stateful<Div>> {
-    band_button(id, "app-open-releases").on_click(|_, _, cx| cx.open_url(edition::RELEASES))
+/// `band` with a button to this app's releases.
+fn to_releases(band: InlineNotice) -> InlineNotice {
+    band.action(i18n::text("app-open-releases"), |_, cx| cx.open_url(edition::RELEASES))
 }
 
 /// The band that tells gasho-hub and this app do not go together: the screen is used all the same. Its button opens
@@ -321,25 +300,19 @@ pub(super) fn render_protocol(
     mismatch: ProtocolMismatch,
     route: &Route,
     narrow: bool,
+    stops: &Stops,
     cx: &Context<Root>,
 ) -> impl IntoElement + use<> {
-    let id = "protocol-action";
-    let action = match mismatch {
-        ProtocolMismatch::HubTooOld(_) => (*route != Route::Devices)
-            .then(|| band_button(id, "app-open-devices").on_click(cx.listener(|this, _, _, cx| this.open_updates(cx)))),
-        ProtocolMismatch::HubTooNew(_) => Some(releases_button(id)),
-    };
-    warning_band("protocol", narrow)
-        .flex_wrap()
-        .gap_y_1()
-        .child(
-            div()
-                .flex_1()
-                .min_w_0()
-                .debug_selector(|| "protocol-text".into())
-                .child(protocol_text(mismatch)),
-        )
-        .children(action)
+    let band = warning_band("protocol", protocol_text(mismatch), narrow, stops, cx).wraps();
+    match mismatch {
+        ProtocolMismatch::HubTooOld(_) => band.when(*route != Route::Devices, |b| {
+            b.action(
+                i18n::text("app-open-devices"),
+                on_press(cx, |root, cx| root.open_updates(cx)),
+            )
+        }),
+        ProtocolMismatch::HubTooNew(_) => to_releases(band),
+    }
 }
 
 /// What [`render_list_unread`] says: over the list `received` before, if one was; what to update is left to the band
@@ -359,73 +332,74 @@ fn list_unread_text(received: bool, beside: bool) -> String {
 
 /// The band that tells the list gasho-hub sent could not be read, until one is or the connection ends. Its button opens
 /// this app's releases alone: without the list, the 端末 screen does not know what to update gasho-hub from.
-pub(super) fn render_list_unread(live: &Live, narrow: bool) -> impl IntoElement + use<> {
+pub(super) fn render_list_unread(live: &Live, narrow: bool, stops: &Stops, cx: &App) -> impl IntoElement + use<> {
     let beside = live.protocol.is_some();
-    warning_band("list-unread", narrow)
-        .flex_wrap()
-        .gap_y_1()
-        .child(
-            div()
-                .flex_1()
-                .min_w_0()
-                .child(list_unread_text(live.machines.received, beside)),
-        )
-        .children((!beside).then(|| releases_button("list-unread-action")))
+    warning_band(
+        "list-unread",
+        list_unread_text(live.machines.received, beside),
+        narrow,
+        stops,
+        cx,
+    )
+    .wraps()
+    .when(!beside, to_releases)
 }
 
 /// What happened after the screen it belonged to went away, or a request that failed, until it is closed: one at a
 /// time, as gasho-web's `showNotice`. One with something to do next has a button that does it.
-pub(super) fn render_notice(notice: SharedString, narrow: bool, cx: &Context<Root>) -> impl IntoElement + use<> {
-    let action = (notice.as_ref() == device_gone()).then(|| {
-        band_button("notice-action", "devices-reload")
-            .on_click(cx.listener(|this, _, _, cx| this.read_devices_again(cx)))
-    });
-    warning_band("notice", narrow)
-        .child(
-            div()
-                .flex_1()
-                .min_w_0()
-                .debug_selector(|| "notice-text".into())
-                .child(notice),
-        )
-        .children(action)
-        .child(
-            div()
-                .id("notice-close")
-                .debug_selector(|| "notice-close".into())
-                .flex_none()
-                .size(px(24.))
-                .flex()
-                .items_center()
-                .justify_center()
-                .rounded(px(RADIUS_MD))
-                .cursor_pointer()
-                .hover_now(|b| b.bg(SURFACE_HOVER()))
-                .child(icon("x", 14., MUTED_FG()))
-                .on_click(cx.listener(|this, _, _, cx| {
-                    this.notice = None;
-                    cx.notify();
-                })),
-        )
+pub(super) fn render_notice(
+    notice: SharedString,
+    narrow: bool,
+    stops: &Stops,
+    cx: &Context<Root>,
+) -> impl IntoElement + use<> {
+    let gone = notice.as_ref() == device_gone();
+    warning_band("notice", notice, narrow, stops, cx)
+        .when(gone, |b| {
+            b.action(
+                i18n::text("devices-reload"),
+                on_press(cx, |root, cx| root.read_devices_again(cx)),
+            )
+        })
+        .on_close(on_press(cx, |root, cx| {
+            root.notice = None;
+            cx.notify();
+        }))
 }
 
 /// The band that tells Just Chat does not run on the working server its chats start on (`text`), until it does. Its
 /// button opens the plugins, where it is seen to.
-pub(super) fn render_chat_stopped(text: String, narrow: bool, cx: &Context<Root>) -> impl IntoElement + use<> {
-    warning_band("chat-stopped", narrow)
-        .child(div().flex_1().min_w_0().child(text))
-        .child(
-            band_button("chat-stopped-action", "chat-open-plugins")
-                .on_click(cx.listener(|this, _, _, cx| this.go(Route::Plugins, cx))),
-        )
+pub(super) fn render_chat_stopped(
+    text: String,
+    narrow: bool,
+    stops: &Stops,
+    cx: &Context<Root>,
+) -> impl IntoElement + use<> {
+    warning_band("chat-stopped", text, narrow, stops, cx).action(
+        i18n::text("chat-open-plugins"),
+        on_press(cx, |root, cx| root.go(Route::Plugins, cx)),
+    )
 }
 
+#[cfg(all(test, target_os = "linux"))]
+mod band_tests;
 #[cfg(all(test, target_os = "linux"))]
 mod key_tests;
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    // On macOS too, where no test opens a window.
+    #[test]
+    fn a_band_begins_past_the_three_buttons_of_macos_in_a_narrow_window_alone() {
+        traffic_lights::place_for_test(Some(traffic_lights::Place::TopBar));
+        assert_eq!(past_traffic_lights(true), Some(px(68.)));
+        assert_eq!(past_traffic_lights(false), None);
+        // In full screen, and on other systems.
+        traffic_lights::place_for_test(None);
+        assert_eq!(past_traffic_lights(true), None);
+    }
 
     #[test]
     fn worktree_place_includes_the_original_branch_or_folder_only_when_named() {
@@ -635,5 +609,168 @@ mod not_shown_tests {
             live.remember_starting("m1", &started, now);
         });
         assert_eq!(shown(&root, cx), [false, false, true, false], "offline");
+    }
+
+    #[test]
+    fn inline_notice_banner_is_reachable_by_tab_keeps_focus_on_redraw_and_closes_on_enter() {
+        let mut app = TestAppContext::single();
+        let (root, cx) = window(&mut app, true, json!([]));
+        root.update(cx, |root, cx| {
+            root.notice = Some("接続に問題がありました".into());
+            cx.notify();
+        });
+        cx.run_until_parked();
+        assert!(
+            cx.debug_bounds("notice-close").is_some(),
+            "banner close button is drawn"
+        );
+
+        let mut reached = false;
+        for _ in 0..40 {
+            cx.simulate_keystrokes("tab");
+            cx.run_until_parked();
+            if cx.update(|window, cx| root.read(cx).banner_stops.focused(window)) {
+                reached = true;
+                break;
+            }
+        }
+        assert!(reached, "Tab must reach the inline notice banner close button");
+        let focused_before = cx.update(|window, cx| window.focused(cx));
+        root.update(cx, |_, cx| cx.notify());
+        cx.run_until_parked();
+        assert_eq!(
+            cx.update(|window, cx| window.focused(cx)),
+            focused_before,
+            "redraw must not steal focus from the inline notice banner"
+        );
+
+        cx.simulate_keystrokes("enter");
+        cx.run_until_parked();
+        assert!(
+            root.read_with(cx, |root, _| root.notice.is_none()),
+            "Enter closes the banner"
+        );
+        assert!(
+            !cx.update(|window, cx| root.read(cx).banner_focused(window)),
+            "closed banner must not keep focus protection"
+        );
+        assert_ne!(
+            cx.update(|window, cx| window.focused(cx)),
+            focused_before,
+            "focus returns from the closed banner button"
+        );
+
+        // On Home with only a warning banner, forward Tab reaches the banner across multiple cycles.
+        root.update(cx, |root, cx| {
+            root.go(Route::Home, cx);
+            root.notice = Some("ホームの上の案内".into());
+            cx.notify();
+        });
+        cx.run_until_parked();
+        let mut visits = 0;
+        let mut was_on_banner = false;
+        for _ in 0..120 {
+            cx.simulate_keystrokes("tab");
+            cx.run_until_parked();
+            let on_banner = cx.update(|window, cx| root.read(cx).banner_focused(window));
+            if on_banner && !was_on_banner {
+                visits += 1;
+                if visits >= 2 {
+                    break;
+                }
+            }
+            was_on_banner = on_banner;
+        }
+        assert!(
+            visits >= 2,
+            "forward Tab on Home must revisit the warning banner on every cycle (visited {visits})"
+        );
+
+        // When a banner stays visible but its focused action button disappears (e.g., HubTooOld after opening Devices),
+        // focus protection must drop so the stale handle is not kept focused.
+        root.update(cx, |root, cx| {
+            root.notice = None;
+            if let Screen::Connected(live) = &mut root.screen {
+                live.protocol = Some(ProtocolMismatch::HubTooOld(1));
+            }
+            cx.notify();
+        });
+        cx.run_until_parked();
+        assert!(
+            cx.debug_bounds("protocol-action").is_some(),
+            "protocol-action button is drawn outside Devices"
+        );
+        let mut on_protocol_action = false;
+        for _ in 0..80 {
+            cx.simulate_keystrokes("tab");
+            cx.run_until_parked();
+            if cx.update(|window, cx| {
+                root.read(cx).banner_stops.focused_id(window).as_deref() == Some("protocol-action")
+            }) {
+                on_protocol_action = true;
+                break;
+            }
+        }
+        assert!(on_protocol_action, "Tab must reach protocol-action");
+        let protocol_handle = cx.update(|window, cx| window.focused(cx));
+        cx.simulate_keystrokes("enter");
+        cx.run_until_parked();
+        assert!(
+            root.read_with(
+                cx,
+                |root, _| matches!(&root.screen, Screen::Connected(live) if live.route == Route::Devices)
+            ),
+            "Enter on protocol-action navigates to Devices"
+        );
+        assert!(
+            !cx.update(|window, cx| root.read(cx).banner_focused(window)),
+            "disappeared protocol-action must not keep focus protection on Devices"
+        );
+        assert_ne!(
+            cx.update(|window, cx| window.focused(cx)),
+            protocol_handle,
+            "stale protocol-action handle must not stay focused after navigation"
+        );
+    }
+
+    #[test]
+    fn undo_toast_keeps_focus_across_root_redraws() {
+        let mut app = TestAppContext::single();
+        let (root, cx) = window(&mut app, true, json!([]));
+        root.update(cx, |root, cx| {
+            root.go(Route::Plugins, cx);
+            let toast = cx.new(|cx| {
+                super::super::undo_toast::UndoToast::new(
+                    "削除しました",
+                    "戻しました",
+                    Duration::from_secs(10),
+                    std::rc::Rc::new(|_, _| {}),
+                    std::rc::Rc::new(|_, _| {}),
+                    cx,
+                )
+            });
+            root.change_plugins(cx, |page| page.grid.removal.toast = Some(toast));
+            cx.notify();
+        });
+        cx.run_until_parked();
+
+        let mut reached = false;
+        for _ in 0..60 {
+            cx.simulate_keystrokes("tab");
+            cx.run_until_parked();
+            if cx.update(|window, cx| root.read(cx).undo_toast_focused(window, cx)) {
+                reached = true;
+                break;
+            }
+        }
+        assert!(reached, "Tab must reach UndoToast");
+        let focused_before = cx.update(|window, cx| window.focused(cx));
+        root.update(cx, |_, cx| cx.notify());
+        cx.run_until_parked();
+        assert_eq!(
+            cx.update(|window, cx| window.focused(cx)),
+            focused_before,
+            "redraw must not steal focus from UndoToast"
+        );
     }
 }

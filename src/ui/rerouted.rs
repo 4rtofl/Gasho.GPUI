@@ -8,6 +8,7 @@
 use gasho_gpui::i18n;
 use gasho_gpui::reply_turns::model_label;
 use gasho_gpui::state::{MachineInfo, SessionInfo, agent_name};
+use gasho_gpui::trial::orchestration::handoff::LimitText as _;
 use gasho_gpui::trial::orchestration::settings::{self as kept, ModelRef};
 use gpui::{AnyElement, Div, Pixels, SharedString, div, prelude::*, px};
 

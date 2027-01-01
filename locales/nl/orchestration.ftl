@@ -122,11 +122,7 @@ orchestration-effort-range-about = Normaal { $usual } en voor moeilijk werk { $h
 
 orchestration-models = Sterke punten van de modellen
 orchestration-models-about = De orkestrator leest dit om een model voor het werk te kiezen. Hetzelfde op elk apparaat.
-orchestration-models-fold = Modellen verbergen die nu niet beschikbaar zijn
-orchestration-models-show-all = { $count ->
-    [one] Ook { $count } model tonen dat nu niet beschikbaar is
-   *[other] Ook { $count } modellen tonen die nu niet beschikbaar zijn
-}
+orchestration-models-others = Andere modellen ({ $count })
 orchestration-models-none = Nog geen sterke punten ingevuld
 orchestration-tags = Sterke punten (gescheiden door komma’s)
 orchestration-tags-example = Voorbeeld: snel, onderzoek

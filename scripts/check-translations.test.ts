@@ -9,7 +9,7 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { after, test } from "node:test";
-import { check } from "./check-translations.ts";
+import { check, textsOf } from "./check-translations.ts";
 import { ROOT } from "./native.ts";
 
 const dir = fs.mkdtempSync(path.join(os.tmpdir(), "gpui-translations-"));
@@ -152,7 +152,7 @@ test("a file of translations that cannot be read fails, with its line", () => {
 test("Japanese written in any source file fails, with its line", () => {
   for (const text of ['"保存"', 'r#"「保存」"#', "'、'", 'format!("（{name}）")', 'b"x", "\\"保存"']) {
     const project = new Project();
-    for (const file of ["src/new.rs", "crates/core/src/new.rs", "crates/primitives/src/new.rs", "crates/ui-kit/src/new.rs"]) {
+    for (const file of ["src/new.rs", "crates/core/src/new.rs", "crates/primitives/src/new.rs", "crates/protocol/src/new.rs", "crates/ui-kit/src/new.rs"]) {
       project.write(file, `fn save() {\n    button(${text})\n}\n`);
       only(project.problems(), `${file}:2`, "locales/ja/");
       project.write(file, "");
@@ -193,13 +193,19 @@ not_shown! {
     const WORDS: [&str; 2] = ["費用", "時間"];
 }
 const COLON: char = not_shown!('：');
+mod written_here {
+    #[cfg(test)]
+    mod tests;
+}
+#[cfg(test)]
+mod after;
 `,
   );
-  for (const file of ["src/new/tests.rs", "src/elsewhere/cases.rs"]) project.write(file, 'const TEXT: &str = "保存";\n');
+  for (const file of ["src/new/tests.rs", "src/new/written_here/tests.rs", "src/new/after.rs", "src/elsewhere/cases.rs"]) project.write(file, 'const TEXT: &str = "保存";\n');
   assert.deepEqual(project.problems(), []);
 
   project.write("src/new.rs", `${project.read("src/new.rs")}const AFTER: &str = "保存";\n`);
-  only(project.problems(), "src/new.rs:27");
+  only(project.problems(), "src/new.rs:33");
 });
 
 test("a text no screen asks for fails", () => {
@@ -234,6 +240,59 @@ test("a language added is checked as the others are", () => {
   assert.ok(project.problems().some((problem) => /home-title.*locales\/fr\//.test(problem)));
 });
 
+test("a word that is not in a language's glossary fails where the glossary lists the words it has", () => {
+  const project = new Project();
+  project.edit("crates/core/src/i18n.rs", "pub static JAPANESE", 'pub static TOKI_PONA: Language = language!("tok", "toki pona");\npub static JAPANESE');
+  project.edit("locales/ja/home.ftl", "home-title = ホーム", "home-title = GitHub のホーム");
+  project.edit("locales/en/home.ftl", "home-title = Home", "home-title = Home of GitHub");
+  for (const [tag, name] of [["ja", "トキポナ"], ["en", "Toki Pona"]]) {
+    project.write(`locales/${tag}/home.ftl`, `${project.read(`locales/${tag}/home.ftl`)}language-name-tok = ${name}\n`);
+  }
+  project.write(
+    "locales/tok/home.ftl",
+    `home-title = tomo GitHub
+home-waiting = { $count } li wile e sina{ " " }(Gasho).
+language-name-en = toki Inli
+language-name-ja = toki Nijon
+language-name-tok = toki pona
+`,
+  );
+  project.write(
+    "locales/tok/glossary.md",
+    `# The glossary
+
+| Japanese | toki pona |
+| --- | --- |
+| 小屋 | \`cabin\` |
+
+## 単語
+
+\`e\`・\`li\`・\`pona\`・\`sina\`・\`toki\`・\`tomo\`・\`wile\`
+
+## 名前
+
+- \`Gasho\`・\`Inli\`（英語）・\`Nijon\`
+`,
+  );
+  assert.deepEqual(project.problems({ locked: false }), []);
+
+  for (const [from, to, word] of [
+    ["tomo GitHub", "tomo kijetesantakalu GitHub", "kijetesantakalu"],
+    ["tomo GitHub", "Home", "Home"],
+    ["tomo GitHub", "tomo ホーム", "ホーム"],
+    // Only what the glossary lists, not all it says.
+    ["tomo GitHub", "cabin GitHub", "cabin"],
+    // A name is one where the Japanese says it.
+    ["li wile e sina", "li wile e GitHub", "GitHub"],
+  ]) {
+    const other = project.read("locales/tok/home.ftl");
+    project.edit("locales/tok/home.ftl", from, to);
+    only(project.problems({ locked: false }), word, /locales\/tok\/home\.ftl:[12]/, "locales/tok/glossary.md");
+    project.write("locales/tok/home.ftl", other);
+    assert.deepEqual(project.problems({ locked: false }), []);
+  }
+});
+
 test("a file of translations the app does not build in fails", () => {
   const project = new Project();
   project.edit("src/home.rs", "home-title", "about-title");
@@ -248,7 +307,7 @@ test("a text taken out of any one of the app's languages fails, with the text an
   const root = path.join(dir, "app");
   for (const folder of ["src", "locales"]) fs.cpSync(path.join(ROOT, folder), path.join(root, folder), { recursive: true });
   const tags = fs.readdirSync(path.join(root, "locales"), { withFileTypes: true }).filter((e) => e.isDirectory()).map((e) => e.name);
-  assert.equal(tags.length, 32);
+  assert.equal(tags.length, 33);
   const ids = fs.readFileSync(path.join(root, "locales/ja/common.ftl"), "utf8").match(/^[a-z][\w-]*(?= =)/gm)!;
   const lost = tags.map((tag, i) => {
     const file = path.join(root, `locales/${tag}/common.ftl`);
@@ -262,8 +321,51 @@ test("a text taken out of any one of the app's languages fails, with the text an
   for (const say of lost) assert.ok(problems.some((problem) => problem.startsWith(say)), say);
 });
 
+test("a plain space between a number placeholder and $ fails while U+00A0 passes", () => {
+  for (const bad of ["{ $count } $", '{ $count }{ " " }$', "US$ { $count }"]) {
+    const project = new Project();
+    project.edit("locales/en/home.ftl", "*[other] { $count } sessions", `*[other] ${bad}`);
+    only(project.problems({ locked: false }), "home-waiting", "U+00A0");
+  }
+  for (const ok of ["{ $count }\u00A0$", "US$\u00A0{ $count }", "{ $count } $1.25"]) {
+    const project = new Project();
+    project.edit("locales/en/home.ftl", "*[other] { $count } sessions", `*[other] ${ok}`);
+    assert.deepEqual(project.problems({ locked: false }), []);
+  }
+});
+
 test("this repository passes", () => {
   assert.deepEqual(check(ROOT, { locked: true }), { problems: [], written: [] });
+});
+
+// Many of them could be `pini` (to end) or `weka` (away): 4rtofl/Gasho.Epic#1311.
+test("in toki pona, what is not to be mixed up is said in other words", () => {
+  const { languages } = textsOf(ROOT);
+  for (const apart of [
+    ["home-did-allow", "home-did-allow-always", "home-did-deny"],
+    ["composer-permission-allow", "composer-permission-deny", "composer-send", "composer-send-stop"],
+    ["senju-answer-once", "senju-answer-session", "senju-answer-move", "senju-ask-refuse"],
+    ["senju-grant-confirm", "senju-revoke", "common-cancel"],
+    ["composer-plan-auto", "composer-plan-edits", "composer-plan-revise", "composer-plan-stop"],
+    ["composer-question-answer", "composer-question-stop"],
+    ["composer-background-stop", "composer-background-hide", "composer-unsent-put-back", "composer-waiting-cancel"],
+    ["turns-state-done", "turns-task-stop", "turns-step-stopped", "turns-steps-hide", "tabs-delete-asks"],
+    ["reactions-pause", "reactions-resume", "reactions-run-now", "common-delete-now", "common-stop-doing"],
+    ["dialogs-menu-delete", "dialogs-menu-rename", "dialogs-menu-unregister", "dialogs-menu-fork", "dialogs-menu-pin", "dialogs-menu-unpin"],
+    ["dialogs-worktree-remove-forced", "common-delete-now", "common-cancel", "common-close"],
+    ["common-paste", "common-copy", "common-cut", "common-select-all", "composer-send", "common-delete"],
+    ["plugins-enable", "plugins-disable", "plugins-remove", "plugins-update"],
+    ["devices-update-run", "devices-revert-run", "devices-unregister", "common-cancel"],
+    ["files-save-tip", "files-overwrite", "files-stop-editing", "files-discard-and-reload", "files-terminal-end"],
+    ["accounts-log-in", "accounts-log-out", "accounts-remove-now", "accounts-make-default"],
+  ]) {
+    const said = apart.map((id) => {
+      const text = languages.get("tok")?.get(id)?.source;
+      assert.ok(text, `toki pona has ${id}`);
+      return text;
+    });
+    assert.equal(new Set(said).size, said.length, apart.map((id, i) => `${id}: ${said[i]}`).join("\n"));
+  }
 });
 
 test("every agent reads the same skill on translating", () => {

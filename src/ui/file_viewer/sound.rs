@@ -108,6 +108,8 @@ impl SoundPane {
                 length: playback.length(),
                 volume: playback.volume,
                 speed: playback.speed,
+                full: None,
+                hidden: false,
             }
         };
         let now = cx.background_executor().now();
@@ -244,6 +246,7 @@ impl Root {
             }
             Press::Volume(volume) => playback.volume = volume,
             Press::Speed(speed) => playback.speed = speed,
+            Press::FullScreen => {}
         }
         drop(playback);
         if plays {

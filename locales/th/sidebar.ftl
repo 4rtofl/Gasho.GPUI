@@ -91,6 +91,8 @@ sidebar-launch-failed = เริ่มเซสชันไม่ได้
 sidebar-state-resuming = กำลังทำต่อ
 sidebar-state-waiting = รอคุณตอบ
 sidebar-state-failed = ข้อผิดพลาด
+sidebar-failed-tip-reason = { $name }: { $reason }
+sidebar-failed-tip-more = อีก { $count } รายการ
 
 ## Why a worktree cannot be named so, or deleted, or a repository removed (src/worktree.rs)
 

@@ -44,6 +44,7 @@ language-name-ro = Román
 language-name-fi = Finn
 language-name-sv = Svéd
 language-name-vi = Vietnámi
+language-name-tok = Toki pona
 language-name-tr = Török
 language-name-el = Görög
 language-name-ru = Orosz

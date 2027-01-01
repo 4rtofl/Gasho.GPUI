@@ -8,17 +8,15 @@
 //! that says the label again, or what the `confirm` has it say. The view does it only when the person says yes, only
 //! while it is still open, and as what was asked about is then.
 
-use std::cell::Cell;
-use std::rc::Rc;
 use std::time::Duration;
 
 use gasho_gpui::i18n;
 use gasho_gpui::plugin_tree::{Confirm, MenuEntry, Part, Press, Submit};
-use gpui::{App, Context, FocusHandle, FontWeight, div, prelude::*};
+use gasho_gpui_ui_kit::confirm::ConfirmText;
+use gpui::{App, FocusHandle, SharedString, div, prelude::*};
 use web_time::Instant;
 
 use super::super::theme::*;
-use super::{Control, DialogFocus, Root, danger, pressable_button, primary, secondary};
 
 /// How long a question takes no yes from when it shows (gasho-web's `GUARD_MS`): a press meant for what was there before
 /// it is no answer.
@@ -61,8 +59,6 @@ pub struct PluginButtonAsk {
     pub danger: bool,
     /// When it was asked.
     pub since: Instant,
-    /// The press on it now began before it took any: it does not end as one that began later.
-    pub early: Rc<Cell<bool>>,
     /// The plugin's detail it was asked in, which it is over and gives way to again.
     pub over: Option<OverDetail>,
 }
@@ -76,13 +72,19 @@ pub struct OverDetail {
 }
 
 impl PluginButtonAsk {
+    /// Until when it takes no yes.
+    pub fn shut_until(&self) -> Instant {
+        self.since + SHUT
+    }
+
     /// Whether it takes no yes yet.
     pub fn is_shut(&self, cx: &App) -> bool {
-        cx.background_executor().now().saturating_duration_since(self.since) < SHUT
+        cx.background_executor().now() < self.shut_until()
     }
 }
 
-pub(super) fn render(d: &PluginButtonAsk, focus: &DialogFocus, cx: &Context<Root>) -> impl IntoElement + use<> {
+/// What it asks, and its button. It closes as the person says yes: nothing is said of it being done.
+pub(super) fn text(d: &PluginButtonAsk) -> ConfirmText {
     let named = |name: &str, or: &str| {
         if name.is_empty() {
             or.to_owned()
@@ -90,55 +92,25 @@ pub(super) fn render(d: &PluginButtonAsk, focus: &DialogFocus, cx: &Context<Root
             name.to_owned()
         }
     };
-    let heading = named(&d.label, &i18n::text("dialogs-plugin-button-title"));
-    let yes = named(
+    let yes = SharedString::from(named(
         d.confirm.button.as_deref().unwrap_or_default(),
         &named(&d.label, &i18n::text("dialogs-plugin-button-yes")),
-    );
-    let yes = if d.danger {
-        danger("plugin-button-yes", yes, true)
-    } else {
-        primary("plugin-button-yes", yes, true)
-    };
-    // `whitespace-pre-wrap`: gpui draws each line of a text on a line of its own, and wraps them.
-    let says = |text: &str| div().mt_2().tw_text_sm().child(text.to_owned());
-    let (early, asked) = (d.early.clone(), d.clone());
+    ));
+    ConfirmText {
+        title: named(&d.label, &i18n::text("dialogs-plugin-button-title")).into(),
+        working: yes.clone(),
+        confirm: yes,
+    }
+}
+
+/// What it says under its title. `whitespace-pre-wrap`: gpui draws each line of a text on a line of its own, and wraps
+/// them.
+pub(super) fn body(d: &PluginButtonAsk) -> impl IntoElement + use<> {
+    let detail = d.confirm.detail.clone();
     div()
-        .id("plugin-button-question")
-        .capture_any_mouse_down(move |_, _, cx| asked.early.set(asked.is_shut(cx)))
         .flex()
         .flex_col()
-        .child(div().tw_text_base().font_weight(FontWeight::SEMIBOLD).child(heading))
-        .child(says(&d.confirm.text).text_color(FOREGROUND()))
-        .children(
-            d.confirm
-                .detail
-                .as_deref()
-                .map(|detail| says(detail).text_color(MUTED_FG())),
-        )
-        .child(
-            div()
-                .mt_5()
-                .flex()
-                .justify_end()
-                .gap_2()
-                .child(pressable_button(
-                    secondary("plugin-button-cancel", i18n::text("common-stop-doing"), true),
-                    focus.get(&Control::Cancel),
-                    true,
-                    cx,
-                    |this, _, cx| this.close_modal(cx),
-                ))
-                .child(pressable_button(
-                    yes,
-                    focus.get(&Control::Confirm),
-                    true,
-                    cx,
-                    move |this, _, cx| {
-                        if !early.take() {
-                            this.plugin_button_yes(cx);
-                        }
-                    },
-                )),
-        )
+        .gap_2()
+        .child(div().text_color(FOREGROUND()).child(d.confirm.text.clone()))
+        .children(detail.map(|detail| div().text_color(MUTED_FG()).child(detail)))
 }

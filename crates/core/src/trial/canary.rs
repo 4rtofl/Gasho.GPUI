@@ -8,8 +8,9 @@ use crate::i18n::{self, Language};
 use crate::state::{ANTIGRAVITY, CODEX, MachineInfo, QWEN};
 
 /// orchestration (4rtofl/Gasho.Epic#1941): the tabs of a worktree leave out the subtasks beside their orchestrator, whose
-/// conversation shows them.
-pub use super::orchestration::subtasks::in_tabs;
+/// conversation shows them. The tabs of those at work (4rtofl/Gasho.Epic#2083) and of one open over the whole window
+/// (4rtofl/Gasho.Epic#2072) go right after its orchestrator's.
+pub use super::orchestration::subtasks::{in_tabs, orchestrator_beside};
 
 /// chat-attachments (4rtofl/Gasho.Epic#1002): a chat's box (Just Chat) attaches files as a session's does
 /// ([`crate::attachment::allows_attachments`]).
@@ -20,6 +21,13 @@ pub const CHAT_ATTACHMENTS: bool = true;
 /// it ([`MachineInfo::can_launch_tables`]): an older one refuses a launch that asks for it.
 pub fn asks_for_tables(machine: Option<&MachineInfo>) -> bool {
     machine.is_some_and(|machine| machine.can_launch_tables)
+}
+
+/// g2rusl (4rtofl/Gasho.Epic#1460): sessions are started asking gasho-daemon to tell the agent of the cards it can place
+/// in a reply (`session.launch`'s `g2rusl`), on a working server whose gasho-daemon says it takes it
+/// ([`MachineInfo::can_launch_g2rusl`]). A reply's cards are drawn in place of their tickets (`src/ui/g2rusl.rs`).
+pub fn asks_for_g2rusl(machine: Option<&MachineInfo>) -> bool {
+    machine.is_some_and(|machine| machine.can_launch_g2rusl)
 }
 
 /// …and a reply's `data-table` block is a figure ([`crate::reply_visual::read_block`]).
@@ -83,6 +91,10 @@ pub const MODEL_CATALOG: bool = true;
 /// ([`crate::state::MachineInfo::can_read_github_refs`], [`crate::github_refs::cards_for`]).
 pub const GITHUB_REF_CARDS: bool = true;
 
+/// more-images (4rtofl/Gasho.Epic#1272): the files shown as images besides those of [`crate::image_view`], by their
+/// extension, in the file panel, sent by Claude and attached by the user.
+pub const MORE_IMAGES: [&str; 5] = ["ico", "tif", "tiff", "heic", "heif"];
+
 /// display-language (4rtofl/Gasho.Epic#1286, 4rtofl/Gasho.Epic#1310, 4rtofl/Gasho.Epic#1291): the languages the screens can be in, picked in
 /// 設定 › 表示, in the order of their own names, the Latin letters first. The web has all but [`NOT_ON_WEB`].
 pub static LANGUAGES: [&Language; OFFERED] = [
@@ -105,6 +117,7 @@ pub static LANGUAGES: [&Language; OFFERED] = [
     &i18n::FINNISH,
     &i18n::SWEDISH,
     &i18n::VIETNAMESE,
+    &i18n::TOKI_PONA,
     &i18n::TURKISH,
     &i18n::GREEK,
     &i18n::RUSSIAN,
@@ -128,9 +141,9 @@ pub static LANGUAGES: [&Language; OFFERED] = [
 pub const NOT_ON_WEB: [&str; 3] = ["hi", "bn", "th"];
 
 const OFFERED: usize = if cfg!(target_family = "wasm") {
-    32 - NOT_ON_WEB.len()
+    33 - NOT_ON_WEB.len()
 } else {
-    32
+    33
 };
 
 /// session-stopped-reaction (4rtofl/Gasho.Epic#1251): what is said of an automation that starts when a session stopped

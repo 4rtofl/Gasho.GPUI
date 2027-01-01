@@ -83,8 +83,9 @@ fn window_saying(app: &mut TestAppContext, touch: bool, entries: Vec<Value>) -> 
         };
         live.machines.list = serde_json::from_value(machines).expect("a machine");
         live.follow_open_session();
-        let transcript = &mut live.detail.as_mut().expect("the session is open").transcript;
+        let mut transcript = live.detail.as_mut().expect("the session is open").transcript_mut();
         transcript.entries = serde_json::from_value(json!(entries)).expect("entries");
+        drop(transcript);
         root
     });
     root.update(cx, |root, cx| root.sync_forms(cx));
@@ -341,7 +342,9 @@ fn drawn_as(popover: Popover) -> (&'static str, Option<Popover>) {
         Popover::Tools => ("tools-picker", Some(Popover::EffortSlider)),
         Popover::EffortSlider => ("effort-slider", Some(Popover::SentPrompts)),
         Popover::SentPrompts => ("sent-prompts-menu", Some(Popover::Usage)),
-        Popover::Usage => ("usage-details", Some(Popover::Repos)),
+        Popover::Usage => ("usage-details", Some(Popover::Context)),
+        Popover::Context => ("usage-details", Some(Popover::Memory)),
+        Popover::Memory => ("usage-details", Some(Popover::Repos)),
         Popover::Repos => ("repos-popover", Some(Popover::Plus)),
         Popover::Plus => ("plus-menu", Some(Popover::PanelGroup)),
         Popover::PanelGroup => ("panel-group-menu", Some(Popover::HeaderMore)),

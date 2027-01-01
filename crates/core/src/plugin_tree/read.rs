@@ -184,7 +184,8 @@ fn tone_named(name: Option<&str>) -> Tone {
     }
 }
 
-fn tone(v: &Value) -> Tone {
+/// The tone of an icon or a text `v`: a neutral one for one this app does not know, or none.
+pub(crate) fn tone(v: &Value) -> Tone {
     tone_named(case(v, "tone"))
 }
 

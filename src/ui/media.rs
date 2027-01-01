@@ -154,15 +154,15 @@ enum Data {
 /// The image `key` of type `mime` decoded, or that it cannot be shown. Why is written to the standard error, as a
 /// browser writes it to its console: the screen says only that it cannot be shown (gasho-web's `Unavailable`).
 pub(super) fn decoded(key: &str, mime: &str, bytes: Vec<u8>, svg_renderer: gpui::SvgRenderer) -> Came {
+    if let Some(came) = trial::read_image(mime, &bytes, &svg_renderer) {
+        return came;
+    }
     let Some(format) = gpui::ImageFormat::from_mime_type(mime) else {
         return Outcome::Unsupported(mime.to_owned());
     };
     let image = image_size::to_decode(format, bytes)
         .ok_or_else(|| gasho_gpui::not_shown!("大きすぎるか、大きさを読めません").to_owned())
-        .and_then(|bytes| {
-            let image = gpui::Image::from_bytes(format, bytes);
-            image.to_image_data(svg_renderer).map_err(|e| e.to_string())
-        });
+        .and_then(|bytes| super::read_image(format, bytes, svg_renderer));
     match image {
         Ok(image) => Outcome::Loaded(image),
         Err(e) => {
@@ -187,7 +187,7 @@ impl Root {
             return;
         }
         let mut reads = Vec::new();
-        for entry in &detail.transcript.entries {
+        for entry in &detail.conversation.transcript().entries {
             let attached = files.thumbnails.then(|| attached_images(entry)).into_iter().flatten();
             for path in entry.blocks.iter().flat_map(shown_images).chain(attached) {
                 if detail.media.get(path).is_none() {
@@ -198,6 +198,7 @@ impl Root {
         for read in reads {
             self.read_image(read, cx);
         }
+        trial::read_covers(self, cx);
     }
 
     /// Reads again the images that could not be read, once gasho-hub or the working server is connected again: they may
@@ -206,7 +207,9 @@ impl Root {
     /// not come over the lost connection.
     pub(super) fn read_failed_media_again(&mut self, cx: &mut Context<Self>) {
         if let Some(detail) = self.detail_mut() {
+            detail.images_come_back();
             detail.media.connected_again();
+            trial::forget_failed_covers(detail);
         }
         self.fetch_media(cx);
     }
@@ -246,7 +249,7 @@ impl Root {
                 let (server, device) = (connected.server.clone(), connected.device.clone());
                 let Conversation { machine, session_id } = read.conversation().clone();
                 let fetch =
-                    async move { hub::fetch_media(&agent, &server, &device, &machine, &session_id, &abs).await };
+                    async move { trial::fetch_media(&agent, &server, &device, &machine, &session_id, &abs).await };
                 self.fetch_image(read, fetch, cx);
             }
         }
@@ -321,7 +324,7 @@ impl Root {
                     Ok(media) => decoded(&key, &media.mime, media.bytes, svg_renderer),
                     Err(e) => {
                         eprintln!("画像を読めませんでした（{key}）: {e}");
-                        Outcome::Failed
+                        trial::not_read(&e)
                     }
                 }
             },
@@ -362,12 +365,28 @@ impl Root {
             Outcome::Loaded(image) => Some(image.clone()),
             _ => None,
         };
+        // Whether it is of another format than the one of its name, where this app draws none of that: none where what
+        // came does not say.
+        let path = read.image().key();
+        let misnamed = match (trial::never_drawn(path), &outcome) {
+            (Some(Outcome::Unsupported(named)), Outcome::Unsupported(mime)) => Some(*mime != named),
+            (Some(Outcome::Unsupported(_)), Outcome::Loaded(_)) => Some(true),
+            _ => None,
+        };
         if !detail.media.finish(read, outcome) {
             return;
         }
+        match misnamed {
+            Some(true) => {
+                detail.misnamed.insert(path.to_owned());
+            }
+            Some(false) => {
+                detail.misnamed.remove(path);
+            }
+            None => {}
+        }
         // The image pushes what is below it down: the latest entries stay in view when they were. An image the user
         // sent is shown over the conversation, which it leaves where it was.
-        let path = read.image().key();
         if loaded.is_some() && detail.near_end() && detail.attached.as_ref().is_none_or(|a| a.path != path) {
             detail.scroll_to_bottom();
         }

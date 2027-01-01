@@ -1450,7 +1450,7 @@ mod window_tests {
         let (root, cx) = window(&mut app, true, 3, 1100.);
         go(&root, cx, Route::Home);
         let at = point(page_left(&root, cx) + px(8.), px(8.));
-        root.update(cx, |root, cx| root.overlay.as_mut(cx).palette = Some(0));
+        root.update(cx, |root, cx| root.overlay.as_mut(cx).open_palette());
         redraw(&root, cx);
         assert!(!told::at(cx, at));
         root.update(cx, |root, cx| root.drop_palette(cx));

@@ -659,7 +659,7 @@ fn chat_view(
     } else if let Some(detail) = live
         .detail
         .as_ref()
-        .filter(|d| session.is_some_and(|s| d.transcript.is_for(&key.machine, &s.session_id)))
+        .filter(|d| session.is_some_and(|s| d.transcript().is_for(&key.machine, &s.session_id)))
     {
         conversation(root, live, detail, wide, cx)
     } else if chat.session_id.is_none() && !repair {
@@ -791,6 +791,8 @@ fn conversation(root: &Root, live: &Live, detail: &Detail, wide: bool, cx: &Cont
         ends: Default::default(),
         covered: 0.,
         under_panel: false,
+        in_part: None,
+        by_rows: false,
     };
     let transcript = detail::render_transcript_area(live, detail, &transcript, &clock::Clock::new(now_ms()), cx);
     detail::render_conversation(live, detail, root.message_box(cx), &view, transcript, cx).into_any_element()

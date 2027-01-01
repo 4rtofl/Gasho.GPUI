@@ -122,11 +122,7 @@ orchestration-effort-range-about = Συνήθως { $usual }, και { $hard } �
 
 orchestration-models = Δυνατά σημεία των μοντέλων
 orchestration-models-about = Ο ενορχηστρωτής τα διαβάζει όταν επιλέγει σε ποιο μοντέλο θα αναθέσει μια εργασία. Ισχύει το ίδιο σε κάθε συσκευή.
-orchestration-models-fold = Απόκρυψη μοντέλων που δεν είναι διαθέσιμα τώρα
-orchestration-models-show-all = { $count ->
-    [one] Εμφάνιση { $count } μοντέλου που δεν είναι διαθέσιμο τώρα
-   *[other] Εμφάνιση { $count } μοντέλων που δεν είναι διαθέσιμα τώρα
-}
+orchestration-models-others = Άλλα μοντέλα ({ $count })
 orchestration-models-none = Δεν έχουν γραφτεί ακόμη δυνατά σημεία
 orchestration-tags = Δυνατά σημεία (χωρίστε τα με κόμμα)
 orchestration-tags-example = π.χ. ταχύτητα, έρευνα

@@ -19,6 +19,7 @@ composer-model-api-note = API कनेक्शन का मॉडल (बद�
 
 composer-model-others = अन्य मॉडल
 composer-switches-on-send = भेजने पर बदलेगा
+composer-switches-on-send-simplify = भेजने पर बदलेगा (जवाब सरल करें: चालू)
 composer-switches-on-send-to = भेजने पर { $names } पर स्विच होगा
 composer-effort-low = तेज़ी को प्राथमिकता देता है
 composer-effort-medium = सामान्य
@@ -28,6 +29,9 @@ composer-effort-max = सबसे ज़्यादा ध्यान से 
 composer-effort-and-ultracode = Effort और Ultracode
 composer-tools-heading = टूल
 composer-tools-both = Ultracode और Fast
+composer-tools-simplify = जवाब सरल करें
+composer-tools-simplify-on = जवाब सरल करें (चालू)
+composer-tools-goal = लक्ष्य
 
 ## The message box
 
@@ -119,6 +123,7 @@ composer-schedule-change = बदलें
 composer-schedule-cancel = रद्द करें
 composer-schedule-dismiss = हटाएँ
 composer-schedule-no-files = अटैचमेंट वाला मैसेज शेड्यूल नहीं किया जा सकता। अटैचमेंट हटाएँ या मैसेज शेड्यूल न करें।
+composer-schedule-no-goal = लक्ष्य शेड्यूल नहीं किया जा सकता। लक्ष्य बंद करें या मैसेज शेड्यूल न करें।
 composer-schedule-past = भेजने का समय निकल चुका है। कोई और समय चुनें।
 composer-schedule-not-kept = शेड्यूल नहीं हो सका।
 composer-schedule-not-canceled = रद्द नहीं किया जा सका।
