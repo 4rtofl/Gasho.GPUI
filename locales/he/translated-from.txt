@@ -1414,7 +1414,7 @@ machines-screen 35cb6905 1f4048b2
 machines-software 7bacf821 99181d33
 machines-unregister-title 0deb5967 a2585bb5
 machines-update-all a364a127 70f9396a
-machines-update-app-last 32e95ab1 4744aeb9
+machines-update-app-last 32e95ab1 2a45cc3f
 machines-update-goes-on a8de4fe8 65023772
 machines-update-lock 6e58a887 702a46e6
 machines-update-one d45bb282 114154ec
