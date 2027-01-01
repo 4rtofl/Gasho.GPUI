@@ -3159,6 +3159,14 @@ pub(super) mod tests {
         });
     }
 
+    /// The height of a window whose sidebar leaves its list just room enough to scroll alone. In Gasho Canary 端末 is in the
+    /// settings: a row less.
+    const LIST_ALONE: f32 = if cfg!(feature = "canary") {
+        518. - ROW_HEIGHT
+    } else {
+        518.
+    };
+
     // gasho-web's `scrolled`: once the list is scrolled more than 2px under the part of the sidebar that stays, that part
     // casts a 1px line of white at 7% and a shadow `0 8px 16px -12px` of black at 25% on it, over `transition-shadow`.
     #[test]
@@ -3168,7 +3176,7 @@ pub(super) mod tests {
         let mut app = gpui::TestAppContext::single();
         let (root, cx) = super::super::parts::window_for_test(&mut app, |cx| saving_root(&paired(), cx).0);
         // Low enough for the list to scroll, with room enough for it to scroll alone.
-        cx.simulate_resize(size(px(1400.), px(518.)));
+        cx.simulate_resize(size(px(1400.), px(LIST_ALONE)));
         cx.run_until_parked();
         let overflows = root.read_with(cx, |root, cx| root.sidebar_view.read(cx).list_scroll.max_offset().y);
         assert!(overflows > px(3.), "{overflows:?}");
@@ -3226,7 +3234,7 @@ pub(super) mod tests {
             "the part that stays scrolled up with the list: {moved:?}"
         );
         assert_eq!(shadow, None);
-        let (moved, shadow) = scrolled(518., cx);
+        let (moved, shadow) = scrolled(LIST_ALONE, cx);
         assert_eq!(moved, px(0.), "the part that stays stays");
         assert!(shadow.is_some());
     }

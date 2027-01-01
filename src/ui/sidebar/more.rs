@@ -453,13 +453,13 @@ mod tests {
                 set_up(live(root), Some(kept));
                 let shown = items::items(live(root));
                 if cfg!(feature = "canary") {
-                    assert_eq!(pages(&shown.shown), ["plugins", "automations", "home"]);
+                    assert_eq!(pages(&shown.shown), ["home", "plugins", "automations"]);
                     assert_eq!(pages(&shown.hidden), ["chat"]);
                     assert_eq!(shown.hidden[0].plugin.as_deref(), Some("Just Chat"));
                     assert!(shown.hides(Some("chat")) && !shown.hides(Some("home")));
                     assert_eq!(
                         palette_pages(root, cx),
-                        ["プラグイン", "自動処理", "ホーム", "Chat", "設定"]
+                        ["ホーム", "Chat", "プラグイン", "自動処理", "設定"]
                     );
                 } else {
                     assert_eq!(
