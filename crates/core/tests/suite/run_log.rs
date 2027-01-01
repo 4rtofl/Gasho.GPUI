@@ -235,8 +235,9 @@ fn the_token_of_a_registration_is_hidden_from_then_on_and_folders_and_sessions_s
             .header("set-cookie", &format!("gasho_device=d1.{TOKEN}; Path=/")),
         _ => not_found(),
     });
-    let paired = session::pair(&agent(), &dir.join("gpui.json"), &server.url, "desk", "ABCDEF23");
-    assert_eq!(block_on(paired).unwrap().device.token, TOKEN);
+    let (agent, config) = (agent(), dir.join("gpui.json"));
+    let paired = block_on(session::pair(&agent, &config, &server.url, "desk", "ABCDEF23"));
+    assert_eq!(paired.unwrap().device.token, TOKEN);
 
     let logs = dir.join("logs");
     let (log, _) = log_at(&logs, NOW, |_| {});

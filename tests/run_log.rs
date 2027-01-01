@@ -60,7 +60,7 @@ fn what_the_app_does_for_an_update_and_to_read_a_file_says_what_was_agreed_alone
             assert!(!said.contains(word), "{args:?}: {said}");
         }
         let left: Vec<_> = home.read_dir().unwrap().map(|entry| entry.unwrap().path()).collect();
-        assert_eq!(left, [PathBuf::new(); 0], "{args:?}");
+        assert!(left.is_empty(), "{args:?}: {left:?}");
     }
 }
 
@@ -137,7 +137,7 @@ mod open {
             let from = Instant::now();
             loop {
                 let held = self.held();
-                let mut lines = held.lines().filter_map(|line| serde_json::from_str(line).ok());
+                let mut lines = held.lines().filter_map(|line| serde_json::from_str::<Value>(line).ok());
                 if let Some(line) = lines.find(&is) {
                     return line;
                 }

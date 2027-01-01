@@ -60,12 +60,15 @@ pub fn start() {
 }
 
 /// Which process it is, and of what: a page has no number of it.
+#[cfg(not(target_family = "wasm"))]
 fn place() -> String {
     use std::env::consts::{ARCH, OS};
-    if cfg!(target_family = "wasm") {
-        return "web".to_owned();
-    }
     format!("pid {}, {OS}-{ARCH}", std::process::id())
+}
+
+#[cfg(target_family = "wasm")]
+fn place() -> &'static str {
+    "web"
 }
 
 /// The app ends, as it was told to.
