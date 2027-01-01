@@ -5,8 +5,8 @@
 use std::collections::{BTreeMap, HashMap, HashSet};
 
 use gasho_gpui_core::state::{
-    BackgroundTask, GitHubRepo, MachineInfo, PermissionRequestInfo, RegisteredRepo, RepoWorktree, SessionInfo,
-    SessionParent, SessionProfile, SessionStatus, SessionWorktree, WorktreeHeading,
+    BackgroundTask, GitHubRepo, MachineInfo, Machines, PermissionRequestInfo, RegisteredRepo, RepoWorktree,
+    SessionInfo, SessionParent, SessionProfile, SessionStatus, SessionWorktree, WorktreeHeading,
 };
 use gasho_gpui_core::worktree::grouping::{Grouping, Held, OTHER, Order, groups};
 use gasho_gpui_core::worktree::{
@@ -14,6 +14,7 @@ use gasho_gpui_core::worktree::{
     remember_order, reorder_shown, repo_choices, rows, to_restore, unregister_plan, unregister_problem, worktrees,
     worktrees_with,
 };
+use serde_json::{Value, json};
 
 fn machine(id: &str, sessions: Vec<SessionInfo>) -> MachineInfo {
     MachineInfo {
@@ -1322,9 +1323,9 @@ fn a_kept_worktree_is_left_out_off_its_working_server_under_a_registered_reposit
     assert_eq!(listed.iter().filter(|e| e.path == "/loose").count(), 1);
     assert_eq!(listed[0].sessions.len(), 1);
 
-    let forgotten = kept.without(&key("m1", "/loose")).unwrap();
+    let forgotten = kept.without(&[key("m1", "/loose")]).unwrap();
     assert_eq!(paths(&[machine("m1", vec![])], &forgotten), ["/repo-wt"]);
-    assert_eq!(forgotten.without(&key("m1", "/loose")), None);
+    assert_eq!(forgotten.without(&[key("m1", "/loose")]), None);
 }
 
 #[test]
@@ -1566,4 +1567,439 @@ fn a_kept_folder_of_a_reaction_s_conversation_is_not_listed() {
     };
     let listed: Vec<String> = worktrees_with(&[machine], &kept).into_iter().map(|e| e.path).collect();
     assert_eq!(listed, ["/old/reactions/notes", "/repo/a3", "/loose"]);
+}
+
+/// A `worktree.check` the window sent.
+#[derive(Debug, Clone, PartialEq)]
+struct Question {
+    request_id: String,
+    machine: String,
+    paths: Vec<String>,
+}
+
+fn question(request_id: &str, machine: &str, paths: &[&str]) -> Question {
+    Question {
+        request_id: request_id.into(),
+        machine: machine.into(),
+        paths: paths.iter().map(|&path| path.into()).collect(),
+    }
+}
+
+/// The window's part in forgetting the worktrees that are gone (4rtofl/Gasho.Epic#1082): what it keeps, and the
+/// questions it sends as gasho-hub's messages come.
+struct Window {
+    machines: Machines,
+    kept: Kept,
+    questions: usize,
+}
+
+impl Window {
+    /// Opened with the worktrees `rows`, each a working server and a folder in the repository /repo, kept in the
+    /// settings.
+    fn keeping(rows: &[(&str, &str)]) -> Self {
+        let worktrees = rows.iter().map(|&(machine, path)| Remembered {
+            machine: machine.into(),
+            path: path.into(),
+            label: basename(path).into(),
+            repo: Some("repo".into()),
+            git: true,
+            branch: None,
+            repo_folder: Some("/repo".into()),
+        });
+        Self {
+            machines: Machines::default(),
+            kept: Kept {
+                worktrees: worktrees.collect(),
+                parents: vec![],
+            },
+            questions: 0,
+        }
+    }
+
+    /// Takes messages that came together, then does what `Root::ws_events` does after them. Returns what it asks.
+    fn takes(&mut self, messages: &[Value]) -> Vec<Question> {
+        for message in messages {
+            self.machines.apply(serde_json::from_value(message.clone()).unwrap());
+        }
+        let Machines { list, checks, .. } = &mut self.machines;
+        list.keep(self.kept.clone());
+        if let Some(kept) = self.kept.with(list.worktrees()) {
+            self.kept = kept;
+        }
+        list.keep(self.kept.clone());
+        if let Some(kept) = self.kept.without(&checks.take_gone(list, list.kept())) {
+            self.kept = kept;
+        }
+        list.keep(self.kept.clone());
+        let mut asked = Vec::new();
+        for (machine, paths) in checks.questions(list, list.kept()) {
+            self.questions += 1;
+            let request_id = format!("r{}", self.questions);
+            checks.asked(&machine, request_id.clone(), paths.clone());
+            asked.push(Question {
+                request_id,
+                machine,
+                paths,
+            });
+        }
+        asked
+    }
+
+    /// The worktrees kept, each after its working server.
+    fn rows(&self) -> Vec<String> {
+        let rows = self.kept.worktrees.iter();
+        rows.map(|r| format!("{} {}", r.machine, r.path)).collect()
+    }
+}
+
+/// A working server that answers `worktree.check`, with a session in each of `folders`.
+fn server(id: &str, folders: &[&str]) -> Value {
+    let sessions = folders
+        .iter()
+        .map(|folder| json!({"sessionId": folder, "cwd": folder, "managed": true, "status": "idle"}));
+    json!({
+        "id": id, "name": id, "connected": true, "canCheckWorktrees": true, "sessionsSeq": 1,
+        "sessions": sessions.collect::<Vec<_>>(),
+    })
+}
+
+/// `server` with `field` as `value`.
+fn but(mut server: Value, field: &str, value: Value) -> Value {
+    server[field] = value;
+    server
+}
+
+fn offline(id: &str) -> Value {
+    but(server(id, &[]), "connected", json!(false))
+}
+
+fn snapshot(servers: &[Value]) -> Value {
+    json!({"type": "snapshot", "machines": servers})
+}
+
+fn told(server: Value) -> Value {
+    json!({"type": "machine", "machine": server})
+}
+
+fn removed(machine: &str) -> Value {
+    json!({"type": "worktree.removed", "machine": machine})
+}
+
+fn answered(question: &Question, result: Value) -> Value {
+    json!({
+        "type": "command.result", "requestId": question.request_id, "machine": question.machine, "result": result,
+    })
+}
+
+fn gone(question: &Question, paths: &[&str]) -> Value {
+    answered(question, json!({"ok": true, "gone": paths}))
+}
+
+#[test]
+fn of_the_worktrees_asked_about_those_said_to_be_gone_are_forgotten_and_the_others_stay() {
+    let mut window = Window::keeping(&[("m1", "/there"), ("m1", "/gone"), ("m1", "/busy")]);
+    let first = window.takes(&[snapshot(&[server("m1", &["/busy"])])]);
+    assert_eq!(first, [question("r1", "m1", &["/there", "/gone"])]);
+
+    // /busy was not asked about, though it has no session by the time of the answer.
+    let answer = gone(&first[0], &["/gone", "/busy", "/elsewhere"]);
+    let next = window.takes(&[told(server("m1", &[])), answer]);
+    assert_eq!(window.rows(), ["m1 /there", "m1 /busy"]);
+    assert_eq!(next, [question("r2", "m1", &["/there", "/busy"])]);
+    // Their folders are there: they stay without a session, and nothing more is asked.
+    assert_eq!(window.takes(&[gone(&next[0], &[])]), []);
+    assert_eq!(window.rows(), ["m1 /there", "m1 /busy"]);
+}
+
+#[test]
+fn a_check_refused_failed_or_not_answered_in_time_forgets_nothing_and_is_not_repeated() {
+    for result in [
+        json!({"ok": false, "error": "no answer in time"}),
+        json!({"ok": false, "gone": ["/a"]}),
+        // Of a gasho-daemon that says nothing of them.
+        json!({"ok": true}),
+        json!({"ok": true, "gone": null}),
+    ] {
+        let mut window = Window::keeping(&[("m1", "/a")]);
+        let asked = window.takes(&[snapshot(&[server("m1", &[])])]);
+        assert_eq!(window.takes(&[answered(&asked[0], result.clone())]), [], "{result}");
+        assert_eq!(window.rows(), ["m1 /a"], "{result}");
+        // Its answer is over: it is not taken again.
+        assert_eq!(window.takes(&[gone(&asked[0], &["/a"])]), []);
+        assert_eq!(window.rows(), ["m1 /a"]);
+        assert_eq!(window.takes(&[removed("m1")]), [question("r2", "m1", &["/a"])]);
+    }
+}
+
+#[test]
+fn a_worktree_a_session_came_to_since_it_was_asked_about_stays() {
+    let mut window = Window::keeping(&[("m1", "/a")]);
+    let first = window.takes(&[snapshot(&[server("m1", &[])])]);
+    assert_eq!(window.takes(&[told(server("m1", &["/a"]))]), []);
+    assert_eq!(window.takes(&[gone(&first[0], &["/a"])]), []);
+    assert_eq!(window.rows(), ["m1 /a"]);
+
+    // Come and gone again before the answer, in messages that came together: the answer may be of before it.
+    let second = window.takes(&[told(server("m1", &[]))]);
+    assert_eq!(second, [question("r2", "m1", &["/a"])]);
+    let third = window.takes(&[
+        told(server("m1", &["/a"])),
+        told(server("m1", &[])),
+        gone(&second[0], &["/a"]),
+    ]);
+    assert_eq!(window.rows(), ["m1 /a"]);
+    assert_eq!(third, [question("r3", "m1", &["/a"])]);
+
+    // Come right after the answer.
+    assert_eq!(
+        window.takes(&[gone(&third[0], &["/a"]), told(server("m1", &["/a"]))]),
+        []
+    );
+    assert_eq!(window.rows(), ["m1 /a"]);
+}
+
+#[test]
+fn a_worktree_with_a_session_started_outside_gasho_is_not_asked_about_until_it_ends() {
+    let mut window = Window::keeping(&[("m1", "/a")]);
+    let outside = json!([{"sessionId": "s", "cwd": "/a/sub", "managed": false,
+        "worktree": {"path": "/a", "repo": "/repo"}}]);
+    let busy = but(server("m1", &[]), "sessions", outside);
+    assert_eq!(window.takes(&[snapshot(&[busy])]), []);
+    assert_eq!(
+        window.takes(&[told(server("m1", &[]))]),
+        [question("r1", "m1", &["/a"])]
+    );
+}
+
+#[test]
+fn nothing_is_asked_of_a_working_server_offline_and_an_answer_from_before_it_was_is_not_used() {
+    let mut window = Window::keeping(&[("m1", "/a")]);
+    assert_eq!(window.takes(&[snapshot(&[offline("m1")])]), []);
+    assert_eq!(window.takes(&[removed("m1")]), []);
+    let first = window.takes(&[told(server("m1", &[]))]);
+    assert_eq!(first, [question("r1", "m1", &["/a"])]);
+
+    let answer = |question: &Question| gone(question, &["/a"]);
+    assert_eq!(window.takes(&[told(offline("m1")), answer(&first[0])]), []);
+    assert_eq!(window.rows(), ["m1 /a"]);
+    let second = window.takes(&[told(server("m1", &[]))]);
+    assert_eq!(second, [question("r2", "m1", &["/a"])]);
+    assert_eq!(window.takes(&[answer(&first[0])]), []);
+    assert_eq!(window.rows(), ["m1 /a"]);
+
+    // Offline and back in messages that came together with the answer of before.
+    let third = window.takes(&[told(offline("m1")), told(server("m1", &[])), answer(&second[0])]);
+    assert_eq!(window.rows(), ["m1 /a"]);
+    assert_eq!(third, [question("r3", "m1", &["/a"])]);
+    // Offline right after the answer.
+    assert_eq!(window.takes(&[answer(&third[0]), told(offline("m1"))]), []);
+    assert_eq!(window.rows(), ["m1 /a"]);
+
+    // Taken off gasho-hub, it is not asked either.
+    assert_eq!(
+        window.takes(&[told(server("m1", &[])), json!({"type": "machine.removed", "id": "m1"})]),
+        []
+    );
+    assert_eq!(window.rows(), ["m1 /a"]);
+}
+
+#[test]
+fn once_the_connection_to_gasho_hub_is_lost_nothing_is_asked_or_forgotten_until_the_next_snapshot() {
+    let mut window = Window::keeping(&[("m1", "/a")]);
+    let first = window.takes(&[snapshot(&[server("m1", &[])])]);
+    window.machines.connection_lost();
+    // The list is still that of the connection before.
+    assert_eq!(window.takes(&[removed("m1"), gone(&first[0], &["/a"])]), []);
+    assert_eq!(window.takes(&[told(server("m2", &[]))]), []);
+    assert_eq!(window.rows(), ["m1 /a"]);
+
+    let second = window.takes(&[snapshot(&[server("m1", &[])]), gone(&first[0], &["/a"])]);
+    assert_eq!(window.rows(), ["m1 /a"]);
+    assert_eq!(second, [question("r2", "m1", &["/a"])]);
+    assert_eq!(window.takes(&[gone(&second[0], &["/a"])]), []);
+    assert!(window.rows().is_empty());
+}
+
+#[test]
+fn once_changes_of_the_sessions_were_missed_nothing_is_asked_or_forgotten_until_they_are_all_told_again() {
+    let mut window = Window::keeping(&[("m1", "/a"), ("m2", "/a")]);
+    let first = window.takes(&[snapshot(&[server("m1", &[]), server("m2", &[])])]);
+    assert_eq!(first, [question("r1", "m1", &["/a"]), question("r2", "m2", &["/a"])]);
+    let after_a_gap = |seq: u64| json!({"type": "machine.sessions", "machine": "m1", "seq": seq, "ids": ["/a", "/b"], "sessions": []});
+    let answer = |question: &Question| gone(question, &["/a"]);
+
+    // The one missed brought a session to /a: that is not known here yet, nor to the answer.
+    assert_eq!(window.takes(&[after_a_gap(3), answer(&first[0])]), []);
+    assert_eq!(window.rows(), ["m1 /a", "m2 /a"]);
+    // Whatever else comes, it is asked nothing. The other working server goes on.
+    let meanwhile = [
+        removed("m1"),
+        after_a_gap(4),
+        told(server("m3", &[])),
+        answer(&first[1]),
+    ];
+    assert_eq!(window.takes(&meanwhile), []);
+    assert_eq!(window.rows(), ["m1 /a"]);
+    assert_eq!(window.takes(&[told(server("m1", &["/a", "/b"]))]), []);
+    let second = window.takes(&[told(server("m1", &["/b"]))]);
+    assert_eq!(second, [question("r3", "m1", &["/a"])]);
+
+    // Missed right after the answer.
+    assert_eq!(window.takes(&[answer(&second[0]), after_a_gap(9)]), []);
+    assert!(window.rows().contains(&"m1 /a".to_owned()));
+    // Told again without a session there: that answer is still not used, and it is asked anew.
+    let third = window.takes(&[told(server("m1", &["/b"])), answer(&second[0])]);
+    assert_eq!(third, [question("r4", "m1", &["/a"])]);
+    assert_eq!(window.takes(&[answer(&third[0])]), []);
+    assert_eq!(window.rows(), ["m1 /b"]);
+}
+
+#[test]
+fn an_answer_is_of_its_own_working_server_and_question_and_the_same_folder_elsewhere_stays() {
+    let mut window = Window::keeping(&[("m1", "/a"), ("m2", "/a"), ("m3", "/a")]);
+    let asked = window.takes(&[snapshot(&[server("m1", &[]), server("m2", &[]), offline("m3")])]);
+    assert_eq!(asked, [question("r1", "m1", &["/a"]), question("r2", "m2", &["/a"])]);
+    let mixed = question("r2", "m1", &[]);
+    let unknown = question("r9", "m1", &[]);
+    assert_eq!(window.takes(&[gone(&mixed, &["/a"]), gone(&unknown, &["/a"])]), []);
+    assert_eq!(window.rows(), ["m1 /a", "m2 /a", "m3 /a"]);
+    assert_eq!(window.takes(&[gone(&asked[0], &["/a"])]), []);
+    assert_eq!(window.rows(), ["m2 /a", "m3 /a"]);
+}
+
+#[test]
+fn the_worktrees_kept_in_the_settings_alone_are_asked_about_once_the_working_server_says_it_answers() {
+    let mut window = Window::keeping(&[("m1", "/a"), ("m1", "/b")]);
+    let hello = but(server("m1", &[]), "canCheckWorktrees", Value::Null);
+    assert_eq!(window.takes(&[snapshot(std::slice::from_ref(&hello))]), []);
+    let first = window.takes(&[told(server("m1", &[]))]);
+    assert_eq!(first, [question("r1", "m1", &["/a", "/b"])]);
+    // It connected anew, which gasho-hub tells by its capabilities alone.
+    let second = window.takes(&[told(hello), told(server("m1", &[])), gone(&first[0], &["/a", "/b"])]);
+    assert_eq!(second, [question("r2", "m1", &["/a", "/b"])]);
+    assert_eq!(window.takes(&[gone(&second[0], &["/a", "/b"])]), []);
+    assert!(window.rows().is_empty());
+}
+
+#[test]
+fn a_working_server_that_does_not_say_it_answers_is_never_asked() {
+    for can in [Value::Null, json!(false)] {
+        let mut window = Window::keeping(&[("m1", "/a")]);
+        let older = |folders: &[&str]| but(server("m1", folders), "canCheckWorktrees", can.clone());
+        assert_eq!(window.takes(&[snapshot(&[older(&["/b"])])]), []);
+        assert_eq!(window.takes(&[told(older(&[])), removed("m1")]), []);
+        assert_eq!(window.rows(), ["m1 /b", "m1 /a"]);
+    }
+}
+
+#[test]
+fn the_sessions_and_the_word_of_a_removal_lead_to_the_same_whichever_comes_first() {
+    let ended = json!({"type": "machine.sessions", "machine": "m1", "seq": 2, "ids": [], "sessions": []});
+    for order in [[ended.clone(), removed("m1")], [removed("m1"), ended]] {
+        for together in [true, false] {
+            let mut window = Window::keeping(&[("m1", "/there")]);
+            let opened = window.takes(&[snapshot(&[server("m1", &["/removed"])])]);
+            assert_eq!(opened, [question("r1", "m1", &["/there"])]);
+            assert_eq!(window.takes(&[gone(&opened[0], &[])]), []);
+
+            let last = if together {
+                window.takes(&order)
+            } else {
+                let early = window.takes(&order[..1]);
+                assert_eq!(window.takes(&order[1..]), [], "one question at a time");
+                // Answered before the folder went.
+                window.takes(&[gone(&early[0], &[])])
+            };
+            assert_eq!(last.len(), 1);
+            assert_eq!(last[0].paths, ["/removed", "/there"]);
+            assert_eq!(window.takes(&[gone(&last[0], &["/removed"])]), []);
+            assert_eq!(window.rows(), ["m1 /there"]);
+        }
+    }
+}
+
+#[test]
+fn whatever_comes_while_a_question_waits_leads_to_one_more_once_it_is_answered() {
+    let mut window = Window::keeping(&[("m1", "/a"), ("m2", "/a")]);
+    let asked = window.takes(&[snapshot(&[server("m1", &["/b"]), server("m2", &[])])]);
+    assert_eq!(asked.len(), 2);
+    assert_eq!(window.takes(&[removed("m1"), removed("m1")]), []);
+    assert_eq!(window.takes(&[told(server("m1", &[]))]), []);
+    let again = window.takes(&[answered(&asked[0], json!({"ok": false}))]);
+    assert_eq!(again, [question("r3", "m1", &["/b", "/a"])]);
+    assert_eq!(window.takes(&[gone(&again[0], &[])]), []);
+    assert_eq!(window.takes(&[gone(&asked[1], &[])]), []);
+}
+
+#[test]
+fn a_worktree_of_a_registered_repository_is_left_to_git_s_list() {
+    // The second row's repository is not known, and git lists its folder.
+    let mut window = Window::keeping(&[("m1", "/a"), ("m1", "/b")]);
+    window.kept.worktrees[1].repo_folder = None;
+    let registered = but(
+        server("m1", &[]),
+        "repos",
+        json!([{"path": "/repo", "worktrees": [{"path": "/repo"}, {"path": "/b"}]}]),
+    );
+    assert_eq!(window.takes(&[snapshot(std::slice::from_ref(&registered))]), []);
+    // Registered since they were asked about.
+    window.machines.connection_lost();
+    let asked = window.takes(&[snapshot(&[server("m1", &[])])]);
+    assert_eq!(asked, [question("r1", "m1", &["/a", "/b"])]);
+    assert_eq!(window.takes(&[told(registered), gone(&asked[0], &["/a", "/b"])]), []);
+    assert_eq!(window.rows(), ["m1 /a", "m1 /b"]);
+}
+
+#[test]
+fn a_worktree_whose_repository_is_no_longer_registered_is_asked_about_once() {
+    let with_repos = |repos: Value| but(server("m1", &[]), "repos", repos);
+    let registered = with_repos(json!([{"path": "/repo", "worktrees": [{"path": "/repo"}]}]));
+    let unregistered = with_repos(json!([]));
+    let mut window = Window::keeping(&[("m1", "/a")]);
+    // As it connects, gasho-daemon says that it answers before it tells its repositories: they are those of before.
+    assert_eq!(window.takes(&[snapshot(std::slice::from_ref(&registered))]), []);
+    let first = window.takes(&[told(unregistered.clone())]);
+    assert_eq!(first, [question("r1", "m1", &["/a"])]);
+    // Told the same again, before the answer and after it.
+    assert_eq!(window.takes(&[told(unregistered.clone())]), []);
+    assert_eq!(window.takes(&[gone(&first[0], &[])]), []);
+    assert_eq!(window.takes(&[told(unregistered.clone())]), []);
+    assert_eq!(window.rows(), ["m1 /a"]);
+
+    // Registered for a while, in messages that came together, and once more before the answer.
+    let while_registered = [told(registered), told(unregistered)];
+    let second = window.takes(&while_registered);
+    assert_eq!(second, [question("r2", "m1", &["/a"])]);
+    assert_eq!(window.takes(&while_registered), []);
+    let third = window.takes(&[gone(&second[0], &["/a"])]);
+    assert_eq!(window.rows(), ["m1 /a"], "git may have made it again meanwhile");
+    assert_eq!(third, [question("r3", "m1", &["/a"])]);
+    assert_eq!(window.takes(&[gone(&third[0], &["/a"])]), []);
+    assert!(window.rows().is_empty());
+}
+
+// gasho-hub refuses the whole question for one path that is not absolute or is over 1024 UTF-16 units, and for more than
+// 100 paths (`validateCommand`).
+#[test]
+fn a_path_gasho_hub_does_not_take_is_left_out_of_the_question_and_stays_while_the_others_are_checked() {
+    let longest = format!("/{}", "あ".repeat(1023));
+    let too_long = format!("/{}😀", "a".repeat(1022));
+    let refused = ["", "loose", "~/w", too_long.as_str()];
+    let mut rows: Vec<(&str, &str)> = refused.iter().map(|&path| ("m1", path)).collect();
+    rows.extend([("m1", "/a"), ("m1", longest.as_str())]);
+    let mut window = Window::keeping(&rows);
+    let asked = window.takes(&[snapshot(&[server("m1", &[])])]);
+    assert_eq!(asked, [question("r1", "m1", &["/a", &longest])]);
+    assert_eq!(window.takes(&[gone(&asked[0], &["/a", &longest])]), []);
+    assert_eq!(window.rows(), refused.map(|path| format!("m1 {path}")));
+    // None is left to ask about.
+    assert_eq!(window.takes(&[removed("m1")]), []);
+
+    let folders: Vec<String> = (0..=100).map(|i| format!("/{i}")).collect();
+    let rows: Vec<(&str, &str)> = folders.iter().map(|folder| ("m1", folder.as_str())).collect();
+    let mut window = Window::keeping(&rows);
+    let asked = window.takes(&[snapshot(&[server("m1", &[])])]);
+    assert_eq!(asked[0].paths, folders[..100]);
+    // The one left out does not have them asked about over and over.
+    assert_eq!(window.takes(&[gone(&asked[0], &[]), told(server("m1", &["/0"]))]), []);
 }

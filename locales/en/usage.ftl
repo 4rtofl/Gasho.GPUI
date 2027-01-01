@@ -61,11 +61,6 @@ usage-memory-of = Memory of { $machine }
 usage-context-tokens = { $used } / { $size } tokens
 # Where the values above are from: { $when } is how long ago, such as time-minutes-ago.
 usage-from-reply = As of the last reply ({ $when })
-usage-from-claude = Read from Claude.ai ({ $when })
-usage-from-agy = Read from agy usage ({ $when })
-usage-from-codex = Received from Codex ({ $when })
-# { $plan }: the plan's name, such as Plus.
-usage-from-codex-plan = Received from Codex, { $plan } plan ({ $when })
 usage-offline = The working server is offline. Showing the last values received.
 usage-reading = Reading the usage limits…
 usage-reading-models = Reading each model’s weekly limit…

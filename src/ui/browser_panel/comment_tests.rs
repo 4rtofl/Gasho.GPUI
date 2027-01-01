@@ -346,7 +346,7 @@ fn comments_are_kept_in_the_stack_and_sent_together() {
 fn recorded(root: &Entity<Root>, cx: &mut VisualTestContext, text: &str, turns: Value) {
     root.update(cx, |root, cx| {
         let entry = json!({"uuid": "u", "role": "user", "blocks": [{"type": "text", "text": text}]});
-        let transcript = &mut root.detail_mut().unwrap().transcript;
+        let transcript = root.detail_mut().unwrap().transcript_mut();
         transcript.loaded = true;
         transcript.entries = vec![serde_json::from_value(entry).unwrap()];
         transcript.turns = serde_json::from_value(turns).unwrap();
@@ -701,7 +701,7 @@ fn comments_that_may_not_have_been_sent_go_from_the_stack_only_as_the_conversati
         root.update(cx, |root, cx| {
             let entry = json!({"uuid": text, "ts": "2100-01-01T00:00:00Z", "role": "user",
                 "blocks": [{"type": "text", "text": text}]});
-            let transcript = &mut root.detail_mut().unwrap().transcript;
+            let transcript = root.detail_mut().unwrap().transcript_mut();
             transcript.entries.push(serde_json::from_value(entry).unwrap());
             root.settle_open_pending(cx);
             assert!(root.pending_inputs.is_empty(), "{text} is delivered");
@@ -762,7 +762,7 @@ fn comments_wait_in_the_stack_while_claude_asks_something_over_the_message_box()
     let (root, cx) = window(&mut app, waiting);
     // The conversation is shown a page at a time.
     root.update(cx, |root, _| {
-        root.detail_mut().unwrap().transcript.turns = Some(Vec::new())
+        root.detail_mut().unwrap().transcript_mut().turns = Some(Vec::new())
     });
     let hub = hub(&root, cx, &["browser.open", "browser.element.get", "session.input"]);
     page_open(&root, cx, &hub);
@@ -880,6 +880,46 @@ fn what_is_picked_in_the_message_box_is_the_same_after_comments_as_after_a_messa
     assert!(after[0] == after[1]);
 }
 
+// The goal picked in the message box is of what is written there: comments go without it, and leave it as it was, taken,
+// refused or lost on their way.
+#[test]
+fn the_goal_picked_in_the_message_box_is_not_of_comments() {
+    let mut app = TestAppContext::single();
+    let (root, cx) = window(&mut app, json!({"features": ["goal"]}));
+    let hub = hub(&root, cx, &["browser.open", "browser.element.get", "session.input"]);
+    page_open(&root, cx, &hub);
+    root.update(cx, |root, _| root.detail_mut().unwrap().picks.goal = Some(true));
+    let goal = |root: &Entity<Root>, cx: &mut VisualTestContext| {
+        root.read_with(cx, |root, _| root.detail_ref().unwrap().picks.goal)
+    };
+    pick(&root, cx, &hub, "a", (100., 70.));
+    write(&root, cx, "一つ目");
+    for ok in [false, true] {
+        post_all(&root, cx);
+        let sent = hub();
+        assert_eq!((&sent["type"], &sent["goal"]), (&json!("session.input"), &Value::Null));
+        assert_eq!(goal(&root, cx), Some(true));
+        answer(&root, cx, &sent, ok);
+        assert_eq!(goal(&root, cx), Some(true), "{ok}");
+    }
+    pick(&root, cx, &hub, "b", (100., 170.));
+    write(&root, cx, "二つ目");
+    post_all(&root, cx);
+    assert_eq!(hub()["goal"], Value::Null);
+    root.update(cx, |root, cx| root.clear_inflight_inputs(cx));
+    redraw(&root, cx);
+    assert_eq!(goal(&root, cx), Some(true));
+    // What is written in the box goes with it.
+    root.update(cx, |root, cx| {
+        root.message_box(cx)
+            .update(cx, |input, cx| input.set_text("試験を通す", cx));
+        root.send_input(cx);
+    });
+    redraw(&root, cx);
+    assert_eq!(hub()["goal"], json!(true));
+    assert_eq!(goal(&root, cx), None);
+}
+
 // 7
 #[test]
 fn the_marks_go_with_their_elements_and_a_comment_stays_without_its_own() {
@@ -970,6 +1010,117 @@ fn comments_on_other_pages_are_in_the_same_stack_and_take_there() {
         (&told["type"], &told["tab"], &told["url"]),
         (&json!("browser.navigate"), &json!("t1"), &json!(PAGE))
     );
+}
+
+/// The comment c1 was picked in the stack, and t1 goes to its page, which still loads: the comment is waited for.
+fn waiting(root: &Entity<Root>, cx: &mut VisualTestContext, hub: &impl Fn() -> Value) {
+    let other = json!([{"id": "t1", "url": "http://localhost:3000/records", "title": ""}]);
+    tell(root, cx, state(other, "t1"));
+    click(root, cx, "browser-comment-more");
+    click(root, cx, "browser-comment-stack");
+    click(root, cx, "browser-stack-c1");
+    // Where it lay over the page, it is closed already.
+    if browser(root, cx).read_with(cx, |browser, _| browser.comments.shown) {
+        click(root, cx, "browser-stack-close");
+    }
+    let told = loop {
+        let told = hub();
+        if told["type"] == "browser.navigate" {
+            break told;
+        }
+    };
+    assert_eq!(told["url"], PAGE);
+    page_loads(root, cx, true);
+    assert_eq!(cx.debug_bounds("browser-bubble"), None, "it is waited for");
+}
+
+fn page_loads(root: &Entity<Root>, cx: &mut VisualTestContext, loading: bool) {
+    let tabs = json!([{"id": "t1", "url": PAGE, "title": "", "loading": loading}]);
+    tell(root, cx, state(tabs, "t1"));
+}
+
+/// The comment in the bubble.
+fn in_bubble(root: &Entity<Root>, cx: &mut VisualTestContext) -> Option<String> {
+    browser(root, cx).read_with(cx, |browser, _| {
+        (browser.comments.bubble.as_ref()).map(|bubble| bubble.id.clone())
+    })
+}
+
+// 8: a comment begun while another's page loads is not taken the place of by that other.
+#[test]
+fn a_comment_written_as_another_s_page_loads_stays_in_the_bubble() {
+    // The page is there before the element pressed is known, or as the comment on it is written.
+    for loaded_first in [false, true] {
+        let mut app = TestAppContext::single();
+        let (root, cx) = window(&mut app, json!({}));
+        let hub = hub(&root, cx, &["browser.open", "browser.element.get", "browser.navigate"]);
+        page_open(&root, cx, &hub);
+        pick(&root, cx, &hub, "a", (100., 70.));
+        write(&root, cx, "一つ目");
+        click(&root, cx, "browser-comment");
+        assert!(!picking(&root, cx));
+        waiting(&root, cx, &hub);
+
+        if loaded_first {
+            click(&root, cx, "browser-comment");
+            press(&root, cx, (105., 175.));
+            let asked = hub();
+            page_loads(&root, cx, false);
+            tell(&root, cx, found(&asked, "b", (100., 170.)));
+            cx.simulate_input("書き");
+        } else {
+            pick(&root, cx, &hub, "b", (100., 170.));
+            cx.simulate_input("書き");
+            page_loads(&root, cx, false);
+        }
+        bounds(cx, "browser-bubble");
+        assert_eq!(in_bubble(&root, cx).as_deref(), Some("c2"), "{loaded_first}");
+        assert_eq!(written(&root, cx), "書き", "{loaded_first}");
+        // What is typed on goes into it.
+        write(&root, cx, "かけ");
+        assert_eq!(stack(&root, cx), ["一つ目", "書きかけ"], "{loaded_first}");
+    }
+}
+
+// 8: nor is one of the stack that is written again meanwhile.
+#[test]
+fn a_comment_opened_as_another_s_page_loads_stays_in_the_bubble() {
+    let mut app = TestAppContext::single();
+    let (root, cx) = window(&mut app, json!({}));
+    let hub = hub(&root, cx, &["browser.open", "browser.element.get", "browser.navigate"]);
+    let asked = page_open(&root, cx, &hub);
+    pick(&root, cx, &hub, "a", (100., 70.));
+    write(&root, cx, "一つ目");
+    pick(&root, cx, &hub, "b", (100., 170.));
+    write(&root, cx, "二つ目");
+    waiting(&root, cx, &hub);
+    tell(&root, cx, marked(2, &asked, &[("c2", Some((100., 170.)))]));
+    click(&root, cx, "browser-pin-c2");
+    cx.simulate_input("を直す");
+    page_loads(&root, cx, false);
+    assert_eq!(in_bubble(&root, cx).as_deref(), Some("c2"));
+    assert_eq!(written(&root, cx), "二つ目を直す");
+    write(&root, cx, "");
+    assert_eq!(stack(&root, cx), ["一つ目", "二つ目を直す"]);
+}
+
+// 8: however a bubble comes to be opened, what is written in the one before it is kept.
+#[test]
+fn what_is_written_is_kept_as_another_bubble_opens() {
+    let mut app = TestAppContext::single();
+    let (root, cx) = window(&mut app, json!({}));
+    let hub = hub(&root, cx, &["browser.open", "browser.element.get"]);
+    page_open(&root, cx, &hub);
+    pick(&root, cx, &hub, "a", (100., 70.));
+    cx.simulate_input("書きかけ");
+    let other = json!({"label": "button", "selector": ["#b"], "url": PAGE,
+        "rect": {"x": 100, "y": 170, "width": 80, "height": 30}});
+    let other = serde_json::from_value(other).expect("an element");
+    browser(&root, cx).update(cx, |browser, cx| browser.element_picked(other, cx));
+    redraw(&root, cx);
+    assert_eq!(stack(&root, cx), ["書きかけ"]);
+    assert_eq!(in_bubble(&root, cx).as_deref(), Some("c2"));
+    assert_eq!(written(&root, cx), "");
 }
 
 // 9

@@ -45,6 +45,18 @@ fn a_new_query_starts_the_highlight_over() {
 }
 
 #[test]
+fn showing_rows_says_whether_the_query_is_a_new_one() {
+    let mut list = list(Start::First, 5);
+    assert!(!list.show("", 5));
+    assert!(!list.show("", 2), "other rows of the same query");
+    assert!(list.show("a", 2));
+    assert!(!list.show("a", 0));
+    list.press(Key::Escape);
+    assert!(!list.show("a", 3), "closed");
+    assert!(list.show("", 5), "back at one before");
+}
+
+#[test]
 fn rows_that_come_and_go_under_the_same_query_leave_the_highlight_at_its_place() {
     let mut list = list(Start::First, 5);
     list.press(Key::Up);
@@ -117,6 +129,34 @@ fn esc_closes_the_list_for_the_query_it_shows() {
 }
 
 #[test]
+fn a_list_closed_at_another_query_than_the_one_it_shows_stays_open_until_that_one_is_shown() {
+    let mut list = SelectableList::new(Start::Unpicked, "a", 3);
+    list.press(Key::Up);
+    list.close_at("ab");
+    assert!(list.is_open());
+    assert_eq!(list.highlighted(), Some(2));
+    list.show("ab", 2);
+    assert!(!list.is_open());
+    assert_eq!(list.press(Key::Down), Outcome::Ignored);
+    list.show("a", 3);
+    assert!(list.is_open());
+    list.show("ab", 2);
+    assert!(!list.is_open(), "back at it");
+}
+
+#[test]
+fn a_list_closed_at_the_query_it_shows_is_closed_as_by_esc() {
+    let mut list = SelectableList::new(Start::First, "a", 3);
+    let mut by_esc = list.clone();
+    by_esc.press(Key::Escape);
+    list.close_at("a");
+    assert_eq!(list, by_esc);
+    // One query at a time: closed at another, it is open again.
+    list.close_at("b");
+    assert!(list.is_open());
+}
+
+#[test]
 fn the_pointer_highlights_the_row_it_is_over() {
     let mut list = list(Start::Unpicked, 4);
     list.point_at(2);
@@ -133,8 +173,9 @@ fn no_run_of_events_leaves_the_rows() {
         Press(Key),
         Show(&'static str, usize),
         PointAt(usize),
+        CloseAt(&'static str),
     }
-    const EVENTS: [Event; 9] = [
+    const EVENTS: [Event; 10] = [
         Event::Press(Key::Up),
         Event::Press(Key::Down),
         Event::Press(Key::Enter),
@@ -144,6 +185,7 @@ fn no_run_of_events_leaves_the_rows() {
         Event::Show("b", 1),
         Event::Show("b", 3),
         Event::PointAt(2),
+        Event::CloseAt("b"),
     ];
 
     fn run(list: &SelectableList<&'static str>, rows: usize, left: usize) {
@@ -159,6 +201,7 @@ fn no_run_of_events_leaves_the_rows() {
                     rows = shown;
                 }
                 Event::PointAt(row) => next.point_at(row),
+                Event::CloseAt(query) => next.close_at(query),
                 Event::Press(key) => match next.press(key) {
                     Outcome::Moved(to) => {
                         assert!(matches!(key, Key::Up | Key::Down));

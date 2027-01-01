@@ -5,10 +5,11 @@
 use gasho_gpui_core::state::{
     AgentDefaultField, AgentStateLine, AntigravityAbsence, AskedOption, AskedQuestion, CODEX, ClientToHub,
     CommandResult, FEATURES, HiddenTranscripts, HubToClient, KEEP_HIDDEN, MAX_EVENTS, MAX_NOTIFICATIONS,
-    MachineHookEvent, MachineInfo, Machines, OTHER_AGENTS, PastConversation, PermissionDecision, PermissionRequestInfo,
-    PlanMode, QuestionAnswer, SentFile, SentFileKind, SentFiles, SessionAwaiting, SessionInfo, SessionProfile,
-    SessionStatus, SkillInfo, TitleState, TokenDay, Transcript, TranscriptBlock, TranscriptEntry, TranscriptRole,
-    TranscriptTurn, WaitingInput, Watching, WorktreeChanges, agent_of, agent_speaker, display_name,
+    MachineAgents as _, MachineHookEvent, MachineInfo, Machines, OTHER_AGENTS, PastConversation, PermissionDecision,
+    PermissionRequestInfo, PlanMode, QuestionAnswer, SentFile, SentFileKind, SentFiles, SentImage as _,
+    SessionAwaiting, SessionInfo, SessionProfile, SessionStatus, SkillInfo, TitleState, TokenDay, Transcript,
+    TranscriptBlock, TranscriptEntry, TranscriptRole, TranscriptTurn, WaitingInput, Watching, WorktreeChanges,
+    agent_of, agent_speaker, display_name,
 };
 #[cfg(feature = "canary")]
 use gasho_gpui_core::state::{agent_login_command, agent_name};
@@ -873,6 +874,10 @@ fn session_input_and_permission_answer_are_written_as_gasho_hub_reads_them() {
             effort: None,
             ultracode: None,
             fast: None,
+            plan: None,
+            goal: None,
+            orchestration: None,
+            simplify: None,
             agent_model: None,
             agent_effort: None,
             files: None,
@@ -907,7 +912,11 @@ fn entry(uuid: &str, text: &str) -> TranscriptEntry {
         uuid: uuid.into(),
         ts: None,
         role: TranscriptRole::User,
-        blocks: vec![TranscriptBlock::Text { text: text.into() }].into(),
+        blocks: vec![TranscriptBlock::Text {
+            text: text.into(),
+            cards: Vec::new(),
+        }]
+        .into(),
         interrupted: false,
         is_sidechain: false,
         compaction: None,
@@ -1016,7 +1025,10 @@ fn an_unknown_role_is_unknown_and_reads_the_rest() {
     assert_eq!(entries[0].role, TranscriptRole::Unknown);
     assert_eq!(
         entries[0].blocks.as_ref(),
-        vec![TranscriptBlock::Text { text: "x".into() }]
+        vec![TranscriptBlock::Text {
+            text: "x".into(),
+            cards: Vec::new()
+        }]
     );
     // One without its blocks cannot be drawn (gasho-web's `readableEntries`).
     assert!(entries[1].unreadable && entries[1].blocks.is_empty());
@@ -1656,6 +1668,7 @@ fn a_launch_carries_its_profile_only_when_it_has_one() {
         profile,
         tables: false,
         browser: false,
+        g2rusl: false,
         orchestration: false,
     };
     assert_eq!(
@@ -1843,6 +1856,7 @@ fn session_commands_are_written_as_the_protocol_has_them() {
         profile: None,
         tables: false,
         browser: false,
+        g2rusl: false,
         orchestration: false,
     };
     assert_eq!(
@@ -2085,6 +2099,26 @@ fn reads_sent_files_without_caption_and_attach() {
     assert!(empty.files.is_empty());
 }
 
+// 4rtofl/Gasho.GPUI#695 (完了の条件 1 and 8): gasho-daemon lists an ICO, a TIFF and a HEIC as files, which only Gasho
+// Canary shows as images.
+#[test]
+fn a_file_claude_sent_is_an_image_by_its_kind_or_in_gasho_canary_by_its_extension() {
+    let image = |path: &str, kind| {
+        SentFile {
+            path: path.into(),
+            kind,
+        }
+        .is_image()
+    };
+    assert!(image("/a/shot.png", SentFileKind::Image));
+    assert!(!image("/a/demo.mp4", SentFileKind::Video));
+    for path in ["/a/b.ICO", "/a/c.tif", "/a/d.TIFF", "/a/e.heic", "/a/f.HEIF"] {
+        assert_eq!(image(path, SentFileKind::File), cfg!(feature = "canary"), "{path}");
+    }
+    assert!(!image("/a/notes.txt", SentFileKind::File));
+    assert!(!image("/a/d.tiff/notes", SentFileKind::File));
+}
+
 // An older gasho-daemon does not say, and a call that sent nothing may say null.
 #[test]
 fn reads_a_tool_use_without_sent_or_with_null() {
@@ -2113,7 +2147,8 @@ fn reads_every_field_gasho_web_sends_of_a_session() {
         "worktree": {"path": "/r/app", "repo": "/r/app", "branch": "main"},
         "github": {"owner": "4rtofl", "name": "Gasho.GPUI", "url": "https://github.com/4rtofl/Gasho.GPUI"},
         "prLinks": [{"number": 30, "url": "https://github.com/4rtofl/Gasho.GPUI/pull/30", "repository": "4rtofl/Gasho.GPUI"}],
-        "model": "Opus 5.5", "effort": "high", "ultracode": true, "fast": true, "costUSD": 0.42,
+        "model": "Opus 5.5", "effort": "high", "ultracode": true, "fast": true, "plan": true, "orchestration": true,
+        "simplify": true, "costUSD": 0.42,
         "tokens": {"input": 1, "output": 2, "cacheWrite": 3, "cacheRead": 4},
         "context": {"used": 64000, "size": 200000, "percent": 32, "at": 1700000000000.0},
         "limits": {"fiveHour": {"percent": 28, "resetsAt": 1700000100000.0}, "at": 1700000000000.0},
@@ -2140,6 +2175,9 @@ fn reads_every_field_gasho_web_sends_of_a_session() {
     assert_eq!(session.effort.as_deref(), Some("high"));
     assert!(session.ultracode);
     assert!(session.fast);
+    assert!(session.plan);
+    assert!(session.orchestration);
+    assert!(session.simplify);
     assert_eq!(session.cost_usd, Some(0.42));
     let tokens = session.tokens.as_ref().unwrap();
     assert_eq!(
@@ -2171,7 +2209,8 @@ fn a_session_from_an_older_daemon_omits_or_nulls_the_new_fields() {
     let absent: SessionInfo = serde_json::from_str(r#"{"sessionId":"s1","cwd":"/a"}"#).unwrap();
     let null: SessionInfo = serde_json::from_value(json!({
         "sessionId": "s1", "cwd": "/a", "worktree": null, "github": null, "prLinks": null, "model": null,
-        "effort": null, "ultracode": null, "fast": null, "costUSD": null, "tokens": null, "context": null, "limits": null,
+        "effort": null, "ultracode": null, "fast": null, "plan": null, "orchestration": null, "simplify": null,
+        "costUSD": null, "tokens": null, "context": null, "limits": null,
         "background": null, "awaiting": null, "hibernation": null, "resumeError": null, "launchedBy": null,
         "previousSessionIds": null
     }))
@@ -2434,6 +2473,10 @@ fn the_commands_of_the_session_screen_are_written_as_gasho_hub_reads_them() {
             effort: Some("xhigh".into()),
             ultracode: Some(true),
             fast: Some(false),
+            plan: Some(true),
+            goal: Some(true),
+            orchestration: Some(false),
+            simplify: Some(true),
             agent_model: None,
             agent_effort: None,
             files: Some(vec![gasho_gpui_core::state::InputFile {
@@ -2443,7 +2486,7 @@ fn the_commands_of_the_session_screen_are_written_as_gasho_hub_reads_them() {
             via: Some("just-chat".into()),
         }),
         json!({"type":"session.input","requestId":"r1","machine":"m1","sessionId":"s1","text":"hi","model":"opus",
-            "effort":"xhigh","ultracode":true,"fast":false,"files":[{"name":"a.txt","data":"aGk="}],"via":"just-chat"})
+            "effort":"xhigh","ultracode":true,"fast":false,"plan":true,"goal":true,"orchestration":false,"simplify":true,"files":[{"name":"a.txt","data":"aGk="}],"via":"just-chat"})
     );
     assert_eq!(
         sent(&ClientToHub::SessionFork {
@@ -3461,6 +3504,83 @@ fn the_home_lists_only_the_kinds_gasho_hub_tells_and_follows_a_change_from_anoth
     );
 }
 
+/// The orchestrator s1 in /repo and c1, which was c0 before /clear and which it handed work to there, with `more` of
+/// c1's fields; and a notification of each kind not read yet, of the session `of`.
+fn with_subtask(more: Value, of: &str) -> Machines {
+    let mut subtask = json!({
+        "sessionId": "c1", "previousSessionIds": ["c0"], "cwd": "/repo", "managed": true, "status": "idle",
+        "launchedBy": {"sessionId": "s1", "cwd": "/repo"}, "subtask": {"firstSessionId": "c0"}
+    });
+    (subtask.as_object_mut().unwrap()).extend(more.as_object().unwrap().clone());
+    let notifications = ["done", "idle", "permission", "error"]
+        .map(|kind| json!({"id": kind, "machine": "m1", "sessionId": of, "kind": kind, "title": kind}));
+    let mut machines = Machines::default();
+    machines.apply(read(
+        &json!({
+            "type": "snapshot",
+            "machines": [{"id": "m1", "name": "box", "connected": true, "sessions": [
+                {"sessionId": "s1", "cwd": "/repo", "managed": true, "status": "busy"}, subtask
+            ]}],
+            "notifications": notifications
+        })
+        .to_string(),
+    ));
+    machines
+}
+
+/// The kinds of the notifications the home lists and counts.
+fn told_at_home(machines: &Machines) -> Vec<&str> {
+    let listed: Vec<&str> = gasho_gpui_core::home_ui_state::unread_notifications(machines)
+        .map(|n| n.kind.as_str())
+        .collect();
+    assert_eq!(machines.unread(), listed.len());
+    listed
+}
+
+// 4rtofl/Gasho.GPUI#1126 の完了の条件 2・3.
+#[cfg(feature = "canary")]
+#[test]
+fn the_home_leaves_out_that_a_subtask_in_no_tab_ended_its_turn_and_lists_what_it_needs_its_person_for() {
+    for of in ["c1", "c0"] {
+        assert_eq!(
+            told_at_home(&with_subtask(json!({}), of)),
+            ["permission", "error"],
+            "{of}"
+        );
+    }
+}
+
+// 4rtofl/Gasho.GPUI#1126 の完了の条件 4.
+#[test]
+fn the_home_lists_what_a_session_with_a_tab_tells_whatever_its_kind() {
+    for (more, of, why) in [
+        (json!({"pinned": true}), "c1", "pinned"),
+        (
+            json!({"launchedBy": {"sessionId": "gone", "cwd": "/repo"}}),
+            "c1",
+            "its orchestrator is gone",
+        ),
+        (json!({"cwd": "/repo-fix"}), "c1", "in a worktree of its own"),
+        (json!({"subtask": null}), "c1", "no subtask"),
+        (json!({}), "s1", "the orchestrator itself"),
+    ] {
+        let machines = with_subtask(more, of);
+        assert_eq!(
+            told_at_home(&machines),
+            ["done", "idle", "permission", "error"],
+            "{why}"
+        );
+    }
+}
+
+// 4rtofl/Gasho.GPUI#1126 の完了の条件 7: Gasho has a tab for each session.
+#[cfg(not(feature = "canary"))]
+#[test]
+fn gasho_lists_what_a_subtask_tells_as_that_of_any_session() {
+    let machines = with_subtask(json!({}), "c1");
+    assert_eq!(told_at_home(&machines), ["done", "idle", "permission", "error"]);
+}
+
 #[test]
 fn counts_the_sessions_with_a_profile_that_wait_for_an_answer() {
     let mut machines = with_chat();
@@ -3563,6 +3683,7 @@ fn launch_fork_and_resume_carry_the_account_only_when_one_is_picked() {
             account: account.clone(),
             tables: false,
             browser: false,
+            g2rusl: false,
             orchestration: false,
         }),
         json!({"type":"session.launch","requestId":"r1","machine":"m1","cwd":"/a","account":"a1"})
@@ -3875,6 +3996,50 @@ fn reads_the_sidebar_s_items_and_sends_their_change() {
     );
 }
 
+// 4rtofl/Gasho.Daemon#410: the texts of the cards a reply places with a ticket come with its text.
+#[test]
+fn reads_the_cards_of_a_text() {
+    let HubToClient::TranscriptAppend { entries, .. } = read(
+        r#"{"type":"transcript.append","machine":"m1","sessionId":"s1","entries":[
+        {"uuid":"u1","role":"assistant","blocks":[
+            {"type":"text","text":"[g2:6tqf2d]","cards":[{"ticket":"6tqf2d","source":"<Card />","words":"題"}]},
+            {"type":"text","text":"x"},
+            {"type":"text","text":"y","cards":null}
+        ]}]}"#,
+    ) else {
+        panic!()
+    };
+    let cards = |at: usize| match &entries[0].blocks[at] {
+        TranscriptBlock::Text { cards, .. } => cards.clone(),
+        other => panic!("{other:?}"),
+    };
+    let card = &cards(0)[0];
+    assert_eq!(
+        (card.ticket.as_str(), &*card.source, card.words.as_str()),
+        ("6tqf2d", "<Card />", "題")
+    );
+    // An older gasho-daemon sends none.
+    assert!(cards(1).is_empty() && cards(2).is_empty());
+}
+
+// 4rtofl/Gasho.Daemon#410: how far a pull request's CI is.
+#[test]
+fn reads_the_checks_of_a_pull_request() {
+    let item = |checks: Value| -> gasho_gpui_core::state::GitHubRefItem {
+        let mut item = json!({"kind": "pr", "title": "t", "state": "open", "createdAt": "2026-12-20T00:00:00Z"});
+        if !checks.is_null() {
+            item["checks"] = checks;
+        }
+        serde_json::from_value(item).unwrap()
+    };
+    let checks = item(json!({"state": "failure", "done": 9, "total": 14}))
+        .checks
+        .unwrap();
+    assert_eq!((checks.state.as_str(), checks.done, checks.total), ("failure", 9, 14));
+    // An older gasho-daemon's, an issue's, and one with no CI.
+    assert_eq!(item(Value::Null).checks, None);
+}
+
 fn hook(session_id: &str, event: &str, at: f64) -> MachineHookEvent {
     MachineHookEvent {
         machine: "m1".into(),
@@ -3987,4 +4152,133 @@ fn a_snapshot_tells_an_error_by_the_latest_of_its_events_and_notifications() {
         machines.apply(message);
         assert_eq!(stopped(&machines), want, "{told:?} {events:?}");
     }
+}
+
+#[test]
+fn a_failure_borrows_only_its_own_notifications_reason() {
+    use gasho_gpui_core::state::GashoNotification;
+    let mut machines = Machines::default();
+    let error = |at| GashoNotification {
+        at,
+        kind: "error".into(),
+        body: Some("  disk full\n".into()),
+        ..notification("n1", "s1", false)
+    };
+    let snapshot_at = |at| {
+        let mut message = snapshot(vec![with_status(SessionStatus::Idle)]);
+        let HubToClient::Snapshot {
+            notifications, events, ..
+        } = &mut message
+        else {
+            unreachable!()
+        };
+        notifications.push(error(2.));
+        events.push(hook("s1", "StopFailure", at));
+        message
+    };
+    machines.apply(snapshot_at(2.));
+    assert_eq!(
+        machines.failure_of("m1", "s1").unwrap().reason.as_deref(),
+        Some("disk full")
+    );
+    assert!(machines.mark_failure_seen("m1", "s1"));
+    machines.apply(snapshot_at(2.));
+    assert!(machines.is_failure_seen("m1", "s1", 2.));
+    machines.apply(snapshot_at(3.));
+    assert!(machines.seen_failures().is_empty());
+    assert_eq!(machines.failure_of("m1", "s1").unwrap().reason, None);
+    machines.apply(HubToClient::Event {
+        event: MachineHookEvent {
+            summary: Some("  \n".into()),
+            ..hook("s1", "StopFailure", 4.)
+        },
+    });
+    assert!(machines.mark_failure_seen("m1", "s1"));
+    machines.apply(HubToClient::Notification {
+        notification: error(3.),
+    });
+    assert_eq!(machines.failure_of("m1", "s1").unwrap().reason, None);
+    machines.apply(HubToClient::Notification {
+        notification: error(4.),
+    });
+    assert_eq!(
+        machines.failure_of("m1", "s1").unwrap().reason.as_deref(),
+        Some("disk full")
+    );
+    assert!(machines.is_failure_seen("m1", "s1", 4.));
+    machines.apply(HubToClient::Event {
+        event: MachineHookEvent {
+            summary: Some("  timeout ".into()),
+            ..hook("s1", "StopFailure", f64::NAN)
+        },
+    });
+    machines.apply(HubToClient::Notification {
+        notification: error(0.),
+    });
+    let failure = machines.failure_of("m1", "s1").unwrap();
+    assert_eq!((failure.at, failure.reason.as_deref()), (0., Some("timeout")));
+    machines.apply(HubToClient::Notification {
+        notification: error(5.),
+    });
+    machines.apply(HubToClient::Event {
+        event: hook("s1", "StopFailure", 5.),
+    });
+    assert_eq!(
+        machines.failure_of("m1", "s1").unwrap().reason.as_deref(),
+        Some("disk full")
+    );
+    assert!(machines.mark_failure_seen("m1", "s1"));
+    machines.apply(HubToClient::MachineRemoved { id: "m1".into() });
+    assert!(machines.failures().is_empty() && machines.seen_failures().is_empty());
+}
+
+#[test]
+fn only_unseen_failures_without_a_living_parent_are_listed_newest_first() {
+    use gasho_gpui_core::state::living_parent_id;
+    let mut desk: MachineInfo = serde_json::from_value(json!({
+        "id":"m1","name":"desk","connected":true,"sessions":[
+            {"sessionId":"s1","managed":true,"status":"idle","cwd":"/work","previousSessionIds":["old"]},
+            {"sessionId":"s2","managed":true,"status":"idle","cwd":"/work","launchedBy":{"sessionId":"old","cwd":"/work"}},
+            {"sessionId":"s3","managed":true,"status":"idle","cwd":"/work","launchedBy":{"sessionId":"s3","cwd":"/work"}}
+        ]
+    })).unwrap();
+    assert_eq!(living_parent_id(&desk, &desk.sessions[0]), None);
+    assert_eq!(living_parent_id(&desk, &desk.sessions[1]), Some("s1"));
+    assert_eq!(living_parent_id(&desk, &desk.sessions[2]), None);
+    let mut machines = Machines::default();
+    machines.list = vec![desk.clone()].into();
+    let listed = |m: &Machines| {
+        m.sidebar_failures_in(&m.list.worktrees()[0])
+            .into_iter()
+            .map(|f| f.session_id)
+            .collect::<Vec<_>>()
+    };
+    for (id, at) in [("s1", 1.), ("s2", 4.), ("s3", 2.)] {
+        machines.apply(HubToClient::Event {
+            event: hook(id, "StopFailure", at),
+        });
+    }
+    assert_eq!(listed(&machines), ["s3", "s1"]);
+    assert!(machines.mark_failure_seen("m1", "s3"));
+    assert!(!machines.mark_failure_seen("m1", "s3"));
+    assert_eq!(listed(&machines), ["s1"]);
+    assert!(machines.mark_failure_seen("m1", "s1"));
+    assert!(stopped(&machines));
+    assert!(listed(&machines).is_empty());
+    machines.apply(HubToClient::Event {
+        event: hook("s1", "UserPromptSubmit", 3.),
+    });
+    assert!(!stopped(&machines));
+    machines.apply(HubToClient::Event {
+        event: hook("s1", "StopFailure", 5.),
+    });
+    assert_eq!(listed(&machines), ["s1"]);
+    desk.sessions.remove(0);
+    assert_eq!(living_parent_id(&desk, &desk.sessions[0]), None);
+    machines.list = vec![desk].into();
+    assert_eq!(listed(&machines), ["s2"]);
+    machines.apply(HubToClient::Event {
+        event: hook("s3", "StopFailure", 4.),
+    });
+    assert_eq!(listed(&machines), ["s2", "s3"]);
 }

@@ -12,7 +12,7 @@ use gasho_gpui::i18n;
 use gasho_gpui::state::CommandResult;
 use gpui::Context;
 
-use super::super::{MAX_INPUT, NotSent, Root, Screen, failed, over_limit};
+use super::super::{MAX_INPUT, NotSent, Picks, Root, Screen, failed, over_limit};
 use super::Of;
 
 impl Root {
@@ -23,6 +23,12 @@ impl Root {
             return;
         }
         let can_attach = self.can_attach_open();
+        // All that is picked in the message box goes with them, as with a message, but the goal: what is written there is
+        // one, and not they.
+        let picks = Picks {
+            goal: None,
+            ..self.detail_ref().map(|detail| detail.picks.clone()).unwrap_or_default()
+        };
         let browser = self.browser(cx);
         let (text, files) = {
             let stack = browser.read(cx).comments.stacks.get(of);
@@ -41,7 +47,7 @@ impl Root {
         };
         let sent = (self.comments_sendable(&text))
             .and_then(|()| self.sendable(&text, &files))
-            .and_then(|()| self.deliver(text, files.clone(), cx));
+            .and_then(|()| self.deliver(text, files.clone(), picks, cx));
         match sent {
             Ok(mut sending) => {
                 sending.attachments = files;

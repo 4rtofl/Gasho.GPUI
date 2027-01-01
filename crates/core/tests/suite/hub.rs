@@ -665,6 +665,27 @@ fn takes_media_up_to_the_limit() {
     assert_eq!(MAX_MEDIA_BYTES, 10 * 1024 * 1024);
 }
 
+// gasho-hub answers a Range with 206, and an empty file, which has none of it, with 416. What answers with the whole file
+// is not read further.
+#[test]
+fn reads_the_start_of_media_alone() {
+    let start = |status, body: &'static str| {
+        let server = Server::start(move |_| image(status, "image/heic", body));
+        let (agent, device) = (hub::agent(), device());
+        let read = hub::fetch_media_start(&agent, &server.url, &device, "m1", "s1", "/a.heic", 4);
+        let read = block_on(read);
+        assert_eq!(server.requests()[0].header("range"), Some("bytes=0-3"));
+        assert_eq!(server.requests()[0].header("cookie"), Some("gasho_device=dev1.tok1"));
+        read
+    };
+    assert_eq!(start(206, "1234"), Ok(b"1234".to_vec()));
+    assert_eq!(start(206, "12"), Ok(b"12".to_vec()));
+    assert_eq!(start(200, "123456"), Ok(b"1234".to_vec()));
+    assert_eq!(start(416, "range not satisfiable"), Ok(Vec::new()));
+    assert_eq!(start(401, ""), Err(Error::Unauthorized));
+    assert!(matches!(start(404, "ファイルがありません。"), Err(Error::Other(_))));
+}
+
 #[test]
 fn refuses_media_whose_length_is_over_the_limit() {
     let server = Server::start(|_| image(200, "image/png", "123456"));
@@ -678,7 +699,7 @@ fn refuses_media_whose_length_is_over_the_limit() {
             "/a.png",
             5
         )),
-        Err(Error::Other(_))
+        Err(Error::TooLarge(5))
     ));
 }
 
@@ -697,7 +718,7 @@ fn refuses_media_whose_body_is_over_the_limit() {
             "/a.png",
             5
         )),
-        Err(Error::Other(_))
+        Err(Error::TooLarge(5))
     ));
     let server =
         Server::start(|_| image(200, "image/png", "5\r\n12345\r\n0\r\n\r\n").header("transfer-encoding", "chunked"));
@@ -853,6 +874,52 @@ fn the_size_of_a_file_is_told_without_reading_it() {
         )),
         Err(Error::Unauthorized)
     );
+}
+
+// Condition 3 of 4rtofl/Gasho.GPUI#742: a video is asked for a part at a time.
+#[test]
+fn a_part_of_a_file_is_read_and_anything_but_that_part_refused() {
+    use std::sync::Arc;
+
+    let server = Server::start(|request| match request.path.as_str() {
+        "/media/m1/s1?path=%2Fa%20b.mp4" => image(206, "video/mp4", "cde"),
+        "/media/m1/s1?path=%2Fwhole.mp4" => image(200, "video/mp4", "abcdefgh"),
+        "/media/m1/s1?path=%2Fshort.mp4" => image(206, "video/mp4", "c"),
+        "/media/m1/s1?path=%2Fgone.mp4" => image(404, "text/plain", "ファイルがありません。"),
+        _ => image(401, "text/plain", ""),
+    });
+    let part = |path: &str, length| {
+        block_on(hub::fetch_media_range(
+            &hub::agent(),
+            &server.url,
+            &device(),
+            "m1",
+            "s1",
+            path,
+            2,
+            length,
+            &Arc::default(),
+        ))
+    };
+    assert_eq!(part("/a b.mp4", 3), Ok(b"cde".to_vec()));
+    let request = &server.requests()[0];
+    assert_eq!(request.method, "GET");
+    assert_eq!(request.header("range"), Some("bytes=2-4"));
+    assert_eq!(request.header("cookie"), Some("gasho_device=dev1.tok1"));
+    assert_eq!(part("/a b.mp4", 0), Ok(Vec::new()));
+    assert_eq!(server.requests().len(), 1, "nothing is asked for nothing");
+
+    for (path, said) in [
+        ("/whole.mp4", "途中から"),
+        ("/short.mp4", "変わりました"),
+        ("/gone.mp4", "404"),
+    ] {
+        match part(path, 3) {
+            Err(Error::Other(message)) => assert!(message.contains(said), "{path}: {message}"),
+            other => panic!("{path}: {other:?}"),
+        }
+    }
+    assert_eq!(part("/other.mp4", 3), Err(Error::Unauthorized));
 }
 
 // 4rtofl/Gasho.Epic#1260: closing the Viewer ends the reading, and gasho-hub's with it.

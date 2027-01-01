@@ -160,7 +160,6 @@ pub(super) struct Views {
     apps: app::Apps,
     bubble: bubble::Bubble,
     pages: pages::Pages,
-    toasts: screen::Toasts,
     notices: notices::Notices,
     origins: origin::Origins,
     told: told::Told,
@@ -748,6 +747,10 @@ impl Root {
             Said::AskGone => self.plugin_question_gone(&instance, cx),
             Said::Keep => self.keep_plugin_views(cx),
             Said::Widths => self.plugin_widths_changed(&view, cx),
+            Said::Failed(why) => {
+                let plugin = view.read(cx).key.plugin.clone();
+                self.plugin_failed_once(&plugin, why, cx);
+            }
             Said::DraftsSent(sent) => {
                 let owner = view.read(cx).owner();
                 self.plugin_drafts_sent(&owner, &instance, sent, cx);

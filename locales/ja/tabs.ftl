@@ -23,6 +23,8 @@ tabs-background = バックグラウンドで { $count } 件実行中
 tabs-order-not-saved = タブの並びを保存できませんでした。{ $error }
 tabs-not-pinned = タブを固定できませんでした。
 tabs-not-unpinned = タブの固定を解除できませんでした。
+# The one tab of the sessions a Reaction started.
+tabs-reaction = Reaction
 
 ## The past conversations, under the button before the tabs
 

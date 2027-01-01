@@ -65,6 +65,8 @@ pub const VIOLET_300: Shade = Shade::washing(0xc4b4ff, 0x7008e7);
 pub const VIOLET_400: Shade = Shade::washing(0xa684ff, 0x7f22fe);
 pub const VIOLET_600: u32 = 0x7f22fe;
 pub const INDIGO_600: u32 = 0x4f39f6;
+pub const PINK: Shade = Shade::washing(0xf6339a, 0xe60076);
+pub const PINK_300: Shade = Shade::washing(0xfda5d5, 0xc6005c);
 pub const BLUE_300: Shade = Shade::washing(0x8ec5ff, 0x1447e6);
 pub const BLUE_400: Shade = Shade::washing(0x51a2ff, 0x155dfc);
 // red-400 is DESTRUCTIVE.
@@ -354,6 +356,49 @@ pub fn button_marked(
         .when(!enabled, |b| b.opacity(0.5))
         .when(enabled, |b| b.cursor_pointer())
         .hover_now(move |b| if enabled { b.opacity(0.9) } else { b })
+}
+
+/// [`button`], as high as the buttons of a dialog.
+pub fn large_button(
+    id: impl Into<ElementId>,
+    label: impl Into<SharedString>,
+    enabled: bool,
+) -> Hovered<gpui::Stateful<gpui::Div>> {
+    button(id, label, enabled).h(px(36.)).px(px(14.)).rounded(px(RADIUS_LG))
+}
+
+/// The button beside a [`large_button`], in a line with nothing on its ground: the one that leaves things as they are.
+pub fn outline_button(
+    id: impl Into<ElementId>,
+    label: impl Into<SharedString>,
+    enabled: bool,
+) -> Hovered<gpui::Stateful<gpui::Div>> {
+    // Not on `quiet_button`, which has its own hover colors.
+    let id = id.into();
+    div()
+        .debug_selector(|| id.to_string())
+        .id(id)
+        .h(px(36.))
+        .px(px(14.))
+        .flex()
+        .flex_none()
+        .whitespace_nowrap()
+        .items_center()
+        .justify_center()
+        .gap_1()
+        .rounded(px(RADIUS_LG))
+        .border_1()
+        .border_color(border())
+        .tw_text_sm()
+        .font_weight(gpui::FontWeight::MEDIUM)
+        .text_color(FOREGROUND())
+        .child(label.into())
+        .when(!enabled, |b| b.opacity(0.5))
+        .when(enabled, |b| b.cursor_pointer())
+        .hover_colors(HoverColors::default().bg(
+            alpha(HIGHLIGHT(), 0),
+            alpha(HIGHLIGHT(), if enabled { 0xff } else { 0 }),
+        ))
 }
 
 /// A secondary button, for what is less often pressed.

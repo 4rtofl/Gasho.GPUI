@@ -45,6 +45,7 @@ impl Root {
                 request_id,
                 waited,
                 text: message.text,
+                goal: None,
                 attachments: AttachmentQueue::default(),
                 thumbs: HashMap::new(),
                 after: message.after,

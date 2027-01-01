@@ -21,6 +21,7 @@ tabs-background = { $count } tugas berjalan di latar belakang
 tabs-order-not-saved = Gagal menyimpan urutan tab. { $error }
 tabs-not-pinned = Gagal menyematkan tab.
 tabs-not-unpinned = Gagal melepas sematan tab.
+tabs-reaction = Reaction
 
 ## The past conversations, under the button before the tabs
 

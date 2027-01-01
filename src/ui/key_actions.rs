@@ -10,6 +10,7 @@
 //! rings and the plugins' views hear every key. [`take_keys`] and [`take_copy`] look the keys up and dispatch the actions
 //! where the window has always taken its keys instead.
 
+use gasho_gpui::selectable_list::Key;
 use gpui::{Action, App, ClipboardItem, Context, Entity, InteractiveElement, KeyDownEvent, Keystroke, Window, actions};
 
 use super::key_bindings::{KeyBindings, Stage};
@@ -173,7 +174,10 @@ impl Root {
             // The table in the file panel copies the cell picked in it.
             None
         } else {
-            self.picked_text(cx)
+            let files = &self.dock.read(cx).files;
+            // Shown as its text, a notebook has nothing picked that is seen.
+            let drawn = || files.view.picked_text(cx).filter(|_| !files.source);
+            self.picked_text(cx).or_else(drawn)
         };
         match picked {
             Some(text) => cx.write_to_clipboard(ClipboardItem::new_string(text)),
@@ -347,7 +351,9 @@ impl Root {
         }
         let viewing = !self.modal_open(cx) && self.viewing();
         if viewing {
-            self.close_viewed(cx);
+            if !trial::leave_full_screen(self, cx) {
+                self.close_viewed(cx);
+            }
             return true;
         }
         if self.accounts_page(cx).open {
@@ -483,7 +489,7 @@ impl Root {
         }
         match (key, aside) {
             ("up" | "down", _) if alone && self.palette_open(cx) => {
-                self.step_palette(if key == "up" { -1 } else { 1 }, cx);
+                self.step_palette(if key == "up" { Key::Up } else { Key::Down }, cx);
                 true
             }
             // Not in a dialog or a menu over the screen (gasho-web's `overScreen`).

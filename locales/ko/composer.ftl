@@ -19,6 +19,7 @@ composer-model-api-note = API 연결의 모델(전환할 수 없음)
 
 composer-model-others = 다른 모델
 composer-switches-on-send = 보낼 때 전환합니다
+composer-switches-on-send-simplify = 보낼 때 전환합니다(응답 간소화: 켬)
 composer-switches-on-send-to = 보낼 때 { $names }(으)로 전환합니다
 composer-effort-low = 속도 우선
 composer-effort-medium = 표준
@@ -28,6 +29,9 @@ composer-effort-max = 최대한 깊이 생각
 composer-effort-and-ultracode = Effort 및 Ultracode
 composer-tools-heading = 도구
 composer-tools-both = Ultracode 및 Fast
+composer-tools-simplify = 응답 간소화
+composer-tools-simplify-on = 응답 간소화(켬)
+composer-tools-goal = 목표
 
 ## The message box
 
@@ -110,6 +114,7 @@ composer-schedule-change = 변경
 composer-schedule-cancel = 취소
 composer-schedule-dismiss = 지우기
 composer-schedule-no-files = 첨부 파일이 있는 메시지는 예약할 수 없습니다. 첨부 파일을 제거하거나 ‘예약 안 함’을 선택하세요.
+composer-schedule-no-goal = 목표는 예약할 수 없습니다. 목표를 끄거나 ‘예약 안 함’을 선택하세요.
 composer-schedule-past = 보낼 시간이 지났습니다. 다른 시간을 선택하세요.
 composer-schedule-not-kept = 예약하지 못했습니다.
 composer-schedule-not-canceled = 취소하지 못했습니다.

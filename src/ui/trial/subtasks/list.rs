@@ -8,20 +8,21 @@
 use gasho_gpui::i18n;
 use gasho_gpui::trial::orchestration::subtasks::{self, Doing, Outcome, Row, Task};
 use gasho_gpui::usage::{elapsed_time, elapsed_time_changes, now_ms};
-use gpui::{AnyElement, Context, Div, FontWeight, SharedString, div, prelude::*, px, relative};
+use gpui::{AnyElement, Context, Div, FontWeight, Hsla, SharedString, div, prelude::*, px, relative};
 
 use super::super::super::accordion::smooth_accordion;
 use super::super::super::agent_activity::asking_label;
 use super::super::super::anim::{self, Slots};
 use super::super::super::clock::Clock;
 use super::super::super::detail::{chat_px, place};
-use super::super::super::reply_card::{Drawn, Turn, list_heading, row_button};
+use super::super::super::reply_card::{CardsOf, Drawn, Turn, list_heading, row_button};
 use super::super::super::scrollbar::ScrollbarsExt as _;
 use super::super::super::session_tabs::agent_mark_sized;
 use super::super::super::tab_stops::{Stop, act};
 use super::super::super::theme::*;
 use super::super::super::touch::{ScrollsDown as _, prompt};
 use super::super::super::{Live, Root, tooltip};
+use super::used;
 
 /// The subtasks the cards of a conversation tell of: none but in a session's own ([`delegated`]).
 #[derive(Clone, Debug, Default, PartialEq)]
@@ -33,9 +34,9 @@ pub(in crate::ui) struct Delegated {
 }
 
 impl Delegated {
-    fn at_work(&self) -> Vec<&Row> {
+    fn listed(&self) -> Vec<&Row> {
         (self.orchestrator.iter())
-            .flat_map(|session| subtasks::at_work(&self.rows, session))
+            .flat_map(|session| subtasks::at_work(&self.rows, session).chain(subtasks::failed(&self.rows, session)))
             .collect()
     }
 }
@@ -47,20 +48,19 @@ pub(in crate::ui) fn delegated(live: &Live) -> Delegated {
     };
     Delegated {
         orchestrator: Some(session.session_id.clone()),
-        rows: subtasks::rows(machine, &live.machines.events, &live.subtasks.stops),
+        rows: subtasks::rows(machine, &live.machines, &live.subtasks.stops),
     }
 }
 
-/// How many sessions the open one handed work to are at it.
+/// The count for the background toggle includes failures even after the last worker stops.
 pub(in crate::ui) fn subtasks_at_work(live: &Live) -> usize {
-    delegated(live).at_work().len()
+    delegated(live).listed().len()
 }
 
-/// The subtasks at work, under a heading of their own in the box of the work in the background, of the turn `key`: none
-/// while none is.
+/// Fold the list when only failures remain so they stay reachable without filling the conversation.
 pub(in crate::ui) fn subtask_list(key: &str, drawn: &Drawn<'_>, cx: &Context<Root>) -> Option<AnyElement> {
     let live = &drawn.cards.live;
-    let rows = live.delegated.at_work();
+    let rows = live.delegated.listed();
     if rows.is_empty() {
         return None;
     }
@@ -72,13 +72,53 @@ pub(in crate::ui) fn subtask_list(key: &str, drawn: &Drawn<'_>, cx: &Context<Roo
         connected: live.connected,
         stop: &|id| drawn.detail.stops.stop(id, cx),
     };
+    let body = div()
+        .flex()
+        .flex_col()
+        .children(rows.iter().map(|row| list.row(row, cx)));
+    if rows.iter().all(|row| row.failure.is_some()) {
+        let fold = format!("failed-subtasks-{key}");
+        let open = drawn.detail.toggled.contains(&fold);
+        let stop = drawn.detail.stops.stop(fold.clone(), cx);
+        let toggle = {
+            let fold = fold.clone();
+            act(cx, move |root, _, cx| root.toggle_fold(&fold, cx))
+        };
+        let accordion = smooth_accordion(
+            SharedString::from(fold.clone()),
+            div()
+                .flex()
+                .gap_2()
+                .text_size(chat_px(13., drawn.scale))
+                .child(i18n::text("conversation-subtasks"))
+                .child(
+                    div()
+                        .text_color(DESTRUCTIVE_ON_RED())
+                        .child(i18n::text("sidebar-state-failed")),
+                ),
+            open,
+            true,
+            move |_, window, cx| toggle(window, cx),
+            body,
+            cx,
+        )
+        .focus_handle(&stop.focus);
+        return Some(
+            stop.drawn(div().id(SharedString::from(format!("{fold}-line"))))
+                .debug_selector(|| "failed-subtasks".into())
+                .flex()
+                .flex_col()
+                .child(accordion)
+                .into_any_element(),
+        );
+    }
     Some(
         div()
             .debug_selector(|| "subtasks".into())
             .flex()
             .flex_col()
             .child(list.heading(rows.len()))
-            .children(rows.into_iter().map(|row| list.row(row, cx)))
+            .child(body)
             .into_any_element(),
     )
 }
@@ -89,7 +129,7 @@ fn over_box(live: &Live, offers: bool) -> Vec<Row> {
     let Some(detail) = live.detail.as_ref().filter(|_| offers) else {
         return Vec::new();
     };
-    (delegated(live).at_work().into_iter())
+    (delegated(live).listed().into_iter())
         .filter(|row| detail.background_open || row.doing == Doing::Asking)
         .cloned()
         .collect()
@@ -210,7 +250,12 @@ impl Rows<'_> {
                     .text_color(MUTED_ON_GRAY())
                     .child(tool)
             }));
-        let state = if row.doing == Doing::Asking {
+        let state = if row.failure.is_some() {
+            row_state(row, self.id("failure", session), |part| {
+                format!("subtask-{part}-{session}")
+            })
+            .tw_text_xs_by(scale)
+        } else if row.doing == Doing::Asking {
             div()
                 .debug_selector(selector("asking", session))
                 .tw_text_xs_by(scale)
@@ -221,7 +266,7 @@ impl Rows<'_> {
                 .debug_selector(selector("working", session))
                 .child(place(spinner.reduced_to(0.), self.layer))
         };
-        let since = row.since.map(|since| {
+        let since = row.since.filter(|_| row.failure.is_none()).map(|since| {
             let now = self.clock.now;
             self.clock
                 .changes_at(elapsed_time_changes(since, now).max(now + 10_000.));
@@ -232,31 +277,31 @@ impl Rows<'_> {
                 .tabular_nums()
                 .child(elapsed_time(since, now))
         });
-        let stop_id = self.id("stop", session);
-        let stop = {
-            let session = session.to_owned();
-            (self.connected && !row.stopping).then(|| act(cx, move |root, _, cx| root.stop_subtask(&session, cx)))
-        };
-        let buttons = [
-            open_button(
-                self.id("open", session),
-                selector("open", session),
-                session,
-                self.stop,
-                cx,
-            ),
+        let open = open_button(
+            self.id("open", session),
+            selector("open", session),
+            session,
+            self.stop,
+            cx,
+        );
+        let stop_button = row.at_work().then(|| {
+            let stop_id = self.id("stop", session);
+            let stop = {
+                let session = session.to_owned();
+                (self.connected && !row.stopping).then(|| act(cx, move |root, _, cx| root.stop_subtask(&session, cx)))
+            };
             row_button(
                 div()
                     .id(stop_id.clone())
                     .debug_selector(selector("stop", session))
                     .tooltip(tooltip::text(i18n::text("conversation-subtask-stop-tip"))),
                 stop_label(row.stopping),
-                (alpha(RED_500, 0x1a).into(), DESTRUCTIVE_ON_RED().into()),
+                stop_lit(),
                 &(self.stop)(stop_id),
                 stop,
             )
-            .into_any_element(),
-        ];
+            .into_any_element()
+        });
         div()
             .debug_selector({
                 let selector = format!("subtask-{session}");
@@ -282,7 +327,8 @@ impl Rows<'_> {
                             .gap_2()
                             .child(state.flex_none())
                             .children(since)
-                            .children(buttons),
+                            .child(open)
+                            .children(stop_button),
                     ),
             )
             .children(row.error.clone().map(|error| {
@@ -296,7 +342,7 @@ impl Rows<'_> {
 }
 
 /// How large the mark of a subtask's agent is.
-const AGENT: f32 = 16.;
+pub(super) const AGENT: f32 = 16.;
 
 /// What the tests find `part` of the row of `session` by.
 fn selector(part: &str, session: &str) -> impl FnOnce() -> String + use<> {
@@ -312,6 +358,11 @@ pub(super) fn stop_label(stopping: bool) -> SharedString {
         "conversation-subtask-stop"
     })
     .into()
+}
+
+/// The ground and the ink of the button that stops a subtask, under the pointer.
+pub(super) fn stop_lit() -> (Hsla, Hsla) {
+    (alpha(RED_500, 0x1a).into(), DESTRUCTIVE_ON_RED().into())
 }
 
 /// The button `id` that opens the conversation of `session` in the panel beside its orchestrator's.
@@ -333,8 +384,13 @@ fn open_button(
     .into_any_element()
 }
 
+/// Whether the reply of `turn` lists the sessions it handed work to ([`with_delegated`]).
+pub(in crate::ui) fn lists_delegated(turn: &Turn<'_>, cards: &CardsOf) -> bool {
+    cards.live.delegated.orchestrator.is_some() && !turn.delegated_answers().is_empty()
+}
+
 /// `body`, the rows of `turn` that are not steps, under the line of the subtasks handed out in it, if any were: folded,
-/// it says how many; open, it lists them all, those over too.
+/// it says how many; open, it lists them all, those over too. Not where they are listed under the turn's card.
 pub(in crate::ui) fn with_delegated(
     turn: &Turn<'_>,
     mut body: Vec<AnyElement>,
@@ -342,12 +398,18 @@ pub(in crate::ui) fn with_delegated(
     cx: &Context<Root>,
 ) -> Vec<AnyElement> {
     let delegated = &drawn.cards.live.delegated;
-    if delegated.orchestrator.is_none() {
+    if delegated.orchestrator.is_none() || used::listed_under(turn, drawn.cards) {
         return body;
     }
-    let tasks: Vec<Task> = (turn.answers_of(subtasks::is_delegate).into_iter())
-        .flat_map(subtasks::tasks)
-        .collect();
+    let answers = turn.delegated_answers();
+    if answers.is_empty() {
+        return body;
+    }
+    let cache = &drawn.detail.transcript_cache;
+    let mut tasks: Vec<Task> = Vec::new();
+    for result in &answers {
+        tasks.extend_from_slice(&cache.delegated_tasks(result));
+    }
     if tasks.is_empty() {
         return body;
     }
@@ -391,6 +453,41 @@ pub(in crate::ui) fn with_delegated(
     body
 }
 
+pub(super) fn row_state(row: &Row, id: SharedString, selector: impl FnOnce(&str) -> String) -> Div {
+    let Some(failure) = &row.failure else {
+        return state(row.doing, selector);
+    };
+    let selector = selector("failed");
+    div()
+        .debug_selector(move || selector)
+        .text_color(DESTRUCTIVE_ON_RED())
+        .child(
+            div()
+                .id(id)
+                .child(i18n::text("sidebar-state-failed"))
+                .when_some(failure.reason.clone(), |label, reason| {
+                    label.tooltip(tooltip::text(reason))
+                }),
+        )
+}
+
+/// How a subtask goes, in words, which the tests find by what `selector` makes of it.
+pub(in crate::ui) fn state(doing: Doing, selector: impl FnOnce(&str) -> String) -> Div {
+    let (part, said) = match doing {
+        Doing::Asking => ("asking", None),
+        Doing::Working => ("working", Some("conversation-subtask-working")),
+        Doing::Stopped => ("stopped", Some("conversation-subtask-stopped")),
+        Doing::Ended(Outcome::Done) => ("done", Some("conversation-subtask-done")),
+        Doing::Ended(Outcome::Failed) => ("failed", Some("conversation-subtask-unfinished")),
+    };
+    let selector = selector(part);
+    let state = div().debug_selector(move || selector);
+    match said {
+        Some(said) => state.text_color(MUTED_FG()).child(i18n::text(said)),
+        None => state.child(asking_label()),
+    }
+}
+
 /// The `n`th subtask handed out in the turn `key`: its agent, its name and how it goes, with the button that opens it;
 /// its name alone once its session is gone, and why it could not be started.
 fn task_row(key: &str, n: usize, task: &Task, rows: &[Row], drawn: &Drawn<'_>, cx: &Context<Root>) -> Div {
@@ -400,18 +497,10 @@ fn task_row(key: &str, n: usize, task: &Task, rows: &[Row], drawn: &Drawn<'_>, c
         move || selector
     };
     let row = task.row(rows);
-    let said = |part: &str, id: &str| {
-        div()
-            .debug_selector(selector(part))
-            .text_color(MUTED_FG())
-            .child(i18n::text(id))
-    };
-    let state = row.map(|row| match row.doing {
-        Doing::Asking => div().debug_selector(selector("asking")).child(asking_label()),
-        Doing::Working => said("working", "conversation-subtask-working"),
-        Doing::Stopped => said("stopped", "conversation-subtask-stopped"),
-        Doing::Ended(Outcome::Done) => said("done", "conversation-subtask-done"),
-        Doing::Ended(Outcome::Failed) => said("failed", "conversation-subtask-unfinished"),
+    let state = row.map(|row| {
+        row_state(row, format!("delegated-state-{key}-{n}").into(), |part| {
+            format!("delegated-{part}-{n}")
+        })
     });
     let agent = row.map(|row| row.agent.as_str()).or(task.agent.as_deref());
     let mark = agent

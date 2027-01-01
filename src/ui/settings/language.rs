@@ -2,10 +2,10 @@
 //
 // SPDX-License-Identifier: MPL-2.0
 
-//! 「言語」 in 設定 › 表示 (the trial feature display-language, 4rtofl/Gasho.Epic#1286, Gasho Canary's alone): the languages
-//! the screens can be in, searched and looked at in a list, and beside it the one looked at, with a small picture of the
-//! home screen in it. Its button puts the screens in it at once, and keeps it on this device. Until one is picked, the
-//! OS's is followed.
+//! 「言語」 in 設定 › 言語 (the trial feature display-language, 4rtofl/Gasho.Epic#1286, #2179, Gasho Canary's alone):
+//! the languages the screens can be in, searched and looked at in a list, and beside it the one looked at, with a small
+//! picture of the home screen in it. Its button puts the screens in it at once, and keeps it on this device. Until one
+//! is picked, the OS's is followed.
 
 use gasho_gpui::config::Config;
 use gasho_gpui::i18n::{self, ENGLISH, JAPANESE, Language, resolve};
@@ -14,6 +14,7 @@ use gpui::{
     App, Context, Div, Entity, Focusable, FontWeight, KeyDownEvent, Role, ScrollHandle, SharedString, Window, div,
     point, prelude::*, px, relative,
 };
+use std::borrow::Cow;
 use std::cell::OnceCell;
 
 use super::super::anim::{HoverColors, HoverColorsExt};
@@ -125,15 +126,32 @@ fn finds(query: &str, language: &Language) -> bool {
     matches_query(query, &[language.tag, language.name, &japanese, &english, &used])
 }
 
-/// What 「設定を探す」 finds the card by, besides the words of 「表示」: its name in both languages, whichever is used, and
-/// the languages'.
+/// What the row of 「言語」 in the list of the settings says under its name: the language picked, or that the OS's is
+/// followed.
+pub(in crate::ui) fn summary(picker: &Picker) -> String {
+    match picker.picked {
+        Some(language) => language.name.to_owned(),
+        None => i18n::text("language-of-os").into_owned(),
+    }
+}
+
+/// What 「設定を探す」 finds 「言語」 by, besides its name in the language used: its name in Japanese and English, and
+/// the languages' in themselves, in Japanese, in English and in the language used.
 pub(in crate::ui) fn words() -> String {
+    let used = i18n::in_use();
     let card = [&JAPANESE, &ENGLISH].map(|of| of.text("language"));
-    let names = LANGUAGES.iter().map(|language| language.name.into());
+    let names = LANGUAGES.iter().flat_map(|language| {
+        [
+            Cow::from(language.name),
+            language.name_in(&JAPANESE),
+            language.name_in(&ENGLISH),
+            language.name_in(used),
+        ]
+    });
     card.into_iter().chain(names).collect::<Vec<_>>().join(" ")
 }
 
-/// The card, under 「テーマ」 in 「表示」.
+/// The card, in 「言語」.
 pub(in crate::ui) fn language_card(page: &Page, cx: &Context<Root>) -> Div {
     let beside = modal::section_width(page) >= BESIDE;
     let body = if beside {
@@ -463,7 +481,7 @@ fn picture(language: &'static Language) -> Div {
         )
 }
 
-/// The field that searches the languages, while the card is shown.
+/// The field that searches the languages, while 「言語」 is shown.
 pub(in crate::ui) fn field<'a>(root: &'a Root, cx: &App) -> Option<&'a Entity<TextInput>> {
     let Screen::Connected(live) = &root.screen else {
         return None;
@@ -471,10 +489,16 @@ pub(in crate::ui) fn field<'a>(root: &'a Root, cx: &App) -> Option<&'a Entity<Te
     if !trial::settings_shown(root) {
         return None;
     }
-    let rows = categories(live, root.chat_text_size, &root.notify, root.ctrl_enter_send);
+    let rows = categories(
+        live,
+        root.chat_text_size,
+        &root.notify,
+        root.ctrl_enter_send,
+        Some(summary(&root.language)),
+    );
     let nav = &root.settings_page(cx).nav;
     let shown = nav.shown(&rows, trial::settings_narrow(&root.sidebar))?;
-    (shown.id == Category::Display).then_some(&root.language.search)
+    (shown.id == Category::Language).then_some(&root.language.search)
 }
 
 /// Esc in the field, as in 「設定を探す」: it clears what was typed, then leaves the field. Whether the field had the keys.
@@ -527,7 +551,7 @@ impl Root {
         put_in(self.language.language_of(picked));
         fonts::set_in(i18n::in_use().tag);
         set_egpui_theme(cx);
-        reading::turn(window);
+        reading::turn(window, cx);
         // Made in the language before: the sample of a conversation.
         self.change_settings(cx, |settings| settings.sample = OnceCell::new());
         self.language.error = self

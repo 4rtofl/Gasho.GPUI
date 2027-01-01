@@ -9,7 +9,7 @@
 use gpui::{AnyElement, App, Context, Empty, Render, RenderOnce, WeakEntity, Window, div, prelude::*};
 
 use super::super::{Root, Route, Screen, trial};
-use super::{TabSort, render_tabs, render_worktree_tabs};
+use super::{TabSort, reaction_tab, render_tabs, render_worktree_tabs};
 
 pub(in crate::ui) struct SessionTabsView {
     root: WeakEntity<Root>,
@@ -93,6 +93,13 @@ impl Root {
             }
             _ => return Empty.into_any_element(),
         };
-        div().size_full().flex().flex_col().child(row).into_any_element()
+        let runs = reaction_tab::render_runs(live, tabs, narrow, cx);
+        div()
+            .size_full()
+            .flex()
+            .flex_col()
+            .child(row)
+            .children(runs)
+            .into_any_element()
     }
 }

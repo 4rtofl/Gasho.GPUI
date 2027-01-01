@@ -40,7 +40,7 @@ use super::super::{
         MUTED_FG, NEUTRAL_600, RADIUS_2XL, RADIUS_LG, RADIUS_XL, RED_400, SURFACE, TwText, alpha, border, border_hover,
         button, command_line, rgb, spinning,
     },
-    tooltip, window_controls,
+    tooltip, trial, window_controls,
 };
 use super::{Devices, UPDATES_ITEM, register::RegisterTab};
 
@@ -78,10 +78,12 @@ pub(in crate::ui) struct AppUpdate {
 
 /// The page, as gasho-web's `DevicesCards`. What goes on moving in it is laid out in `over`, drawn over it; `viewport`
 /// is the window's width, which gasho-web's `sm:` and `md:` go by, and `room` what the sidebar leaves the page, which the
-/// sentence at the top goes by.
+/// sentence at the top goes by. `together`: what Gasho Canary keeps of updating all at once.
+#[allow(clippy::too_many_arguments)]
 pub(in crate::ui) fn render(
     live: &Live,
     devices: &Devices,
+    together: &trial::Together,
     app: AppUpdate,
     viewport: f32,
     room: f32,
@@ -109,6 +111,8 @@ pub(in crate::ui) fn render(
             failure: all.and_then(|a| a.failures.get(&key)).map(String::as_str),
         }
     };
+    // What a run of all at once gave up on (Gasho Canary's update-together), where 「すべて更新」 tells of none.
+    let gave_up = |machine: Option<&str>| trial::update_together_failure(together, machine);
     let hub = devices_cards::hub_part(server, connected, &part_of(None), clock);
     let machine_parts: Vec<Part> = (machines.list.iter())
         .map(|m| devices_cards::machine_part(m, &part_of(Some(m.id.as_str())), clock))
@@ -139,8 +143,17 @@ pub(in crate::ui) fn render(
         },
         clock,
     );
+    let (summary, count) = trial::update_together_summary(
+        live,
+        together,
+        summary,
+        targets.len(),
+        parts.iter().any(|part| part.manual.is_some()),
+    );
     let waiting = |machine: Option<&str>| running && all.is_some_and(|a| a.waits(machine));
-    let failure = |machine: Option<&str>| all.and_then(|a| a.failures.get(&machine.map(str::to_owned))).cloned();
+    let failure = |machine: Option<&str>| {
+        (all.and_then(|a| a.failures.get(&machine.map(str::to_owned))).cloned()).or_else(|| gave_up(machine))
+    };
     let changes = changes_url(machines, &targets);
     let checking = latest.is_some_and(|l| l.checking);
 
@@ -265,7 +278,7 @@ pub(in crate::ui) fn render(
                 .gap_3()
                 .children(
                     list.iter()
-                        .map(|s| screens::senju_card(live, devices, s, wide, over, cx)),
+                        .map(|s| screens::senju_card(live, devices, together, s, wide, clock, over, cx)),
                 )
                 .into_any_element()
         };
@@ -317,7 +330,7 @@ pub(in crate::ui) fn render(
         ))
         .child(item(summary_panel(
             &summary,
-            targets.len(),
+            count,
             changes,
             checking,
             running,
@@ -1163,7 +1176,7 @@ pub(in crate::ui) fn card_items(live: &Live, card: Option<&str>, running: bool) 
             bulk_update::daemon_update_to(m, latest),
             previous(m.update.as_ref().filter(|_| m.connected)),
         ),
-        None => vec![],
+        None => trial::senju_update_items(live, id, running),
     };
     updates.into_iter().chain(device).collect()
 }
@@ -1215,7 +1228,10 @@ impl Root {
     /// Does what an item of a card's 「…」 does.
     pub(in crate::ui) fn run_card_action(&mut self, action: MenuAction, window: &mut Window, cx: &mut Context<Self>) {
         match action {
-            MenuAction::DeviceUpdate(target) => self.confirm_device_action(super::UpdateAsk::One(target), window, cx),
+            MenuAction::DeviceUpdate(target) => {
+                let ask = trial::update_ask(self, target);
+                self.confirm_device_action(ask, window, cx)
+            }
             MenuAction::DeviceRename(id) => {
                 if let Some(device) = self.card_device(&id, cx) {
                     self.open_device_rename(&device, cx);

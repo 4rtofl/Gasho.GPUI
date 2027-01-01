@@ -19,6 +19,7 @@ use std::borrow::Cow;
 use gasho_gpui::i18n;
 use gasho_gpui::launch::{Launch, LaunchFlow, launch_account, launch_agent, launch_menu, launch_title};
 use gasho_gpui::motion::Tween;
+use gasho_gpui::sidebar_ui_state::{heading_badge, heading_tip};
 use gasho_gpui::state::{CLAUDE, CommandResult, MachineInfo, OTHER_AGENTS, agent_name};
 use gasho_gpui::worktree::grouping::Group;
 use gasho_gpui::worktree::{WorktreeEntry, unregister_plan, unregister_problem};
@@ -69,8 +70,7 @@ pub(super) fn render(
     cx: &Context<Root>,
 ) -> AnyElement {
     let id = group.id.clone();
-    let badge = (group.folded && group.waiting > 0)
-        .then(|| i18n::text_with("sidebar-group-waiting-count", [("count", i18n::plain(group.waiting))]));
+    let badge = heading_badge(group);
     let row = SharedString::from(format!("group-{id}"));
     let stop = || state.stops.stop_in(row.clone(), &state.list_scroll, cx);
     if look.collapsed {
@@ -87,19 +87,8 @@ pub(super) fn render(
                 .bg(SIDEBAR_BORDER())
                 .into_any_element();
         }
-        // Named by the tooltip: its title, its description and its count.
-        let tip = i18n::in_a_row(
-            [
-                Some(group.title.as_str()),
-                Some(group.description.as_str()),
-                badge.as_deref(),
-            ]
-            .into_iter()
-            .flatten()
-            .filter(|part| !part.is_empty()),
-        );
         let by_key = id.clone();
-        return item_row(look.row, row.clone(), Some(tip.into()))
+        return item_row(look.row, row.clone(), Some(heading_tip(group).into()))
             .lit(look.lit)
             .tip_hides_on_press(true)
             .content(|color| slot(icon("folder-git-2", 18., color)).into_any_element())
@@ -503,7 +492,6 @@ impl Root {
             title: title.to_owned(),
             plan,
             busy: None,
-            error: None,
         };
         self.open_dialog(Dialog::RepoUnregister(dialog), cx);
     }
@@ -511,16 +499,17 @@ impl Root {
 
 #[cfg(all(test, target_os = "linux"))]
 pub(in crate::ui) mod tests {
+    use std::cell::Cell;
     use std::net::TcpListener;
     use std::sync::mpsc;
     use std::thread;
-    use std::time::Duration;
+    use std::time::{Duration, Instant};
 
     use gasho_gpui::state::{CLAUDE, CODEX, CommandResult};
     use gasho_gpui::{worktree, ws};
     use serde_json::{Value, json};
 
-    use super::super::super::dialogs::{Dialog, OpenMenu};
+    use super::super::super::dialogs::{Dialog, OpenMenu, told};
     use super::super::super::tests::root_for_test;
     use super::super::super::{FOLDER, Route, Screen};
     use super::*;
@@ -563,7 +552,20 @@ pub(in crate::ui) mod tests {
         connect_to(root, vec![kind], cx)
     }
 
-    /// A gasho-hub `root` is connected to, which hands over the commands of the `kinds` it is sent, in the order sent.
+    /// The text the stand-in gasho-hub of [`connect_to`] takes for a mark, not for a command.
+    const MARK: &str = "test.mark";
+
+    /// What came to the stand-in gasho-hub of [`connect_to`].
+    enum Came {
+        Wire(Value),
+        /// The mark of this number: all the app sent before it has come.
+        Mark(u64),
+    }
+
+    /// A gasho-hub `root` is connected to, which hands over the commands of the `kinds` it is sent, in the order sent;
+    /// and none once all that was sent has come. It knows that by a mark sent behind the commands, on the same
+    /// connection, so that it does not wait to see that nothing more comes (4rtofl/Gasho.GPUI#1079). Where no mark can
+    /// be sent (no connection), it waits.
     pub(in crate::ui) fn connect_to(
         root: &mut Root,
         kinds: Vec<&'static str>,
@@ -579,7 +581,15 @@ pub(in crate::ui) mod tests {
                 let Ok(wire) = serde_json::from_str::<Value>(message.to_text().unwrap_or_default()) else {
                     continue;
                 };
-                if kinds.contains(&wire["type"].as_str().unwrap_or_default()) && sent_tx.send(wire).is_err() {
+                let kind = wire["type"].as_str().unwrap_or_default();
+                let came = if kind == MARK {
+                    Came::Mark(wire["n"].as_u64().unwrap_or_default())
+                } else if kinds.contains(&kind) {
+                    Came::Wire(wire)
+                } else {
+                    continue;
+                };
+                if sent_tx.send(came).is_err() {
                     break;
                 }
             }
@@ -599,8 +609,25 @@ pub(in crate::ui) mod tests {
         )
         .unwrap();
         connected_rx.recv_timeout(Duration::from_secs(5)).unwrap();
+        let mark = client.marker();
         live.ws = Some((client, cx.spawn(async |_, _| {})));
-        move || sent_rx.recv_timeout(Duration::from_millis(1500)).ok()
+        let marks = Cell::new(0);
+        move || {
+            let n = marks.get() + 1;
+            marks.set(n);
+            // A mark that is not sent, or is lost with its connection, does not come: none after the wait, as before.
+            mark(&json!({"type": MARK, "n": n}).to_string());
+            let until = Instant::now() + Duration::from_millis(1500);
+            loop {
+                match sent_rx.recv_timeout(until.saturating_duration_since(Instant::now())) {
+                    Ok(Came::Wire(wire)) => return Some(wire),
+                    Ok(Came::Mark(came)) if came == n => return None,
+                    // The mark of an earlier call, which a command came before.
+                    Ok(Came::Mark(_)) => {}
+                    Err(_) => return None,
+                }
+            }
+        }
     }
 
     fn answered(root: &mut Root, wire: &Value, result: CommandResult, cx: &mut Context<Root>) {
@@ -967,10 +994,8 @@ pub(in crate::ui) mod tests {
                 ..CommandResult::default()
             };
             root.dialog_result(&request_id, &failed, cx);
-            let Some(Dialog::RepoUnregister(d)) = live(root).dialog(cx) else {
-                panic!("it stays open");
-            };
-            assert_eq!(d.error.as_deref(), Some("外せない理由"));
+            assert!(live(root).dialog(cx).is_some_and(|d| !d.busy()), "it stays open");
+            assert_eq!(told::last().as_deref(), Some("外せない理由"));
 
             root.unregister_from_heading(cx);
             let wire = sent().expect("repo.unregister");

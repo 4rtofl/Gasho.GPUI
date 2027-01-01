@@ -21,6 +21,7 @@ tabs-background = { $count } 个任务正在后台运行
 tabs-order-not-saved = 无法保存标签页的顺序。{ $error }
 tabs-not-pinned = 无法固定标签页。
 tabs-not-unpinned = 无法取消固定标签页。
+tabs-reaction = Reaction
 
 ## The past conversations, under the button before the tabs
 

@@ -10,7 +10,7 @@
 
 use gasho_gpui_core::browser::comments::{Comment, Stack};
 use gasho_gpui_core::browser::console::{Entry, Level};
-use gasho_gpui_core::browser::cursor::{Action, Cursor};
+use gasho_gpui_core::browser::cursor::{self, Action, Cursor};
 use gasho_gpui_core::browser::input::{Button, Key, KeyAction, Modifier, MouseAction, Pace};
 use gasho_gpui_core::browser::{
     AgentState, Control, Element, Frames, History, Input, Mark, PageErrorKind, PageSize, PageSpace, PageWidth, Rect,
@@ -788,9 +788,7 @@ fn a_question_of_the_browser_s_tools_tells_its_site() {
 #[test]
 fn what_the_agent_does_is_said_by_the_cursor() {
     let said = |more: Value| {
-        told(more)
-            .words()
-            .map(|words| (words.before, words.name.unwrap_or_default(), words.after))
+        cursor::words(&told(more)).map(|words| (words.before, words.name.unwrap_or_default(), words.after))
     };
     let words = |before: &str, name: &str, after: &str| Some((before.to_owned(), name.to_owned(), after.to_owned()));
     assert_eq!(said(json!({"name": "  借りる\n "})), words("「", "借りる", "」を押す"));

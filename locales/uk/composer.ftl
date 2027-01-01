@@ -19,6 +19,7 @@ composer-model-api-note = Модель підключення API (перемк�
 
 composer-model-others = Інші моделі
 composer-switches-on-send = Перемкнеться під час надсилання
+composer-switches-on-send-simplify = Перемкнеться під час надсилання (Спрощувати відповіді: увімкнено)
 composer-switches-on-send-to = Під час надсилання перемкнеться на { $names }
 composer-effort-low = Насамперед швидкість
 composer-effort-medium = Стандартно
@@ -28,6 +29,9 @@ composer-effort-max = Думає якнайретельніше
 composer-effort-and-ultracode = Effort і Ultracode
 composer-tools-heading = Інструменти
 composer-tools-both = Ultracode і Fast
+composer-tools-simplify = Спрощувати відповіді
+composer-tools-simplify-on = Спрощувати відповіді (увімкнено)
+composer-tools-goal = Ціль
 
 ## The message box
 
@@ -135,6 +139,7 @@ composer-schedule-change = Змінити
 composer-schedule-cancel = Скасувати
 composer-schedule-dismiss = Прибрати
 composer-schedule-no-files = Не можна запланувати повідомлення з вкладеннями. Вилучіть їх або не плануйте надсилання.
+composer-schedule-no-goal = Ціль не можна запланувати. Вимкніть «Ціль» або не плануйте надсилання.
 composer-schedule-past = Час надсилання вже минув. Виберіть інший час.
 composer-schedule-not-kept = Не вдалося запланувати.
 composer-schedule-not-canceled = Не вдалося скасувати.

@@ -128,6 +128,7 @@ impl Browser {
         if let Some(at) = place
             && self.picking()
         {
+            self.comments.goes_elsewhere();
             self.ask_element(Place { at, pressed: true }, cx);
         }
         cx.notify();

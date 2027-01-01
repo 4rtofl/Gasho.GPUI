@@ -9,7 +9,7 @@ use std::f32::consts::PI;
 use std::time::Duration;
 
 use gasho_gpui::browser::PageSpace;
-use gasho_gpui::browser::cursor::{Action, Cursor, Words};
+use gasho_gpui::browser::cursor::{self, Action, Cursor, Words};
 use gasho_gpui::motion::ease;
 use web_time::Instant;
 
@@ -84,7 +84,7 @@ impl Shown {
         };
         Some(Self {
             tab: told.tab.clone(),
-            words: told.words(),
+            words: cursor::words(told),
             from,
             to,
             begun: now,

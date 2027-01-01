@@ -27,6 +27,7 @@ tabs-background = { $count ->
 tabs-order-not-saved = टैब का क्रम सेव नहीं हो सका। { $error }
 tabs-not-pinned = टैब पिन नहीं हो सका।
 tabs-not-unpinned = टैब अनपिन नहीं हो सका।
+tabs-reaction = Reaction
 
 ## The past conversations, under the button before the tabs
 

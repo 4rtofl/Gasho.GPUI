@@ -3,36 +3,18 @@
 // SPDX-License-Identifier: MPL-2.0
 
 //! The sessions an orchestrator hands work to with its tool `orchestration_delegate` (4rtofl/Gasho.Epic#1941): which of
-//! them its conversation shows and what is said of each, those stopped from here ([`Stops`]), and what a call of the
-//! tool answered ([`tasks`]).
+//! them its conversation shows and what is said of each, those with a tab beside its own ([`tabs`]), those stopped from
+//! here ([`Stops`]), what a call of the tool answered ([`tasks`]), and those a turn used ([`used`]).
 
+use std::cmp::Ordering;
 use std::collections::HashMap;
 
+pub use gasho_gpui_protocol::orchestration::subtasks::*;
 use serde::Deserialize;
+use serde::de::DeserializeOwned;
 
-use crate::state::{MachineHookEvent, MachineInfo, SessionInfo, SessionStatus, display_name};
+use crate::state::{MachineInfo, Machines, SessionInfo, SessionStatus, TurnFailure, display_name, living_parent_id};
 use crate::working;
-
-/// `SessionInfo.subtask`: the session was handed work with `orchestration_delegate`.
-#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
-#[serde(rename_all = "camelCase")]
-pub struct Subtask {
-    /// The session the work was handed to first, which `orchestration_delegate` answered with: the same for those that
-    /// take the work over.
-    pub first_session_id: String,
-    /// The session that goes on with the work in its place, its usage limit being reached.
-    pub replaced_by: Option<String>,
-    /// How its last turn went: none while it works or asks, and for a moment after.
-    pub outcome: Option<Outcome>,
-}
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]
-#[serde(rename_all = "lowercase")]
-pub enum Outcome {
-    Done,
-    /// It ended in an error, or was stopped.
-    Failed,
-}
 
 /// What a subtask does, as its rows say it.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -45,17 +27,36 @@ pub enum Doing {
     Ended(Outcome),
 }
 
+impl Doing {
+    /// What the subtask `session` does, `stop` the stop of it sent from here.
+    fn of(session: &SessionInfo, subtask: &Subtask, stop: Option<&Stop>) -> Self {
+        match subtask.outcome {
+            Some(outcome) => Self::Ended(outcome),
+            None if stop.is_some_and(Stop::is_over) => Self::Stopped,
+            None if asks(session) => Self::Asking,
+            None => Self::Working,
+        }
+    }
+
+    /// It is not over: the orchestrator's conversation lists it.
+    fn at_work(self) -> bool {
+        matches!(self, Self::Asking | Self::Working)
+    }
+}
+
 /// What is shown of a subtask, in the rows of its orchestrator's conversation and at the head of its panel.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Row {
     pub session_id: String,
-    /// [`Subtask::first_session_id`], by which what a call answered is told to be of it.
-    first: String,
+    /// The sessions that had the work, [`Subtask::first_session_id`] and those another took over from among them, by
+    /// which what a call answered is told to be of it.
+    sessions: Vec<String>,
     /// The orchestrator it is of now: another once it was handed over.
     orchestrator: Option<String>,
     pub agent: String,
     pub name: String,
     pub doing: Doing,
+    pub failure: Option<TurnFailure>,
     /// The tool it uses now, with what it is used on.
     pub tool: Option<String>,
     /// Since when it is at it (ms since the epoch).
@@ -69,7 +70,7 @@ pub struct Row {
 impl Row {
     /// It is not over: the orchestrator's conversation lists it.
     pub fn at_work(&self) -> bool {
-        matches!(self.doing, Doing::Asking | Doing::Working)
+        self.doing.at_work()
     }
 }
 
@@ -78,46 +79,120 @@ fn folder(session: &SessionInfo) -> &str {
     session.worktree.as_ref().map_or(&session.cwd, |w| &w.path)
 }
 
-/// Whether the tabs of a worktree have `session`: not a subtask beside its orchestrator, whose conversation shows it. One
-/// pinned, or whose orchestrator is gone, has its tab.
+/// The orchestrator the subtask `session` is beside, in the same worktree: none of one pinned, or whose orchestrator is
+/// gone.
+pub fn orchestrator_beside<'a>(machine: &'a MachineInfo, session: &SessionInfo) -> Option<&'a SessionInfo> {
+    let launched_by = (session.launched_by.as_ref()).filter(|_| session.subtask.is_some() && !session.pinned)?;
+    (machine.sessions.iter()).find(|s| s.session_id == launched_by.session_id && folder(s) == folder(session))
+}
+
+/// Whether the tabs of a worktree have `session`: not a subtask beside its orchestrator, whose conversation shows it.
 pub fn in_tabs(machine: &MachineInfo, session: &SessionInfo) -> bool {
-    let Some(orchestrator) = session.launched_by.as_ref().filter(|_| session.subtask.is_some()) else {
-        return true;
-    };
-    session.pinned
-        || !(machine.sessions.iter()).any(|s| s.session_id == orchestrator.session_id && folder(s) == folder(session))
+    orchestrator_beside(machine, session).is_none()
+}
+
+/// How many subtasks have tabs beside their orchestrator's.
+const TABS: usize = 3;
+
+/// The subtasks beside the tab of their orchestrator, in the order its conversation lists them.
+#[derive(Debug, Default)]
+pub struct Tabs<'a> {
+    /// Those with a tab of their own.
+    pub shown: Vec<&'a SessionInfo>,
+    /// The others, at work too, with what each does.
+    pub more: Vec<(&'a SessionInfo, Doing)>,
+}
+
+/// The subtasks on `machine` with a place beside their orchestrator's tab, by the orchestrator's id, whichever worktree
+/// they are in: those at work which are not pinned, and the one `open` over the whole window, which is always among those
+/// with a tab. Each time the tabs are drawn: unlike [`rows`], it does not go over the hook events.
+pub fn tabs<'a>(machine: &'a MachineInfo, stops: &Stops, open: Option<&str>) -> HashMap<&'a str, Tabs<'a>> {
+    let is_open = |session: &SessionInfo| open == Some(session.session_id.as_str());
+    let mut beside: HashMap<&str, Vec<(&SessionInfo, Doing)>> = HashMap::new();
+    for session in &machine.sessions {
+        let (Some(subtask), Some(by)) = (&session.subtask, &session.launched_by) else {
+            continue;
+        };
+        let doing = Doing::of(session, subtask, stops.of(&machine.id, &session.session_id));
+        let goes_on = subtask.replaced_by.is_none() && doing.at_work();
+        let listed = session.managed && machine.lists(session);
+        if !session.pinned && (is_open(session) || goes_on && listed) {
+            let all = beside.entry(by.session_id.as_str()).or_default();
+            all.push((session, doing));
+        }
+    }
+    (beside.into_iter())
+        .map(|(orchestrator, mut all)| {
+            all.sort_by(|(a, _), (b, _)| listed_before(a, b));
+            if let Some(at) = all.iter().position(|(session, _)| is_open(session))
+                && at >= TABS
+            {
+                let open = all.remove(at);
+                all.insert(TABS - 1, open);
+            }
+            let more = all.split_off(all.len().min(TABS));
+            let shown = all.into_iter().map(|(session, _)| session).collect();
+            (orchestrator, Tabs { shown, more })
+        })
+        .collect()
+}
+
+/// The order subtasks are listed in: the ones that ask first, then as they started.
+fn listed_before(a: &SessionInfo, b: &SessionInfo) -> Ordering {
+    let started = |s: &SessionInfo| s.started_at.unwrap_or(0.);
+    (asks(b).cmp(&asks(a)))
+        .then_with(|| started(a).total_cmp(&started(b)))
+        .then_with(|| a.session_id.cmp(&b.session_id))
 }
 
 /// The subtasks on `machine`, but those another took over: the ones that ask first, then in the order they started.
-/// `hooks`: the hook events, for what each does.
-pub fn rows(machine: &MachineInfo, hooks: &[MachineHookEvent], stops: &Stops) -> Vec<Row> {
-    let mut sessions: Vec<(&SessionInfo, &Subtask)> = (machine.sessions.iter())
-        .filter_map(|session| Some((session, session.subtask.as_ref()?)))
-        .filter(|(_, subtask)| subtask.replaced_by.is_none())
-        .collect();
-    sessions.sort_by(|(a, _), (b, _)| {
-        let started = |s: &SessionInfo| s.started_at.unwrap_or(0.);
-        (asks(b).cmp(&asks(a)))
-            .then_with(|| started(a).total_cmp(&started(b)))
-            .then_with(|| a.session_id.cmp(&b.session_id))
-    });
+pub fn rows(machine: &MachineInfo, machines: &Machines, stops: &Stops) -> Vec<Row> {
+    let mut by_first: HashMap<&str, Vec<&String>> = HashMap::new();
+    let mut sessions = Vec::new();
+    for session in &machine.sessions {
+        let parent = living_parent_id(machine, session);
+        if session.subtask.is_none() && parent.is_none() {
+            continue;
+        }
+        let failure = if machines.stopped_by_error(machine, session) {
+            machines.failure_of(&machine.id, &session.session_id).cloned()
+        } else {
+            None
+        };
+        if let Some(subtask) = &session.subtask {
+            by_first
+                .entry(subtask.first_session_id.as_str())
+                .or_default()
+                .push(&session.session_id);
+            if subtask.replaced_by.is_some() {
+                continue;
+            }
+        } else if failure.is_none() {
+            continue;
+        }
+        sessions.push((session, parent, failure));
+    }
+    sessions.sort_by(|(a, ..), (b, ..)| listed_before(a, b));
     (sessions.into_iter())
-        .map(|(session, subtask)| {
+        .map(|(session, parent, failure)| {
             let stop = stops.of(&machine.id, &session.session_id);
-            let doing = match subtask.outcome {
-                Some(outcome) => Doing::Ended(outcome),
-                None if stop.is_some_and(Stop::is_over) => Doing::Stopped,
-                None if asks(session) => Doing::Asking,
-                None => Doing::Working,
-            };
-            let work = working::shown(machine, session, hooks, &[]);
+            let work = working::shown(machine, session, &machines.events, &[]);
+            let first = session
+                .subtask
+                .as_ref()
+                .map_or(&session.session_id, |s| &s.first_session_id);
+            let had = by_first.get(first.as_str()).into_iter().flatten().copied();
             Row {
                 session_id: session.session_id.clone(),
-                first: subtask.first_session_id.clone(),
-                orchestrator: session.launched_by.as_ref().map(|by| by.session_id.clone()),
+                sessions: std::iter::once(first).chain(had).cloned().collect(),
+                orchestrator: parent.map(str::to_owned),
                 agent: session.agent().to_owned(),
                 name: display_name(session),
-                doing,
+                doing: match &session.subtask {
+                    Some(subtask) if failure.is_none() => Doing::of(session, subtask, stop),
+                    _ => Doing::Ended(Outcome::Failed),
+                },
+                failure,
                 tool: work.and_then(|work| work.tool),
                 since: session.work.as_ref().map(|work| work.started_at).or(session.started_at),
                 stopping: stop.is_some_and(|stop| matches!(stop.is, Is::Sent { .. } | Is::Taken { idle: false })),
@@ -135,6 +210,12 @@ pub fn at_work<'a>(rows: &'a [Row], session: &str) -> impl Iterator<Item = &'a R
     let session = session.to_owned();
     rows.iter()
         .filter(move |row| row.at_work() && row.orchestrator.as_deref() == Some(session.as_str()))
+}
+
+pub fn failed<'a>(rows: &'a [Row], session: &str) -> impl Iterator<Item = &'a Row> + use<'a> {
+    let session = session.to_owned();
+    rows.iter()
+        .filter(move |row| row.failure.is_some() && row.orchestrator.as_deref() == Some(session.as_str()))
 }
 
 fn asks(session: &SessionInfo) -> bool {
@@ -237,10 +318,24 @@ impl Stops {
     }
 }
 
-/// Whether a tool of an agent's hands work to subtasks: gasho-daemon's `orchestration_delegate`, which each agent names
-/// in its own way (`mcp__gasho__…`, `mcp_gasho_…`).
-pub fn is_delegate(tool: &str) -> bool {
-    (tool.strip_suffix("orchestration_delegate"))
+/// Whether a call of the tool `tool`, of which its agent says `summary`, hands work to subtasks: of gasho-daemon's
+/// `orchestration_delegate`.
+pub fn is_delegate(tool: &str, summary: Option<&str>) -> bool {
+    is_call_of("orchestration_delegate", tool, summary)
+}
+
+/// Whether a call of the tool `tool`, of which its agent says `summary`, takes the results of subtasks: of
+/// gasho-daemon's `orchestration_collect`.
+pub fn is_collect(tool: &str, summary: Option<&str>) -> bool {
+    is_call_of("orchestration_collect", tool, summary)
+}
+
+/// Whether a call is of gasho-daemon's tool `name`, which each agent names in its own way: `mcp__gasho__…`,
+/// `mcp_gasho_…`, and Antigravity at the end of what it says of the call, its `tool` being the one it calls those of
+/// every MCP server with.
+fn is_call_of(name: &str, tool: &str, summary: Option<&str>) -> bool {
+    let named = summary.filter(|_| tool == "call_mcp_tool").unwrap_or(tool);
+    (named.strip_suffix(name))
         .is_some_and(|before| before.chars().next_back().is_none_or(|c| !c.is_ascii_alphanumeric()))
 }
 
@@ -262,26 +357,122 @@ impl Task {
     /// The one of `rows` it is now.
     pub fn row<'a>(&self, rows: &'a [Row]) -> Option<&'a Row> {
         let session = self.session.as_ref()?;
-        rows.iter().find(|row| row.first == *session)
+        rows.iter().find(|row| row.sessions.contains(session))
     }
 }
 
-/// The subtasks in `result`, what a call of `orchestration_delegate` answered; none in one that failed. A gasho-daemon
-/// before 4rtofl/Gasho.Daemon#554 cuts a long one short: those before the cut are read, one by one.
+/// The subtasks in `result`, what a call of `orchestration_delegate` answered; none in one that failed.
 pub fn tasks(result: &str) -> Vec<Task> {
-    let mut tasks = Vec::new();
-    let list = (result.split_once("\"tasks\"")).and_then(|(_, after)| after.split_once('['));
+    listed(result, "\"tasks\"")
+}
+
+/// What the list `key` of `result`, a tool's answer, has. A gasho-daemon before 4rtofl/Gasho.Daemon#554 (of
+/// `orchestration_collect`: 4rtofl/Gasho.Daemon#577) cuts a long one short: those before the cut are read, one by one.
+fn listed<T: DeserializeOwned>(result: &str, key: &str) -> Vec<T> {
+    let mut all = Vec::new();
+    let list = (result.split_once(key)).and_then(|(_, after)| after.split_once('['));
     let Some((_, mut rest)) = list else {
-        return tasks;
+        return all;
     };
     loop {
-        let mut read = serde_json::Deserializer::from_str(rest).into_iter::<Task>();
-        let Some(Ok(task)) = read.next() else {
-            return tasks;
+        let mut read = serde_json::Deserializer::from_str(rest).into_iter::<T>();
+        let Some(Ok(one)) = read.next() else {
+            return all;
         };
         rest = rest[read.byte_offset()..].trim_start().trim_start_matches(',');
-        tasks.push(task);
+        all.push(one);
     }
+}
+
+/// A subtask as `orchestration_collect` answered.
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+pub struct Collected {
+    /// None when it was not started, or not yet.
+    session: Option<String>,
+    name: Option<String>,
+    agent: Option<String>,
+    status: String,
+    error: Option<String>,
+}
+
+/// The subtasks in `result`, what a call of `orchestration_collect` answered; none in one that failed.
+pub fn collected(result: &str) -> Vec<Collected> {
+    listed(result, "\"subtasks\"")
+}
+
+/// A subtask a turn used: what a call answered of it, and the row it is now, if its session is there still.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Used<'a> {
+    task: Task,
+    pub row: Option<&'a Row>,
+}
+
+impl Used<'_> {
+    pub fn name(&self) -> &str {
+        self.row.map_or(&self.task.name, |row| &row.name)
+    }
+
+    pub fn agent(&self) -> Option<&str> {
+        self.row.map(|row| row.agent.as_str()).or(self.task.agent.as_deref())
+    }
+
+    /// Why it could not be started.
+    pub fn error(&self) -> Option<&str> {
+        self.task.error.as_deref()
+    }
+
+    /// Whether `other` is the same: one without its row is told by its name, as the session a call answered with may
+    /// have been another's before it or after it.
+    fn is(&self, other: &Self) -> bool {
+        match (self.row, other.row) {
+            (Some(row), Some(other)) => row.session_id == other.session_id,
+            (None, Some(_)) if self.task.session.is_some() => false,
+            (None, _) => self.error().is_none() && self.task.name == other.task.name,
+            (Some(_), None) => false,
+        }
+    }
+}
+
+/// The subtasks a turn used, each once: those it handed out, as its calls of `orchestration_delegate` answered
+/// (`handed_out`), and those whose results its calls of `orchestration_collect` answered with (`taken`), as they are now
+/// among `rows`.
+pub fn used<'a>(handed_out: &[&str], taken: &[&str], rows: &'a [Row]) -> Vec<Used<'a>> {
+    used_from(
+        handed_out.iter().flat_map(|result| tasks(result)),
+        taken.iter().flat_map(|result| collected(result)),
+        rows,
+    )
+}
+
+/// Resolves already-parsed `orchestration_delegate` tasks and `orchestration_collect` entries against current `rows`.
+pub fn used_from<'a>(
+    handed_out: impl IntoIterator<Item = Task>,
+    taken: impl IntoIterator<Item = Collected>,
+    rows: &'a [Row],
+) -> Vec<Used<'a>> {
+    let now = |task: Task| Used {
+        row: task.row(rows),
+        task,
+    };
+    let mut all: Vec<Used<'a>> = handed_out.into_iter().map(now).collect();
+    for one in taken {
+        let over = matches!(one.status.as_str(), "done" | "failed");
+        let one = now(Task {
+            name: one.name.unwrap_or_default(),
+            agent: one.agent,
+            // Of one that has a session, it is how its turn ended.
+            error: one.error.filter(|_| one.session.is_none()),
+            session: one.session,
+        });
+        match all.iter_mut().find(|used| used.is(&one)) {
+            // It was starting as it was handed out.
+            Some(same) if same.task.session.is_none() => *same = one,
+            Some(_) => {}
+            None if over => all.push(one),
+            None => {}
+        }
+    }
+    all
 }
 
 #[cfg(test)]
@@ -311,7 +502,7 @@ mod tests {
 
     fn listed(sessions: Vec<Value>, stops: &Stops) -> Vec<(String, Doing)> {
         let machines = machines(sessions);
-        let rows = rows(&machines[0], &[], stops);
+        let rows = rows(&machines[0], &Machines::default(), stops);
         at_work(&rows, "s1")
             .map(|row| (row.session_id.clone(), row.doing))
             .collect()
@@ -352,6 +543,52 @@ mod tests {
     }
 
     #[test]
+    fn failed_children_follow_the_parent_after_clear_even_without_subtask_metadata() {
+        let mut parent = orchestrator();
+        parent["sessionId"] = json!("new");
+        parent["previousSessionIds"] = json!(["s1"]);
+        let list = machines(vec![
+            parent,
+            session(
+                "c1",
+                json!({"status":"idle","subtask":{"firstSessionId":"c1","replacedBy":"c2"}}),
+            ),
+            session(
+                "c2",
+                json!({"status":"idle","subtask":{"firstSessionId":"c1","outcome":"failed"}}),
+            ),
+            session("c3", json!({"status":"idle","subtask":null})),
+            session("c4", json!({"status":"idle","subtask":null})),
+        ]);
+        let mut live = Machines::default();
+        for id in ["c1", "c2", "c3"] {
+            live.apply(crate::state::HubToClient::Event {
+                event: crate::state::MachineHookEvent {
+                    machine: "m1".into(),
+                    session_id: id.into(),
+                    event: "StopFailure".into(),
+                    summary: Some("timeout".into()),
+                    ..Default::default()
+                },
+            });
+        }
+        live.mark_failure_seen("m1", "c2");
+        let rows = rows(&list[0], &live, &Stops::default());
+        assert_eq!(rows.len(), 2);
+        assert_eq!(at_work(&rows, "new").count(), 0);
+        assert_eq!(failed(&rows, "s1").count(), 0);
+        assert_eq!(
+            failed(&rows, "new").map(|r| r.session_id.as_str()).collect::<Vec<_>>(),
+            ["c2", "c3"]
+        );
+        for row in rows {
+            assert_eq!(row.doing, Doing::Ended(Outcome::Failed));
+            assert_eq!(row.failure.unwrap().reason.as_deref(), Some("timeout"));
+            assert_eq!(row.error, None);
+        }
+    }
+
+    #[test]
     fn those_at_work_are_listed_the_ones_that_ask_first() {
         let done = json!({"status": "idle", "subtask": {"firstSessionId": "c4", "outcome": "done"}});
         let took_over = json!({"status": "idle", "subtask": {"firstSessionId": "c5", "replacedBy": "c6"}});
@@ -381,6 +618,58 @@ mod tests {
         assert_eq!(listed, expected.map(|(id, doing)| (id.to_owned(), doing)));
     }
 
+    // 4rtofl/Gasho.GPUI#1209 の完了の条件 4・5・9.
+    #[test]
+    fn three_subtasks_have_tabs_beside_their_orchestrator_s_the_ones_that_ask_and_the_one_open_among_them() {
+        let ended = json!({"status": "idle", "startedAt": 0, "subtask": {"firstSessionId": "c9", "outcome": "done"}});
+        let took_over = json!({"status": "idle", "subtask": {"firstSessionId": "c8", "replacedBy": "c1"}});
+        let mut sessions = vec![
+            orchestrator(),
+            session("c4", json!({"startedAt": 4, "cwd": "/repo-fix"})),
+            session("c1", json!({"startedAt": 1})),
+            session("c2", json!({"startedAt": 2})),
+            session("c3", json!({"startedAt": 3})),
+            session("c5", json!({"startedAt": 5, "status": "waiting"})),
+            session("c6", json!({"startedAt": 6, "pinned": true})),
+            session("c7", json!({"launchedBy": {"sessionId": "s2", "cwd": "/repo"}})),
+            session("c8", took_over),
+            session("c9", ended),
+        ];
+        let beside_s1 = |sessions: &[Value], stops: &Stops, open: Option<&str>| {
+            let machines = machines(sessions.to_vec());
+            let tabs = tabs(&machines[0], stops, open).remove("s1").unwrap_or_default();
+            let id = |session: &SessionInfo| session.session_id.clone();
+            let shown: Vec<String> = tabs.shown.into_iter().map(id).collect();
+            let more: Vec<String> = tabs.more.into_iter().map(|(session, _)| id(session)).collect();
+            (shown.join(" "), more.join(" "))
+        };
+        let none = Stops::default();
+        for (open, shown, more) in [
+            (None, "c5 c1 c2", "c3 c4"),
+            (Some("s1"), "c5 c1 c2", "c3 c4"),
+            (Some("c1"), "c5 c1 c2", "c3 c4"),
+            (Some("c3"), "c5 c1 c3", "c2 c4"),
+            (Some("c4"), "c5 c1 c4", "c2 c3"),
+            (Some("c9"), "c5 c9 c1", "c2 c3 c4"),
+            (Some("c8"), "c5 c8 c1", "c2 c3 c4"),
+            (Some("c6"), "c5 c1 c2", "c3 c4"),
+        ] {
+            let expected = (shown.to_owned(), more.to_owned());
+            assert_eq!(beside_s1(&sessions, &none, open), expected, "{open:?} open");
+        }
+        sessions.truncate(4);
+        assert_eq!(beside_s1(&sessions, &none, None), ("c1 c2 c4".into(), String::new()));
+
+        // Stopped from here, how it went not told yet.
+        let mut stops = Stops::default();
+        let list = machines(vec![session("c1", json!({"status": "idle"}))]);
+        stops.sent("m1", &list[0].sessions[0], Ok("r1".into()));
+        stops.answered("r1", None);
+        stops.follow(&list);
+        assert_eq!(beside_s1(&sessions, &stops, None), ("c2 c4".into(), String::new()));
+        assert!(beside_s1(&sessions[..1], &none, None).0.is_empty());
+    }
+
     #[test]
     fn one_stopped_from_here_leaves_the_list_as_it_stops_and_comes_back_as_it_works_again() {
         let at =
@@ -394,7 +683,10 @@ mod tests {
         assert!(!stops.answered("r2", None), "another's");
         assert!(stops.answered("r1", None));
         stops.follow(&list);
-        assert!(rows(&list[0], &[], &stops)[0].stopping, "taken, and still at work");
+        assert!(
+            rows(&list[0], &Machines::default(), &stops)[0].stopping,
+            "taken, and still at work"
+        );
 
         stops.follow(&machines(at("idle", Value::Null)));
         assert!(listed(at("idle", Value::Null), &stops).is_empty());
@@ -423,7 +715,7 @@ mod tests {
     #[test]
     fn why_one_was_not_stopped_is_said_until_it_is_stopped_again() {
         let list = machines(vec![orchestrator(), session("c1", json!({}))]);
-        let error = |stops: &Stops| rows(&list[0], &[], stops)[0].error.clone();
+        let error = |stops: &Stops| rows(&list[0], &Machines::default(), stops)[0].error.clone();
         let mut stops = Stops::default();
         stops.sent("m1", &list[0].sessions[1], Ok("r1".into()));
         stops.answered("r1", Some("止められません".into()));
@@ -443,11 +735,28 @@ mod tests {
             "mcp_gasho_orchestration_delegate",
             "orchestration_delegate",
         ] {
-            assert!(is_delegate(tool), "{tool}");
+            assert!(is_delegate(tool, None) && !is_collect(tool, None), "{tool}");
+        }
+        for tool in ["mcp__gasho__orchestration_collect", "mcp_gasho_orchestration_collect"] {
+            assert!(is_collect(tool, None) && !is_delegate(tool, None), "{tool}");
         }
         for tool in ["mcp__gasho__orchestration_wait", "myorchestration_delegate", "Bash"] {
-            assert!(!is_delegate(tool), "{tool}");
+            assert!(!is_delegate(tool, None) && !is_collect(tool, None), "{tool}");
         }
+        // Antigravity calls the tools of every MCP server with one of its own.
+        for (summary, delegate, collect) in [
+            (Some("MCP Tool orchestration_delegate"), true, false),
+            (Some("orchestration_delegate"), true, false),
+            (Some("MCP Tool orchestration_collect"), false, true),
+            (Some("MCP Tool orchestration_roster"), false, false),
+            (None, false, false),
+        ] {
+            let tool = "call_mcp_tool";
+            let known = (is_delegate(tool, summary), is_collect(tool, summary));
+            assert_eq!(known, (delegate, collect), "{summary:?}");
+        }
+        let said = Some("grep orchestration_delegate");
+        assert!(!is_delegate("Bash", said), "what another tool is used on");
     }
 
     #[test]
@@ -477,7 +786,7 @@ mod tests {
         let replaced = json!({"subtask": {"firstSessionId": "c1", "replacedBy": "c2"}});
         let goes_on = json!({"subtask": {"firstSessionId": "c1", "outcome": "done"}});
         let machines = machines(vec![orchestrator(), session("c1", replaced), session("c2", goes_on)]);
-        let rows = rows(&machines[0], &[], &Stops::default());
+        let rows = rows(&machines[0], &Machines::default(), &Stops::default());
         let [task, gone] = ["c1", "c9"].map(|id| Task {
             name: "調べる".into(),
             agent: None,
@@ -490,5 +799,119 @@ mod tests {
             ("c2", Doing::Ended(Outcome::Done))
         );
         assert_eq!(gone.row(&rows), None);
+    }
+
+    /// The names of those a turn used, with the session of each that is there still, and why the others did not start.
+    fn told<'a>(used: &'a [Used<'a>]) -> Vec<(&'a str, Option<&'a str>, Option<&'a str>)> {
+        (used.iter())
+            .map(|used| (used.name(), used.row.map(|row| row.session_id.as_str()), used.error()))
+            .collect()
+    }
+
+    // 4rtofl/Gasho.GPUI#1132 の完了の条件 1・2・10.
+    #[test]
+    fn a_turn_used_what_it_handed_out_and_what_it_took_the_results_of() {
+        let machines = machines(["c1", "c2", "c3", "c4"].map(|id| session(id, json!({}))).to_vec());
+        let rows = rows(&machines[0], &Machines::default(), &Stops::default());
+        let delegated = json!({"tasks": [{"name": "調べる", "status": "started", "session": "c1"}]}).to_string();
+        let collected = json!({"subtasks": [
+            {"session": "c2", "name": "c2", "agent": "codex", "model": "m", "status": "done", "reply": "\"済み\"], ["},
+            {"session": "c3", "name": null, "agent": "claude", "model": null, "status": "working"},
+            {"session": "c4", "name": "c4", "agent": "claude", "model": "m", "status": "failed", "error": "中断"}
+        ], "note": "確認待ち"})
+        .to_string();
+        let whole = used(&[&delegated], &[&collected], &rows);
+        let [c1, c2, c4] = ["c1", "c2", "c4"].map(|id| (id, Some(id), None));
+        assert_eq!(told(&whole), [c1, c2, c4], "how c4 ended is no reason it did not start");
+
+        let cut = collected.find("中断").expect("the last");
+        let cut = format!("{}… (+40 chars)", &collected[..cut]);
+        assert_eq!(told(&used(&[&delegated], &[&cut], &rows)), [c1, c2]);
+        assert!(used(&[], &["Error: no such session"], &rows).is_empty());
+    }
+
+    // 4rtofl/Gasho.GPUI#1132 の完了の条件 3.
+    #[test]
+    fn a_turn_used_a_subtask_once_whichever_session_has_it() {
+        let took_over =
+            |id: &str, by: &str| session(id, json!({"subtask": {"firstSessionId": "c1", "replacedBy": by}}));
+        let goes_on = session("c3", json!({"subtask": {"firstSessionId": "c1", "outcome": "done"}}));
+        let here = machines(vec![took_over("c1", "c2"), took_over("c2", "c3"), goes_on]);
+        let rows = rows(&here[0], &Machines::default(), &Stops::default());
+        let delegated = |task: Value| json!({ "tasks": [task] }).to_string();
+        let collected = |id: &str, status: &str| {
+            json!({"subtasks": [{"session": id, "name": "調べる", "status": status}]}).to_string()
+        };
+        let started = delegated(json!({"name": "調べる", "status": "started", "session": "c1"}));
+        let starting = delegated(json!({"name": "調べる", "status": "starting"}));
+        let (c2, c3) = (collected("c2", "done"), collected("c3", "done"));
+        let once = [("c3", Some("c3"), None)];
+        for handed_out in [&started, &starting] {
+            assert_eq!(told(&used(&[handed_out], &[&c2, &c3], &rows)), once, "{handed_out}");
+        }
+        assert_eq!(
+            told(&used(&[], &[&c2, &c3], &rows)),
+            once,
+            "handed out in a turn before"
+        );
+        // It had no session yet as it was handed out.
+        assert_eq!(told(&used(&[&starting], &[&collected("c3", "working")], &rows)), once);
+
+        assert_eq!(
+            told(&used(&[&started], &[&c2], &[])),
+            [("調べる", None, None)],
+            "all gone"
+        );
+    }
+
+    // 4rtofl/Gasho.GPUI#1132 の完了の条件 8.
+    #[test]
+    fn why_a_subtask_did_not_start_is_told_as_it_is_handed_out_or_later() {
+        let failed = |list: &str| json!({ list: [{"name": "撮る", "status": "failed", "error": "無い"}] }).to_string();
+        let starting = json!({"tasks": [{"name": "撮る", "status": "starting"}]}).to_string();
+        let expected = [("撮る", None, Some("無い"))];
+        for (handed_out, taken) in [
+            (vec![failed("tasks")], vec![]),
+            (vec![starting], vec![failed("subtasks")]),
+            (vec![], vec![failed("subtasks")]),
+        ] {
+            let [handed_out, taken] =
+                [&handed_out, &taken].map(|all| all.iter().map(String::as_str).collect::<Vec<_>>());
+            assert_eq!(told(&used(&handed_out, &taken, &[])), expected);
+            assert_eq!(
+                told(&used_from(
+                    handed_out.iter().flat_map(|r| tasks(r)),
+                    taken.iter().flat_map(|r| collected(r)),
+                    &[],
+                )),
+                expected
+            );
+        }
+    }
+
+    #[test]
+    fn rows_indexes_handover_chains_preserving_all_predecessor_sessions() {
+        let chain_a = [
+            session("a1", json!({"subtask": {"firstSessionId": "a1", "replacedBy": "a2"}})),
+            session("a2", json!({"subtask": {"firstSessionId": "a1", "replacedBy": "a3"}})),
+            session("a3", json!({"startedAt": 10, "subtask": {"firstSessionId": "a1"}})),
+        ];
+        let chain_b = [
+            session("b1", json!({"subtask": {"firstSessionId": "b1", "replacedBy": "b2"}})),
+            session(
+                "b2",
+                json!({"startedAt": 5, "subtask": {"firstSessionId": "b1", "outcome": "done"}}),
+            ),
+        ];
+        let mut all = vec![orchestrator()];
+        all.extend(chain_a);
+        all.extend(chain_b);
+        let list = machines(all);
+        let rows = rows(&list[0], &Machines::default(), &Stops::default());
+        assert_eq!(rows.len(), 2);
+        assert_eq!(rows[0].session_id, "b2");
+        assert_eq!(rows[0].sessions, ["b1", "b1", "b2"]);
+        assert_eq!(rows[1].session_id, "a3");
+        assert_eq!(rows[1].sessions, ["a1", "a1", "a2", "a3"]);
     }
 }

@@ -11,10 +11,11 @@ use std::time::Duration;
 use gasho_gpui::browser::Request;
 use gasho_gpui::i18n;
 use gasho_gpui::state::{CLAUDE, ClientToHub, HubToClient};
+use gasho_gpui_ui_kit::confirm::Confirmed;
 use gpui::{App, Context, Entity, Window, WindowVisibility};
 
 use super::super::anim::Slots;
-use super::super::dialogs::{BrowserData, Dialog};
+use super::super::dialogs::{BrowserData, Dialog, refused};
 use super::super::input::TextInput;
 use super::super::{Link, Root, Screen, SidePanel};
 use super::{Browser, NO_ANSWER, Of};
@@ -238,40 +239,47 @@ impl Root {
         self.browser_shown() && (taking || browser.panel.contains_focused(window, cx))
     }
 
-    pub(super) fn ask_browser_data(&mut self, cx: &mut Context<Self>) {
-        let (Screen::Connected(live), Some((machine, session))) = (&self.screen, self.panel_session()) else {
+    /// Asks whether to clear what the browser of `of` keeps.
+    pub(super) fn ask_browser_data(&mut self, of: Of, cx: &mut Context<Self>) {
+        let Screen::Connected(live) = &self.screen else {
             return;
         };
-        let name = (live.machines.session(machine, session))
+        let name = (live.machines.session(&of.0, &of.1))
             .map(|(_, session)| gasho_gpui::state::display_name(session))
             .unwrap_or_default();
-        self.open_dialog(Dialog::BrowserData(BrowserData::new(name)), cx);
+        self.open_dialog(Dialog::BrowserData(BrowserData::new(of, name)), cx);
     }
 
-    /// 「消す」 of the dialog.
-    pub(in crate::ui) fn clear_browser_data(&mut self, cx: &mut Context<Self>) {
+    /// 「消す」 of the dialog. The page may have gone to another session since it opened, whose browser is not the one it
+    /// names: nothing is cleared then.
+    pub(in crate::ui) fn clear_browser_data(&mut self, cx: &mut Context<Self>) -> Confirmed {
+        let Some(Dialog::BrowserData(d)) = &self.overlay.read(cx).dialog else {
+            return Confirmed::NotStarted;
+        };
+        if d.busy.is_some() {
+            return Confirmed::NotStarted;
+        }
+        let view = self.browser(cx).read(cx).view_of(&d.of).map(str::to_owned);
         let request = self.request_id();
-        let view = self.browser(cx).read(cx).open().map(|open| open.id.clone());
         let sent = view.is_some_and(|view| {
             self.browser_send(Request::DataClear {
                 view,
                 request_id: request.clone(),
             })
         });
-        if let Some(Dialog::BrowserData(d)) = &mut self.overlay.as_mut(cx).dialog {
-            d.asked(sent.then(|| request.clone()));
+        if !sent {
+            return refused(i18n::text("browser-data-not-open"));
         }
-        cx.notify();
-        if sent {
-            cx.spawn(async move |this, cx| {
-                cx.background_executor().timer(CLEARED).await;
-                this.update(cx, |this, cx| {
-                    this.browser_data_answered(&request, Some(i18n::text(NO_ANSWER).into()), cx);
-                })
-                .ok();
+        let asked = request.clone();
+        cx.spawn(async move |this, cx| {
+            cx.background_executor().timer(CLEARED).await;
+            this.update(cx, |this, cx| {
+                this.browser_data_answered(&asked, Some(i18n::text(NO_ANSWER).into()), cx);
             })
-            .detach();
-        }
+            .ok();
+        })
+        .detach();
+        self.awaits(Ok(request), cx)
     }
 
     pub(super) fn browser_data_answered(&mut self, request: &str, error: Option<String>, cx: &mut Context<Self>) {

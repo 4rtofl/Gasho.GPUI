@@ -4,8 +4,10 @@
 
 //! A file's bytes are read into its [`Contents`] by another process, this app started again for that file alone: one
 //! that a broken file crashes, holds forever or fills the memory of is ended, and the app goes on. It is given the
-//! format's name, the most memory it may hold and which part of the file is asked for, the bytes on its standard input,
-//! and answers the contents as JSON on its standard output. One that reads pages goes on: `pages.rs`.
+//! format's name, the most memory it may hold, which part of the file is asked for and the language of the screens, which
+//! what it says in cells and writes on pages itself is in, and the bytes on its standard input, and answers the contents
+//! as JSON on its standard output. One that reads pages goes on: `pages.rs`.
+//! A video's is given its size in place of the part, and asks for the bytes it needs (`video/serve.rs`).
 //!
 //! A file that another holds, as an archive does, is taken out of it the same way ([`take`]): its bytes as they are,
 //! which are not all held at once.
@@ -20,12 +22,13 @@ use std::sync::{Arc, mpsc};
 use std::time::{Duration, Instant};
 
 use gasho_gpui::i18n;
+use gasho_gpui::trial::LANGUAGES;
 
 use super::formats::{self, Contents, Format, Reads};
-use super::{memory, pages};
+use super::{memory, pages, video};
 
-/// The app's first argument when it is started to read a file, before the format's name, the memory it may hold and the
-/// part of the file.
+/// The app's first argument when it is started to read a file, before the format's name, the memory it may hold, the
+/// part of the file and the tag of the language of the screens.
 const READ_FILE: &str = "--read-file";
 /// As [`READ_FILE`], when it is started to take out the file that a file holds as the part. How many seconds it has to
 /// do it comes last.
@@ -76,6 +79,7 @@ thread_local! {
 pub(super) fn command(format: &'static Format, part: usize) -> impl Fn() -> Command + Send + 'static {
     #[cfg(test)]
     let reader = READER.get();
+    let language = i18n::in_use().tag;
     move || {
         #[cfg(test)]
         if let Some(reader) = reader {
@@ -83,7 +87,9 @@ pub(super) fn command(format: &'static Format, part: usize) -> impl Fn() -> Comm
             reader.arg(part.to_string());
             return reader;
         }
-        this_app(READ_FILE, format, part)
+        let mut command = this_app(READ_FILE, format, part);
+        command.arg(language);
+        command
     }
 }
 
@@ -150,17 +156,36 @@ pub(super) enum Untaken {
     Failed(Failure),
 }
 
+/// How long to wait for stdout/stderr draining once the child process has exited.
+pub(super) fn drain_timeout(deadline: Instant, now: Instant, grace: Duration) -> Duration {
+    deadline.saturating_duration_since(now).max(grace)
+}
+
+/// Minimum grace period to finish draining stdout/stderr after the child process has already exited.
+const DRAIN_GRACE: Duration = Duration::from_secs(5);
+
 /// What `keep` makes of the file that `command` ([`take_command`]) takes out of `bytes`. `keep` is given the file as it
 /// comes, and may leave the rest of it: the process then ends. Given `within` to do it, and ended once `stop` is set.
 pub(super) fn take<T: Send + 'static>(
-    mut command: Command,
+    command: Command,
     bytes: Arc<Vec<u8>>,
     keep: impl FnOnce(ChildStdout) -> Result<T, String> + Send + 'static,
     within: Duration,
     stop: &AtomicBool,
 ) -> Result<T, Untaken> {
+    take_with_grace(command, bytes, keep, within, DRAIN_GRACE, stop)
+}
+
+pub(super) fn take_with_grace<T: Send + 'static>(
+    mut command: Command,
+    bytes: Arc<Vec<u8>>,
+    keep: impl FnOnce(ChildStdout) -> Result<T, String> + Send + 'static,
+    within: Duration,
+    grace: Duration,
+    stop: &AtomicBool,
+) -> Result<T, Untaken> {
     command.stderr(Stdio::piped());
-    let ended = run(command, bytes, keep, within, stop).map_err(Untaken::Failed)?;
+    let ended = run_with_grace(command, bytes, keep, within, grace, stop).map_err(Untaken::Failed)?;
     match (ended.output, ended.status.code()) {
         (Some(Err(why)), _) => Err(Untaken::Refused(why)),
         (_, Some(REFUSED)) => Err(Untaken::Refused(i18n::text(&ended.reason).into_owned())),
@@ -180,10 +205,21 @@ struct Ended<T> {
 
 /// Has `command` read `bytes`, and `keep` make something of what it writes.
 fn run<T: Send + 'static>(
+    command: Command,
+    bytes: Arc<Vec<u8>>,
+    keep: impl FnOnce(ChildStdout) -> T + Send + 'static,
+    within: Duration,
+    stop: &AtomicBool,
+) -> Result<Ended<T>, Failure> {
+    run_with_grace(command, bytes, keep, within, DRAIN_GRACE, stop)
+}
+
+fn run_with_grace<T: Send + 'static>(
     mut command: Command,
     bytes: Arc<Vec<u8>>,
     keep: impl FnOnce(ChildStdout) -> T + Send + 'static,
     within: Duration,
+    grace: Duration,
     stop: &AtomicBool,
 ) -> Result<Ended<T>, Failure> {
     let mut process = command
@@ -212,9 +248,7 @@ fn run<T: Send + 'static>(
         match process.try_wait() {
             Ok(Some(status)) => {
                 // The process is gone, and what it wrote is all there to take. A slow disk may still be writing it.
-                let rest = deadline
-                    .saturating_duration_since(Instant::now())
-                    .max(Duration::from_secs(5));
+                let rest = drain_timeout(deadline, Instant::now(), grace);
                 return Ok(Ended {
                     status,
                     output: output.and_then(|output| output.recv_timeout(rest).ok()),
@@ -247,7 +281,7 @@ pub(super) fn run_if_asked() {
         return;
     };
     let ended = if first == READ_FILE {
-        answer(args.next(), args.next(), args.next(), WITHIN)
+        answer(args.next(), args.next(), args.next(), args.next(), WITHIN)
     } else if first == TAKE_FILE {
         give(args.next(), args.next(), args.next(), args.next())
     } else {
@@ -280,12 +314,20 @@ fn answer(
     format: Option<OsString>,
     max_memory: Option<OsString>,
     part: Option<OsString>,
+    language: Option<OsString>,
     within: Duration,
 ) -> Option<i32> {
     let format = begun(format, max_memory, within)?;
+    if let Some(tag) = language {
+        i18n::use_language(i18n::resolve(&LANGUAGES, tag.to_str(), None));
+    }
     let read = match format.reads {
         Reads::Whole(read) => read,
         Reads::Pages(to_pdf) => return pages::serve(to_pdf).map(|()| 0),
+        Reads::Video => {
+            let size = part?.to_str()?.parse().ok()?;
+            return video::serve(size, std::io::stdin(), std::io::stdout()).ok().map(|()| 0);
+        }
     };
     let (part, bytes) = input(part)?;
     let mut output = std::io::stdout().lock();
@@ -313,11 +355,12 @@ fn give(
 }
 
 /// How long the process that reads a file may take, whatever it does: the app ends it before that, unless the app itself
-/// is gone. One that draws pages ends as the app closes the file, or is gone, and goes on until then (`pages::serve`).
+/// is gone. One that draws pages or reads a video ends as the app closes the file, or is gone, and goes on until then
+/// (`pages::serve`, `video::serve`).
 pub(super) fn ends_within(reads: &Reads) -> Option<Duration> {
     match reads {
         Reads::Whole(_) => Some(WITHIN + Duration::from_secs(5)),
-        Reads::Pages(_) => None,
+        Reads::Pages(_) | Reads::Video => None,
     }
 }
 

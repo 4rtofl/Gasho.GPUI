@@ -12,8 +12,12 @@
 //! With the trial feature `reply-data-table` (4rtofl/Gasho.Epic#851), a reply's `data-table` is a figure too. Off, its
 //! check does not pass it.
 
+#[cfg(feature = "canary")]
+pub mod cards;
 pub mod check;
 mod js;
+#[cfg(feature = "canary")]
+pub mod model;
 pub mod table;
 
 use serde_json::{Map, Value};

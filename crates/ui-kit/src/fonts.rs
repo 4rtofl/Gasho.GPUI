@@ -23,10 +23,10 @@ use gpui::{
 #[cfg(feature = "canary")]
 use gpui::{Hsla, point};
 
-const GEN_INTERFACE_JP: &str = "Gen Interface JP";
+pub const GEN_INTERFACE_JP: &str = "Gen Interface JP";
 
 /// 400, 500 and 600: bold text is shown in 600, as in gasho-web.
-pub const GEN_INTERFACE_JP_FILES: [&[u8]; 3] = [
+pub static GEN_INTERFACE_JP_FILES: [&[u8]; 3] = [
     include_bytes!("../../../assets/fonts/GenInterfaceJP-Regular.ttf"),
     include_bytes!("../../../assets/fonts/GenInterfaceJP-Medium.ttf"),
     include_bytes!("../../../assets/fonts/GenInterfaceJP-SemiBold.ttf"),
@@ -44,7 +44,7 @@ const LIBERATION_MONO_FILES: [&[u8]; 2] = [
 /// for what a font lacks in every font added. DejaVu Sans 2.37 (<https://dejavu-fonts.github.io/>; Bitstream Vera's
 /// license and Arev's, `assets/licenses/dejavu-fonts-LICENSE.txt`).
 #[cfg(any(target_family = "wasm", test, feature = "test-support"))]
-const DEJAVU_SANS_FILE: &[u8] = include_bytes!("../../../assets/fonts/DejaVuSans.ttf");
+pub const DEJAVU_SANS_FILE: &[u8] = include_bytes!("../../../assets/fonts/DejaVuSans.ttf");
 
 /// What gasho-web's `--font-sans` falls back to after Gen Interface JP, in its order.
 const STAND_INS: [&str; 3] = ["Hiragino Sans", "Noto Sans JP", "Yu Gothic UI"];

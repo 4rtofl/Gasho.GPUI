@@ -27,6 +27,7 @@ tabs-background = { $count ->
 tabs-order-not-saved = Impossible d’enregistrer l’ordre des onglets. { $error }
 tabs-not-pinned = Impossible d’épingler l’onglet.
 tabs-not-unpinned = Impossible de désépingler l’onglet.
+tabs-reaction = Reaction
 
 ## The past conversations, under the button before the tabs
 

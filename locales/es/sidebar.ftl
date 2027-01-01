@@ -100,6 +100,8 @@ sidebar-launch-failed = No se pudo crear la sesión.
 sidebar-state-resuming = Reanudando
 sidebar-state-waiting = Te espera
 sidebar-state-failed = Error
+sidebar-failed-tip-reason = { $name }: { $reason }
+sidebar-failed-tip-more = { $count } más
 
 ## Why a worktree cannot be named so, or deleted, or a repository removed (src/worktree.rs)
 

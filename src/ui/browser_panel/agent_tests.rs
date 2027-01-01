@@ -696,7 +696,7 @@ fn comments_wait_while_a_site_is_asked_about() {
     let mut app = TestAppContext::single();
     let (root, cx) = window(&mut app, waiting(asks()));
     root.update(cx, |root, _| {
-        root.detail_mut().unwrap().transcript.turns = Some(Vec::new());
+        root.detail_mut().unwrap().transcript_mut().turns = Some(Vec::new());
         assert!(root.comments_sendable("一つ目").is_err());
         let Screen::Connected(live) = &mut root.screen else {
             unreachable!("the tests' window is connected")

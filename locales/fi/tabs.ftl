@@ -27,6 +27,7 @@ tabs-background = { $count ->
 tabs-order-not-saved = Välilehtien järjestyksen tallennus ei onnistunut. { $error }
 tabs-not-pinned = Välilehden kiinnitys ei onnistunut.
 tabs-not-unpinned = Kiinnityksen poisto ei onnistunut.
+tabs-reaction = Reaction
 
 ## The past conversations, under the button before the tabs
 
@@ -48,7 +49,7 @@ tabs-header-account = Tili: { $account }
 tabs-files = Tiedostot
 tabs-files-tip = Avaa tämän istunnon kansion tiedostot
 tabs-last-active = Viimeksi aktiivinen { $ago }
-tabs-cost = Hinta { $cost } $
+tabs-cost = Hinta { $cost } $
 
 ## The session's repositories and branches, in the header
 

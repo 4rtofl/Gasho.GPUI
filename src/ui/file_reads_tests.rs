@@ -133,9 +133,15 @@ fn lists(root: &Entity<Root>, cx: &mut VisualTestContext, connected: bool, sessi
     );
 }
 
+/// What gasho-hub tells as the working server goes away, or is back.
+pub(super) fn working_server_told(connected: bool) -> Value {
+    let sessions = json!([session("s1", &[]), session("s3", &[])]);
+    json!({"type": "machine", "machine": machine(connected, sessions)})
+}
+
 /// The working server goes away, or is back.
 pub(super) fn working_server(root: &Entity<Root>, cx: &mut VisualTestContext, connected: bool) {
-    lists(root, cx, connected, json!([session("s1", &[]), session("s3", &[])]));
+    told(root, cx, working_server_told(connected));
 }
 
 /// gasho-hub's answer to the file.get of `path` in `session_id`: `file` over what every file has.
@@ -347,12 +353,12 @@ fn an_image_of_a_reply_is_drawn_with_the_panel_closed() {
     let (root, cx, next) = window(&mut app);
     root.update(cx, |root, cx| {
         let detail = root.detail_mut().expect("the session is open");
-        detail.transcript.loaded = true;
+        detail.transcript_mut().loaded = true;
         let reply = json!({
             "uuid": "r", "role": "assistant", "blocks": [{"type": "text", "text": "![図](./docs/a.png)"}]
         });
-        detail.transcript.entries = vec![serde_json::from_value(reply).expect("an entry")];
-        detail.transcript.revision += 1;
+        detail.transcript_mut().entries = vec![serde_json::from_value(reply).expect("an entry")];
+        detail.transcript_mut().revision += 1;
         root.redraw_conversation(cx);
         cx.notify();
     });

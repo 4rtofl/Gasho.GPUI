@@ -21,6 +21,7 @@ tabs-background = { $count } tác vụ đang chạy trong nền
 tabs-order-not-saved = Không thể lưu thứ tự các tab. { $error }
 tabs-not-pinned = Không thể ghim tab.
 tabs-not-unpinned = Không thể bỏ ghim tab.
+tabs-reaction = Reaction
 
 ## The past conversations, under the button before the tabs
 

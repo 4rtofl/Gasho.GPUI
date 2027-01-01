@@ -6,22 +6,26 @@
 
 use std::borrow::Cow;
 use std::collections::BTreeMap;
+use std::sync::Arc;
 
 use egpui::SidebarLook;
-use gasho_gpui::config::Config;
+use gasho_gpui::config::{Config, Device};
 use gasho_gpui::file_router::FileKey;
+use gasho_gpui::http::Agent;
+use gasho_gpui::hub;
 use gasho_gpui::i18n;
 use gasho_gpui::launch::Orchestration;
+use gasho_gpui::media_controller::Outcome;
 use gasho_gpui::plugin::{self, PluginEntry, PluginInfo, Tone};
-use gasho_gpui::state::{CommandResult, FileContent, MachineInfo, SessionInfo};
+use gasho_gpui::state::{CommandResult, FileContent, FileImage, MachineInfo, SentFile, SessionInfo};
 use gasho_gpui::usage::LimitRow;
 use gasho_gpui::worktree::grouping::Grouping;
 use gpui::{
-    AnyElement, App, Context, Div, Entity, FocusHandle, InteractiveElement, IntoElement, KeyBinding, Pixels,
-    ScrollHandle, SharedString, Stateful, StatefulInteractiveElement, Window,
+    AnyElement, App, Context, Div, Entity, FocusHandle, Img, InteractiveElement, IntoElement, KeyBinding, Pixels,
+    RenderImage, Rgba, ScrollHandle, SharedString, Stateful, StatefulInteractiveElement, SvgRenderer, Window,
 };
 
-use super::super::anim::Hovered;
+use super::super::anim::{Hovered, Slots};
 use super::super::conversation_pick::TextPicks;
 use super::super::detail::View;
 use super::super::dialogs::{Menu, MenuAction, Stop};
@@ -30,12 +34,16 @@ use super::super::files_panel::Files;
 use super::super::fonts::{MonoText, mono_text};
 use super::super::input::TextInput;
 use super::super::launcher::Drawn;
+use super::super::markdown_view::{Md, Paragraph, Reply};
+use super::super::media::Came;
 use super::super::pick_text::PickText;
+use super::super::pickers::Tools;
 use super::super::plus_menu::PlusItem;
+use super::super::reply_card::NotSent;
 use super::super::settings::{Page, Settings};
 use super::super::sidebar::view::SidebarView;
-use super::super::tab_stops::{KeyedExt, Stops, act};
-use super::super::{Detail, Launcher, Live, Root, Route, Screen, SidebarState, session_tabs, sidebar, tooltip};
+use super::super::tab_stops::{self, KeyedExt, Stops, act};
+use super::super::{Detail, Launcher, Live, Picks, Root, Route, Screen, SidebarState, session_tabs, sidebar, tooltip};
 
 /// The header over a session, as gasho-web's.
 pub(in crate::ui) fn session_header(
@@ -198,6 +206,104 @@ pub(in crate::ui) fn limit_reset(_: &LimitRow, _now: f64, reset: Div) -> Div {
     reset
 }
 
+/// more-images: gpui reads every image, or says it does not.
+pub(in crate::ui) fn read_image(_mime: &str, _bytes: &[u8], _: &SvgRenderer) -> Option<Came> {
+    None
+}
+
+pub(in crate::ui) fn not_drawn(_mime: &str) -> Option<Cow<'static, str>> {
+    None
+}
+
+/// Why an image is not drawn is on one line.
+pub(in crate::ui) fn on_lines(said: Div) -> Div {
+    said
+}
+
+pub(in crate::ui) fn image_note(_: &Arc<RenderImage>) -> Option<String> {
+    None
+}
+
+pub(in crate::ui) fn panel_file(file: FileContent) -> FileContent {
+    file
+}
+
+/// The image the file panel shows of `file`: an image not every screen draws is a file that is not text.
+pub(in crate::ui) fn panel_image(file: &FileContent) -> Option<FileImage> {
+    file.image.clone()
+}
+
+pub(in crate::ui) fn no_panel_image(_path: &str, _: &FileContent) -> Option<String> {
+    None
+}
+
+/// The image at `path`, read whole through gasho-hub's `/media/`.
+pub(in crate::ui) async fn fetch_media(
+    agent: &Agent,
+    server: &str,
+    device: &Device,
+    machine: &str,
+    session_id: &str,
+    path: &str,
+) -> Result<hub::Media, hub::Error> {
+    hub::fetch_media(agent, server, device, machine, session_id, path).await
+}
+
+pub(in crate::ui) fn never_drawn(_path: &str) -> Option<Came> {
+    None
+}
+
+/// An image that cannot be shown is not offered to be saved.
+pub(in crate::ui) fn saved_unread(_: &SentFile) -> bool {
+    false
+}
+
+pub(in crate::ui) fn not_read(_: &hub::Error) -> Came {
+    Outcome::Failed
+}
+
+/// An image of several frames stands at its first (no animated-images).
+#[derive(Default)]
+pub(in crate::ui) struct Playback {}
+
+/// The slot of an image Claude sent shows it itself.
+pub(in crate::ui) fn sent_frames(
+    _: &Detail,
+    _id: &str,
+    _path: &str,
+    _: &Arc<RenderImage>,
+    _cell: bool,
+    _: Option<&Slots>,
+    _: &Context<Root>,
+) -> Option<AnyElement> {
+    None
+}
+
+pub(in crate::ui) fn played(_: &Playback, _: &Arc<RenderImage>, still: Img) -> AnyElement {
+    still.into_any_element()
+}
+
+pub(in crate::ui) fn frame_controls(
+    _: &Playback,
+    _: &Arc<RenderImage>,
+    _color: Rgba,
+    _ring: Rgba,
+    _on_viewer: bool,
+    _stop: impl Fn(&'static str) -> tab_stops::Stop,
+    _: &Context<Root>,
+) -> Option<AnyElement> {
+    None
+}
+
+/// No image is played over the page.
+pub(in crate::ui) fn over_the_images(
+    draw: impl Fn() -> AnyElement + 'static,
+    _: Option<&Slots>,
+    _: &Context<Root>,
+) -> AnyElement {
+    draw()
+}
+
 /// A file is asked for in no encoding (no text-encoding): one that is not UTF-8 is told to be binary…
 pub(in crate::ui) fn file_encoding(_: &Root, _: &App) -> Option<String> {
     None
@@ -311,8 +417,16 @@ pub(in crate::ui) fn text_size_says() -> SharedString {
     i18n::text("settings-text-size-description").into()
 }
 
-/// 設定 › 表示 has no languages to pick from (no display-language).
+/// The settings have no 「言語」 category (no display-language).
 pub(in crate::ui) fn language_card(_: &Page, _: &Context<Root>) -> Option<Div> {
+    None
+}
+
+pub(in crate::ui) fn language_summary(_: &Page) -> Option<String> {
+    None
+}
+
+pub(in crate::ui) fn language_summary_of(_: &Root) -> Option<String> {
     None
 }
 
@@ -428,6 +542,26 @@ pub(in crate::ui) fn input_refused(_: &mut Root, _: &CommandResult, _: &mut Cont
 /// Each message the person sent is as it is written.
 pub(in crate::ui) fn comments_sent(_key: &str, _text: &str, _: &TextPicks, _scale: f32) -> Option<AnyElement> {
     None
+}
+
+/// A reply's paragraphs are its words alone (no g2rusl): a ticket is the line it is written as…
+pub(in crate::ui) fn reply_cards(_: &Md, _: &Reply, _: &Paragraph) -> Option<AnyElement> {
+    None
+}
+
+/// …and no message is a card's.
+pub(in crate::ui) fn card_answered(
+    _: &mut Root,
+    _session: &(String, String),
+    _card: &str,
+    _error: Option<&NotSent>,
+    _: &mut Context<Root>,
+) {
+}
+
+/// The message box has none of the tools of every agent, whatever the session's takes.
+pub(in crate::ui) fn agent_tools(_: &MachineInfo, _: &SessionInfo, _: &Picks) -> Tools {
+    Tools::default()
 }
 
 /// The launch form offers no orchestration, whatever the working server takes (no orchestration)…

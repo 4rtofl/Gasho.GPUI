@@ -6,19 +6,24 @@
 
 use std::borrow::Cow;
 use std::collections::BTreeMap;
+use std::sync::Arc;
 
 use egpui::SidebarLook;
-use gasho_gpui::config::Config;
+use gasho_gpui::config::{Config, Device};
 use gasho_gpui::file_router::FileKey;
+use gasho_gpui::http::Agent;
+use gasho_gpui::hub;
 use gasho_gpui::i18n;
+use gasho_gpui::image_view::is_more_image;
 use gasho_gpui::launch::Orchestration;
+use gasho_gpui::media_controller::Outcome;
 use gasho_gpui::plugin::{self, PluginEntry, PluginInfo, Tone};
-use gasho_gpui::state::{CommandResult, FileContent, MachineInfo, SessionInfo};
+use gasho_gpui::state::{CommandResult, FileContent, FileImage, MachineInfo, SentFile, SentFileKind, SessionInfo};
 use gasho_gpui::usage::LimitRow;
 use gasho_gpui::worktree::grouping::Grouping;
 use gpui::{
     AnyElement, App, Context, Div, Entity, FocusHandle, InteractiveElement, IntoElement, KeyBinding, Pixels,
-    ScrollHandle, SharedString, Stateful, Window,
+    RenderImage, ScrollHandle, SharedString, Stateful, Styled, SvgRenderer, Window,
 };
 
 use super::super::anim::Hovered;
@@ -29,16 +34,27 @@ use super::super::dialogs::{Menu, MenuAction, Stop};
 use super::super::dock_panel::{self, DockView};
 use super::super::files_panel::{Files, encoding};
 use super::super::fonts::{MonoText, mono_text};
+use super::super::g2rusl;
 use super::super::input::TextInput;
 use super::super::launcher::{self, Drawn};
+use super::super::markdown_view::{Md, Paragraph, Reply};
+use super::super::pickers::Tools;
 use super::super::plus_menu::PlusItem;
+use super::super::reply_card::NotSent;
 use super::super::settings::{self, Page, Settings, island, item_look, language, modal, themes};
 use super::super::sidebar::view::SidebarView;
 use super::super::sidebar::{add_repo, tiles};
 use super::super::tab_stops::Stops;
 use super::super::{
-    Detail, Launcher, Live, Root, Route, SidebarState, composer, dialogs, question_bubble, rerouted as rerouted_note,
-    scheduled, session_header as header, shortcuts, slash_commands, touch, week_pace,
+    Detail, Launcher, Live, Picks, Root, Route, SidebarState, agent_tools, composer, dialogs, media::Came, more_images,
+    question_bubble, rerouted as rerouted_note, scheduled, session_header as header, shortcuts, slash_commands, touch,
+    week_pace,
+};
+
+/// Where an image is among its frames (animated-images, 4rtofl/Gasho.Epic#1271, as are the four that follow): what
+/// shows it, an image sent in the conversation, the buttons under one, and what lies over the images of a page.
+pub(in crate::ui) use super::super::animated_image::{
+    Playback, controls as frame_controls, over_the_images, played, sent as sent_frames,
 };
 
 /// The header over a session, `width` wide: one row, with the buttons of the panels (header-toolbar), or, as picked in the
@@ -139,9 +155,9 @@ pub(in crate::ui) fn key_bindings() -> Vec<KeyBinding> {
 }
 
 /// The keys of a browser and an editor over the tabs, the launch form and the settings (tab-shortcuts,
-/// 4rtofl/Gasho.Epic#1097), taken before the field with the focus.
+/// 4rtofl/Gasho.Epic#1097), and those that play an image (animated-images), taken before the field with the focus.
 pub(in crate::ui) fn take_keys<E: InteractiveElement>(shell: E, root: &Entity<Root>, window: &Window) -> E {
-    shortcuts::take_keys(shell, root, window)
+    shortcuts::take_keys(shell, root, window).capture_key_down(window.listener_for(root, Root::frame_key_down))
 }
 
 /// Whether the message written is kept by gasho-daemon to send at the time picked, rather than sent at once.
@@ -225,6 +241,89 @@ pub(in crate::ui) fn limit_meter(row: &LimitRow, now: f64, meter: Div) -> Div {
 /// …and 「現在：7日中3日目」 at the right of `reset`, when it starts again.
 pub(in crate::ui) fn limit_reset(row: &LimitRow, now: f64, reset: Div) -> Div {
     week_pace::beside_reset(row, now, reset)
+}
+
+/// The image `bytes`, of type `mime`, where it is an AVIF, an ICO, a TIFF or a HEIC (more-images,
+/// 4rtofl/Gasho.Epic#1272, as are those that follow): none for gpui to read it.
+pub(in crate::ui) fn read_image(mime: &str, bytes: &[u8], svg: &SvgRenderer) -> Option<Came> {
+    more_images::read(mime, bytes, svg)
+}
+
+/// Why an image kept as one of type `mime` is not drawn.
+pub(in crate::ui) fn not_drawn(mime: &str) -> Option<Cow<'static, str>> {
+    more_images::not_drawn(mime)
+}
+
+/// `said`, why an image is not drawn, on as many lines as it takes in a narrow place: gpui's text is as wide as its one
+/// line at the least.
+pub(in crate::ui) fn on_lines(said: Div) -> Div {
+    said.min_w_0()
+}
+
+/// What is said of `image` beside its size: which page it is of a TIFF that has others, and that it is drawn smaller.
+pub(in crate::ui) fn image_note(image: &Arc<RenderImage>) -> Option<String> {
+    more_images::note(image)
+}
+
+/// `file` as the file panel keeps it. A TIFF or a HEIC that is a text, as what Git LFS leaves in the place of one it did not
+/// get, is an image that cannot be read, as a PNG that is one: gasho-daemon gives the text of these alone.
+pub(in crate::ui) fn panel_file(mut file: FileContent) -> FileContent {
+    if is_more_image(&file.path) {
+        file.text = None;
+    }
+    file
+}
+
+/// The image the file panel shows of `file`, one not every screen draws too.
+pub(in crate::ui) fn panel_image(file: &FileContent) -> Option<FileImage> {
+    file.image.as_ref().or(file.other_image.as_ref()).cloned()
+}
+
+/// Whether [`panel_image`] gives one, whose data is not to be copied as the panel is drawn.
+fn has_image(file: &FileContent) -> bool {
+    file.image.is_some() || file.other_image.is_some()
+}
+
+/// Why the file panel has no image of `file`, at `path`, for what this app or its gasho-daemon does not do: one from before
+/// 4rtofl/Gasho.Daemon#377 says of a TIFF and a HEIC what it says of any file that is not text.
+pub(in crate::ui) fn no_panel_image(path: &str, file: &FileContent) -> Option<String> {
+    const MOST: u64 = 5 * 1024 * 1024;
+    if has_image(file) || !is_more_image(path) {
+        return None;
+    }
+    if let Some(Outcome::Unsupported(mime)) = never_drawn(path) {
+        return not_drawn(&mime).map(|why| i18n::text_with("images-why", [("why", why.into())]));
+    }
+    // It gave the text of one that is a text, which none draws.
+    (file.size <= MOST && (file.binary || file.too_large)).then(|| i18n::text("images-old-daemon").into_owned())
+}
+
+/// The image at `path`, read through gasho-hub's `/media/`, as far as its format is one this app draws.
+pub(in crate::ui) async fn fetch_media(
+    agent: &Agent,
+    server: &str,
+    device: &Device,
+    machine: &str,
+    session_id: &str,
+    path: &str,
+) -> Result<hub::Media, hub::Error> {
+    more_images::fetch(agent, server, device, machine, session_id, path).await
+}
+
+/// What is said of the image at `path` until it is read: this app draws none of the format it is named as.
+pub(in crate::ui) fn never_drawn(path: &str) -> Option<Came> {
+    more_images::never_drawn(path)
+}
+
+/// Whether the image `file` Claude sent is offered to be saved where it cannot be shown: gasho-daemon lists it as a file, or
+/// it is an AVIF, which is not shown everywhere.
+pub(in crate::ui) fn saved_unread(file: &SentFile) -> bool {
+    file.kind == SentFileKind::File || file.path.to_ascii_lowercase().ends_with(".avif")
+}
+
+/// What is kept in the place of an image that could not be read for `error`.
+pub(in crate::ui) fn not_read(error: &hub::Error) -> Came {
+    more_images::not_read(error)
 }
 
 /// The encoding the file open in the files' panel is asked for in (text-encoding, 4rtofl/Gasho.Epic#1273, as are those
@@ -343,7 +442,7 @@ pub(in crate::ui) fn plugin_status(
     status: impl FnOnce(Option<&str>) -> Vec<(String, Tone)>,
 ) -> Vec<(String, Tone)> {
     if themes::is_theme(entry) {
-        return themes::plugin_status(status(None));
+        return themes::plugin_status(entry, status(None));
     }
     let note = entry.info.and_then(|info| plugin::plugin_note(plugins, info));
     status(note.as_deref())
@@ -354,10 +453,18 @@ pub(in crate::ui) fn text_size_says() -> SharedString {
     i18n::text("settings-text-size-description-plugins").into()
 }
 
-/// The card in 設定 › 表示 that picks the language the screens are in (display-language, 4rtofl/Gasho.Epic#1286), which is
-/// found by these words too, and its field.
+/// The category 設定 › 言語 that picks the language the screens are in (display-language, 4rtofl/Gasho.Epic#1286,
+/// #2179), what its row says under its name, what 「設定を探す」 finds it by, and its field.
 pub(in crate::ui) fn language_card(page: &Page, cx: &Context<Root>) -> Option<Div> {
     Some(language::language_card(page, cx))
+}
+
+pub(in crate::ui) fn language_summary(page: &Page) -> Option<String> {
+    Some(language::summary(page.language))
+}
+
+pub(in crate::ui) fn language_summary_of(root: &Root) -> Option<String> {
+    Some(language::summary(&root.language))
 }
 
 pub(in crate::ui) fn language_words() -> String {
@@ -526,6 +633,29 @@ pub(in crate::ui) fn input_refused(root: &mut Root, result: &CommandResult, cx: 
 /// names and the comments, in place of what the agent is told of them.
 pub(in crate::ui) fn comments_sent(key: &str, text: &str, picks: &TextPicks, scale: f32) -> Option<AnyElement> {
     browser_panel::sent::render(key, text, picks, scale)
+}
+
+/// A `paragraph` of a reply with the cards its tickets are the places of (g2rusl, 4rtofl/Gasho.Epic#1460); none where
+/// it has none…
+pub(in crate::ui) fn reply_cards(md: &Md, reply: &Reply, paragraph: &Paragraph) -> Option<AnyElement> {
+    g2rusl::reply_cards(md, reply, paragraph)
+}
+
+/// …and what became of the message the reply card or the card `card` of `session` sent: `error`, why it was not.
+pub(in crate::ui) fn card_answered(
+    root: &mut Root,
+    session: &(String, String),
+    card: &str,
+    error: Option<&NotSent>,
+    cx: &mut Context<Root>,
+) {
+    g2rusl::sent(root, session, card, error, cx);
+}
+
+/// The tools of the message box for the sessions of every agent (4rtofl/Gasho.Epic#2100): those `session` has, with what
+/// is picked for its next message.
+pub(in crate::ui) fn agent_tools(machine: &MachineInfo, session: &SessionInfo, picks: &Picks) -> Tools {
+    agent_tools::offered(machine, session, picks)
 }
 
 /// 「オーケストレーション」 of the launch form on `machine`, over its folder, with the orchestrator's model while it is

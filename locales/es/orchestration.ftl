@@ -122,11 +122,7 @@ orchestration-effort-range-about = Normalmente, { $usual }; para trabajos difíc
 
 orchestration-models = Puntos fuertes de los modelos
 orchestration-models-about = El orquestador los consulta al elegir un modelo para el trabajo. Igual en todos los dispositivos.
-orchestration-models-fold = Ocultar los modelos que no se pueden usar ahora
-orchestration-models-show-all = { $count ->
-    [one] Mostrar { $count } modelo que no se puede usar ahora
-   *[other] Mostrar { $count } modelos que no se pueden usar ahora
-}
+orchestration-models-others = Otros modelos ({ $count })
 orchestration-models-none = Aún no hay nada escrito
 orchestration-tags = Puntos fuertes (separados por comas)
 orchestration-tags-example = Ejemplo: rápido, investigación

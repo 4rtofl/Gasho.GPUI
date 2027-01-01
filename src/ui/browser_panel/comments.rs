@@ -91,7 +91,7 @@ impl Comments {
         self.goes_elsewhere();
     }
 
-    /// The browser goes to a page the person asked for: not to a comment's.
+    /// The person went on to something else than the comment waited for: to another page, or to another comment.
     pub(super) fn goes_elsewhere(&mut self) {
         self.waited = None;
     }
@@ -263,7 +263,11 @@ impl Browser {
         .detach();
     }
 
+    /// Opens `bubble`. What is written in the one before it is kept, and the comment waited for, if any, is no more: its
+    /// page is not to take this one's place as it comes.
     fn open_bubble(&mut self, bubble: Bubble, cx: &mut Context<Self>) {
+        self.settle_bubble(cx);
+        self.comments.goes_elsewhere();
         let text = bubble.edits.clone().unwrap_or_default();
         self.comments.bubble = Some(bubble);
         self.comments.focus_field = true;
@@ -281,10 +285,13 @@ impl Browser {
 
     /// The comment `id` of the stack is to be written again.
     fn edit_comment(&mut self, id: &str, cx: &mut Context<Self>) {
-        let Some(comment) = (self.stack())
-            .and_then(|stack| stack.get(id))
-            .filter(|comment| comment.is_kept())
-        else {
+        let comment = self.stack().and_then(|stack| stack.get(id));
+        if !comment.is_some_and(Comment::is_kept) {
+            return;
+        }
+        // Before its text is read: it may be the one being written.
+        self.settle_bubble(cx);
+        let Some(comment) = self.stack().and_then(|stack| stack.get(id)) else {
             return;
         };
         let bubble = Bubble {
@@ -352,7 +359,7 @@ impl Browser {
         Some(id)
     }
 
-    /// The page the bubble is on goes, and not by Esc: what is written is kept.
+    /// The bubble goes, as its page does or as another opens, and not by Esc: what is written is kept.
     pub(super) fn settle_bubble(&mut self, cx: &mut Context<Self>) {
         if self.comments.bubble.is_none() {
             return;

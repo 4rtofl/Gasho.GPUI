@@ -19,11 +19,11 @@ use super::super::anim::HoverColorsExt;
 use super::super::focus_ring::FocusRingExt;
 use super::super::radios::Radios;
 use super::super::reactions::{self, EMOJIS};
-use super::super::select::{OnPick, SelectOption, select};
+use super::super::select::{OnPick, SelectOption, select_in_dialog};
 use super::super::theme::*;
 use super::{
     Control, Dialog, DialogFocus, Live, Root, Screen, error_text, field_label, lost, pressable_button, primary,
-    secondary,
+    secondary, sent_field,
 };
 use crate::ui::REACTION_NAME;
 
@@ -79,7 +79,7 @@ impl ReactionDialog {
 
     /// The emoji offered: one it was given elsewhere (`gasho-daemon automation edit --emoji`) has a cell of its own at
     /// the end (gasho-web's `choices`).
-    fn choices(&self) -> Vec<SharedString> {
+    pub(super) fn choices(&self) -> Vec<SharedString> {
         let was = self.was.as_ref().and_then(|(_, emoji)| emoji.as_deref());
         let elsewhere = was.filter(|emoji| !EMOJIS.contains(emoji));
         (EMOJIS.into_iter().chain(elsewhere))
@@ -194,15 +194,15 @@ pub(super) fn render(
             }
         });
         let pick = Rc::new(move |i, window: &mut Window, cx: &mut App| listener(&i, window, cx)) as OnPick;
-        div()
-            .mt_4()
-            .child(field_label(i18n::text("reactions-working-server")).child(select(
+        div().mt_4().child(
+            field_label(i18n::text("reactions-working-server")).child(select_in_dialog(
                 "reaction-server",
-                focus.handle.clone(),
+                focus.clone(),
                 options,
                 at,
                 (!busy).then_some(pick),
-            )))
+            )),
+        )
     });
     let choices = d.choices();
     let picked = match &d.emoji {
@@ -233,12 +233,12 @@ pub(super) fn render(
             .items_center()
             .justify_center()
             .rounded(px(10.))
-            .cursor_pointer()
+            .when(!busy, |b| b.cursor_pointer())
             .when(on, |b| {
                 b.bg(rgb(CELL_LIT)).border_1().border_color(alpha(FOREGROUND(), 0x38))
             })
             .when(!on, |b| b.border_1().border_color(gpui::transparent_black()))
-            .hover_now(|b| b.bg(rgb(CELL_LIT)))
+            .hover_now(move |b| if busy { b } else { b.bg(rgb(CELL_LIT)) })
             .tooltip(super::super::tooltip::text(label));
         emojis.option(i, cell).focus_ring(emojis.focus(i)).inset()
     };
@@ -267,7 +267,6 @@ pub(super) fn render(
         })
         .collect();
     div()
-        .debug_selector(|| "reaction-dialog".into())
         .flex()
         .flex_col()
         .child(super::title(title, None, busy, focus.get(&Control::Close), cx))
@@ -277,7 +276,7 @@ pub(super) fn render(
                 div()
                     .flex_1()
                     .min_w_0()
-                    .child(field_label(i18n::text("common-name")).child(inputs[REACTION_NAME].clone())),
+                    .child(field_label(i18n::text("common-name")).child(sent_field(&inputs[REACTION_NAME], busy))),
             ),
         )
         .child(
@@ -292,7 +291,14 @@ pub(super) fn render(
                         .text_color(MUTED_FG())
                         .child(i18n::text("reactions-emoji")),
                 )
-                .child(div().flex().flex_col().gap_1().children(rows)),
+                .child(
+                    div()
+                        .flex()
+                        .flex_col()
+                        .gap_1()
+                        .when(busy, |b| b.opacity(0.6))
+                        .children(rows),
+                ),
         )
         .children(says.map(|says| {
             div()

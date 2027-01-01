@@ -97,7 +97,7 @@ fn read_as_asked(root: &mut Root, cx: &mut Context<Root>) {
 pub(in crate::ui) fn taken(live: &Live) -> bool {
     live.detail.as_ref().is_some_and(|detail| {
         let mut machines = live.machines.list.iter();
-        machines.any(|machine| machine.id == detail.transcript.machine && machine.can_read_file_encodings)
+        machines.any(|machine| machine.id == detail.transcript().machine && machine.can_read_file_encodings)
     })
 }
 

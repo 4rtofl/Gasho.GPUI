@@ -221,6 +221,11 @@ pub fn screen_answers(ask: &ScreenAsk, always: Option<&str>) -> Vec<ScreenAnswer
     }
 }
 
+/// The site of `ask` as the question names it: an `https` one by its host alone.
+pub fn site_name(ask: &BrowserAsk) -> &str {
+    ask.site.strip_prefix("https://").unwrap_or(&ask.site)
+}
+
 /// As [`screen_answers`], of a question about a site, which offers the rest of the session only with an `always`.
 pub fn site_answers(ask: &BrowserAsk, always: Option<&str>) -> Vec<ScreenAnswer> {
     let said = always.filter(|_| *i18n::in_use() == i18n::JAPANESE);

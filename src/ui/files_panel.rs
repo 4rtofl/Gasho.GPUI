@@ -27,15 +27,16 @@ use gasho_gpui::{
     },
     local_time,
     markdown::{Block, Html, parse},
+    media_controller::Outcome,
     state::{CommandResult, DirEntry, DirListing, FileContent, FileImage, result_lost},
     usage::{now_ms, relative_time},
     worktree::basename,
 };
 use gpui::{
-    AnyElement, App, Bounds, ClipboardItem, Context, CursorStyle, DispatchPhase, Entity, FocusHandle, Focusable, Font,
-    FontWeight, Image, ImageFormat, KeyDownEvent, MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent, ObjectFit,
-    PinchEvent, Pixels, PromptButton, PromptLevel, RenderImage, ScrollEvent, ScrollHandle, SharedString, Subscription,
-    Task, TextRun, Window, canvas, div, img, prelude::*, px, relative, rgba,
+    AnyElement, App, Bounds, ClipboardItem, Context, CursorStyle, DispatchPhase, Div, Entity, FocusHandle, Focusable,
+    Font, FontWeight, ImageFormat, KeyDownEvent, MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent, ObjectFit,
+    PinchEvent, Pixels, PromptButton, PromptLevel, RenderImage, Rgba, ScrollEvent, ScrollHandle, SharedString,
+    Stateful, Subscription, Task, TextRun, WeakEntity, Window, canvas, div, img, prelude::*, px, relative, rgba,
 };
 
 use super::anim::{GroupHoverExt, HoverColorsExt, Hovered};
@@ -44,7 +45,7 @@ use super::{
     Detail, Link, Root, Screen, SidePanel,
     anim::{self, Slots},
     conversation_pick::TextPicks,
-    detail::markdown_body,
+    detail::{self, markdown_body},
     dock_panel::{DockView, Heading, panel_button},
     file_reads::{FileReads, Reader},
     focus_ring::FocusRingExt,
@@ -52,14 +53,15 @@ use super::{
     icons::icon,
     input::{InputEvent, TextInput},
     lazy_rows::lazy_rows,
+    media::Came,
     pick_text::Pick,
     reading,
     scrollbar::{ScrollbarsExt, vertical_bar_room},
     tab_stops::{LINK_KEYS, Stops, act},
     theme::{
         AMBER, AMBER_200, AMBER_400, BACKGROUND, EMERALD_400, FOREGROUND, MONO, MUTED_FG, MUTED_ON_GRAY, PRIMARY,
-        PRIMARY_FG, RADIUS_LG, RADIUS_SM, RADIUS_XL, RED_400, SKY_400, SURFACE, alpha, border, border_hover, edge,
-        faint, soft,
+        PRIMARY_FG, RADIUS_LG, RADIUS_SM, RADIUS_XL, RED_400, RING, SKY_400, SURFACE, alpha, border, border_hover,
+        edge, faint, soft,
     },
     tooltip, trial,
 };
@@ -97,6 +99,19 @@ enum PreviewImage {
     Failed(String),
 }
 
+impl From<Came> for PreviewImage {
+    fn from(read: Came) -> Self {
+        match read {
+            Outcome::Loaded(image) => Self::Ready(image),
+            Outcome::Unsupported(mime) => Self::Failed(i18n::text_with(
+                "images-why",
+                [("why", detail::not_drawn(&mime).into())],
+            )),
+            Outcome::Failed => Self::Failed(i18n::text("images-not-read").into_owned()),
+        }
+    }
+}
+
 /// The text of the file read as the panel shows it, worked out once as it is read or saved.
 pub(super) struct Shown {
     /// Without its BOM, its line breaks as `\n`.
@@ -122,14 +137,8 @@ impl Shown {
     pub(super) fn lines(&self) -> Rc<Lines> {
         self.lines
             .get_or_init(|| {
-                Rc::new(Lines {
-                    lines: self
-                        .text
-                        .split_terminator('\n')
-                        .map(|line| line.to_owned().into())
-                        .collect(),
-                    widest: RefCell::new(None),
-                })
+                let lines = self.text.split_terminator('\n');
+                Rc::new(Lines::new(lines.map(|line| line.to_owned().into()).collect()))
             })
             .clone()
     }
@@ -148,6 +157,13 @@ pub(super) struct Lines {
 }
 
 impl Lines {
+    pub(super) fn new(lines: Vec<SharedString>) -> Self {
+        Self {
+            lines,
+            widest: RefCell::new(None),
+        }
+    }
+
     /// The widest line in the window's font, which the rows of a text that is not wrapped are as wide as.
     pub(super) fn widest(&self, window: &mut Window) -> usize {
         let style = window.text_style();
@@ -217,11 +233,13 @@ pub(super) struct Files {
     /// The image's preview, which takes ← → to the other images of its folder.
     image_focus: Option<FocusHandle>,
     focus_image: bool,
+    /// The image's frames, where it has several (the trial feature animated-images).
+    pub(super) playback: trial::Playback,
     /// 「新しいファイル」, which gets the focus back as the form it opened closes without a file (gasho-web's
     /// `FolderPanel`).
     new_file_focus: Option<FocusHandle>,
     focus_new_file: bool,
-    scroll: ScrollHandle,
+    pub(super) scroll: ScrollHandle,
     /// What is picked of the text shown, to be copied.
     pub(super) pick: Pick,
     /// What is picked of the Markdown shown, to be copied.
@@ -276,10 +294,10 @@ impl Files {
     }
 
     /// Reads the text now shown for what it is drawn as.
-    fn read_view(&mut self, cx: &mut App) {
+    fn read_view(&mut self, root: &WeakEntity<Root>, cx: &mut Context<DockView>) {
         let path = self.key(false).map(|key| key.path.clone()).unwrap_or_default();
         let text = self.shown.as_ref().map(|shown| &shown.text);
-        self.view.read(&path, text, &self.stops, &self.scroll, cx);
+        self.view.read(&path, text, &self.stops, &self.scroll, root, cx);
     }
 
     fn draft(&self) -> Option<Editing<'_>> {
@@ -371,6 +389,7 @@ impl Files {
 
     pub(super) fn release_image(&mut self, cx: &mut Context<DockView>) {
         self.image_task = None;
+        self.playback = Default::default();
         if let Some(PreviewImage::Ready(image)) = self.image.take() {
             cx.defer(move |cx| cx.drop_image(image, None));
         }
@@ -424,6 +443,7 @@ impl Root {
 
     /// The file open in the panel, read just now.
     pub(super) fn panel_file_received(&mut self, file: FileContent, cx: &mut Context<Self>) {
+        let file = trial::panel_file(file);
         let path = file.path.clone();
         let shown = file.text.is_some() || file.image.is_some();
         self.dock.update(cx, |dock, cx| dock.panel_file_received(file, cx));
@@ -458,12 +478,22 @@ impl Root {
                 .is_some_and(|focus| focus.is_focused(window))
     }
 
+    /// Whether the image shown, or a button under it, has the focus.
     pub(super) fn panel_image_focused(&self, window: &Window, cx: &App) -> bool {
         matches!(&self.panel, SidePanel::File { path } if is_previewed_image(path))
             && (self.dock.read(cx).files)
                 .image_focus
                 .as_ref()
-                .is_some_and(|focus| focus.is_focused(window))
+                .is_some_and(|focus| focus.contains_focused(window, cx))
+    }
+
+    /// The image shown, where one of the buttons under it has the focus: it takes the keys as they go, while the file is
+    /// read again.
+    pub(super) fn panel_image_of_button(&self, window: &Window, cx: &App) -> Option<FocusHandle> {
+        let files = &self.dock.read(cx).files;
+        let button = files.stops.focused_id(window)?;
+        let image = files.image_focus.clone()?;
+        (button.starts_with("frame-") && image.is_rendered(window)).then_some(image)
     }
 
     /// Whether the image shown goes on to other images of its folder: ← → are its keys then, also at the first or the
@@ -686,7 +716,7 @@ impl Root {
         }
     }
 
-    fn set_file_source(&mut self, source: bool, cx: &mut Context<Self>) {
+    pub(super) fn set_file_source(&mut self, source: bool, cx: &mut Context<Self>) {
         if self.dock.read(cx).files.source == source {
             return;
         }
@@ -720,6 +750,7 @@ impl Root {
     }
 
     pub(super) fn let_go_of_file_text(&mut self, cx: &mut Context<Self>) {
+        self.dock.update(cx, |dock, cx| dock.files.view.let_go(cx));
         if self.dock.read(cx).files.picks.clear() {
             App::notify(cx, self.dock.entity_id());
         }
@@ -784,9 +815,9 @@ impl DockView {
         self.files.shown = file.as_ref().and_then(|file| file.text.as_deref()).map(Shown::new);
         // The one before may be of the same path in another session.
         self.files.view = Default::default();
-        self.files.read_view(cx);
+        self.files.read_view(&self.root, cx);
         self.files.colors.pause();
-        let image = file.as_ref().and_then(|file| file.image.clone());
+        let image = file.as_ref().and_then(trial::panel_image);
         self.files.file = file;
         if self.files.file.is_some() {
             self.files.text_focus.get_or_insert_with(|| cx.focus_handle());
@@ -808,17 +839,26 @@ impl DockView {
     }
 
     pub(super) fn panel_file_received(&mut self, file: FileContent, cx: &mut Context<Self>) {
-        let image = file.image.clone();
+        let file = trial::panel_file(file);
+        let image = trial::panel_image(&file);
         let at = now_ms();
         if let Some((key, false)) = &self.files.active {
             self.files.reads.insert(key.clone(), (file.clone(), at));
         }
+        // Read again as it was, an image is not drawn anew: one that moves would start again.
+        let same = image.is_some()
+            && matches!(self.files.image, Some(PreviewImage::Loading | PreviewImage::Ready(_)))
+            && (self.files.file.as_ref()).is_some_and(|old| {
+                old.path == file.path && old.image == file.image && old.other_image == file.other_image
+            });
         self.files.at = Some(at);
         self.files.shown = file.text.as_deref().map(Shown::new);
-        self.files.read_view(cx);
+        self.files.read_view(&self.root, cx);
         self.files.file = Some(file);
         self.files.text_focus.get_or_insert_with(|| cx.focus_handle());
-        self.draw_panel_picture(image, cx);
+        if !same {
+            self.draw_panel_picture(image, cx);
+        }
     }
 
     /// Draws the picture of the file read: the image gasho-daemon sent, or an SVG's from its text, as gasho-daemon
@@ -841,20 +881,25 @@ impl DockView {
         let work = cx.background_executor().spawn(async move {
             let (format, bytes) = match picture {
                 Picture::Image(source) => {
+                    let bytes = decode_base64(&source.data);
+                    let read = (bytes.as_ref()).and_then(|bytes| trial::read_image(&source.mime, bytes, &svg));
+                    if let Some(read) = read {
+                        return PreviewImage::from(read);
+                    }
                     let Some(format) = ImageFormat::from_mime_type(&source.mime) else {
                         return PreviewImage::Failed(i18n::text_with(
                             "files-image-format",
                             [("type", source.mime.as_str().into())],
                         ));
                     };
-                    let Some(bytes) = decode_base64(&source.data) else {
+                    let Some(bytes) = bytes else {
                         return PreviewImage::Failed(i18n::text("files-image-unreadable").into());
                     };
                     (format, bytes)
                 }
                 Picture::Svg(bytes) => (ImageFormat::Svg, bytes),
             };
-            match Image::from_bytes(format, bytes).to_image_data(svg) {
+            match super::read_image(format, bytes, svg) {
                 Ok(image) => PreviewImage::Ready(image),
                 Err(error) => PreviewImage::Failed(i18n::text_with(
                     "files-image-not-decoded",
@@ -1082,21 +1127,24 @@ pub(super) fn render(
         times: shows_times(width, vertical_bar_room(&files.scroll)),
         encodings: matches!(&root.screen, Screen::Connected(live) if trial::file_encodings_taken(live)),
     };
-    let contents = match &root.panel {
-        SidePanel::Folder { path } => render_folder(files, path, name, &shown, cx),
+    let (contents, said) = match &root.panel {
+        SidePanel::Folder { path } => (render_folder(files, path, name, &shown, cx), None),
         SidePanel::File { path } => {
             let stage = (root.sidebar.window_height * 0.7).max(STAGE_MIN_HEIGHT);
-            render_file(files, detail, path, name, &shown, stage, cx)
+            let file = render_file(files, detail, path, name, &shown, stage, cx);
+            (file, files.view.said(path))
         }
         _ => return div().into_any_element(),
     };
     let heading = (!alone).then(|| heading(root, files, layer, cx)).flatten();
+    let hold = trial::hold_text(detail, "panel", Some(&files.scroll), px(0.));
     div()
         .size_full()
         .min_w_0()
         .flex()
         .flex_col()
         .children(heading.map(|heading| heading.beside(cx)))
+        .children(hold)
         .child(
             div()
                 .id("files-panel-content")
@@ -1113,6 +1161,7 @@ pub(super) fn render(
                 .scrollbars()
                 .handle(&files.scroll),
         )
+        .children(said)
         .into_any_element()
 }
 
@@ -1670,8 +1719,12 @@ fn render_file(
                     )
                 })
                 .when(lines.is_some(), |b| {
+                    // Over the text itself, it is drawn with that (`file_view`).
+                    let stop = files.stops.stop_in("panel-file-viewer", &files.scroll, cx);
+                    let viewer = draft.and_then(|_| trial::panel_file_button(detail, path, &stop, cx));
                     let drawn = has_views(path) || files.view.is_drawn();
                     b.child(view_options(files, drawn && draft.is_none(), cx))
+                        .children(viewer)
                 }),
         );
     }
@@ -1698,7 +1751,15 @@ fn render_file(
             })
             .child(draft.input.clone());
     } else if let Some(file) = file {
-        rest = rest.child(file_view(files, path, file, detail, shows.encodings, stage, cx));
+        rest = rest.children(files.view.only_text()).child(file_view(
+            files,
+            path,
+            file,
+            detail,
+            shows.encodings,
+            stage,
+            cx,
+        ));
     }
     body.child(rest).into_any_element()
 }
@@ -1731,7 +1792,7 @@ fn notice(text: impl Into<SharedString>, color: impl Tint) -> gpui::Div {
 
 /// The ways the text is shown, at the right of its line (gasho-web's `ViewToggle` and 折り返す).
 pub(super) fn view_options(files: &Files, format_toggle: bool, cx: &Context<Root>) -> impl IntoElement + use<> {
-    view_options_of(files, format_toggle, None, cx)
+    view_options_of(files, format_toggle.then_some(files.source), None, cx)
 }
 
 /// [`view_options`] under a file open in the Viewer: the keys come to them as to its other buttons, among `stops`, and
@@ -1739,16 +1800,17 @@ pub(super) fn view_options(files: &Files, format_toggle: bool, cx: &Context<Root
 #[cfg(all(feature = "canary", not(target_family = "wasm")))]
 pub(super) fn view_options_on_viewer(
     files: &Files,
-    format_toggle: bool,
+    shown: Option<bool>,
     stops: &Stops,
     cx: &Context<Root>,
 ) -> impl IntoElement + use<> {
-    view_options_of(files, format_toggle, Some(stops), cx)
+    view_options_of(files, shown, Some(stops), cx)
 }
 
+/// `shown`: of a text also drawn as what it says, whether it is shown as its text.
 fn view_options_of(
     files: &Files,
-    format_toggle: bool,
+    shown: Option<bool>,
     viewer: Option<&Stops>,
     cx: &Context<Root>,
 ) -> impl IntoElement + use<> {
@@ -1764,52 +1826,29 @@ fn view_options_of(
         .flex()
         .items_center()
         .gap(px(6.))
-        .when(format_toggle, |b| {
-            b.child(
-                div()
-                    .flex()
-                    .overflow_hidden()
-                    .rounded(px(RADIUS_LG))
-                    .border_1()
-                    .border_color(border())
-                    .children([(false, "files-view", "eye"), (true, "files-source", "code")].map(
-                        |(source, label, name)| {
-                            let on = files.source == source;
-                            let group = SharedString::from(format!("file-source-{source}"));
-                            let way = div()
-                                .id(("file-source", usize::from(source)))
-                                .debug_selector(move || format!("file-source-{}", usize::from(source)))
-                                .flex()
-                                .items_center()
-                                .gap_1()
-                                .px_2()
-                                .py_1()
-                                .when(source, |b| b.border_l_1().border_color(border()))
-                                .text_color(if on { lit } else { muted })
-                                .when(on, |b| b.bg(ground))
-                                .cursor_pointer()
-                                .hover_group(group.clone())
-                                .hover_now(move |b| b.text_color(lit))
-                                .child(
-                                    icon(name, 14., if on { lit } else { muted })
-                                        .group_hover_now(group, move |icon| icon.text_color(lit)),
-                                )
-                                .child(i18n::text(label));
-                            let press = move |root: &mut Root, cx: &mut Context<Root>| root.set_file_source(source, cx);
-                            match viewer {
-                                Some(stops) => (stops.stop(if source { "show-text" } else { "show-drawn" }, cx))
-                                    .button(way, Some(act(cx, move |root, _, cx| press(root, cx))))
-                                    // Their box cuts what is drawn out of it.
-                                    .inset()
-                                    .ring_color(rgba(0xffffff99))
-                                    .into_any_element(),
-                                None => way
-                                    .on_click(cx.listener(move |root, _, _, cx| press(root, cx)))
-                                    .into_any_element(),
-                            }
-                        },
-                    )),
-            )
+        .when_some(shown, |b, shown| {
+            b.child(view_toggle(
+                "file",
+                "file-source",
+                shown,
+                [lit, muted, ground, border()],
+                |half, source| {
+                    match viewer {
+                        Some(stops) => (stops.stop(if source { "show-text" } else { "show-drawn" }, cx))
+                            .button(
+                                half,
+                                Some(act(cx, move |root, _, cx| trial::show_viewed_source(root, source, cx))),
+                            )
+                            // Their box cuts what is drawn out of it.
+                            .inset()
+                            .ring_color(rgba(0xffffff99))
+                            .into_any_element(),
+                        None => half
+                            .on_click(cx.listener(move |root, _, _, cx| root.set_file_source(source, cx)))
+                            .into_any_element(),
+                    }
+                },
+            ))
         })
         .child({
             let ink = if wrap { lit } else { muted };
@@ -1830,6 +1869,47 @@ fn view_options_of(
                     .into_any_element(),
             }
         })
+}
+
+/// 「表示」 and 「テキスト」 (gasho-web's `ViewToggle`), the second lit while the text is shown (`source`), in the colors of
+/// the one lit, of the other, of the ground of the one lit and of the lines around them. `press` has each show its own.
+/// `of`: what they are the halves for, in their ids.
+pub(super) fn view_toggle(
+    of: &str,
+    selector: &'static str,
+    source: bool,
+    [lit, muted, ground, line]: [Rgba; 4],
+    press: impl Fn(Hovered<Stateful<Div>>, bool) -> AnyElement,
+) -> Div {
+    let halves = [(false, "files-view", "eye"), (true, "files-source", "code")].map(|(text, label, name)| {
+        let on = source == text;
+        let color = if on { lit } else { muted };
+        let id = SharedString::from(format!("{of}-source-{}", usize::from(text)));
+        let half = div()
+            .id(id.clone())
+            .debug_selector(move || format!("{selector}-{}", usize::from(text)))
+            .flex()
+            .items_center()
+            .gap_1()
+            .px_2()
+            .py_1()
+            .when(text, |b| b.border_l_1().border_color(line))
+            .text_color(color)
+            .when(on, |b| b.bg(ground))
+            .cursor_pointer()
+            .hover_group(id.clone())
+            .hover_now(move |b| b.text_color(lit))
+            .child(icon(name, 14., color).group_hover_now(id, move |icon| icon.text_color(lit)))
+            .child(i18n::text(label));
+        press(half, text)
+    });
+    div()
+        .flex()
+        .overflow_hidden()
+        .rounded(px(RADIUS_LG))
+        .border_1()
+        .border_color(line)
+        .children(halves)
 }
 
 /// The file changed since editing started (gasho-web's `ConflictNotice`).
@@ -1890,21 +1970,17 @@ fn picture_box() -> gpui::Div {
 }
 
 /// gasho-web's ground of a picture, which shows what of it is transparent (`repeating-conic-gradient(#ffffff0d 0% 25%,
-/// transparent 0% 50%)` in squares of 16px): squares of 8px, every other one white at 5%.
+/// transparent 0% 50%)` in squares of 16px): squares of 8px, every other one white at 5%, the first at its top left. In
+/// one quad, as the panel is drawn again for each frame of an image that moves.
 fn checkerboard() -> impl IntoElement {
     canvas(
         |_, _, _| (),
         |bounds, (), window, _| {
             const CELL: f32 = 8.;
-            let columns = (f32::from(bounds.size.width) / CELL).ceil() as usize;
-            let rows = (f32::from(bounds.size.height) / CELL).ceil() as usize;
-            for row in 0..rows {
-                for column in (row % 2..columns).step_by(2) {
-                    let origin = bounds.origin + gpui::point(px(column as f32 * CELL), px(row as f32 * CELL));
-                    let cell = Bounds::new(origin, gpui::size(px(CELL), px(CELL))).intersect(&bounds);
-                    window.paint_quad(gpui::fill(cell, overlay(0x0d)));
-                }
-            }
+            let squares = gpui::checkerboard(overlay(0x0d), CELL * window.scale_factor());
+            // gpui leaves the first square out: it is one to the left, which the box cuts.
+            let from = gpui::point(bounds.left() - px(CELL), bounds.top());
+            window.paint_quad(gpui::fill(Bounds::from_corners(from, bounds.bottom_right()), squares));
         },
     )
     .absolute()
@@ -1945,15 +2021,17 @@ fn file_view(
     cx: &Context<Root>,
 ) -> AnyElement {
     if is_previewed_image(path) {
-        let notice = if file.too_large {
+        let notice = if let Some(why) = trial::no_panel_image(path, file) {
+            Some(why)
+        } else if files.image.is_some() {
+            None
+        } else if file.too_large {
             Some(i18n::text_with(
                 "files-image-too-large",
                 [("size", format_bytes(file.size).into())],
             ))
-        } else if files.image.is_none() {
-            Some(i18n::text("files-image-not-read").into())
         } else {
-            None
+            Some(i18n::text("files-image-not-read").into())
         };
         return image_preview(files, path, file.size, notice, stage, cx);
     }
@@ -2010,7 +2088,9 @@ fn file_view(
             .child(if shown.text.trim().is_empty() {
                 notice(i18n::text("files-empty-file"), MUTED_FG()).into_any_element()
             } else {
-                markdown_body("dock-file", shown.markdown(text), detail, 1., &files.picks, cx)
+                let blocks = shown.markdown(text);
+                trial::panel_drawn(detail, path, text, blocks);
+                markdown_body("dock-file", blocks, detail, 1., &files.picks, cx)
             })
             .on_mouse_down(MouseButton::Left, cx.listener(Root::press_file_text))
             .on_mouse_down_out(cx.listener(Root::press_out_of_file_text))
@@ -2166,18 +2246,18 @@ pub(super) type WithPick<'a> = &'a mut dyn FnMut(&mut Pick, &ScrollHandle) -> bo
 /// scrolls the text at each frame while it is near or past its top or bottom edge: drawn after the text's lines.
 /// `with_pick` does what it is given to the pick, and to what scrolls the text, while it is shown: what that says, or else
 /// false.
-pub(super) fn follow_pick(
-    with_pick: fn(&mut Root, &mut Context<Root>, WithPick<'_>) -> bool,
-    cx: &Context<Root>,
-) -> impl IntoElement + use<> {
-    let root = cx.weak_entity();
-    let (moving, letting_go) = (root.clone(), root.clone());
+pub(super) fn follow_pick<T: 'static>(
+    with_pick: fn(&mut T, &mut Context<T>, WithPick<'_>) -> bool,
+    cx: &Context<T>,
+) -> impl IntoElement + use<T> {
+    let view = cx.weak_entity();
+    let (moving, letting_go) = (view.clone(), view.clone());
     canvas(
         move |_, window, cx| {
             let follow =
-                |root: &mut Root, cx: &mut Context<Root>| with_pick(root, cx, &mut |pick, scroll| pick.follow(scroll));
+                |view: &mut T, cx: &mut Context<T>| with_pick(view, cx, &mut |pick, scroll| pick.follow(scroll));
             // The text is gone with the window: nothing to follow.
-            if root.update(cx, follow).unwrap_or(false) {
+            if view.update(cx, follow).unwrap_or(false) {
                 window.request_animation_frame();
             }
         },
@@ -2187,8 +2267,8 @@ pub(super) fn follow_pick(
                 if phase != DispatchPhase::Capture {
                     return;
                 }
-                let moved = moving.update(cx, |root, cx| {
-                    with_pick(root, cx, &mut |pick, scroll| {
+                let moved = moving.update(cx, |text, cx| {
+                    with_pick(text, cx, &mut |pick, scroll| {
                         if event.pressed_button != Some(MouseButton::Left) {
                             pick.release();
                         }
@@ -2201,8 +2281,8 @@ pub(super) fn follow_pick(
             });
             window.on_mouse_event(move |event: &MouseUpEvent, phase, _, cx| {
                 if phase == DispatchPhase::Capture && event.button == MouseButton::Left {
-                    let release = |root: &mut Root, cx: &mut Context<Root>| {
-                        with_pick(root, cx, &mut |pick, _| {
+                    let release = |text: &mut T, cx: &mut Context<T>| {
+                        with_pick(text, cx, &mut |pick, _| {
                             pick.release();
                             true
                         })
@@ -2489,6 +2569,63 @@ mod svg_tests {
         });
     }
 
+    // Condition 7 of 4rtofl/Gasho.GPUI#730: a JSON is edited as its text, and drawn again as it is saved.
+    #[cfg(feature = "canary")]
+    #[test]
+    fn a_json_saved_is_drawn_again_from_the_text_written() {
+        use super::super::test_hub::ws_hub;
+        use super::super::tests::connect_for_test;
+
+        gpui_platform::headless().run(|cx| {
+            let (url, next) = ws_hub(&["file.write"]);
+            let root = cx.new(|cx| root_for_test("m1", "s1", cx));
+            root.update(cx, |root, cx| {
+                online(root);
+                connect_for_test(root, &url, cx);
+                root.open_file("a.json".into(), cx);
+                root.dock.update(cx, |dock, cx| {
+                    dock.panel_file_received(read("a.json", json!({"text": "[1]", "hash": "h1"})), cx)
+                });
+                assert!(root.dock.read(cx).files.view.is_drawn());
+                assert!(trial::file_field(root, cx).is_some(), "its search may have the keys");
+
+                root.edit_panel_file(cx);
+                assert!(
+                    trial::file_field(root, cx).is_none(),
+                    "it is not seen while the text is edited"
+                );
+                for (text, drawn) in [("[1, 2", false), ("[1, 2]", true)] {
+                    let input = root
+                        .dock
+                        .read(cx)
+                        .files
+                        .draft()
+                        .expect("the editor is open")
+                        .input
+                        .clone();
+                    input.update(cx, |input, cx| input.set_text(text, cx));
+                    root.save_panel_file(cx);
+                    let wire = next();
+                    assert_eq!((&wire["path"], &wire["content"]), (&json!("a.json"), &json!(text)));
+                    let result: CommandResult = serde_json::from_value(json!({
+                        "ok": true, "written": {"hash": text, "size": text.len(), "mtime": 1}
+                    }))
+                    .unwrap();
+                    root.panel_file_result(wire["requestId"].as_str().unwrap(), &result, cx);
+                    let view = &root.dock.read(cx).files.view;
+                    assert_eq!(view.is_drawn(), drawn, "{text}");
+                    assert_eq!(view.only_text().is_some(), !drawn, "{text}");
+                }
+                if let Screen::Connected(live) = &mut root.screen
+                    && let Some((client, _)) = live.ws.take()
+                {
+                    client.join();
+                }
+            });
+            cx.spawn(async move |cx| cx.update(|cx| cx.quit())).detach();
+        });
+    }
+
     // 4rtofl/Gasho.Epic#489: while the text is edited, 表示・テキスト is not offered; it shows the text being edited.
     #[test]
     fn the_views_are_not_offered_while_the_text_is_edited() {
@@ -2559,7 +2696,19 @@ fn image_preview(
             .justify_center()
             .px(px(56.))
             .py(px(24.))
-            .child(notice(text, MUTED_FG()).text_center())
+            .child(trial::on_lines(
+                notice(text, MUTED_FG())
+                    .text_center()
+                    .debug_selector(|| "panel-image-said".into()),
+            ))
+    };
+    let controls = match (&files.image, &said) {
+        (Some(PreviewImage::Ready(image)), None) => {
+            let stop = |id: &'static str| files.stops.stop_in(id, &files.scroll, cx);
+            let (color, ring) = (rgb(FOREGROUND()), alpha(RING(), 0x80));
+            trial::frame_controls(&files.playback, image, color, ring, false, stop, cx)
+        }
+        _ => None,
     };
     let stage = match (&files.image, said) {
         (_, Some(said)) => saying(stage, said.into()),
@@ -2569,6 +2718,7 @@ fn image_preview(
             let root = cx.entity().downgrade();
             let dragging = files.image_drag.is_some();
             stage
+                .debug_selector(|| "panel-picture".into())
                 .child(
                     canvas(
                         move |bounds, _, cx| {
@@ -2595,7 +2745,9 @@ fn image_preview(
                             CursorStyle::OpenHand
                         })
                     })
-                    .child(
+                    .child(trial::played(
+                        &files.playback,
+                        image,
                         img(image.clone())
                             .absolute()
                             .left(px(view.x))
@@ -2603,7 +2755,7 @@ fn image_preview(
                             .w(px(natural.width * view.scale))
                             .h(px(natural.height * view.scale))
                             .object_fit(ObjectFit::Fill),
-                    )
+                    ))
                 })
                 // The wheel zooms the image, and does not scroll the panel.
                 .on_scroll(cx.listener(|this, event: &ScrollEvent, _, cx| {
@@ -2664,15 +2816,21 @@ fn image_preview(
                 .child(icon(name, 20., FOREGROUND()))
         })
     });
+    let note = match &files.image {
+        Some(PreviewImage::Ready(image)) => trial::image_note(image),
+        _ => None,
+    };
     let natural = geometry.map(|(natural, ..)| natural);
     let scale = geometry.map(|(.., view)| view.scale);
     div()
         .id("panel-image")
+        .debug_selector(|| "panel-image".into())
         .when_some(files.image_focus.as_ref(), |b, focus| b.track_focus(focus))
         .flex()
         .flex_col()
         .gap_2()
         .child(div().relative().child(stage).children(arrows.into_iter().flatten()))
+        .children(controls)
         .child(
             div()
                 .flex()
@@ -2687,6 +2845,13 @@ fn image_preview(
                 .child(message(format_bytes(size), MUTED_FG()).tabular_nums())
                 .when_some(position, |b, position| {
                     b.child(message(position, MUTED_FG()).tabular_nums())
+                })
+                .when_some(note, |b, note| {
+                    b.child(
+                        message(note, MUTED_FG())
+                            .debug_selector(|| "panel-image-pages".into())
+                            .tabular_nums(),
+                    )
                 })
                 .when_some(scale, |b, scale| {
                     b.child(
@@ -2997,7 +3162,7 @@ mod tests {
             }]))
             .unwrap();
             if paged {
-                let transcript = &mut live.detail.as_mut().unwrap().transcript;
+                let mut transcript = live.detail.as_mut().unwrap().transcript_mut();
                 transcript.loaded = true;
                 transcript.start = 100;
                 transcript.entries = serde_json::from_value(json!(
@@ -3028,6 +3193,242 @@ mod tests {
             root.dock.update(cx, |dock, cx| dock.panel_file_received(image, cx))
         });
         cx.run_until_parked();
+    }
+
+    /// The file `path` opened in the panel and read, its `bytes` as gasho-daemon gives them in `field`.
+    fn open_bytes(
+        root: &Entity<Root>,
+        cx: &mut VisualTestContext,
+        path: &str,
+        (field, mime, bytes): (&str, &str, &[u8]),
+    ) {
+        let data = gasho_gpui::attachment::base64_encode(bytes);
+        let mut file = json!({"path": path, "size": bytes.len(), "mtime": 0, "writable": true});
+        file[field] = json!({"mime": mime, "data": data});
+        if field == "otherImage" {
+            // As of any file of its size.
+            let told = if bytes.len() > 1024 * 1024 {
+                "tooLarge"
+            } else {
+                "binary"
+            };
+            file[told] = json!(true);
+        }
+        let file = serde_json::from_value(file).unwrap();
+        root.update(cx, |root, cx| {
+            root.open_file(path.into(), cx);
+            root.panel_file_received(file, cx);
+        });
+        for _ in 0..2 {
+            cx.run_until_parked();
+            root.update(cx, |_, cx| cx.notify());
+        }
+        cx.run_until_parked();
+    }
+
+    /// What the panel says in the place of the image it could not draw.
+    fn image_error(root: &Entity<Root>, cx: &mut VisualTestContext) -> Option<String> {
+        root.read_with(cx, |root, cx| match &root.dock.read(cx).files.image {
+            Some(PreviewImage::Failed(error)) => Some(error.clone()),
+            _ => None,
+        })
+    }
+
+    const AVIF: &[u8] = include_bytes!("../../tests/fixtures/images/turned.avif");
+    const HEIC: &[u8] = include_bytes!("../../tests/fixtures/images/upright.heic");
+    const ICO: &[u8] = include_bytes!("../../tests/fixtures/images/sizes.ico");
+    const TIFF: &[u8] = include_bytes!("../../tests/fixtures/images/two-pages.tiff");
+
+    /// 完了の条件 1, 2 and 3 of 4rtofl/Gasho.GPUI#695: each is drawn at its size and zoomed, and a TIFF of two pages
+    /// says so.
+    #[cfg(feature = "canary")]
+    #[test]
+    fn gasho_canary_draws_an_avif_an_ico_and_a_tiff_to_be_zoomed() {
+        let mut app = TestAppContext::single();
+        let (root, cx) = panel_window(&mut app, false);
+        // Over 1 MB, which gasho-daemon says is too large too, for what does not draw it.
+        let large = [TIFF, &[0; 1024 * 1024]].concat();
+        for (path, file, natural, pages) in [
+            ("a.avif", ("image", "image/avif", AVIF), (32., 48.), false),
+            ("b.ico", ("image", "image/x-icon", ICO), (48., 48.), false),
+            ("c.tiff", ("otherImage", "image/tiff", TIFF), (24., 16.), true),
+            ("d.tiff", ("otherImage", "image/tiff", &large[..]), (24., 16.), true),
+        ] {
+            open_bytes(&root, cx, path, file);
+            let shown = |root: &Entity<Root>, cx: &mut VisualTestContext| {
+                let geometry = root.read_with(cx, |root, cx| root.dock.read(cx).files.image_geometry());
+                geometry.unwrap_or_else(|| panic!("{path} is drawn"))
+            };
+            let (size, stage, view) = shown(&root, cx);
+            assert_eq!((size.width, size.height), natural, "{path}");
+            root.update(cx, |root, cx| {
+                root.dock.update(cx, |dock, cx| {
+                    dock.move_panel_image(2., stage.center(), Point::default(), cx);
+                });
+            });
+            assert_eq!(shown(&root, cx).2.scale, view.scale * 2., "{path} is zoomed");
+            assert_eq!(cx.debug_bounds("panel-image-pages").is_some(), pages, "{path}");
+        }
+    }
+
+    /// 完了の条件 6 and 7 of 4rtofl/Gasho.GPUI#695, on this OS (Linux).
+    #[cfg(feature = "canary")]
+    #[test]
+    fn gasho_canary_says_why_it_draws_no_heic_here_and_no_broken_image() {
+        let mut app = TestAppContext::single();
+        let (root, cx) = panel_window(&mut app, false);
+        open_bytes(&root, cx, "a.heic", ("otherImage", "image/heic", HEIC));
+        let said = image_error(&root, cx).expect("why");
+        assert!(said.contains("この OS では表示できません"), "{said}");
+        for (path, (field, mime, bytes)) in [
+            ("a.avif", ("image", "image/avif", AVIF)),
+            ("b.ico", ("image", "image/x-icon", ICO)),
+            ("c.tiff", ("otherImage", "image/tiff", TIFF)),
+        ] {
+            open_bytes(&root, cx, path, (field, mime, &bytes[..bytes.len() / 5]));
+            let said = image_error(&root, cx).unwrap_or_else(|| panic!("{path} is not drawn"));
+            assert!(said.starts_with("画像を読めませんでした"), "{path}: {said}");
+        }
+    }
+
+    /// What Git LFS leaves in the place of a TIFF it did not get is a text, which gasho-daemon gives with it: said not to be
+    /// read, as a PNG that is one, with what goes on to the other images still there.
+    #[cfg(feature = "canary")]
+    #[test]
+    fn gasho_canary_says_that_a_tiff_that_is_a_text_is_not_read() {
+        let mut app = TestAppContext::single();
+        let (root, cx) = panel_window(&mut app, false);
+        let text = "version https://git-lfs.github.com/spec/v1\n";
+        let data = gasho_gpui::attachment::base64_encode(text.as_bytes());
+        let file = json!({
+            "path": "pics/b.tiff", "size": text.len(), "mtime": 0, "writable": true, "text": text,
+            "otherImage": {"mime": "image/tiff", "data": data}
+        });
+        root.update(cx, |root, cx| {
+            root.open_folder("pics".into(), cx);
+            root.panel_message(listing("pics", &["a.png", "b.tiff", "c.png"]), cx);
+            root.open_entry("pics/b.tiff", false, cx);
+            root.panel_file_received(serde_json::from_value(file).unwrap(), cx);
+        });
+        for _ in 0..2 {
+            cx.run_until_parked();
+            root.update(cx, |_, cx| cx.notify());
+        }
+        cx.run_until_parked();
+        let said = image_error(&root, cx).expect("why");
+        assert!(said.starts_with("画像を読めませんでした"), "{said}");
+        assert!(cx.debug_bounds("panel-image").is_some() && cx.debug_bounds("panel-file-text").is_none());
+        assert!(
+            root.read_with(cx, |root, cx| root.dock.read(cx).files.shown.is_none()),
+            "no lines of it"
+        );
+        cx.simulate_keystrokes("right");
+        assert_eq!(open(&root, cx), "pics/c.png");
+    }
+
+    /// A gasho-daemon from before 4rtofl/Gasho.Daemon#377 gives no image of a TIFF: what it says of any other file (that it
+    /// is over 1 MB, or no text) is not what is the matter.
+    #[cfg(feature = "canary")]
+    #[test]
+    fn gasho_canary_says_that_gasho_daemon_is_too_old_for_a_tiff() {
+        let why = |path: &str, size: u64, given: &str| {
+            let mut file = json!({"path": path, "size": size, "mtime": 0, "writable": true});
+            file[given] = match given {
+                "image" | "otherImage" => json!({"mime": "image/tiff", "data": ""}),
+                "text" => json!("version"),
+                _ => json!(true),
+            };
+            trial::no_panel_image(path, &serde_json::from_value(file).unwrap())
+        };
+        for (size, given) in [(900, "binary"), (3 * 1024 * 1024, "tooLarge")] {
+            let why = why("c.tiff", size, given).expect("why");
+            assert!(why.contains("gasho-daemon は古い"), "{why}");
+        }
+        assert_eq!(why("c.tiff", 6 * 1024 * 1024, "tooLarge"), None);
+        assert_eq!(why("c.tiff", 900, "otherImage"), None);
+        assert_eq!(why("c.tiff", 900, "text"), None);
+        assert_eq!(why("b.ico", 900, "image"), None);
+        assert_eq!(why("a.png", 900, "binary"), None);
+        // One this OS (Linux) does not draw whatever gives it.
+        let heic = why("d.heic", 900, "binary").expect("why");
+        assert!(heic.contains("この OS では表示できません"), "{heic}");
+
+        // All of it is seen in a narrow panel, as wide as its window.
+        let mut app = TestAppContext::single();
+        let (root, cx) = panel_window(&mut app, false);
+        cx.simulate_resize(size(px(355.), px(900.)));
+        root.update(cx, |root, cx| {
+            root.open_file("c.tiff".into(), cx);
+            let file = json!({"path": "c.tiff", "size": 900, "mtime": 0, "writable": true, "binary": true});
+            root.panel_file_received(serde_json::from_value(file).unwrap(), cx);
+        });
+        for _ in 0..2 {
+            root.update(cx, |_, cx| cx.notify());
+            cx.run_until_parked();
+        }
+        let said = cx.debug_bounds("panel-image-said").expect("why, in the panel");
+        assert!(said.left() > px(0.) && said.right() < px(355.), "{said:?}");
+    }
+
+    /// The same image read again, as it is when the file is opened again: its picture does not go and come back.
+    #[cfg(feature = "canary")]
+    #[test]
+    fn gasho_canary_keeps_the_picture_of_a_file_read_again_until_it_changes() {
+        let mut app = TestAppContext::single();
+        let (root, cx) = panel_window(&mut app, false);
+        let changed = [TIFF, &[0]].concat();
+        let received = |root: &mut Root, bytes: &[u8], cx: &mut Context<Root>| {
+            let data = gasho_gpui::attachment::base64_encode(bytes);
+            let file = json!({
+                "path": "c.tiff", "size": bytes.len(), "mtime": 0, "writable": true, "binary": true,
+                "otherImage": {"mime": "image/tiff", "data": data}
+            });
+            root.panel_file_received(serde_json::from_value(file).unwrap(), cx);
+        };
+        let shown = |root: &Root, cx: &App| matches!(root.dock.read(cx).files.image, Some(PreviewImage::Ready(_)));
+        root.update(cx, |root, cx| {
+            root.open_file("c.tiff".into(), cx);
+            received(root, TIFF, cx);
+        });
+        cx.run_until_parked();
+        root.update(cx, |root, cx| {
+            assert!(shown(root, cx));
+            received(root, TIFF, cx);
+            assert!(shown(root, cx), "it stays");
+            received(root, &changed, cx);
+            assert!(!shown(root, cx), "it is read again");
+        });
+        cx.run_until_parked();
+        assert!(root.read_with(cx, |root, cx| shown(root, cx)));
+    }
+
+    /// 完了の条件 8 of 4rtofl/Gasho.GPUI#695: Gasho says what it did of each, whatever gasho-daemon gives.
+    #[cfg(not(feature = "canary"))]
+    #[test]
+    fn gasho_draws_no_avif_ico_tiff_nor_heic() {
+        let mut app = TestAppContext::single();
+        let (root, cx) = panel_window(&mut app, false);
+        for (path, file) in [
+            ("a.avif", ("image", "image/avif", AVIF)),
+            ("b.ico", ("image", "image/x-icon", ICO)),
+        ] {
+            open_bytes(&root, cx, path, file);
+            let said = format!("この画像形式は表示できません（{}）。", file.1);
+            assert_eq!(image_error(&root, cx), Some(said), "{path}");
+        }
+        for (path, file) in [
+            ("c.tiff", ("otherImage", "image/tiff", TIFF)),
+            ("d.heic", ("otherImage", "image/heic", HEIC)),
+        ] {
+            open_bytes(&root, cx, path, file);
+            let drawn = root.read_with(cx, |root, cx| root.dock.read(cx).files.image.is_some());
+            assert!(!drawn, "{path}");
+            assert!(cx.debug_bounds("panel-image").is_none(), "{path}");
+            let kept = root.read_with(cx, |root, cx| {
+                root.dock.read(cx).files.file.as_ref().unwrap().other_image.is_some()
+            });
+            assert!(!kept, "{path} is not kept, as it is not drawn");
+        }
     }
 
     fn focus_image(root: &Entity<Root>, cx: &mut VisualTestContext) {
@@ -3634,7 +4035,7 @@ mod tests {
             let root = cx.new(|cx| root_for_test("m1", "s1", cx));
             root.update(cx, |root, cx| {
                 root.open_file("pics/a.bmp".into(), cx);
-                let image = Image::from_bytes(ImageFormat::Bmp, bmp(80, 60))
+                let image = gpui::Image::from_bytes(ImageFormat::Bmp, bmp(80, 60))
                     .to_image_data(cx.svg_renderer())
                     .unwrap();
                 let dock = root.dock.clone();

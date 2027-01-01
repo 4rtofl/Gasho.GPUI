@@ -14,13 +14,13 @@ use std::time::Duration;
 use gasho_gpui::auth_session::accept;
 use gasho_gpui::config;
 use gasho_gpui::connection_controller::{RETRY_EVERY, Step};
-use gasho_gpui::hub::Error;
+use gasho_gpui::hub::{DeviceInfo, Error};
 use gasho_gpui::ws;
 use gpui::{Entity, EntityInputHandler, SharedString, TestAppContext, VisualTestContext};
 
 use super::connection::Connection;
-use super::devices::DeviceDialog;
-use super::dialogs::Dialog;
+use super::devices::DeviceRevoke;
+use super::dialogs::{Answer, Dialog, told};
 use super::parts::{run_until, window_for_test};
 use super::reconnect::tests::{advance, answers, end, started, tried};
 use super::test_hub::{HubSocket, Reply, Request, Server, closed_url, temp_dir};
@@ -37,12 +37,12 @@ fn not_registered() -> Reply {
     Reply::json(401, r#"{"error":"this browser is not registered"}"#)
 }
 
-fn busy() -> Reply {
+pub(super) fn busy() -> Reply {
     Reply::json(500, r#"{"error":"busy"}"#)
 }
 
 /// A Gasho server that knows the device saved, and registers another one.
-fn hub(request: &Request) -> Reply {
+pub(super) fn hub(request: &Request) -> Reply {
     match request.path.as_str() {
         "/api/pair" => Reply::json(201, r#"{"deviceId":"dev2","name":"desk"}"#)
             .header("set-cookie", "gasho_device=dev2.tok2; Path=/"),
@@ -99,7 +99,7 @@ fn write_url(root: &Entity<Root>, url: &str, cx: &mut VisualTestContext) {
 }
 
 /// Whether the screen is the one to register at, and no one is signed in.
-fn to_register(root: &Entity<Root>, cx: &mut VisualTestContext) -> bool {
+pub(super) fn to_register(root: &Entity<Root>, cx: &mut VisualTestContext) -> bool {
     signed_in(root, cx).is_none() && root.read_with(cx, |root, _| matches!(root.screen, Screen::Pair))
 }
 
@@ -107,7 +107,7 @@ fn to_retry(root: &Entity<Root>, cx: &mut VisualTestContext) -> bool {
     signed_in(root, cx).is_none() && root.read_with(cx, |root, _| matches!(root.screen, Screen::Retry))
 }
 
-fn online(root: &Entity<Root>, cx: &mut VisualTestContext) -> bool {
+pub(super) fn online(root: &Entity<Root>, cx: &mut VisualTestContext) -> bool {
     root.read_with(
         cx,
         |root, _| matches!(&root.screen, Screen::Connected(live) if matches!(live.link, Link::Online)),
@@ -130,7 +130,7 @@ fn unregistered(app: &mut TestAppContext) -> (Entity<Root>, &mut VisualTestConte
 }
 
 /// 「登録する」 pressed on the registration screen, with a code and a name for the server at `url`.
-fn register(root: &Entity<Root>, url: &str, cx: &mut VisualTestContext) {
+pub(super) fn register(root: &Entity<Root>, url: &str, cx: &mut VisualTestContext) {
     cx.update(|window, cx| {
         root.update(cx, |root, cx| {
             root.set_value(URL, url, cx);
@@ -145,7 +145,7 @@ fn register(root: &Entity<Root>, url: &str, cx: &mut VisualTestContext) {
 }
 
 /// The app started and connected to a hub that answers as `handler`: the connection it opened, and the next ones.
-fn connected(
+pub(super) fn connected(
     app: &mut TestAppContext,
     handler: impl Fn(&Request) -> Reply + Send + 'static,
 ) -> (
@@ -162,7 +162,7 @@ fn connected(
     (root, cx, dir, socket, sockets)
 }
 
-fn saved(dir: &Path) -> config::Config {
+pub(super) fn saved(dir: &Path) -> config::Config {
     config::load(&dir.join("gpui.json"))
         .unwrap()
         .expect("a config is saved")
@@ -698,14 +698,15 @@ fn a_logout_that_failed_connects_again_and_says_why_where_it_was_asked_for(app: 
         *open.lock().unwrap() = Some(socket);
         root.update(cx, |root, cx| {
             if in_dialog {
-                let dialog = DeviceDialog {
+                let mut dialog = DeviceRevoke::new(&DeviceInfo {
                     id: "dev".into(),
-                    name: "test".into(),
                     kind: "browser".into(),
+                    name: "test".into(),
+                    created_at: 1.,
+                    last_seen_at: None,
                     current: true,
-                    busy: true,
-                    error: None,
-                };
+                });
+                dialog.busy = Some(Answer::new().0);
                 root.open_dialog(Dialog::DeviceRevoke(dialog), cx);
             }
             root.logout(in_dialog, cx);
@@ -715,13 +716,12 @@ fn a_logout_that_failed_connects_again_and_says_why_where_it_was_asked_for(app: 
         assert_eq!(signed_in(&root, cx), server);
         root.update(cx, |root, cx| {
             let notice = root.notice.take();
-            let in_it = root.change_device_dialog(cx, |dialog| (dialog.busy, dialog.error.clone()));
-            let (said, other) = match in_it {
-                Some((busy, error)) => {
-                    assert!(!busy);
-                    (error, notice)
+            let (said, other) = match &root.overlay.read(cx).dialog {
+                Some(Dialog::DeviceRevoke(dialog)) => {
+                    assert!(dialog.busy.is_none());
+                    (told::last(), notice)
                 }
-                None => (notice, None),
+                _ => (notice, None),
             };
             assert!(
                 said.is_some_and(|said| said.contains("busy")),

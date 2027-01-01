@@ -19,6 +19,7 @@ composer-model-api-note = המודל של חיבור ה-API (לא ניתן לה�
 
 composer-model-others = מודלים אחרים
 composer-switches-on-send = יוחלף בשליחה
+composer-switches-on-send-simplify = יוחלף בשליחה (פישוט התשובות: פועל)
 # { $names }: the model and the effort level picked, or one of them.
 composer-switches-on-send-to = יוחלף ל-{ $names } בשליחה
 composer-effort-low = המהירות קודמת
@@ -29,6 +30,9 @@ composer-effort-max = החשיבה המעמיקה ביותר
 composer-effort-and-ultracode = { "\u200F" }Effort ו-Ultracode
 composer-tools-heading = כלים
 composer-tools-both = { "\u200F" }Ultracode ו-Fast
+composer-tools-simplify = פישוט התשובות
+composer-tools-simplify-on = פישוט התשובות (פועל)
+composer-tools-goal = יעד
 
 ## The message box
 
@@ -146,6 +150,7 @@ composer-schedule-cancel = ביטול
 composer-schedule-dismiss = הסרה
 # The message being written is to be sent at once again.
 composer-schedule-no-files = לא ניתן לתזמן הודעה עם קבצים מצורפים. יש להסיר אותם, או לוותר על התזמון.
+composer-schedule-no-goal = לא ניתן לתזמן יעד. יש לכבות את היעד, או לוותר על התזמון.
 composer-schedule-past = מועד השליחה כבר עבר. יש לבחור מועד אחר.
 composer-schedule-not-kept = התזמון נכשל.
 composer-schedule-not-canceled = הביטול נכשל.

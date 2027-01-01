@@ -19,6 +19,7 @@ composer-model-api-note = API-anslutningens modell (kan inte bytas)
 
 composer-model-others = Andra modeller
 composer-switches-on-send = Byter när du skickar
+composer-switches-on-send-simplify = Byter när du skickar (Förenkla svar: på)
 composer-switches-on-send-to = Byter till { $names } när du skickar
 composer-effort-low = Prioriterar snabbhet
 composer-effort-medium = Normal
@@ -28,6 +29,9 @@ composer-effort-max = Tänker så noggrant det går
 composer-effort-and-ultracode = Effort och Ultracode
 composer-tools-heading = Verktyg
 composer-tools-both = Ultracode och Fast
+composer-tools-simplify = Förenkla svar
+composer-tools-simplify-on = Förenkla svar (på)
+composer-tools-goal = Mål
 
 ## The message box
 
@@ -125,6 +129,7 @@ composer-schedule-change = Ändra
 composer-schedule-cancel = Avbryt
 composer-schedule-dismiss = Ta bort
 composer-schedule-no-files = Ett meddelande med bilagor kan inte schemaläggas. Ta bort bilagorna eller låt bli att schemalägga.
+composer-schedule-no-goal = Ett mål kan inte schemaläggas. Stäng av Mål eller låt bli att schemalägga.
 composer-schedule-past = Tiden för att skicka har passerat. Välj en annan tid.
 composer-schedule-not-kept = Kunde inte schemalägga meddelandet.
 composer-schedule-not-canceled = Kunde inte avbryta sändningen.

@@ -18,14 +18,14 @@ use super::super::dialogs;
 use super::super::dock_panel::Heading;
 use super::super::home::TileOrder;
 use super::super::input::TextInput;
-use super::super::session_tabs::TabSort;
+use super::super::session_tabs::{TabSort, subtask_tab};
 use super::super::sidebar::TopBar;
 use super::super::sidebar::items::Item;
-use super::super::sidebar::plugin_list::reorder;
+use super::super::sidebar::plugin_list::{self, reorder};
 use super::super::sidebar::sorting::SortList;
 use super::super::tab_stops::act;
 use super::super::theme::{RED_400, TwText, rgb};
-use super::super::{Live, Root, Screen, SidePanel, plugin_view, terminal};
+use super::super::{Live, Root, Route, Screen, SidePanel, plugin_view, terminal};
 
 /// The views of plugins of plugin API 2 (wasm-plugins, 4rtofl/Gasho.Epic#1177), and the app parts that draw them
 /// (`ui/plugin_view.rs`).
@@ -128,9 +128,19 @@ pub(in crate::ui) fn plugin_picked_text(root: &Root, cx: &App) -> Option<String>
     views(root)?.picked_text(cx)
 }
 
-/// Whether a view, or a control in one, has the focus.
+/// Whether a view, a control in one, or one of a notice, has the focus.
 pub(in crate::ui) fn plugin_views_focused(root: &Root, window: &Window, cx: &App) -> bool {
-    views(root).is_some_and(|views| views.focused(window, cx))
+    views(root).is_some_and(|views| views.focused(window, cx)) || root.plugin_notice_focused(window, cx)
+}
+
+/// Whether a control of a plugin notice has the focus.
+pub(in crate::ui) fn plugin_notice_focused(root: &Root, window: &Window, cx: &App) -> bool {
+    root.plugin_notice_focused(window, cx)
+}
+
+/// Whether any plugin notice card is currently shown.
+pub(in crate::ui) fn has_plugin_notices(root: &Root) -> bool {
+    root.has_plugin_notices()
 }
 
 /// Whether the person types in a view: in a text field of it, or in its terminal.
@@ -370,9 +380,16 @@ pub(in crate::ui) fn follow_page_ends(
 /// `ui/sidebar/plugin_list.rs`): its title, its rows, the id of the open one's, the items of its lists, and folding a
 /// category. None (false) while the worktrees are listed.
 pub(in crate::ui) use super::super::sidebar::plugin_list::{
-    active_id as plugin_row_id, route_after_removal, rows as plugin_list_rows, session_from,
-    sort_ids as plugin_list_ids, title as plugin_list_title, toggle_fold as fold_plugin_category,
+    active_id as plugin_row_id, rows as plugin_list_rows, session_from, sort_ids as plugin_list_ids,
+    title as plugin_list_title, toggle_fold as fold_plugin_category,
 };
+
+/// Where the page of a session goes once it is removed: by the plugin's list, or by the tabs while the worktrees are
+/// listed.
+pub(in crate::ui) fn route_after_removal(root: &Root, machine: &str, session_id: &str, cx: &App) -> Option<Route> {
+    plugin_list::route_after_removal(root, machine, session_id, cx)
+        .or_else(|| subtask_tab::route_after_removal(root, machine, session_id, cx))
+}
 
 /// Puts the items of a list of the plugin's in the order `next`: given back while the worktrees are listed.
 pub(in crate::ui) fn reorder_plugin_list(

@@ -12,12 +12,23 @@ pub fn in_tabs(_machine: &MachineInfo, _session: &SessionInfo) -> bool {
     true
 }
 
+/// …and none goes right after another's.
+pub fn orchestrator_beside<'a>(_machine: &'a MachineInfo, _session: &SessionInfo) -> Option<&'a SessionInfo> {
+    None
+}
+
 /// A chat's box (Just Chat) takes no files: a session's alone does ([`crate::attachment::allows_attachments`]).
 pub const CHAT_ATTACHMENTS: bool = false;
 
 /// Sessions are started without asking gasho-daemon to have tables written as `gasho-ui` `data-table` blocks
 /// (`session.launch`'s `tables`), whatever the working server takes.
 pub fn asks_for_tables(_machine: Option<&MachineInfo>) -> bool {
+    false
+}
+
+/// Sessions are started without asking gasho-daemon to tell the agent of the cards of a reply (`session.launch`'s
+/// `g2rusl`), whatever the working server takes: a ticket in a reply stays a line of it.
+pub fn asks_for_g2rusl(_machine: Option<&MachineInfo>) -> bool {
     false
 }
 
@@ -74,6 +85,9 @@ pub const CVP_MODEL_LABEL: bool = false;
 
 /// model-catalog: the message box's model list and the settings' default model are the five aliases.
 pub const MODEL_CATALOG: bool = false;
+
+/// more-images: no file is shown as an image besides those of [`crate::image_view`].
+pub const MORE_IMAGES: [&str; 0] = [];
 
 /// github-ref-cards:the numbers in a reply are not read: `#123` is text, and an address the link it was.
 pub const GITHUB_REF_CARDS: bool = false;

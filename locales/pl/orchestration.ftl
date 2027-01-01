@@ -124,13 +124,7 @@ orchestration-effort-range-about = Zwykle { $usual }, a przy trudnej pracy { $ha
 
 orchestration-models = Mocne strony modeli
 orchestration-models-about = Orkiestrator czyta to, gdy wybiera model do pracy. Wspólne dla wszystkich urządzeń.
-orchestration-models-fold = Ukryj modele, które są teraz niedostępne
-orchestration-models-show-all = { $count ->
-    [one] Pokaż też { $count } model, który jest teraz niedostępny
-    [few] Pokaż też { $count } modele, które są teraz niedostępne
-    [many] Pokaż też { $count } modeli, które są teraz niedostępne
-   *[other] Pokaż też { $count } modeli, które są teraz niedostępne
-}
+orchestration-models-others = Inne modele ({ $count })
 orchestration-models-none = Nic jeszcze nie wpisano
 orchestration-tags = Mocne strony (oddzielone przecinkami)
 orchestration-tags-example = Przykład: szybkość, analiza

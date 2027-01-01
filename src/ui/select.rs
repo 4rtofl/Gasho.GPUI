@@ -22,15 +22,19 @@ use gpui::{
 use super::dialogs::MENU_PRIORITY;
 use super::icons::icon;
 use super::theme::{BACKGROUND, FOREGROUND, MUTED_FG, RADIUS_LG, RADIUS_MD, TwShadow, TwText, border, border_hover};
-use super::touch;
+use super::{ScrollFocus, touch};
 
 /// What is done with the option picked, by its index.
 pub(super) type OnPick = Rc<dyn Fn(usize, &mut Window, &mut App)>;
+
+/// What is drawn before the name of an option, in the field and in the list.
+type Mark = Rc<dyn Fn() -> AnyElement>;
 
 /// An option of a [`Select`]: its name, and whether it can be picked.
 pub(super) struct SelectOption {
     pub(super) label: SharedString,
     pub(super) enabled: bool,
+    mark: Option<Mark>,
 }
 
 impl SelectOption {
@@ -38,7 +42,14 @@ impl SelectOption {
         Self {
             label: label.into(),
             enabled: true,
+            mark: None,
         }
+    }
+
+    /// With `mark` before its name.
+    pub(super) fn marked(mut self, mark: impl Fn() -> AnyElement + 'static) -> Self {
+        self.mark = Some(Rc::new(mark));
+        self
     }
 
     /// Shown, but not picked (`<option disabled>`).
@@ -60,6 +71,8 @@ pub(super) struct Select {
     pick: Option<OnPick>,
     /// Drawn 28 high in the small text, as gasho-web's `h-7 rounded-md px-1.5 text-xs` field of a popover.
     small: bool,
+    /// Follows where the field is drawn, for a dialog to bring it into view.
+    drawn: Option<ScrollHandle>,
 }
 
 /// Whether its list is open, the option the list highlights, and how far it is scrolled.
@@ -89,6 +102,7 @@ impl Select {
             selected,
             pick,
             small: false,
+            drawn: None,
         }
     }
 
@@ -134,10 +148,9 @@ impl RenderOnce for Select {
         let Open { open, .. } = *state.read(cx);
         let enabled: Rc<[bool]> = self.options.iter().map(|option| option.enabled).collect();
         let selected = self.selected;
-        let label = selected
-            .and_then(|i| self.options.get(i))
-            .map(|option| option.label.clone())
-            .unwrap_or_default();
+        let shown = selected.and_then(|i| self.options.get(i));
+        let label = shown.map(|option| option.label.clone()).unwrap_or_default();
+        let mark = shown.and_then(|option| option.mark.as_ref()).map(|mark| mark());
         let id = self.id.clone();
         let opening = {
             let state = state.clone();
@@ -172,6 +185,7 @@ impl RenderOnce for Select {
                 move || format!("{id}-field")
             })
             .track_focus(&self.focus)
+            .when_some(self.drawn.as_ref(), |field, drawn| field.track_scroll(drawn))
             .w_full()
             .flex()
             .items_center()
@@ -187,6 +201,7 @@ impl RenderOnce for Select {
                     field.rounded(px(RADIUS_LG)).px_3().py_2().tw_text_sm()
                 }
             })
+            .children(mark)
             .child(div().flex_1().min_w_0().truncate().child(label))
             .child(icon("chevron-down", if self.small { 14. } else { 16. }, MUTED_FG()))
             .map(|field| match self.pick.clone() {
@@ -287,7 +302,12 @@ impl RenderOnce for Select {
                     .rounded(px(6.))
                     .when(i == highlight && option.enabled, |row| row.bg(HIGHLIGHT()))
                     .text_color(rgb(if option.enabled { FOREGROUND() } else { MUTED_FG() }))
-                    .child(option.label);
+                    .map(|row| match option.mark {
+                        Some(mark) => (row.flex().items_center().gap_2())
+                            .child(mark())
+                            .child(div().flex_1().min_w_0().truncate().child(option.label)),
+                        None => row.child(option.label),
+                    });
                 if !option.enabled {
                     return row;
                 }
@@ -389,6 +409,19 @@ pub(super) fn select(
     pick: Option<OnPick>,
 ) -> AnyElement {
     Select::new(id, focus, options, selected, pick).into_any_element()
+}
+
+/// [`select`] in a dialog, or in the launch form, which brings it into view as Tab comes to it.
+pub(super) fn select_in_dialog(
+    id: impl Into<SharedString>,
+    focus: ScrollFocus,
+    options: Vec<SelectOption>,
+    selected: Option<usize>,
+    pick: Option<OnPick>,
+) -> AnyElement {
+    let mut select = Select::new(id, focus.handle, options, selected, pick);
+    select.drawn = Some(focus.layout);
+    select.into_any_element()
 }
 
 #[cfg(test)]
