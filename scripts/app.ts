@@ -203,6 +203,9 @@ export function appProblems(app: MacApp, entries: { name: string; data: Buffer; 
     if (!entry) problems.push(`${bundle} has no Contents/Resources/${DAEMON_FOLDER}/${name}`);
     else if (((entry.mode ?? 0) & 0o111) !== 0o111) problems.push(`${bundle}'s ${name} is not executable`);
   }
+  // An app updating itself refuses the whole zip for one link in it (self_update/unpack.rs).
+  const links = entries.filter((e) => e !== executable && ![0, 0o100000, 0o040000].includes((e.mode ?? 0) & 0o170000));
+  if (links.length > 0) problems.push(`${bundle} has ${links[0].name}, neither a file nor a folder: no app could update itself to it`);
   if (!find("Contents/_CodeSignature/CodeResources")) problems.push(`${bundle} is not signed: it has no Contents/_CodeSignature/CodeResources`);
   return problems;
 }
