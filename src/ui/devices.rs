@@ -51,7 +51,7 @@ pub enum UpdateAsk {
     One(UpdateTarget),
     All(Vec<UpdateTarget>),
     /// This app, to the version.
-    #[cfg_attr(target_family = "wasm", expect(dead_code))]
+    #[cfg_attr(any(target_family = "wasm", target_os = "android"), expect(dead_code))]
     App(String),
     /// Several at once, or a Senju alone, in Gasho Canary (update-together).
     #[cfg_attr(not(feature = "canary"), allow(dead_code))]

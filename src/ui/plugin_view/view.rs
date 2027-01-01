@@ -174,7 +174,7 @@ struct Field {
     /// What was sent of it and taken, while the IME was converting what was typed after that.
     taken: Option<Taken>,
     /// The text it was made with, or was given since, before anything was written in it.
-    #[cfg(not(target_family = "wasm"))]
+    #[cfg(not(any(target_family = "wasm", target_os = "android")))]
     given: String,
     _said: Subscription,
 }
@@ -501,7 +501,7 @@ impl PluginView {
     }
 
     /// So with the render `n`, just asked for: the app part starts again for it.
-    #[cfg(not(target_family = "wasm"))]
+    #[cfg(not(any(target_family = "wasm", target_os = "android")))]
     pub(super) fn made_anew_by(&mut self, n: u64) {
         self.knows_nothing = Some(n);
     }
@@ -944,7 +944,7 @@ impl PluginView {
     }
 
     /// The app part that draws it ended, and is to start again as it is drawn: what the person does waits until then.
-    #[cfg(not(target_family = "wasm"))]
+    #[cfg(not(any(target_family = "wasm", target_os = "android")))]
     pub(super) fn part_ended(&mut self) {
         self.lost = true;
         self.renders.lost();
@@ -1026,7 +1026,7 @@ impl PluginView {
 
     /// Whether something is written in one of its fields: other than what the field was made with, and than what the
     /// plugin has of it by now; or in its message box, and not sent. A search is not looked at.
-    #[cfg(not(target_family = "wasm"))]
+    #[cfg(not(any(target_family = "wasm", target_os = "android")))]
     pub(super) fn written(&self, cx: &App) -> bool {
         let Some(tree) = &self.tree else { return false };
         if (self.message_box(tree)).is_some_and(|(_, input)| !input.read(cx).text().trim().is_empty()) {
@@ -1161,7 +1161,7 @@ impl PluginView {
                 placeholder,
                 max_length,
                 disabled,
-                #[cfg(not(target_family = "wasm"))]
+                #[cfg(not(any(target_family = "wasm", target_os = "android")))]
                 value,
                 ..
             } = &node.part
@@ -1188,7 +1188,7 @@ impl PluginView {
                         } else {
                             field.taken = None;
                             input.set_text(&text, cx);
-                            #[cfg(not(target_family = "wasm"))]
+                            #[cfg(not(any(target_family = "wasm", target_os = "android")))]
                             if text == *value {
                                 field.given = input.text().to_owned();
                             }
@@ -1216,7 +1216,7 @@ impl PluginView {
                     });
                     Field {
                         // One of another kind has what was written in the one before it, which the plugin may not have.
-                        #[cfg(not(target_family = "wasm"))]
+                        #[cfg(not(any(target_family = "wasm", target_os = "android")))]
                         given: if text == *value {
                             input.read(cx).text().to_owned()
                         } else {

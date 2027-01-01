@@ -313,3 +313,8 @@ app-page-version = Versi gashoHost tidak cocok (halaman web: { $page }, aplikasi
 app-page-stopped = Aplikasi berhenti: { $error }
 app-page-no-reason = Halaman web tidak memberikan alasan
 app-page-no-answer = Halaman web tidak merespons
+
+## Errors of the app of Android that holds this app (src/android_host.rs)
+
+# The host: what the app of Android gives this app, to keep the settings and to show the notifications.
+app-shell-no-host = Aplikasi Android tidak memberikan host

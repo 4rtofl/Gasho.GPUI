@@ -4,13 +4,13 @@
 
 //! What plays a sound ([`Source`]), a card's (`g2rusl/player.rs`) or the Viewer's (`file_viewer/playback.rs`), on the
 //! device the OS plays sounds with, from a thread of its own: through ALSA on Linux (`sound_output/alsa.rs`), and cpal on
-//! macOS and Windows (`sound_output/system.rs`). On the web, which has one thread, nothing plays it: it is as on a
-//! computer without a device. Gasho Canary's alone.
+//! macOS and Windows (`sound_output/system.rs`). On the web, which has one thread, and on Android, whose own player is not
+//! asked yet, nothing plays it: it is as on a computer without a device. Gasho Canary's alone.
 
 use std::any::Any;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
-#[cfg(not(target_family = "wasm"))]
+#[cfg(not(any(target_family = "wasm", target_os = "android")))]
 use std::time::{Duration, Instant};
 
 use gasho_gpui::i18n;
@@ -19,9 +19,9 @@ use gasho_gpui::i18n;
 mod alsa;
 #[cfg(target_os = "linux")]
 use alsa::play;
-#[cfg(not(any(target_os = "linux", target_family = "wasm")))]
+#[cfg(not(any(target_os = "linux", target_os = "android", target_family = "wasm")))]
 mod system;
-#[cfg(not(any(target_os = "linux", target_family = "wasm")))]
+#[cfg(not(any(target_os = "linux", target_os = "android", target_family = "wasm")))]
 use system::play;
 #[cfg(all(test, target_os = "linux"))]
 pub(super) mod tests;
@@ -65,7 +65,7 @@ pub(super) trait Source: Any + Send {
     fn rate(&self) -> u32;
     /// Fills `out` with what a device of so many `channels` and of `rate` frames a second plays next, after the `held`
     /// frames it was given and has yet to play. A device that is let go plays no more of what it holds.
-    #[cfg_attr(target_family = "wasm", allow(dead_code))]
+    #[cfg_attr(any(target_family = "wasm", target_os = "android"), allow(dead_code))]
     fn fill(&mut self, out: &mut [f32], channels: usize, rate: u32, held: usize);
     /// It is played no more, for `why`.
     fn fail(&mut self, why: Unplayed);
@@ -108,9 +108,9 @@ impl Output {
             }
             return Self { stop };
         }
-        #[cfg(target_family = "wasm")]
+        #[cfg(any(target_family = "wasm", target_os = "android"))]
         lock(&source).fail(Unplayed::NoDevice);
-        #[cfg(not(target_family = "wasm"))]
+        #[cfg(not(any(target_family = "wasm", target_os = "android")))]
         {
             let stopped = stop.clone();
             std::thread::spawn(move || {
@@ -127,7 +127,7 @@ impl Output {
 
     /// Has `source` go on as a device would, and plays none of it: a video of the Viewer goes by it with no sound, or no
     /// device.
-    #[cfg(not(target_family = "wasm"))]
+    #[cfg(not(any(target_family = "wasm", target_os = "android")))]
     pub(super) fn silent(source: Shared) -> Self {
         /// The frames a second taken of it, and how often.
         const RATE: u32 = 1000;

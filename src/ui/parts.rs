@@ -1292,7 +1292,7 @@ fn draw_overlays(root: &mut Root, window: &mut Window, cx: &mut Context<Root>) -
 
 impl Root {
     /// Draws again what is open over the window, and nothing else of it.
-    #[cfg(all(feature = "canary", not(target_family = "wasm")))]
+    #[cfg(all(feature = "canary", not(any(target_family = "wasm", target_os = "android"))))]
     pub(super) fn redraw_overlays(&self, cx: &mut Context<Self>) {
         self.parts.overlays.update(cx, |_, cx| cx.notify());
     }

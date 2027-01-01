@@ -76,6 +76,10 @@ impl AppBadge {
         if let Err(e) = crate::web_host::set_badge(count) {
             eprintln!("アプリのアイコンに確認待ちの数を出せませんでした: {e}");
         }
+        #[cfg(target_os = "android")]
+        if let Err(e) = crate::android_host::set_badge(count) {
+            eprintln!("アプリのアイコンに確認待ちの数を出せませんでした: {e}");
+        }
         #[cfg(not(any(target_os = "linux", target_os = "windows")))]
         let _ = cx;
     }

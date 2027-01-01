@@ -2,7 +2,8 @@
 //
 // SPDX-License-Identifier: MPL-2.0
 
-//! No file-viewer: in Gasho, and in Gasho Canary on the web, where the app can start no process to read a file with.
+//! No file-viewer: in Gasho, and in Gasho Canary on the web and on Android, where the app can start no process to read a
+//! file with.
 
 use gasho_gpui::markdown::Block;
 use gasho_gpui::state::TranscriptBlock;

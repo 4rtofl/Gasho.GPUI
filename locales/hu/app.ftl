@@ -313,3 +313,8 @@ app-page-version = A gashoHost verziói nem egyeznek (az oldalé: { $page }, ez�
 app-page-stopped = Az alkalmazás leállt: { $error }
 app-page-no-reason = Az oldal nem adott meg okot
 app-page-no-answer = Az oldal nem válaszolt
+
+## Errors of the app of Android that holds this app (src/android_host.rs)
+
+# The host: what the app of Android gives this app, to keep the settings and to show the notifications.
+app-shell-no-host = Az Android-alkalmazás nem adott meg hostot

@@ -1220,7 +1220,7 @@ impl Root {
 
     /// Prompts for a local destination, first called `suggested`, and has `save` write a file there. `path` is what the
     /// file is known by while it is saved.
-    #[cfg(all(feature = "canary", not(target_family = "wasm")))]
+    #[cfg(all(feature = "canary", not(any(target_family = "wasm", target_os = "android"))))]
     pub(super) fn save_as(
         &mut self,
         path: String,

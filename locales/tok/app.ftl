@@ -361,3 +361,8 @@ app-page-version = version pi gashoHost li sama ala (lipu: { $page }, ilo ni: { 
 app-page-stopped = ilo ni li pini e pali: { $error }
 app-page-no-reason = lipu li toki ala e tan
 app-page-no-answer = lipu li pana ala e toki
+
+## Errors of the app of Android that holds this app (src/android_host.rs)
+
+# The host: what the app of Android gives this app, to keep the settings and to show the notifications.
+app-shell-no-host = ilo selo li pana ala e ilo wile

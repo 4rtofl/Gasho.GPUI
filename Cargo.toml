@@ -29,8 +29,6 @@ gasho-gpui-ui-kit = { path = "crates/ui-kit" }
 # too: at the same commit as there. Gasho Canary's alone.
 g2rusl = { git = "https://github.com/4rtofl/Gasho.Daemon", rev = "32dfad82dc7c1cf503bb3f85c0c9e90312ff87ff", optional = true }
 gpui = "0.3.0"
-# Without `multithreaded` (its default), which is for the web alone and needs a nightly Rust.
-gpui_platform = { version = "0.3.0", default-features = false, features = ["x11", "wayland", "font-kit"] }
 # `image` makes the pictures gpui draws the solids of a card from (src/ui/g2rusl/scene.rs, Gasho Canary's alone), on
 # the web too.
 # Reads the frames of a GIF (src/ui/media.rs), as gpui does but for one gone wrong, which gpui never comes to the end of.
@@ -55,7 +53,14 @@ vt100 = "0.18.1"
 # GPUI's clock: std's on a computer, and the browser's on the web, where std has none.
 web-time = "1.1"
 
-[target.'cfg(not(target_family = "wasm"))'.dependencies]
+# The platform the program starts the screens on (src/main.rs): it has none for Android, whose app gives its own
+# (docs/android-host.md).
+[target.'cfg(not(target_os = "android"))'.dependencies]
+# Without `multithreaded` (its default), which is for the web alone and needs a nightly Rust.
+gpui_platform = { version = "0.3.0", default-features = false, features = ["x11", "wayland", "font-kit"] }
+
+# What Gasho Canary does on a computer alone: its Viewer, and the app parts of plugins.
+[target.'cfg(not(any(target_family = "wasm", target_os = "android")))'.dependencies]
 # A Word 97-2003 file (doc), read by Gasho Canary's Viewer for its text and its tables (src/ui/file_viewer/word.rs).
 docboss-cfb = { version = "0.3.0", optional = true }
 docboss-doc = { version = "0.3.0", optional = true }
@@ -218,9 +223,9 @@ windows = { version = "0.61", features = [
 ] }
 
 # What plays those sounds, and the ones of Gasho Canary's cards (src/ui/sound_output/system.rs). On Linux cpal links ALSA's
-# library, which a computer may not have: Gasho Canary loads it itself as it plays one. The web's app has no Viewer, and
-# plays no card's sound.
-[target.'cfg(not(any(target_os = "linux", target_family = "wasm")))'.dependencies]
+# library, which a computer may not have: Gasho Canary loads it itself as it plays one. The apps of the web and of Android
+# have no Viewer, and play no card's sound.
+[target.'cfg(not(any(target_os = "linux", target_os = "android", target_family = "wasm")))'.dependencies]
 cpal = { version = "0.18.2", optional = true }
 
 # The icon and the version in the Windows exe (build.rs): the version gpui 0.3.0 already links its manifest with.

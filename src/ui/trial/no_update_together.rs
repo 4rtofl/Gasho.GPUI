@@ -50,13 +50,13 @@ pub(in crate::ui) fn update_together_result(_: &mut Root, _: &str, _: &CommandRe
 }
 
 /// Gasho's dialog asks of this app alone.
-#[cfg_attr(target_family = "wasm", allow(dead_code))]
+#[cfg_attr(any(target_family = "wasm", target_os = "android"), allow(dead_code))]
 pub(in crate::ui) fn update_together_asks_app(ask: &TogetherAsk) -> bool {
     match *ask {}
 }
 
 /// This app, downloaded and checked, opens again by itself unless something is written.
-#[cfg_attr(target_family = "wasm", allow(dead_code))]
+#[cfg_attr(any(target_family = "wasm", target_os = "android"), allow(dead_code))]
 pub(in crate::ui) fn update_together_holds_app(_: &mut Root) -> bool {
     false
 }

@@ -456,9 +456,9 @@ pub(super) fn root_for_test(open_machine: &str, open_session: &str, cx: &mut Con
         },
         app_badge: AppBadge::default(),
         desktop: desktop_notices::os(cx),
-        #[cfg(any(target_family = "wasm", all(test, target_os = "linux")))]
+        #[cfg(any(target_family = "wasm", target_os = "android", all(test, target_os = "linux")))]
         allow_notices: desktop_notices::page(),
-        #[cfg(any(target_family = "wasm", all(test, target_os = "linux")))]
+        #[cfg(any(target_family = "wasm", target_os = "android", all(test, target_os = "linux")))]
         pressed_notification: None,
         settings: {
             let root = cx.weak_entity();

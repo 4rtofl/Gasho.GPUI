@@ -373,3 +373,8 @@ app-page-version = הגרסאות של gashoHost לא תואמות (הדף: { $p
 app-page-stopped = האפליקציה נעצרה: { $error }
 app-page-no-reason = הדף לא ציין סיבה
 app-page-no-answer = הדף לא ענה
+
+## Errors of the app of Android that holds this app (src/android_host.rs)
+
+# The host: what the app of Android gives this app, to keep the settings and to show the notifications.
+app-shell-no-host = אפליקציית Android לא סיפקה מארח
