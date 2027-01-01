@@ -52,6 +52,9 @@ g2rusl-pr-missing = mi lukin ala e lipu PR.
 g2rusl-pr-unread = mi ken ala lukin e lipu PR lon tenpo ni. { $why }
 g2rusl-pr-failed = mi ken ala lukin e lipu PR. 1 min kama la mi lukin sin.
 
+g2rusl-unheard = mi ken ala kalama. { $why }
+g2rusl-sound-no-answer = ilo kalama li toki ala.
+
 ## Why a card cannot go on with a value, after g2rusl-stopped (src/ui/g2rusl/says.rs)
 
 # The names in the texts, such as range( ), are of the language the card is written in.
