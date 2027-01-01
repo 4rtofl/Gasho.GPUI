@@ -469,6 +469,9 @@ impl Drawn<'_, '_> {
             )
         });
         let to = targets.iter().find(|t| t.kind == Kind::App).map(|t| t.to.as_str());
+        // In a window this narrow, the button has no room beside the name: it is under it. 「⋮」 stays at the top, over the
+        // room the name leaves it, and what is under the name has the whole width.
+        let under = self.page.sidebar.window_width < 380.;
         let about = div()
             .flex_1()
             .min_w_0()
@@ -478,6 +481,7 @@ impl Drawn<'_, '_> {
                     .flex_wrap()
                     .items_baseline()
                     .gap_x(px(10.))
+                    .when(under && this.is_some(), |b| b.pr(px(36.)))
                     .child(
                         div()
                             .text_size(px(20.))
@@ -485,7 +489,12 @@ impl Drawn<'_, '_> {
                             .font_weight(FontWeight::SEMIBOLD)
                             .child(APP),
                     )
-                    .children(this.map(|d| said(d.name.clone()))),
+                    .children(this.map(|d| {
+                        said(d.name.clone())
+                            .debug_selector(|| "machines-app-name".into())
+                            .min_w_0()
+                            .max_w_full()
+                    })),
             )
             .child(
                 version(Some(env!("CARGO_PKG_VERSION")), to)
@@ -511,8 +520,6 @@ impl Drawn<'_, '_> {
                 )
                 .children(sub.map(said))
             });
-        // In a window this narrow, the buttons have no room beside the name: they are under it.
-        let under = self.page.sidebar.window_width < 380.;
         let menu = this.map(|d| {
             let card = d.id.clone();
             self.menu("app", move || Menu::DeviceCard {
@@ -520,6 +527,7 @@ impl Drawn<'_, '_> {
                 running: false,
             })
         });
+        let (menu, over) = if under { (None, menu) } else { (menu, None) };
         let actions = (app.action.is_some() || menu.is_some()).then(|| {
             div()
                 .flex()
@@ -546,7 +554,9 @@ impl Drawn<'_, '_> {
             .items_center()
             .child(logo(if narrow { 60. } else { 80. }))
             .child(about)
-            .children(actions);
+            .children(actions)
+            .relative()
+            .children(over.map(|menu| div().absolute().top(px(18.)).right(px(12.)).child(menu)));
         let notes = cards::notes("machines-app", app.note.into_iter().collect(), false);
         let out = (!targets.is_empty() && self.online).then(|| self.update_all(&targets, standing.changes));
         div().child(
