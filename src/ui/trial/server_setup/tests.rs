@@ -11,6 +11,7 @@ use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
+use gasho_gpui::server_setup::machines::Machines;
 use gasho_gpui::server_setup::software::At;
 use gpui::{Modifiers, TestAppContext, VisualTestContext, px, size};
 use serde_json::{Value, json};
@@ -285,7 +286,8 @@ fn windows_as_the_relay_says_that_there_is_none_for_it_yet(app: &mut TestAppCont
     setup.update(cx, |setup, cx| {
         setup.go(Page::Machines, cx);
         for (host, os) in [("build", "Ubuntu 24.04"), ("desk", "Windows 11")] {
-            setup.machines.joined(place(host, os), os.into(), false);
+            let add = |list: &mut Machines| list.joined(place(host, os), os.into(), false);
+            setup.machines.change(add);
         }
         cx.notify();
     });
@@ -323,10 +325,24 @@ fn windows_as_the_relay_says_that_there_is_none_for_it_yet(app: &mut TestAppCont
 }
 
 /// What is sent to the Gasho server of the software.
-const KINDS: [&str; 4] = ["setup.get", "setup.install", "setup.git", "setup.github.login"];
+pub(super) const KINDS: [&str; 4] = ["setup.get", "setup.install", "setup.git", "setup.github.login"];
 
 pub(super) fn tool(id: &str, installed: bool, login: Option<&str>) -> Value {
     json!({"id": id, "installed": installed, "login": login, "canLogin": id != "qwen"})
+}
+
+/// Gasho is installed: the page of the software is next, of the machine m1.
+pub(super) fn installed_on_m1(setup: &mut Setup) {
+    let build = (1, place("build", "Ubuntu 24.04"));
+    let mut install = Install::new(build.clone(), vec![build]);
+    install.start();
+    install.ended(1, Part::Relay, Ok(Outcome::Installed));
+    install.start();
+    install.app_registered(Ok(()));
+    install.ended(1, Part::Daemon, Ok(Outcome::Registered("m1".into())));
+    setup.software = Software::new(install.workers());
+    setup.install = Some(install);
+    setup.page = Page::Software;
 }
 
 /// The page of the software, with gasho-daemon on the machine m1, and what is sent to the Gasho server.
@@ -345,20 +361,7 @@ fn software(
     let setup = root.update(cx, |root, cx| {
         let of = cx.weak_entity();
         let setup = cx.new(|cx| Setup::new(of, temp_dir("setup-software").join("gpui.json"), None, cx));
-        setup.update(cx, |setup, _| {
-            let mut install = Install::new(
-                (1, place("build", "Ubuntu 24.04")),
-                vec![(1, place("build", "Ubuntu 24.04"))],
-            );
-            install.start();
-            install.ended(1, Part::Relay, Ok(Outcome::Installed));
-            install.start();
-            install.app_registered(Ok(()));
-            install.ended(1, Part::Daemon, Ok(Outcome::Registered("m1".into())));
-            setup.software = Software::new(install.workers());
-            setup.install = Some(install);
-            setup.page = Page::Software;
-        });
+        setup.update(cx, |setup, _| installed_on_m1(setup));
         root.setup.view = Some(setup.clone());
         setup
     });
@@ -607,8 +610,10 @@ fn a_machine_this_app_added_shows_its_host_and_is_started_again(app: &mut TestAp
         root.show_machines(cx);
         let over = setup_over(root).expect("the settings have one").clone();
         over.update(cx, |setup, _| {
-            let id = setup.machines.joined(place("build", ""), "Ubuntu 24.04".into(), false);
-            setup.machines.registered(id, "m1");
+            setup.machines.change(|list| {
+                let id = list.joined(place("build", ""), "Ubuntu 24.04".into(), false);
+                list.registered(id, "m1");
+            });
         });
     });
     let redraw = |cx: &mut VisualTestContext| {

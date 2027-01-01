@@ -17,7 +17,7 @@ use std::time::Duration;
 use gasho_gpui_core::i18n;
 use gasho_gpui_core::server_setup::hosts::{self, Place};
 use gasho_gpui_core::server_setup::install::{self, Install, Outcome, Part, State, TakenIn};
-use gasho_gpui_core::server_setup::kept;
+use gasho_gpui_core::server_setup::kept::{self, KeptMachines};
 use gasho_gpui_core::server_setup::machines::{Edited, Fault, Machines, System};
 use gasho_gpui_core::server_setup::software::{At, Card, Product, Software};
 use gasho_gpui_core::server_setup::ssh::{Answer, Ask, Password, Prompt, Ssh, Target, Trouble, same_fingerprint};
@@ -1194,6 +1194,67 @@ fn how_a_machine_of_gasho_is_connected_to_is_kept_with_the_id_it_is_known_by() {
     // Registered anew elsewhere, the id is that machine's alone.
     list.registered(ids[1], "m-gpu-01");
     assert_eq!(list.of_device("m-gpu-01").map(|m| m.id), Some(ids[1]));
+}
+
+/// The names of the machines kept beside the settings at `config`, each with the id it is known by.
+fn known_as(config: &Path) -> Vec<(String, Option<String>)> {
+    let kept = kept::load(config).into_iter();
+    kept.map(|place| (place.host, place.device)).collect()
+}
+
+#[test]
+fn two_lists_open_at_a_time_lose_nothing_of_each_other() {
+    let dir = temp_dir("machines-two-lists");
+    let config = dir.join("gpui-canary.json");
+    let add = |list: &mut KeptMachines, name: &str| {
+        list.change(|list| list.joined(place(name, ""), "Ubuntu 24.04".to_owned(), false))
+    };
+    let known = |name: &str, device: Option<&str>| (name.to_owned(), device.map(str::to_owned));
+    let (mut one, mut other) = (KeptMachines::open(&config), KeptMachines::open(&config));
+    let desk = add(&mut one, "desk");
+    let nas = add(&mut other, "nas");
+    one.change(|list| list.registered(desk, "m-desk"));
+    assert_eq!(known_as(&config), [known("desk", Some("m-desk")), known("nas", None)]);
+
+    // The same machine in the other list does not take the id it is known by away.
+    let same = add(&mut other, "desk");
+    assert_eq!(other.of_device("m-desk").map(|m| m.id), Some(same));
+    assert_eq!(known_as(&config), [known("desk", Some("m-desk")), known("nas", None)]);
+
+    // Moved in one of them, it does not come back from the other at the address of before, and is the one it was there.
+    let moved = other.change(|list| list.rewrite(same, "desk", "dev@desk-2", ""));
+    assert_eq!(moved, Ok(()));
+    one.read();
+    assert_eq!(
+        one.of_device("m-desk").map(|m| (m.id, m.place.host.as_str())),
+        Some((desk, "desk-2"))
+    );
+    add(&mut one, "gpu-01");
+    let all = [
+        known("desk-2", Some("m-desk")),
+        known("nas", None),
+        known("gpu-01", None),
+    ];
+    assert_eq!(known_as(&config), all);
+
+    // What is only picked, or is known from the config of ssh alone, is not kept.
+    other.change(|list| list.pick_relay(nas));
+    other.change(|list| list.know(vec![place("met-before", "")]));
+    assert_eq!(known_as(&config), all);
+    fs::remove_dir_all(dir).ok();
+}
+
+#[test]
+fn a_list_whose_file_cannot_be_read_any_more_is_kept_whole() {
+    let dir = temp_dir("machines-file-gone");
+    let config = dir.join("gpui-canary.json");
+    let mut list = KeptMachines::open(&config);
+    for name in ["desk", "nas"] {
+        fs::remove_file(kept::path(&config)).ok();
+        list.change(|list| list.joined(place(name, ""), "Ubuntu 24.04".to_owned(), false));
+    }
+    assert_eq!(known_as(&config).len(), 2);
+    fs::remove_dir_all(dir).ok();
 }
 
 #[test]
