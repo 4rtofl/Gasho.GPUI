@@ -211,20 +211,25 @@ impl Root {
         self.browser_shown() && (browser.focus_page || browser.panel.contains_focused(window, cx))
     }
 
-    pub(super) fn ask_browser_data(&mut self, cx: &mut Context<Self>) {
-        let (Screen::Connected(live), Some((machine, session))) = (&self.screen, self.panel_session()) else {
+    /// Asks whether to clear what the browser of `of` keeps.
+    pub(super) fn ask_browser_data(&mut self, of: Of, cx: &mut Context<Self>) {
+        let Screen::Connected(live) = &self.screen else {
             return;
         };
-        let name = (live.machines.session(machine, session))
+        let name = (live.machines.session(&of.0, &of.1))
             .map(|(_, session)| gasho_gpui::state::display_name(session))
             .unwrap_or_default();
-        self.open_dialog(Dialog::BrowserData(BrowserData::new(name)), cx);
+        self.open_dialog(Dialog::BrowserData(BrowserData::new(of, name)), cx);
     }
 
-    /// 「消す」 of the dialog.
+    /// 「消す」 of the dialog. The page may have gone to another session since it opened, whose browser is not the one it
+    /// names: nothing is cleared then.
     pub(in crate::ui) fn clear_browser_data(&mut self, cx: &mut Context<Self>) {
+        let Some(Dialog::BrowserData(d)) = &self.overlay.read(cx).dialog else {
+            return;
+        };
+        let view = self.browser(cx).read(cx).view_of(&d.of).map(str::to_owned);
         let request = self.request_id();
-        let view = self.browser(cx).read(cx).open().map(|open| open.id.clone());
         let sent = view.is_some_and(|view| {
             self.browser_send(Request::DataClear {
                 view,

@@ -11,6 +11,8 @@ use super::super::theme::*;
 use super::{Control, DialogFocus, Root, danger, error_text, pressable_button, secondary};
 
 pub struct BrowserData {
+    /// The session whose browser it clears: its working server and its id.
+    pub(in crate::ui) of: (String, String),
     /// The session's name.
     session: String,
     /// The `requestId` not answered yet.
@@ -19,8 +21,9 @@ pub struct BrowserData {
 }
 
 impl BrowserData {
-    pub fn new(session: String) -> Self {
+    pub fn new(of: (String, String), session: String) -> Self {
         Self {
+            of,
             session,
             busy: None,
             error: None,
