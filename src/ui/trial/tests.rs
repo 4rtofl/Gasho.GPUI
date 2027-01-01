@@ -280,8 +280,9 @@ fn gasho_is_in_japanese_with_no_languages_to_pick_from() {
     cx.run_until_parked();
     assert!(drawn(cx, "chat-text-size"), "「表示」 is the first category");
     assert!(!drawn(cx, "settings-card-language"));
+    assert!(drawn(cx, "settings-category-0"), "「表示」 is listed in Gasho");
     assert!(
-        !drawn(cx, &format!("settings-category-{}", Category::Language as usize)),
+        !drawn(cx, format!("settings-category-{}", Category::Language as usize).leak()),
         "「言語」 is not listed in Gasho"
     );
     root.update(cx, |root, cx| {

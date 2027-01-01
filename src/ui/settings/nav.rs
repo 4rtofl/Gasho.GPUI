@@ -1179,10 +1179,12 @@ mod tests {
                 };
                 let in_display = |query: &str| found(query).contains(&Category::Display);
                 let in_language = |query: &str| found(query).contains(&Category::Language);
-                for query in ["テーマ", "配色", "ayu", "Tokyo Night"] {
+                for query in ["テーマ", "配色", "ayu Dark", "Tokyo Night"] {
                     assert_eq!(in_display(query), cfg!(feature = "canary"), "{query}");
                     assert!(!in_language(query), "{query}");
                 }
+                // "ayu" matches "Bahasa Melayu" by substring, so check Display alone.
+                assert_eq!(in_display("ayu"), cfg!(feature = "canary"), "ayu");
                 for query in ["言語", "Language", "English", "日本語", "英語", "Japanese", "toki pona"] {
                     assert_eq!(in_language(query), cfg!(feature = "canary"), "{query}");
                     assert!(!in_display(query), "{query}");
