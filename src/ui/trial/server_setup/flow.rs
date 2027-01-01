@@ -822,7 +822,7 @@ impl Setup {
     }
 
     /// 「認証のページを開く」, or its URL copied.
-    pub(super) fn to_login_page(&mut self, copy: bool, cx: &mut Context<Self>) {
+    pub(super) fn open_login_page(&mut self, copy: bool, cx: &mut Context<Self>) {
         let Some(Dialog::Login(login)) = &self.dialog else {
             return;
         };

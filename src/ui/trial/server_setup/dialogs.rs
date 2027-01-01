@@ -760,11 +760,11 @@ impl Setup {
                 .gap(px(8.))
                 .when(opens(now), |b| {
                     b.child(self.pressed("setup-login-page", page, true, cx, |this, cx| {
-                        this.to_login_page(false, cx);
+                        this.open_login_page(false, cx);
                     }))
                 })
                 .child(self.pressed("setup-login-copy", copy, true, cx, |this, cx| {
-                    this.to_login_page(true, cx);
+                    this.open_login_page(true, cx);
                 }))
         } else {
             going("setup-login-starts", i18n::text("accounts-login-starting"))
