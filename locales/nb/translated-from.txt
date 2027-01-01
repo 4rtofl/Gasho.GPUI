@@ -2026,7 +2026,7 @@ setup-connect d528fb88 389c8a75
 setup-connect-title 66407151 ab495eb6
 setup-connecting 8d7881d2 58b2cbe0
 setup-core-installing 074cd320 5bf3431b
-setup-daemon-left 04a31c19 2e2b03a1
+setup-daemon-left 04a31c19 8118e0d3
 setup-do-git 790ddf3b ceecfb99
 setup-do-install 2f2610ab 938a367e
 setup-do-login ce231b30 5d4b5971
