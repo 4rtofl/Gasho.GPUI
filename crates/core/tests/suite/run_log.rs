@@ -279,6 +279,24 @@ fn a_panic_is_there_with_its_place_and_why_as_the_app_starts_again() {
     assert!(all.is_sorted_by_key(|line| line.at.clone()), "{all:?}");
 }
 
+// A panic may be of a conversation's text. std says at most the letter it was cut in.
+#[test]
+fn a_text_that_was_cut_within_a_letter_is_not_in_the_panic_s_line() {
+    if is_again() {
+        runlog::start();
+        let said = std::hint::black_box("what was said: あ");
+        println!("{}", &said[..said.len() - 1]);
+        return;
+    }
+    let dir = temp_dir("run-log-cut");
+    let out = again("a_text_that_was_cut_within_a_letter_is_not_in_the_panic_s_line", &dir);
+    assert!(!out.status.success(), "{out:?}");
+    let all = lines(&dir);
+    assert_eq!(all.last().unwrap().from, "panic");
+    assert!(all.last().unwrap().text.contains("char boundary"), "{all:?}");
+    assert!(all.iter().all(|line| !line.text.contains("what was said")), "{all:?}");
+}
+
 // 完了の条件 9。gpui が出すものは tests/run_log.rs
 #[test]
 fn the_warnings_of_the_crates_are_kept_and_what_they_tell_besides_is_not() {

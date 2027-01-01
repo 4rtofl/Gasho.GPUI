@@ -32,11 +32,6 @@ mod kept;
 #[cfg(not(any(target_family = "wasm", target_os = "android")))]
 pub use kept::{DIR_VAR, folder, options};
 
-#[cfg(any(target_family = "wasm", target_os = "android", test))]
-mod panicked;
-#[cfg(any(target_family = "wasm", target_os = "android"))]
-pub use panicked::panicked;
-
 const VERSION: &str = env!("CARGO_PKG_VERSION");
 
 /// Hides the secrets this app knows, wherever the lines go.
@@ -107,6 +102,20 @@ pub fn link(event: &Event) {
         Some(_) => {}
     }
     *lost = now;
+}
+
+/// Writes where and why the app panicked, for the hook of a page and of Android: on a computer gasho-log has its own.
+#[cfg(any(target_family = "wasm", target_os = "android"))]
+pub fn panicked(info: &std::panic::PanicHookInfo) {
+    let place = info.location().map_or_else(|| "?".into(), ToString::to_string);
+    let payload = info.payload();
+    let why = payload.downcast_ref::<&str>().copied();
+    let why = why.or_else(|| payload.downcast_ref::<String>().map(String::as_str));
+    write(
+        Level::Error,
+        "panic",
+        &format!("panicked at {place}: {}", why.unwrap_or("?")),
+    );
 }
 
 /// Writes what a crate told by the crate `log`, if it is a warning or an error: what is less may hold anything.
