@@ -325,7 +325,13 @@ fn a_relay_added_later_takes_this_machine_with_what_was_set(app: &mut TestAppCon
             cx,
         );
     });
-    let mut socket = hub_sockets.recv_timeout(WAIT).expect("the app goes over to the relay");
+    // The app goes over to the relay, in steps the window's thread takes.
+    let mut came = None;
+    run_until(cx, |_| {
+        came = hub_sockets.try_recv().ok();
+        came.is_some()
+    });
+    let mut socket = came.unwrap();
     socket.tell(&snapshot("new-id"));
     run_until(cx, |cx| online(&root, cx) && at(&root, cx) == hub.url);
     assert!(way_server.routes().contains(&"POST /api/direct/register".to_owned()));
