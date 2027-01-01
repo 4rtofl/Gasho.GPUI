@@ -3,8 +3,8 @@
 // SPDX-License-Identifier: MPL-2.0
 
 //! A sound in the Viewer: its waveform, which takes it where it is pressed, over the controls of what is played
-//! (`player_controls.rs`). It is played (`output.rs`) from the parts of the file (`audio.rs`) near where it is, each read
-//! by a process of its own as the first one was with the file.
+//! (`player_controls.rs`). It is played (`ui/sound_output.rs`) from the parts of the file (`audio.rs`) near where it is,
+//! each read by a process of its own as the first one was with the file.
 
 use std::cell::Cell;
 use std::rc::Rc;
@@ -23,10 +23,10 @@ use super::super::reading;
 use super::super::tab_stops::Stops;
 use super::super::theme::{FOREGROUND, MUTED_FG, RED_400, TwText, alpha, rgb};
 use super::formats::{Contents, Format};
-use super::output::Output;
-use super::playback::{Playback, Shared, lock};
+use super::playback::{Failed, Playback, Shared};
 use super::player_controls::{OnPress, Played, Press, controls, pressed_by, seeks};
 use super::reader::{self, Failure};
+use crate::ui::sound_output::{Output, lock};
 
 /// How often, while it plays, it is shown where it is and looked at whether the next part is to be read.
 pub(super) const TICK: Duration = Duration::from_millis(50);
@@ -54,7 +54,7 @@ pub(super) struct SoundPane {
     /// Since when it has waited for its next part.
     waits_since: Option<Instant>,
     /// Why it does not play.
-    said: Option<SharedString>,
+    said: Option<Failed>,
     /// Its waveform, or its volume, is being dragged along.
     held: Rc<Cell<bool>>,
     volume_held: Rc<Cell<bool>>,
@@ -157,7 +157,7 @@ impl SoundPane {
                         )
                     }),
             )
-            .children(self.said.clone().map(said))
+            .children(self.said.as_ref().map(said))
             .child(reading::left_to_right(controls(
                 &played,
                 &self.volume_held,
@@ -169,8 +169,8 @@ impl SoundPane {
 }
 
 /// Why it does not play.
-fn said(why: SharedString) -> AnyElement {
-    let said = i18n::text_with("viewer-sound-not-played", [("why", why.to_string().into())]);
+fn said(why: &Failed) -> AnyElement {
+    let said = i18n::text_with("viewer-sound-not-played", [("why", why.text().into())]);
     let selector = format!("file-viewer-sound-said {said}");
     div()
         .debug_selector(move || selector)
@@ -281,7 +281,7 @@ impl Root {
         let now = cx.background_executor().now();
         pane.waits_since = waits.then(|| pane.waits_since.unwrap_or(now));
         if let Some(why) = failed {
-            pane.said = Some(why.into());
+            pane.said = Some(why);
         }
         if !playing {
             pane.output = None;
@@ -307,11 +307,11 @@ impl Root {
         let mut playback = lock(&pane.playback);
         match read {
             Ok(Contents::Samples(samples)) => playback.keep(reading.part, samples),
-            Ok(Contents::Refused(why)) => playback.fail(i18n::text(&why).into()),
-            Ok(_) => playback.fail(i18n::text(super::NOT_SHOWN).into()),
+            Ok(Contents::Refused(why)) => playback.is_unread(&why),
+            Ok(_) => playback.is_unread(super::NOT_SHOWN),
             // What the failure says is of a file that could not be opened.
-            Err(Failure::TimedOut) => playback.fail(i18n::text("viewer-sound-timed-out").into()),
-            Err(_) => playback.fail(i18n::text("viewer-sound-reader-stopped").into()),
+            Err(Failure::TimedOut) => playback.is_unread("viewer-sound-timed-out"),
+            Err(_) => playback.is_unread("viewer-sound-reader-stopped"),
         }
         drop(playback);
         self.go_on_with_viewed_sound(cx);

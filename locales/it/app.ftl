@@ -319,3 +319,8 @@ app-page-version = Le versioni di gashoHost non corrispondono (pagina: { $page }
 app-page-stopped = L’app si è arrestata: { $error }
 app-page-no-reason = La pagina non ha indicato il motivo
 app-page-no-answer = La pagina non ha risposto
+
+## Errors of the app of Android that holds this app (src/android_host.rs)
+
+# The host: what the app of Android gives this app, to keep the settings and to show the notifications.
+app-shell-no-host = L’app Android non ha fornito un host

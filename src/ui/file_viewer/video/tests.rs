@@ -1430,12 +1430,11 @@ mod window {
 
     use super::super::super::super::focus_ring::focus_visible;
     use super::super::super::super::just_chat::ChatPage;
+    use super::super::super::super::sound_output::{DEVICE, Shared, Unplayed, lock};
     use super::super::super::super::tab_stops::session_tests::{at, press_and_let_go, tab};
     use super::super::super::super::test_hub::{Reply, Request, Server};
     use super::super::super::super::tests::hub_event;
     use super::super::super::super::{Root, Route, Screen, SidePanel, window_controls};
-    use super::super::super::output::DEVICE;
-    use super::super::super::playback::{Shared, lock};
     use super::super::super::reader::Failure;
     use super::super::super::tests::window::{
         PLAYED, click, close, device, drawn, hear, no_text, redraw, said, sent, stopped, window,
@@ -2749,9 +2748,9 @@ mod window {
 
     #[test]
     fn a_video_goes_on_without_its_sound_where_no_device_plays_it() {
-        fn no_device(playback: Shared, stop: Arc<AtomicBool>) -> Result<(), String> {
+        fn no_device(playback: Shared, stop: Arc<AtomicBool>) -> Result<(), Unplayed> {
             PLAYED.set(Some((playback, stop)));
-            Err("音を出す機器が見つかりません。".into())
+            Err(Unplayed::NoDevice)
         }
 
         let hub = webm();
@@ -2764,6 +2763,14 @@ mod window {
             cx,
             "file-viewer-video-said 音を出せません。音を出す機器が見つかりません。"
         ));
+        // In the language picked since, too.
+        i18n::use_language_on_this_thread(&i18n::ENGLISH);
+        redraw(&root, cx);
+        assert!(drawn(
+            cx,
+            "file-viewer-video-said Can’t play the sound. No audio output device was found."
+        ));
+        i18n::use_language_on_this_thread(&i18n::JAPANESE);
         hear(&root, cx, 1.2);
         assert!(drawn(cx, "player-time 0:01 / 0:03"));
         assert_eq!(shown(&root, cx), "green");

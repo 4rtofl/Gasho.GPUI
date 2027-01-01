@@ -313,3 +313,8 @@ app-page-version = gashoHost 的版本不一致（页面：{ $page }，此应用
 app-page-stopped = 应用已停止：{ $error }
 app-page-no-reason = 页面没有给出原因
 app-page-no-answer = 页面没有响应
+
+## Errors of the app of Android that holds this app (src/android_host.rs)
+
+# The host: what the app of Android gives this app, to keep the settings and to show the notifications.
+app-shell-no-host = Android 应用没有提供宿主

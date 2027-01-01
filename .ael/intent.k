@@ -33,6 +33,15 @@ impl.Bind(ref.requirement("runs_in_a_page")) {
     unverified = [impl.Gap {reason = "ページとの本当のやりとりは、cargo の試験ではなく、CI の Chromium（.github/workflows/wasm.yml の scripts/check-web.ts）で、Node.js の代わりのホストを相手に確かめる。ファイルの選択と共有・通知は、そこでも確かめていない。"}]
 }
 
+ael.Requirement("runs_in_an_android_app") {
+    title = "同じ画面を Android のアプリで動かす"
+    statement = "Android のアプリ（Gasho.Android の gpui-mobile の殻）は、デスクトップの Gasho Canary と同じ画面を、ライブラリとして始められる。"
+}
+
+impl.Bind(ref.requirement("runs_in_an_android_app")) {
+    unverified = [impl.Gap {reason = "Android の上で動くことは、ここでは確かめていない。Gasho.Android の CI のエミュレーターと実機で確かめる（4rtofl/Gasho.Epic#1768）。"}]
+}
+
 ael.Constraint("hub_only") {
     title = "gasho-hub にだけつなぐ"
     category = "compatibility"
@@ -55,6 +64,25 @@ ael.Constraint("builds_for_wasm32") {
     statement = "Gasho Canary（feature canary）は、wasm32-unknown-unknown でも、警告なしで組める。"
     description = "CI の Wasm（.github/workflows/wasm.yml）が確かめる。必須のチェックには入れていない（4rtofl/Gasho.Epic#1661、4rtofl/Gasho.GPUI#828）。"
     scope = [ref.component("core"), ref.component("protocol"), ref.component("primitives"), ref.component("ui_kit"), ref.component("library"), ref.component("ui")]
+}
+
+ael.Constraint("builds_for_android") {
+    title = "Android 向けでも組める"
+    category = "platform"
+    statement = "Gasho Canary（feature canary）のライブラリは、aarch64-linux-android でも、警告なしで組める。"
+    description = "CI の Android（.github/workflows/android.yml）が確かめる。必須のチェックには入れていない（4rtofl/Gasho.Epic#1767、4rtofl/Gasho.GPUI#902）。"
+    scope = [ref.component("core"), ref.component("protocol"), ref.component("primitives"), ref.component("ui_kit"), ref.component("library"), ref.component("ui")]
+}
+
+ael.Invariant("android_asks_the_shell") {
+    title = "Android では殻に頼む"
+    category = "consistency"
+    statement = "Android では、通知は殻の渡したホストを 1 つにつき 1 回呼んで出し、設定は同じホストを通して保存し、保存した中身をそのまま読み直す。"
+    scope = [ref.component("android_host"), ref.component("local_config"), ref.component("platform")]
+}
+
+impl.Bind(ref.invariant("android_asks_the_shell")) {
+    unverified = [impl.Gap {reason = "試験は Linux などの上で、Android の分かれ目のモジュールを直に呼ぶ。Android 向けのビルドがそのモジュールを選ぶことは、CI の Android（.github/workflows/android.yml）で組めることだけで確かめる。"}]
 }
 
 ael.Invariant("starts_only_with_a_known_host") {
@@ -103,7 +131,7 @@ ael.Invariant("config_readable_only_by_the_user") {
 }
 
 impl.Bind(ref.invariant("config_readable_only_by_the_user")) {
-    unverified = [impl.Gap {reason = "Windows（%APPDATA%）では、ファイルの権限を変えず、試験も無い。wasm32 では、ページの gashoHost に渡すまでで、しまい方はホスト（Gasho.iOS）が守る。"}]
+    unverified = [impl.Gap {reason = "Windows（%APPDATA%）では、ファイルの権限を変えず、試験も無い。wasm32 では、ページの gashoHost に渡すまでで、しまい方はホスト（Gasho.iOS）が守る。Android でも、殻（Gasho.Android）に渡すまでで、しまい方は殻が守る（docs/android-host.md）。"}]
 }
 
 ael.Invariant("only_hub_client_speaks_http") {

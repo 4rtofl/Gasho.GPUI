@@ -313,3 +313,8 @@ app-page-version = gashoHost-এর ভার্সন মিলছে না (�
 app-page-stopped = অ্যাপটি থেমে গেছে: { $error }
 app-page-no-reason = পেজ কোনো কারণ জানায়নি
 app-page-no-answer = পেজ সাড়া দেয়নি
+
+## Errors of the app of Android that holds this app (src/android_host.rs)
+
+# The host: what the app of Android gives this app, to keep the settings and to show the notifications.
+app-shell-no-host = Android অ্যাপ কোনো হোস্ট দেয়নি

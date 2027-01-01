@@ -293,7 +293,7 @@ impl AccountAdd {
     }
 
     /// Whether something is written in the API connection's form, which opens empty and is not added yet.
-    #[cfg(not(target_family = "wasm"))]
+    #[cfg(not(any(target_family = "wasm", target_os = "android")))]
     pub(in crate::ui) fn form_written(&self, inputs: &AddFields, cx: &App) -> bool {
         self.api() && (self.fields().iter()).any(|&field| !inputs.text(field, cx).is_empty())
     }

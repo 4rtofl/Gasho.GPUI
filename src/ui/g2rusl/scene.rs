@@ -25,7 +25,7 @@ use g2rusl::tree::{Anchor, NodeId, Part, Press, Scene, Theme};
 use gasho_gpui::i18n;
 use gasho_gpui::reply_visual::cards::pace::{self, Pace};
 use gasho_gpui::reply_visual::cards::scene::{self as solids, Made, Marked};
-use gasho_gpui::reply_visual::model::draw::{Camera, Frame, View, draw, spread_colors};
+use gasho_gpui::reply_visual::model::draw::{Frame, View, draw, spread_colors};
 use gpui::{
     Animation, AnyElement, App, BorderStyle, Bounds, ContentMask, Corners, CursorStyle, EntityId, FocusHandle,
     FontWeight, Hitbox, HitboxBehavior, KeyDownEvent, MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent,
@@ -418,7 +418,7 @@ impl Presses {
             return Some(*press);
         }
         let shown = stage.shown.as_ref()?;
-        let camera = Camera::new(shown.want.view, [picture.size.width.into(), picture.size.height.into()]);
+        let camera = (shown.want.view).camera([picture.size.width.into(), picture.size.height.into()]);
         let on_picture = at - picture.origin;
         if let Some(solid) = shown.made.at(&camera, [on_picture.x.into(), on_picture.y.into()]) {
             return solid;

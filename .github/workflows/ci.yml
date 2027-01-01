@@ -16,6 +16,9 @@
 # Linux's are built in a container of ubuntu:22.04, as the release builds linux-x64 (release-build.yml), and the program they
 # build is started on Ubuntu 22.04 and 24.04 (launch).
 #
+# A pull request that changes no file of the product (documents, infra/, other workflows) is not built nor tested: the
+# job judge, and CONTRIBUTING.md, 「重い確かめを省く PR」.
+#
 # The jobs keep their target/ with Swatinem/rust-cache: only a run on main saves it, and a pull request reads main's. After
 # a run on main, cache-cleanup deletes each job's older caches, so that only the newest stays.
 #
@@ -63,8 +66,42 @@ jobs:
           node-version: 24
       - run: node scripts/check-translations.ts --locked
 
+  # Whether the pull request changes nothing that the jobs linux, launch and other check (scripts/skip-heavy.ts, main's
+  # copy of it). If so they leave their steps out, and end at once. They stay jobs that run, since a job skipped by `if`
+  # has no check under the name its matrix makes, and GitHub counts any other skipped job as a success. For the same
+  # reason each has an `if` with !cancelled(): without it, a judgement that failed would skip them. Only `true` leaves
+  # anything out, so that they do all their steps when this job fails, and when it is skipped: on a push to main, and for
+  # a pull request to another branch, whose checks would still be there, on the same commit, once it is pointed at main.
+  judge:
+    name: judge
+    if: github.event_name == 'pull_request' && github.base_ref == 'main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    outputs:
+      skip: ${{ steps.skip.outcome == 'success' && steps.skip.outputs.skip || '' }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 2
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+      - id: skip
+        run: |
+          if ! git cat-file -e HEAD^1:scripts/skip-heavy.ts 2>/dev/null; then
+            echo "すべて流す：main の scripts/skip-heavy.ts を読めない"
+            exit 0
+          fi
+          git show HEAD^1:scripts/skip-heavy.ts > "$RUNNER_TEMP/skip-heavy.mts"
+          node "$RUNNER_TEMP/skip-heavy.mts"
+        env:
+          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+
   linux:
     name: ${{ matrix.command }} (linux-x64)
+    needs: judge
+    if: ${{ !cancelled() }}
     runs-on: ubuntu-latest
     container: ubuntu:22.04
     env:
@@ -84,8 +121,11 @@ jobs:
               cargo test --workspace --locked
               cargo test --workspace --locked --features canary
     steps:
+      - if: needs.judge.outputs.skip == 'true'
+        run: echo "製品コードに触れない PR なので、ここの手順を省いた（CONTRIBUTING.md「重い確かめを省く PR」）"
       # The same as the release's (.github/workflows/release-build.yml, scripts/linux-build.test.ts).
       - name: Ubuntu 22.04's libraries and Rust
+        if: needs.judge.outputs.skip != 'true'
         run: |
           apt-get update
           apt-get install -y --no-install-recommends build-essential ca-certificates curl git pkg-config \
@@ -97,8 +137,10 @@ jobs:
           echo "$HOME/.cargo/bin" >> "$GITHUB_PATH"
         env:
           DEBIAN_FRONTEND: noninteractive
-      - uses: actions/checkout@v4
-      - uses: Swatinem/rust-cache@v2
+      - if: needs.judge.outputs.skip != 'true'
+        uses: actions/checkout@v4
+      - if: needs.judge.outputs.skip != 'true'
+        uses: Swatinem/rust-cache@v2
         with:
           # With the system: what the runner's own Ubuntu built (aws-lc's C) is not for the container's older glibc.
           key: ${{ matrix.command }}-ubuntu-22.04
@@ -107,41 +149,42 @@ jobs:
             .
             wasm-probe
       # The dependencies' opt-level, for every cargo of the job after it (the comment at the top).
-      - if: matrix.command == 'test'
+      - if: needs.judge.outputs.skip != 'true' && matrix.command == 'test'
         name: the dependencies' optimization
         shell: bash
         run: printf '[profile.dev.package."*"]\nopt-level = %s\n' "$CARGO_CI_DEPS_OPT_LEVEL" >>"${CARGO_HOME:-$HOME/.cargo}/config.toml"
       # The tests' app part of plugin API 2 (wasm-probe), for wasm32-wasip3, with the WIT of the gasho-wasm-host that
       # Cargo.lock pins, and once more with that of plugin API 2.0: crates/core/tests/app_part.rs runs them (GASHO_APP_PROBE,
       # GASHO_APP_PROBE_2_0), and fails without them in CI.
-      - if: matrix.command == 'test'
+      - if: needs.judge.outputs.skip != 'true' && matrix.command == 'test'
         uses: actions/setup-node@v4
         with:
           node-version: 24
-      - if: matrix.command == 'test'
+      - if: needs.judge.outputs.skip != 'true' && matrix.command == 'test'
         name: the tests' component
         run: node scripts/wasm-probe.ts >>"$GITHUB_ENV"
-      - run: ${{ matrix.run }}
+      - if: needs.judge.outputs.skip != 'true'
+        run: ${{ matrix.run }}
       # The programs of both apps' tests, each with its debug info, leave no room on the runner's disk for the archive. The
       # dependencies stay, for the build below.
-      - if: matrix.command == 'test'
+      - if: needs.judge.outputs.skip != 'true' && matrix.command == 'test'
         name: room for the archive
         run: cargo clean --locked -p gasho-gpui
       # linux-x64's gasho-gpui, Gasho Canary as the release builds it, but a dev build with the dependencies the test
       # built, in its archive, checked as the release's: it needs no glibc newer than Ubuntu 22.04's
       # (scripts/check-release.ts). The job launch starts it.
-      - if: matrix.command == 'test'
+      - if: needs.judge.outputs.skip != 'true' && matrix.command == 'test'
         name: native
         run: node scripts/native.ts
         env:
           GASHO_NATIVE_PROFILE: dev
           GASHO_NATIVE_FEATURES: canary
-      - if: matrix.command == 'test'
+      - if: needs.judge.outputs.skip != 'true' && matrix.command == 'test'
         name: archive
         run: node scripts/pack.ts && node scripts/check-release.ts
         env:
           GASHO_NATIVE_FEATURES: canary
-      - if: matrix.command == 'test'
+      - if: needs.judge.outputs.skip != 'true' && matrix.command == 'test'
         uses: actions/upload-artifact@v4
         with:
           name: launch-linux-x64
@@ -155,7 +198,8 @@ jobs:
   # and keep running (scripts/check-launch.ts).
   launch:
     name: launch (ubuntu-${{ matrix.ubuntu }})
-    needs: linux
+    needs: [judge, linux]
+    if: ${{ !cancelled() && needs.linux.result == 'success' }}
     runs-on: ubuntu-latest
     container: ubuntu:${{ matrix.ubuntu }}
     timeout-minutes: 15
@@ -164,20 +208,27 @@ jobs:
       matrix:
         ubuntu: ["22.04", "24.04"]
     steps:
-      - run: |
+      - if: needs.judge.outputs.skip == 'true'
+        run: echo "製品コードに触れない PR なので、ここの手順を省いた（CONTRIBUTING.md「重い確かめを省く PR」）"
+      - if: needs.judge.outputs.skip != 'true'
+        run: |
           apt-get update
           apt-get install -y --no-install-recommends libxkbcommon-x11-0 mesa-vulkan-drivers xvfb xauth x11-utils
         env:
           DEBIAN_FRONTEND: noninteractive
-      - uses: actions/checkout@v4
-      - uses: actions/setup-node@v4
+      - if: needs.judge.outputs.skip != 'true'
+        uses: actions/checkout@v4
+      - if: needs.judge.outputs.skip != 'true'
+        uses: actions/setup-node@v4
         with:
           node-version: 24
-      - uses: actions/download-artifact@v4
+      - if: needs.judge.outputs.skip != 'true'
+        uses: actions/download-artifact@v4
         with:
           name: launch-linux-x64
           path: dist/release
-      - run: |
+      - if: needs.judge.outputs.skip != 'true'
+        run: |
           mkdir -p dist/launch
           tar -xzf dist/release/gasho-gpui-linux-x64.tar.gz -C dist/launch
           xvfb-run -a -s "-screen 0 1600x1000x24" node scripts/check-launch.ts dist/launch/gasho-gpui
@@ -185,33 +236,45 @@ jobs:
   # Its id is in the names of its caches.
   other:
     name: windows-x64
-    runs-on: windows-latest
+    needs: judge
+    if: ${{ !cancelled() }}
+    runs-on: ${{ needs.judge.outputs.skip == 'true' && 'ubuntu-latest' || 'windows-latest' }}
     env:
       CARGO_PROFILE_DEV_DEBUG: line-tables-only
       CARGO_TARGET_X86_64_PC_WINDOWS_MSVC_LINKER: rust-lld.exe
     steps:
-      - uses: actions/checkout@v4
-      - uses: Swatinem/rust-cache@v2
+      - if: needs.judge.outputs.skip == 'true'
+        run: echo "製品コードに触れない PR なので、ここの手順を省いた（CONTRIBUTING.md「重い確かめを省く PR」）"
+      - if: needs.judge.outputs.skip != 'true'
+        uses: actions/checkout@v4
+      - if: needs.judge.outputs.skip != 'true'
+        uses: Swatinem/rust-cache@v2
         with:
           save-if: ${{ github.ref == 'refs/heads/main' }}
           workspaces: |
             .
             wasm-probe
-      - uses: actions/setup-node@v4
+      - if: needs.judge.outputs.skip != 'true'
+        uses: actions/setup-node@v4
         with:
           node-version: 24
       - name: clippy
+        if: needs.judge.outputs.skip != 'true'
         run: cargo clippy --workspace --all-targets --locked -- -D warnings
       - name: clippy (canary)
+        if: needs.judge.outputs.skip != 'true'
         run: cargo clippy --workspace --all-targets --locked --features canary -- -D warnings
       # The tests' app part (wasm-probe), as on Linux: the app parts run with the code wasmtime compiles for each
       # platform (4rtofl/Gasho.GPUI#631's completion condition 11).
       - name: the tests' component
+        if: needs.judge.outputs.skip != 'true'
         shell: bash
         run: node scripts/wasm-probe.ts >>"$GITHUB_ENV"
       - name: test
+        if: needs.judge.outputs.skip != 'true'
         run: cargo test --workspace --locked
       - name: test (canary)
+        if: needs.judge.outputs.skip != 'true'
         run: cargo test --workspace --locked --features canary
 
   # The Cloudflare Worker of gasho.4rtofl.org/gpui/ (infra/install): its tests, on Node.js 24's own test runner, need

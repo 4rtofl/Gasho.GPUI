@@ -322,3 +322,8 @@ app-page-version = Οι εκδόσεις του gashoHost δεν ταιριάζ�
 app-page-stopped = Η εφαρμογή σταμάτησε: { $error }
 app-page-no-reason = Η σελίδα δεν ανέφερε την αιτία
 app-page-no-answer = Η σελίδα δεν απάντησε
+
+## Errors of the app of Android that holds this app (src/android_host.rs)
+
+# The host: what the app of Android gives this app, to keep the settings and to show the notifications.
+app-shell-no-host = Η εφαρμογή Android δεν παρείχε host

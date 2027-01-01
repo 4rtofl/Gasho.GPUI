@@ -313,3 +313,8 @@ app-page-version = gashoHost의 버전이 일치하지 않습니다(페이지: {
 app-page-stopped = 앱이 중지되었습니다: { $error }
 app-page-no-reason = 페이지에서 이유를 알려 주지 않았습니다
 app-page-no-answer = 페이지가 응답하지 않았습니다
+
+## Errors of the app of Android that holds this app (src/android_host.rs)
+
+# The host: what the app of Android gives this app, to keep the settings and to show the notifications.
+app-shell-no-host = Android 앱이 호스트를 제공하지 않았습니다

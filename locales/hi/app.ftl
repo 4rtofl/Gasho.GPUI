@@ -316,3 +316,8 @@ app-page-version = gashoHost के वर्शन मेल नहीं ख�
 app-page-stopped = ऐप रुक गया: { $error }
 app-page-no-reason = पेज ने कोई वजह नहीं बताई
 app-page-no-answer = पेज ने जवाब नहीं दिया
+
+## Errors of the app of Android that holds this app (src/android_host.rs)
+
+# The host: what the app of Android gives this app, to keep the settings and to show the notifications.
+app-shell-no-host = Android ऐप ने कोई होस्ट नहीं दिया

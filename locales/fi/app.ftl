@@ -322,3 +322,8 @@ app-page-version = gashoHostin versiot eivät täsmää (sivu: { $page }, tämä
 app-page-stopped = Sovellus pysähtyi: { $error }
 app-page-no-reason = Sivu ei kertonut syytä
 app-page-no-answer = Sivu ei vastannut
+
+## Errors of the app of Android that holds this app (src/android_host.rs)
+
+# The host: what the app of Android gives this app, to keep the settings and to show the notifications.
+app-shell-no-host = Android-sovellus ei antanut hostia

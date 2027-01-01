@@ -53,7 +53,7 @@ impl Writing {
     }
 
     /// Whether anything waits that the app would lose as it ends.
-    #[cfg(not(target_family = "wasm"))]
+    #[cfg(not(any(target_family = "wasm", target_os = "android")))]
     pub(super) fn any(&self) -> bool {
         self.0.borrow().values().any(|text| !text.trim().is_empty())
     }

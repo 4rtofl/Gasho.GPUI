@@ -313,3 +313,8 @@ app-page-version = เวอร์ชันของ gashoHost ไม่ตร�
 app-page-stopped = แอปหยุดทำงาน: { $error }
 app-page-no-reason = หน้าเว็บไม่ได้บอกสาเหตุ
 app-page-no-answer = หน้าเว็บไม่ตอบกลับ
+
+## Errors of the app of Android that holds this app (src/android_host.rs)
+
+# The host: what the app of Android gives this app, to keep the settings and to show the notifications.
+app-shell-no-host = แอป Android ไม่ได้ให้โฮสต์มา

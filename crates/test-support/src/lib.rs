@@ -288,6 +288,39 @@ pub fn ws_hub(kinds: &'static [&'static str]) -> (String, impl Fn() -> serde_jso
     })
 }
 
+/// Tries that `pixels`, a picture `width` wide of four bytes to a pixel, is the one kept as
+/// `tests/fixtures/pictures/<name>.bgra`, which was drawn before its code was changed (4rtofl/Gasho.GPUI#1243). With
+/// `GASHO_KEEP_PICTURES` set, it is kept instead: where a change is meant to be seen.
+///
+/// The sines, cosines and roots of the OSes differ in their last digit, by which a sample may be in a triangle or beside
+/// it: a few pixels may be off by more than rounding.
+pub fn is_the_picture_kept(name: &str, width: usize, pixels: &[u8]) {
+    /// How far a channel is off by rounding, and how many of a thousand pixels may be further.
+    const ROUNDED: u8 = 1;
+    const FURTHER: usize = 2;
+    let path = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join(format!("../../tests/fixtures/pictures/{name}.bgra"));
+    if std::env::var_os("GASHO_KEEP_PICTURES").is_some() {
+        std::fs::create_dir_all(path.parent().expect("a folder")).expect("a folder to keep it in");
+        std::fs::write(&path, pixels).expect("kept");
+        return;
+    }
+    let kept = std::fs::read(&path).unwrap_or_else(|error| panic!("{}: {error}", path.display()));
+    assert_eq!(kept.len(), pixels.len(), "{name}: as large as it was");
+    let off: Vec<(usize, u8)> = (kept.chunks(4).zip(pixels.chunks(4)).enumerate())
+        .filter_map(|(at, (kept, pixel))| {
+            let most = kept.iter().zip(pixel).map(|(a, b)| a.abs_diff(*b)).max()?;
+            (most > ROUNDED).then_some((at, most))
+        })
+        .collect();
+    let first = off.first().map(|(at, by)| (at % width, at / width, *by));
+    assert!(
+        off.len() * 1000 <= kept.len() / 4 * FURTHER,
+        "{name}: {} of {} pixels are not as they were, the first (x, y, by) {first:?}",
+        off.len(),
+        kept.len() / 4,
+    );
+}
+
 #[cfg(test)]
 mod tests {
     use super::{Server, closed_url, health, ws_hub};

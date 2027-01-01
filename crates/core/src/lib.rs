@@ -17,12 +17,14 @@ const _: () = assert!(
     "gasho-gpui-core and gasho-gpui-protocol differ in the feature canary: pass it on in Cargo.toml"
 );
 
+#[cfg(any(target_os = "android", test))]
+pub mod android_host;
 pub mod api_account;
-#[cfg(not(target_family = "wasm"))]
+#[cfg(not(any(target_family = "wasm", target_os = "android")))]
 pub mod app_icon;
 // The app parts of plugins of plugin API 2, run with wasmtime: Gasho Canary's alone (the trial feature wasm-plugins,
-// docs/canary.md), and not on the web, which has no wasmtime.
-#[cfg(all(feature = "canary", not(target_family = "wasm")))]
+// docs/canary.md), and neither on the web, which has no wasmtime, nor on Android, where it is not run yet.
+#[cfg(all(feature = "canary", not(any(target_family = "wasm", target_os = "android"))))]
 pub mod app_part;
 pub mod attachment;
 pub mod auth_session;
@@ -83,7 +85,7 @@ pub mod reply_turns;
 pub mod reply_visual;
 pub mod schedule;
 pub mod selectable_list;
-#[cfg(not(target_family = "wasm"))]
+#[cfg(not(any(target_family = "wasm", target_os = "android")))]
 pub mod self_update;
 pub mod senju;
 // The trial feature server-setup's (docs/canary.md): Gasho Canary's alone, and not on the web, which has no ssh.
@@ -102,6 +104,9 @@ pub mod terminal;
 pub mod terminal_controller;
 pub mod transcript_group;
 pub mod trial;
+// What the solids of a reply's card and the 3D models of the Viewer are drawn by: Gasho Canary's alone, as they are.
+#[cfg(feature = "canary")]
+pub mod triangles;
 pub mod turns;
 // The diffs plugins' views show (the trial feature wasm-plugins).
 #[cfg(feature = "canary")]

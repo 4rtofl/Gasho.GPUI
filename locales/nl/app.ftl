@@ -322,3 +322,8 @@ app-page-version = De versies van gashoHost komen niet overeen (pagina: { $page 
 app-page-stopped = De app is gestopt: { $error }
 app-page-no-reason = De pagina gaf geen reden op
 app-page-no-answer = De pagina gaf geen antwoord
+
+## Errors of the app of Android that holds this app (src/android_host.rs)
+
+# The host: what the app of Android gives this app, to keep the settings and to show the notifications.
+app-shell-no-host = De Android-app gaf geen host op

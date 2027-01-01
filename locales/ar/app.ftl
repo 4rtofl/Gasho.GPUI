@@ -379,3 +379,8 @@ app-page-version = إصدارا gashoHost غير متطابقين (الصفحة:
 app-page-stopped = توقف التطبيق: { $error }
 app-page-no-reason = لم تذكر الصفحة سببًا
 app-page-no-answer = لم تستجب الصفحة
+
+## Errors of the app of Android that holds this app (src/android_host.rs)
+
+# The host: what the app of Android gives this app, to keep the settings and to show the notifications.
+app-shell-no-host = لم يوفّر تطبيق Android مضيفًا

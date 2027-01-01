@@ -124,7 +124,10 @@ impl Images {
     }
 
     /// Keeps `outcome` as `key`, of an image read by other means: out of a file that holds it.
-    #[cfg(any(all(feature = "canary", not(target_family = "wasm")), all(test, target_os = "linux")))]
+    #[cfg(any(
+        all(feature = "canary", not(any(target_family = "wasm", target_os = "android"))),
+        all(test, target_os = "linux")
+    ))]
     pub(super) fn put(&mut self, key: &str, outcome: Came) {
         self.forget(key);
         if let Some(read) = self.want(at_path(key)) {

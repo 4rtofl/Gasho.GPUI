@@ -102,7 +102,7 @@ impl Root {
         if after.restore {
             self.restore_selected(cx);
         }
-        #[cfg(any(target_family = "wasm", all(test, target_os = "linux")))]
+        #[cfg(any(target_family = "wasm", target_os = "android", all(test, target_os = "linux")))]
         self.open_pressed_notification(cx);
         // A session has come to the worktree open without one (started elsewhere): it opens, as on gasho-web.
         if let Screen::Connected(live) = &self.screen
@@ -295,7 +295,7 @@ impl Root {
                     && notify::should_show(
                         &self.notify,
                         notification,
-                        desktop_notices::in_front(desktop_notices::ON_WEB, self.window_active, cx),
+                        desktop_notices::in_front(desktop_notices::ONE_WINDOW, self.window_active, cx),
                     )
                 {
                     Self::show_notification(&self.desktop, notification, &live.machines, cx);
@@ -306,7 +306,7 @@ impl Root {
                 let version = live.machines.list.version();
                 let message = live.machines_take(message);
                 if let Some(known) = known {
-                    let in_front = desktop_notices::in_front(desktop_notices::ON_WEB, self.window_active, cx);
+                    let in_front = desktop_notices::in_front(desktop_notices::ONE_WINDOW, self.window_active, cx);
                     Self::show_missed(&self.desktop, &self.notify, &known, &live.machines, in_front, cx);
                 }
                 after.machines_changed |= live.machines.list.version() != version;

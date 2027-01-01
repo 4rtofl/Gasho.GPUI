@@ -36,6 +36,26 @@ AEL の `ael`（`ael.yml`）は、必須のチェックに入っていません�
 
 必須のチェックや、下の「手元で確かめる」のコマンドを変えたときは、このファイルを同じ PR で直します。[Gasho.Epic の CONTRIBUTING.md](https://github.com/4rtofl/Gasho.Epic/blob/main/CONTRIBUTING.md) の必須のチェックの表も、同じ親の Issue の中で直します（[この決まりを変えるとき](https://github.com/4rtofl/Gasho.Epic/blob/main/CONTRIBUTING.md#この決まりを変えるとき)）。
 
+### 重い確かめを省く PR
+
+main への PR で、変えたファイルがすべて次の一覧に入るときは、ビルドと試験を省きます（[4rtofl/Gasho.Epic#2221](https://github.com/4rtofl/Gasho.Epic/issues/2221)）。どれも、製品のビルドにも、省く試験にも使わないファイルです。一覧の正は、`scripts/skip-heavy.ts` です。
+
+- 根の `*.md`（`README.md`・`CONTRIBUTING.md`・`AGENTS.md` など）と `REUSE.toml`
+- `docs/`・`infra/`・`LICENSES/`・`.ael/`・`.agents/`・`.claude/`・`.github/ISSUE_TEMPLATE/`
+- `.github/chusai.json` と、PR を確かめない workflow（`chusai.yml`・`sub-pr-auto-merge.yml`・`darwin-check.yml`・`macos.yml`・`macos-gate.yml`・`release.yml`・`release-build.yml`・`stable.yml`）
+
+| | 省く PR | ほかの PR |
+|---|---|---|
+| `clippy (linux-x64)`・`test (linux-x64)`・`windows-x64`・`launch` | 同じ名前で付き、手順を流さずに成功する。`windows-x64` も Ubuntu のランナーで終わり、Windows のランナーを待たない | すべて流れる |
+| `clippy (wasm32)`・`app (Chromium)`・`clippy (android-arm64)` | skipped になる | すべて流れる |
+| `fmt`（`reuse lint` も）・`scripts`・`install-worker`・`ael` | 流れる | 流れる |
+
+- 一覧に無いファイルを 1 つでも変えた・消した・一覧の中へ名前を変えた PR では、すべて流れます。変えたファイルを決められないときと、判定が落ちたときも同じです
+- main への push と、main のほかのブランチ（`stable` など）への PR では、判定をせず、すべて流れます。ほかの PR に積んだ PR で省くと、下の PR が main に入らないまま base を main に変えたとき、下のコードを確かめていない成功が残るためです（base を変えても、CI は流れ直しません）
+- 判定は、`ci.yml`・`wasm.yml`・`android.yml` の job `judge` が、PR のマージのコミットとその 1 つめの親（main の側）を比べて決めます。使うのは main の側の `scripts/skip-heavy.ts` なので、一覧を変えた PR は、変える前の一覧で判定されます。わけは、`judge` のログと、run の Summary に出ます
+- 一覧に足すのは、`include_str!`・ファイルを読む呼び出し・workflow を検索し、ビルドからも、省く試験からも読まれないと確かめたものだけです。迷うものは入れません。`scripts/` と、PR を確かめる workflow（`ci.yml`・`wasm.yml`・`android.yml`・`ael.yml`・`build.yml`）は入れません。一覧のファイルを読む試験は、いつも流れる `scripts` か `install-worker` に置きます
+- `clippy (linux-x64)` などの job に手順を足すときは、`if` に `needs.judge.outputs.skip != 'true'` を付けます（付け忘れると、`scripts/skip-heavy.test.ts` が落ちます）
+
 ## 手元で確かめる
 
 PR を出す前に、次だけを流します。
@@ -48,7 +68,7 @@ node --test scripts/check-translations.test.ts   # 上の検査を変えたと�
 (cd infra/install && npm test)   # infra/install の Worker を変えたとき（Node.js 24。CI の install-worker と同じ）
 ```
 
-`cargo build`・`cargo clippy`・`cargo test` は手元で流しません。clippy と test は PR の CI（`ci.yml`）に任せ、落ちたら `gh run view <run> --log-failed` で読んで直します。試す前にマージされたくないときは、Draft の PR で CI を回します。sub PR の自動マージは Draft を対象にせず、CI は Draft でも走ります。macOS だけは PR では流れないので、macOS に関わる変更は、下の「macOS の確かめ」のとおりブランチを選んで流します。
+`cargo build`・`cargo clippy`・`cargo test` は手元で流しません。clippy と test は PR の CI（`ci.yml`。[製品コードに触れない PR では省く](#重い確かめを省く-pr)）に任せ、落ちたら `gh run view <run> --log-failed` で読んで直します。試す前にマージされたくないときは、Draft の PR で CI を回します。sub PR の自動マージは Draft を対象にせず、CI は Draft でも走ります。macOS だけは PR では流れないので、macOS に関わる変更は、下の「macOS の確かめ」のとおりブランチを選んで流します。
 
 ### macOS の確かめ
 
@@ -112,6 +132,12 @@ node scripts/check-web.ts --web web --size 440x956 --scale 3 --only sessions   #
 ページで動くアプリは、機械のフォントを使えません。Gen Interface JP に加えて、等幅の Liberation Mono と、記号のための DejaVu Sans を同梱します（`crates/ui-kit/src/fonts.rs`）。絵文字・ハングル・簡体字だけは、ブラウザーのフォントが補います。どのフォントにも無い記号を画面に足すと、`the_fonts_of_the_web_have_every_symbol_the_app_draws` が、訳の文に足すと、`the_fonts_of_the_web_have_every_letter_of_the_languages_offered_there` が落ちます。
 
 egpui 0.3.10 は `std::time::Instant` を使い、wasm32 では動きません。`scripts/web.ts` は、組むときだけ、`web_time` の `Instant` に書き換えた写しを使います。egpui の版を上げたら、この書き換えがまだ要るかを確かめ、`scripts/web.ts` の版を合わせます。wasm-bindgen の版を上げたときも、同じ所の版と SHA-256 を合わせます（`scripts/web.test.ts` が、版の食い違いで落ちます）。
+
+### Android のアプリが使う lib
+
+画面は lib（`src/ui`。入口は `src/app.rs`）にあり、デスクトップとページの bin（`src/main.rs`）と、Android のアプリ（Gasho.Android）が呼びます。Android のアプリに頼むことは [docs/android-host.md](docs/android-host.md) にあります。
+
+手元では組みません。PR と main への push の `.github/workflows/android.yml` の `clippy (android-arm64)` が、Gasho Canary の lib を、CI の機械の NDK で、Android 向け（`aarch64-linux-android`）に警告なしで組めることを確かめます。必須のチェックには入っていないので、結果は自分で確かめます。Android だけの分かれ目（通知と設定の保存）は、Linux などの `cargo test` でも、偽の殻を渡して確かめます（`crates/core/src/android_host/tests.rs`）。
 
 ### 前の会話を読み込んだときの表示位置
 
@@ -179,7 +205,7 @@ CI の `ael`（`.github/workflows/ael.yml`）は、`ael check` で、`.ael/` と
 
 ### `.ael/` を変える PR
 
-`.ael/` の変更が、親の `bump:*` を問わず人のレビュー（CODEOWNERS の `*` の行の人の Approve）に回るのは、禁じる依存を緩めるときだけです。`forbids` の項目を減らす、`forbids` を持つコンポーネントを消す、Waiver を足す・広げる、検査から外すファイル（`kcl.mod` の `ignore`）を増やす、のどれかです。緩めるかどうかを判断できない変更も回ります。`owns` にファイルを足すだけの変更や、`forbids` を増やす変更は、親の `bump:*` のとおりに扱います。決まりの全体は、[Gasho.Epic の CONTRIBUTING.md](https://github.com/4rtofl/Gasho.Epic/blob/main/CONTRIBUTING.md) の「AEL」にあります。
+`.ael/` の変更が、親の `bump:*` を問わず人のレビュー（Gasho.Epic の CODEOWNERS の `*` の行の人の Approve）に回るのは、禁じる依存を緩めるときだけです。`forbids` の項目を減らす、`forbids` を持つコンポーネントを消す、Waiver を足す・広げる、検査から外すファイル（`kcl.mod` の `ignore`）を増やす、のどれかです。緩めるかどうかを判断できない変更も回ります。`owns` にファイルを足すだけの変更や、`forbids` を増やす変更は、親の `bump:*` のとおりに扱います。決まりの全体は、[Gasho.Epic の CONTRIBUTING.md](https://github.com/4rtofl/Gasho.Epic/blob/main/CONTRIBUTING.md) の「AEL」にあります。
 
 `.ael/` に合わせるためにコードを曲げることも、コードに合わせるために `.ael/` の約束を弱めることもしません。合わないときは、`impl.Gap` か Decision に書き、PR の本文で知らせます。
 

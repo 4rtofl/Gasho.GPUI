@@ -313,3 +313,8 @@ app-page-version = gashoHost sürümleri uyuşmuyor (sayfa: { $page }, bu uygula
 app-page-stopped = Uygulama durdu: { $error }
 app-page-no-reason = Sayfa bir neden bildirmedi
 app-page-no-answer = Sayfa yanıt vermedi
+
+## Errors of the app of Android that holds this app (src/android_host.rs)
+
+# The host: what the app of Android gives this app, to keep the settings and to show the notifications.
+app-shell-no-host = Android uygulaması bir host sağlamadı

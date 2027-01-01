@@ -110,7 +110,7 @@ impl Detail {
             send_at: None,
             #[cfg(feature = "canary")]
             scheduling: Vec::new(),
-            #[cfg(all(feature = "canary", not(target_family = "wasm")))]
+            #[cfg(all(feature = "canary", not(any(target_family = "wasm", target_os = "android"))))]
             file_viewing: file_viewer::FileViewing::default(),
             #[cfg(feature = "canary")]
             playbacks: animated_image::Playbacks::default(),
@@ -248,7 +248,7 @@ impl Detail {
 
     /// Whether something is written in the card of a permission request (an answer to a question, what to change in a
     /// plan, why a screen tool is refused) that was not taken yet.
-    #[cfg(not(target_family = "wasm"))]
+    #[cfg(not(any(target_family = "wasm", target_os = "android")))]
     pub(super) fn answer_written(&self, cx: &App) -> bool {
         self.forms
             .iter()

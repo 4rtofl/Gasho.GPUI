@@ -13,9 +13,9 @@ mod agent_tools;
 mod anchored_list;
 #[cfg(feature = "canary")]
 mod animated_image;
-#[cfg(not(target_family = "wasm"))]
+#[cfg(not(any(target_family = "wasm", target_os = "android")))]
 mod app_update;
-#[cfg(target_family = "wasm")]
+#[cfg(any(target_family = "wasm", target_os = "android"))]
 #[path = "no_updates.rs"]
 mod app_update;
 mod attached_image;
@@ -45,7 +45,7 @@ mod effort_slider;
 mod file_reads;
 #[cfg(all(test, target_os = "linux"))]
 mod file_reads_tests;
-#[cfg(all(feature = "canary", not(target_family = "wasm")))]
+#[cfg(all(feature = "canary", not(any(target_family = "wasm", target_os = "android"))))]
 pub mod file_viewer;
 mod files_panel;
 mod footer;
@@ -156,6 +156,10 @@ mod undo_toast;
 mod unreadable_tests;
 #[cfg(feature = "canary")]
 mod week_pace;
+#[cfg(not(target_os = "android"))]
+pub mod window_controls;
+#[cfg(target_os = "android")]
+#[path = "no_window_controls.rs"]
 pub mod window_controls;
 
 pub use app_update::Back;
@@ -214,14 +218,18 @@ mod theme {
 
 /// gasho-gpui-ui-kit's screens used by touch, with what tells it of the device, the message box's room and its buttons.
 pub mod touch {
-    #[cfg(target_family = "wasm")]
+    #[cfg(any(
+        target_family = "wasm",
+        target_os = "android",
+        all(test, target_os = "linux", feature = "canary")
+    ))]
     mod device;
     pub(super) mod prompt;
     pub(super) mod row;
     #[cfg(all(test, target_os = "linux", feature = "canary"))]
     mod tests;
 
-    #[cfg(target_family = "wasm")]
+    #[cfg(any(target_family = "wasm", target_os = "android"))]
     pub use device::tell;
     #[cfg(all(test, target_os = "linux", feature = "canary"))]
     pub(super) use gasho_gpui_ui_kit::touch::set_on as set_for_test;
@@ -1290,7 +1298,7 @@ struct Detail {
     #[cfg(feature = "canary")]
     playbacks: animated_image::Playbacks,
     /// The file open in the Viewer, and the file panel's that it opens (file-viewer).
-    #[cfg(all(feature = "canary", not(target_family = "wasm")))]
+    #[cfg(all(feature = "canary", not(any(target_family = "wasm", target_os = "android"))))]
     file_viewing: file_viewer::FileViewing,
     /// Waits for the next minute, while the screen says how long until a message goes.
     #[cfg(feature = "canary")]
@@ -1412,6 +1420,8 @@ pub struct Root {
     code: Option<Entity<OTPInput>>,
     /// Where the keys go while no field has them: the shortcuts are read from them here.
     focus: FocusHandle,
+    /// Whether Esc is the button back of Android, which gpui-mobile tells of as that key.
+    esc_is_back: bool,
     /// The items the tests put in the "＋" menu ([`Root::plus_items`]).
     #[cfg(test)]
     plus_for_test: Vec<plus_menu::PlusItem>,
@@ -1523,11 +1533,11 @@ pub struct Root {
     /// How many sessions wait for a confirmation, on the app icon.
     app_badge: AppBadge,
     desktop: desktop_notices::Show,
-    /// Has the page allow the notifications ([`Self::ask_to_allow_notices`]).
-    #[cfg(any(target_family = "wasm", all(test, target_os = "linux")))]
+    /// Has the page, or Android, allow the notifications ([`Self::ask_to_allow_notices`]).
+    #[cfg(any(target_family = "wasm", target_os = "android", all(test, target_os = "linux")))]
     allow_notices: desktop_notices::Allow,
     /// The id of the notification pressed, until its session opened ([`Self::open_pressed_notification`]).
-    #[cfg(any(target_family = "wasm", all(test, target_os = "linux")))]
+    #[cfg(any(target_family = "wasm", target_os = "android", all(test, target_os = "linux")))]
     pressed_notification: Option<String>,
     settings: Entity<settings::SettingsView>,
     #[cfg(feature = "canary")]
@@ -1771,6 +1781,7 @@ impl Root {
             inputs,
             code: Some(code),
             focus: cx.focus_handle(),
+            esc_is_back: cfg!(target_os = "android"),
             composer,
             #[cfg(test)]
             plus_for_test: Vec::new(),
@@ -1834,9 +1845,9 @@ impl Root {
             plugins,
             app_badge: AppBadge::default(),
             desktop: desktop_notices::os(cx),
-            #[cfg(any(target_family = "wasm", all(test, target_os = "linux")))]
+            #[cfg(any(target_family = "wasm", target_os = "android", all(test, target_os = "linux")))]
             allow_notices: desktop_notices::page(),
-            #[cfg(any(target_family = "wasm", all(test, target_os = "linux")))]
+            #[cfg(any(target_family = "wasm", target_os = "android", all(test, target_os = "linux")))]
             pressed_notification: None,
             settings,
             #[cfg(feature = "canary")]
@@ -1860,6 +1871,8 @@ impl Root {
         root.restore_sidebar(kept, cx);
         #[cfg(target_family = "wasm")]
         on_web::follow(cx);
+        #[cfg(any(target_family = "wasm", target_os = "android"))]
+        desktop_notices::follow_pressed(cx);
         root.take_step(step, cx);
         root.watch_updates(cx);
         root
@@ -2535,8 +2548,17 @@ fn default_name() -> String {
         .unwrap_or_else(|| "Web".into())
 }
 
+/// The phone's name, as the app of Android that holds this library tells it.
+#[cfg(target_os = "android")]
+fn default_name() -> String {
+    gasho_gpui::android_host::device_name()
+        .map(|name| name.trim().to_owned())
+        .filter(|name| !name.is_empty())
+        .unwrap_or_else(|| "Android".into())
+}
+
 /// The machine's name, which gasho-web lists the device by until it is renamed.
-#[cfg(not(target_family = "wasm"))]
+#[cfg(not(any(target_family = "wasm", target_os = "android")))]
 fn default_name() -> String {
     ["COMPUTERNAME", "HOSTNAME"]
         .iter()

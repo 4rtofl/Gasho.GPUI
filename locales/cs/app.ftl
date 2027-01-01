@@ -325,3 +325,8 @@ app-page-version = Verze gashoHost se neshodují (stránka: { $page }, tato apli
 app-page-stopped = Aplikace přestala fungovat: { $error }
 app-page-no-reason = Stránka neuvedla důvod
 app-page-no-answer = Stránka neodpověděla
+
+## Errors of the app of Android that holds this app (src/android_host.rs)
+
+# The host: what the app of Android gives this app, to keep the settings and to show the notifications.
+app-shell-no-host = Aplikace pro Android neposkytla host
