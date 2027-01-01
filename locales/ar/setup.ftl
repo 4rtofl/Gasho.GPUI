@@ -113,6 +113,7 @@ setup-installing-on = جارٍ التثبيت على { $machines }
 setup-core-installing = جارٍ تثبيت خادم الترحيل وDaemon
 setup-not-installed = تعذّر التثبيت على { $machine }: { $product }
 setup-relay-unreachable = لا يمكن الاتصال بـ { $host }. تحقق من العنوان ومن أن خادم الترحيل يعمل.
+setup-relay-shut-out = لا يقبل خادم الترحيل على { $host } الاتصالات من Tailscale. أضف { "\u2066GASHO_ALLOW_NETS=lan,tailscale\u2069" } إلى { "\u2066~/.config/gasho/hub.env\u2069" } على تلك الآلة، ثم أعد تشغيل gasho-hub.
 setup-relay-another = { $server } ليس خادم الترحيل الذي اخترته. تحقق من العنوان.
 setup-daemon-left = تعذّر إلغاء تسجيل Daemon على { $machine }. يجب إيقاف Daemon من الطرفية هناك.
 setup-open = فتح Gasho

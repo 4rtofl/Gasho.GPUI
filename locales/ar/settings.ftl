@@ -274,6 +274,42 @@ settings-versions-newer = صدر { $version }
 # Their tooltip.
 settings-versions-open-updates = فتح التحديثات في شاشة الأجهزة
 
+## モニタ
+
+settings-monitor = المراقبة
+settings-monitor-words = المراقبة العتاد المعالج الذاكرة القرص الشبكة الحمل الاستخدام CPU GPU
+settings-monitor-every = تحديث كل ثانيتين
+settings-monitor-outdated = حدّث gasho-daemon وخادم Gasho لتظهر القيم هنا.
+settings-monitor-outdated-direct = حدّث gasho-daemon لتظهر القيم هنا.
+settings-monitor-behind = التحديث متوقف ما دامت النافذة خلف نافذة أخرى.
+settings-monitor-stopped = توقف التحديث.
+settings-monitor-cores = { $count ->
+    [one] نواة واحدة
+    [two] نواتان
+    [few] { $count } أنوية
+    [many] { $count } نواة
+   *[other] { $count } نواة
+}
+settings-monitor-load = الحمل { $load }
+settings-monitor-disk = القرص
+settings-monitor-network = الشبكة
+settings-monitor-read = القراءة { $speed }
+settings-monitor-written = الكتابة { $speed }
+settings-monitor-received = الوارد { $speed }
+settings-monitor-sent = الصادر { $speed }
+settings-monitor-speed = { $amount }/ث
+settings-monitor-highest = الأقصى { $speed }
+settings-monitor-graph = آخر 5 دقائق: { $values }
+settings-monitor-range = من { $low } إلى { $high }
+settings-monitor-gpus-unreadable = تتعذر قراءة قيم GPU
+settings-monitor-no-gpu = لا يوجد GPU
+settings-monitor-gpu-driver = تتعذر قراءة نسبة الاستخدام لأن nvidia-smi غير متاح
+settings-monitor-gpu-permission = تتعذر قراءة نسبة الاستخدام دون صلاحية
+settings-monitor-gpu-unsupported = تتعذر قراءة نسبة استخدام GPU هذا
+settings-monitor-unreadable = تتعذر القراءة
+settings-monitor-disk-space-unreadable = تتعذر قراءة المساحة المستخدمة
+settings-monitor-disk-speed-unreadable = تتعذر قراءة سرعة القراءة والكتابة
+
 ## Errors
 
 settings-file-missing = لم يُعثر على ملف الإعدادات.

@@ -144,6 +144,15 @@ impl HubSocket {
 
     /// What the app sent, in its order, up to the first of the type `kind`, which is left out.
     pub fn sent_before(&mut self, kind: &str) -> Vec<serde_json::Value> {
+        self.sent_to(kind).0
+    }
+
+    /// The first message of the type `kind` the app sent: what it sent before is left out.
+    pub fn sent(&mut self, kind: &str) -> serde_json::Value {
+        self.sent_to(kind).1
+    }
+
+    fn sent_to(&mut self, kind: &str) -> (Vec<serde_json::Value>, serde_json::Value) {
         self.0.get_ref().set_read_timeout(Some(Duration::from_secs(5))).unwrap();
         let mut sent = Vec::new();
         loop {
@@ -152,7 +161,7 @@ impl HubSocket {
             };
             let message: serde_json::Value = serde_json::from_str(text.as_str()).unwrap();
             if message["type"] == kind {
-                return sent;
+                return (sent, message);
             }
             sent.push(message);
         }

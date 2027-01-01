@@ -914,6 +914,7 @@ impl Shell {
                 let settings = AnyView::from(root.settings.clone());
                 b.child(settings.cached(StyleRefinement::default().absolute().inset_0()))
             })
+            .children(super::trial::monitor_layer(root, cx))
             // What 「端末」 asks over them, deferred after them.
             .children(super::trial::setup_over_view(root).map(|view| div().absolute().inset_0().child(view)))
             .child(parts.over_overlays.clone())
@@ -1156,6 +1157,7 @@ impl Root {
         if super::trial::settings_modal_open(self) {
             App::notify(cx, self.settings.entity_id());
         }
+        super::trial::monitor_changed(self, cx);
     }
 
     /// The view of the conversation shown: of its turns a page at a time where it has them, or of the whole of it.

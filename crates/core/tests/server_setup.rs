@@ -25,6 +25,11 @@ use gasho_gpui_test_support::temp_dir;
 const PRINT: &str = "SHA256:n4Q1dXk7uV0mZr8sYbT2LhEw9cJf3GpA6iKoRz5NvUe";
 const SECRET: &str = "made-up-for-the-test";
 
+/// Machines on Tailscale, and the name the first has there.
+const RELAY: &str = "100.101.102.103";
+const WORKER: &str = "100.101.102.104";
+const NAMED: &str = "relay.tail0000.ts.net";
+
 /// The made-up `ssh`. What each machine is, is in `machines/<name>`.
 const SSH: &str = r#"#!/usr/bin/env bash
 dir=$(cd "$(dirname "$0")" && pwd)
@@ -96,12 +101,20 @@ case "$answer" in y*) printf '%s\n' "${answer#y}" ;; *) exit 1 ;; esac
 "#;
 
 /// gasho's install.sh, and gasho-hub's own answer as it runs. One of `fails-<machine>` cannot fetch gasho-daemon's, and
-/// one of `cut-off-<machine>` reaches no other machine.
+/// the gasho-hub of `stopped-<machine>` runs once it is installed again, and one of `cut-off-<machine>` reaches no other machine. A gasho-hub at an address of Tailscale's takes the connections its
+/// machine's hub.env has it take.
 const CURL: &str = r#"#!/usr/bin/env bash
 for url in "$@"; do case "$url" in http*) break ;; esac; done
 case "$url" in
-  http://127.0.0.1:7742/api/health) [ -e "$HOME/.local/bin/gasho-hub" ] ;;
-  */api/health) [ ! -e "$SETUP_DIR/cut-off-$MACHINE" ] ;;
+  http://127.0.0.1:7742/api/health) [ -e "$HOME/.local/bin/gasho-hub" ] && [ ! -e "$SETUP_DIR/stopped-$MACHINE" ] ;;
+  */api/health)
+    [ ! -e "$SETUP_DIR/cut-off-$MACHINE" ] || exit 7
+    at=${url#http://}; at=${at%%:*}; ip=$at status=200
+    [ "$at" != relay.tail0000.ts.net ] || ip=100.101.102.103
+    case "$ip" in
+      100.*) grep -q 'GASHO_ALLOW_NETS=.*tailscale' "$SETUP_DIR/home/$at/.config/gasho/hub.env" 2>/dev/null || status=403 ;;
+    esac
+    printf '%s %s' "$status" "$ip" ;;
   https://gasho.4rtofl.org/hub/install.sh) cp "$SETUP_DIR/hub.sh" "${!#}" ;;
   https://gasho.4rtofl.org/daemon/install.sh)
     if [ -e "$SETUP_DIR/fails-$MACHINE" ]; then echo "curl: (6) Could not resolve host" >&2; exit 6; fi
@@ -110,9 +123,12 @@ case "$url" in
 esac
 "#;
 
+/// gasho-hub reads its settings as it starts, which this does.
 const HUB_INSTALL: &str = r#"mkdir -p "$HOME/.local/bin"
 cp "$SETUP_DIR/bin/gasho-hub" "$HOME/.local/bin/gasho-hub"
 echo "$MACHINE" >>"$SETUP_DIR/hubs.log"
+rm -f "$SETUP_DIR/stopped-$MACHINE"
+cp "$HOME/.config/gasho/hub.env" "$SETUP_DIR/starts-with" 2>/dev/null || :
 "#;
 
 const HUB: &str = r#"#!/usr/bin/env bash
@@ -185,6 +201,10 @@ impl Lan {
         ssh.program = program("ssh", SSH);
         ssh.keygen = program("ssh-keygen", "#!/bin/sh\ngrep -q \"^$2 \" \"$4\"\n");
         ssh.config = Some(dir.join("config"));
+        ssh.addresses = |host| match host {
+            NAMED => vec![RELAY.parse().unwrap()],
+            _ => host.parse().into_iter().collect(),
+        };
         program("bin/curl", CURL);
         program("bin/gasho-hub", HUB);
         program("bin/uname", "#!/bin/sh\necho \"$MACHINE_OS\"\n");
@@ -205,6 +225,24 @@ impl Lan {
     fn lines(&self, file: &str) -> Vec<String> {
         let text = fs::read_to_string(self.dir.join(file)).unwrap_or_default();
         text.lines().map(str::to_owned).collect()
+    }
+
+    fn hub_env(&self, machine: &str) -> PathBuf {
+        self.dir.join("home").join(machine).join(".config/gasho/hub.env")
+    }
+
+    /// Has hub.env be there before the setup.
+    fn write_hub_env(&self, machine: &str, text: &str) {
+        let file = self.hub_env(machine);
+        fs::create_dir_all(file.parent().unwrap()).unwrap();
+        fs::write(file, text).unwrap();
+    }
+
+    /// Has gasho-hub be there before the setup.
+    fn put_hub(&self, machine: &str) {
+        let bin = self.dir.join("home").join(machine).join(".local/bin");
+        fs::create_dir_all(&bin).unwrap();
+        fs::copy(self.dir.join("bin/gasho-hub"), bin.join("gasho-hub")).unwrap();
     }
 }
 
@@ -647,12 +685,7 @@ fn the_relay_itself_tells_whether_it_knows_a_device() {
     let server = "http://192.168.1.20:7742";
     let check = |relay: &Place, id: &str| install::check_registered(&lan.ssh, relay, id, server);
     let (linux, windows) = (place("build-01", "Ubuntu 24.04"), place("desk", "Windows"));
-    fs::create_dir_all(lan.dir.join("home/build-01/.local/bin")).unwrap();
-    fs::copy(
-        lan.dir.join("bin/gasho-hub"),
-        lan.dir.join("home/build-01/.local/bin/gasho-hub"),
-    )
-    .unwrap();
+    lan.put_hub("build-01");
     fs::write(lan.dir.join("devices.log"), "dev-1\ndev-22\n").unwrap();
     let another = i18n::text_with("setup-relay-another", [("server", server.into())]);
     for relay in [&linux, &windows] {
@@ -717,6 +750,146 @@ fn nothing_is_registered_from_a_machine_that_does_not_reach_the_relay() {
         failed(&install),
         [(3, Part::Daemon, install::unreachable_relay("build-01"))]
     );
+}
+
+/// gasho-hub on `relay`, and a gasho-daemon on it and on `worker`.
+fn set_up(lan: &Lan, relay: &str, worker: &str) -> Install {
+    let machines = [(1, place(relay, "Ubuntu 24.04")), (2, place(worker, "Ubuntu 22.04"))];
+    let mut install = Install::new(machines[0].clone(), machines.to_vec());
+    run(&mut install, &lan.ssh);
+    install
+}
+
+// 4rtofl/Gasho.GPUI#1262, 完了の条件 1
+#[test]
+fn a_relay_on_tailscale_takes_connections_from_there_as_it_starts() {
+    for (relay, before, after) in [
+        (RELAY, None, "GASHO_ALLOW_NETS=lan,tailscale\n"),
+        // The name leads to it.
+        (NAMED, None, "GASHO_ALLOW_NETS=lan,tailscale\n"),
+        // What is there stays, and its last line is a line of its own.
+        (
+            RELAY,
+            Some("# GASHO_ALLOW_NETS=lan\nGASHO_LATEST_CHECK=off"),
+            "# GASHO_ALLOW_NETS=lan\nGASHO_LATEST_CHECK=off\nGASHO_ALLOW_NETS=lan,tailscale\n",
+        ),
+    ] {
+        let lan = Lan::new(&[(relay, ""), (WORKER, "")]);
+        if let Some(before) = before {
+            lan.write_hub_env(relay, before);
+        }
+        let install = set_up(&lan, relay, WORKER);
+        assert!(install.is_done(), "{relay}: {:?}", install.jobs());
+        assert_eq!(fs::read_to_string(lan.hub_env(relay)).unwrap(), after);
+        assert_eq!(fs::read_to_string(lan.dir.join("starts-with")).unwrap(), after);
+        assert!(!lan.hub_env(WORKER).exists(), "gasho-daemon has nothing of it");
+    }
+}
+
+// 4rtofl/Gasho.GPUI#1262, 完了の条件 1: this device is the relay, and the machine reaches it over Tailscale.
+#[test]
+fn this_device_as_the_relay_takes_connections_from_a_machine_on_tailscale() {
+    let lan = Lan::new(&[("127.0.0.1", ""), (WORKER, ""), ("192.168.1.52", "")]);
+    let relay = (1, place("127.0.0.1", "Ubuntu 24.04"));
+    for (worker, written) in [("192.168.1.52", false), (WORKER, true)] {
+        let mut install = Install::new(relay.clone(), vec![(2, place(worker, "Ubuntu 22.04"))]);
+        run(&mut install, &lan.ssh);
+        assert_eq!(lan.hub_env("127.0.0.1").exists(), written, "{worker}");
+        fs::remove_file(lan.dir.join("home/127.0.0.1/.local/bin/gasho-hub")).unwrap();
+    }
+}
+
+// 4rtofl/Gasho.GPUI#1262, 完了の条件 2
+#[test]
+fn a_relay_on_the_lan_is_left_as_it_takes_connections() {
+    for relay in ["192.168.1.20", "build-01"] {
+        let lan = Lan::new(&[(relay, ""), ("192.168.1.52", "")]);
+        let install = set_up(&lan, relay, "192.168.1.52");
+        assert!(install.is_done(), "{relay}: {:?}", install.jobs());
+        assert!(!lan.hub_env(relay).exists());
+    }
+    let lan = Lan::new(&[("192.168.1.20", ""), ("192.168.1.52", "")]);
+    lan.write_hub_env("192.168.1.20", "GASHO_LATEST_CHECK=off\n");
+    assert!(set_up(&lan, "192.168.1.20", "192.168.1.52").is_done());
+    assert_eq!(
+        fs::read_to_string(lan.hub_env("192.168.1.20")).unwrap(),
+        "GASHO_LATEST_CHECK=off\n"
+    );
+}
+
+// 4rtofl/Gasho.GPUI#1262, 完了の条件 3
+#[test]
+fn what_a_relay_was_set_to_take_stays_and_what_it_lacks_is_told() {
+    let why = install::shut_out(RELAY);
+    assert!(
+        why.contains(RELAY) && why.contains("GASHO_ALLOW_NETS=lan,tailscale"),
+        "{why}"
+    );
+    for (set, enough) in [
+        ("GASHO_ALLOW_NETS=lan\n", false),
+        ("GASHO_ALLOW_NETS=\n", false),
+        ("  export GASHO_ALLOW_NETS = 192.168.1.0/24", false),
+        ("GASHO_ALLOW_NETS=tailscale\n", true),
+    ] {
+        let lan = Lan::new(&[(RELAY, ""), (WORKER, "")]);
+        lan.write_hub_env(RELAY, set);
+        let mut install = set_up(&lan, RELAY, WORKER);
+        assert_eq!(fs::read_to_string(lan.hub_env(RELAY)).unwrap(), set);
+        if enough {
+            assert!(install.is_done(), "{set}: {:?}", install.jobs());
+            continue;
+        }
+        assert_eq!(failed(&install), [(2, Part::Daemon, why.clone())], "{set}");
+        let codes = lan.lines("codes.log");
+        assert_eq!(codes.iter().filter(|kind| *kind == "machine").count(), 1, "{set}");
+
+        // Once the person has written it, what failed goes on.
+        lan.write_hub_env(RELAY, "GASHO_ALLOW_NETS=lan,tailscale\n");
+        install.again();
+        run(&mut install, &lan.ssh);
+        assert!(install.is_done(), "{set}: {:?}", install.jobs());
+    }
+}
+
+// 4rtofl/Gasho.GPUI#1262, 完了の条件 3: it would take the connections only once started again, which is the person's to do.
+#[test]
+fn a_relay_that_was_there_is_told_of_and_not_changed() {
+    let lan = Lan::new(&[(RELAY, ""), (WORKER, "")]);
+    lan.put_hub(RELAY);
+    let install = set_up(&lan, RELAY, WORKER);
+    assert!(!lan.hub_env(RELAY).exists());
+    assert_eq!(failed(&install), [(2, Part::Daemon, install::shut_out(RELAY))]);
+    assert!(
+        lan.lines("hubs.log").is_empty(),
+        "install.sh would update it, and start it again"
+    );
+}
+
+// 4rtofl/Gasho.GPUI#1262: on the LAN too, and one that does not run is started by install.sh.
+#[test]
+fn a_relay_that_runs_is_not_installed_again() {
+    for stopped in [false, true] {
+        let lan = Lan::new(&[("192.168.1.20", ""), ("192.168.1.52", "")]);
+        lan.put_hub("192.168.1.20");
+        if stopped {
+            fs::write(lan.dir.join("stopped-192.168.1.20"), "").unwrap();
+        }
+        let install = set_up(&lan, "192.168.1.20", "192.168.1.52");
+        assert!(install.is_done(), "{:?}", install.jobs());
+        assert_eq!(lan.lines("hubs.log").len(), usize::from(stopped));
+    }
+}
+
+// 4rtofl/Gasho.GPUI#1262, 完了の条件 3: 設定 › 端末 adds a machine to the relay there is.
+#[test]
+fn one_more_machine_is_told_that_the_relay_takes_nothing_from_tailscale() {
+    let lan = Lan::new(&[(WORKER, "")]);
+    let server = format!("http://{RELAY}:7742");
+    let take = || install::take_in(&lan.ssh, &place(WORKER, "Ubuntu 22.04"), &server, "ABCD-EF23");
+    assert_eq!(take(), Err(install::shut_out(RELAY)));
+    assert!(lan.lines("daemons.log").is_empty());
+    lan.write_hub_env(RELAY, "GASHO_ALLOW_NETS=lan,tailscale\n");
+    assert_eq!(take().map(|taken| taken.id).as_deref(), Ok("m-100.101.102.104"));
 }
 
 // 完了の条件 11

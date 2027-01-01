@@ -66,6 +66,8 @@ pub(super) mod language;
 pub(super) mod machines;
 #[cfg(feature = "canary")]
 pub(super) mod modal;
+#[cfg(feature = "canary")]
+pub(super) mod monitor;
 mod nav;
 #[cfg(feature = "canary")]
 pub(super) mod orchestration;
@@ -502,6 +504,7 @@ impl Root {
         #[cfg(feature = "canary")]
         {
             self.settings_modal = modal::Modal::default();
+            self.monitor.update(cx, |monitor, _| monitor.reset());
         }
     }
 

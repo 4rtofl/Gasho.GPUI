@@ -107,6 +107,7 @@ setup-installing-on = { $machines }-এ ইনস্টল হচ্ছে
 setup-core-installing = রিলে সার্ভার ও Daemon ইনস্টল হচ্ছে
 setup-not-installed = { $machine }-এ ইনস্টল করা যায়নি: { $product }
 setup-relay-unreachable = { $host }-এর সঙ্গে সংযোগ করা যাচ্ছে না। ঠিকানা এবং রিলে সার্ভার চলছে কি না দেখুন।
+setup-relay-shut-out = { $host }-এর রিলে সার্ভার Tailscale থেকে সংযোগ গ্রহণ করে না। ওই মেশিনের ~/.config/gasho/hub.env ফাইলে GASHO_ALLOW_NETS=lan,tailscale লিখে gasho-hub আবার চালু করুন।
 setup-relay-another = { $server } আপনার বেছে নেওয়া রিলে সার্ভার নয়। ঠিকানা দেখুন।
 setup-daemon-left = { $machine }-এ Daemon-এর নিবন্ধন বাতিল করা যায়নি। সেখানকার টার্মিনালে Daemon বন্ধ করুন।
 setup-open = Gasho খুলুন

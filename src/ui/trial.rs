@@ -18,6 +18,14 @@ pub(super) use canary::*;
 pub(super) use stable::*;
 
 #[cfg(feature = "canary")]
+mod monitor;
+#[cfg(not(feature = "canary"))]
+#[path = "trial/no_monitor.rs"]
+mod monitor;
+
+pub(super) use monitor::*;
+
+#[cfg(feature = "canary")]
 mod plugin_views;
 #[cfg(not(feature = "canary"))]
 #[path = "trial/no_plugin_views.rs"]
