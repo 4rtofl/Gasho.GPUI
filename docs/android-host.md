@@ -34,9 +34,10 @@ fn android_main(app: android_activity::AndroidApp) {
 - 同じプロセスの中で Activity が作り直され、`android_main` がもう一度呼ばれたら、殻は `set` もやり直します。あとから渡したものが、前のものに代わります
 - `set` を呼ばずに始めると、設定の読み書きと通知は「アプリの殻がホストを渡していません」で失敗します
 - lib は、cargo の feature `canary` を付けて使います。付けないと、指での操作（trial の機能 `touch`）が入りません
-- cargo の `[patch]` は、組むワークスペースの `Cargo.toml` のものだけが効きます。殻の `Cargo.toml` には、次の 2 つを、このリポジトリの `Cargo.toml` と同じ rev で書きます
+- cargo の `[patch]` は、組むワークスペースの `Cargo.toml` のものだけが効きます。殻の `Cargo.toml` には、次の 3 つを書きます。gpui と markdown は、このリポジトリの `Cargo.toml` と同じ rev にします
   - `[patch.crates-io.gpui]`：gpui の fork（[4rtofl/gpui](https://github.com/4rtofl/gpui)）。lib は、画面の並びを左右逆にする指定（[4rtofl/Gasho.Epic#1310](https://github.com/4rtofl/Gasho.Epic/issues/1310)）など、fork にしか無い API を使うので、crates.io の gpui 0.3.0 では組めません。gpui-mobile が直接使う `gpui_renderer_wgpu` も、同じ rev の fork にします（`[patch.crates-io.gpui_renderer_wgpu]`。このリポジトリの `Cargo.toml` には無い項目です）
   - `[patch.crates-io.markdown]`：一部の Markdown で落ちる不具合の直し（[4rtofl/Gasho.Epic#1779](https://github.com/4rtofl/Gasho.Epic/issues/1779)）。書かないと、その Markdown は、書かれたままの文字で出ます
+  - `[patch.crates-io.oxml-layout]`：このリポジトリの `vendor/oxml-layout`。殻では、`git` に Gasho.GPUI のリポジトリを、`rev` に殻が参照する Gasho.GPUI と同じコミットを書きます。PowerPoint の Viewer のもので、Android では組みませんが、書かないと、cargo が `icu_segmenter` の版を決められずに止まります。`vendor/oxml-drawing` は、書かなくても決まります
 - gpui-mobile は、その rev の fork に合わせます。fork は、`PlatformWindow::on_hit_test_window_control` の形が crates.io の gpui 0.3.0 と違います（渡す関数が、点の `Point<Pixels>` を受け取る）
 - このリポジトリの `Cargo.toml` で fork の rev を進めたら、殻が参照する Gasho.GPUI の rev を上げるときに、殻の `[patch]` も同じ rev にし、gpui-mobile も合わせます。このリポジトリの CI の `clippy (android-arm64)` は gpui-mobile を組まないので、合っていることは確かめません。それを確かめるのは、Gasho.Android の CI です
 

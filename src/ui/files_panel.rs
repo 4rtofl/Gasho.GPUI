@@ -899,7 +899,7 @@ impl DockView {
                 }
                 Picture::Svg(bytes) => (ImageFormat::Svg, bytes),
             };
-            match super::read_image(format, bytes, svg) {
+            match super::media::read_image(format, bytes, svg) {
                 Ok(image) => PreviewImage::Ready(image),
                 Err(error) => PreviewImage::Failed(i18n::text_with(
                     "files-image-not-decoded",

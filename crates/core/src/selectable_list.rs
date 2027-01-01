@@ -124,3 +124,56 @@ impl Start {
         }
     }
 }
+
+/// How keyboard navigation behaves at the first and last rows of a list.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Ends {
+    /// Past the last row wraps to the first, and before the first wraps to the last.
+    Wrap,
+    /// Clamps at the first and last rows.
+    Stop,
+}
+
+/// Computes the next highlighted row for `"up"`, `"down"`, `"home"`, or `"end"`.
+/// Returns `None` when `len == 0` or `key` is not a list navigation key.
+pub fn step_row(current: Option<usize>, len: usize, key: &str, ends: Ends) -> Option<usize> {
+    step_row_where(current, len, key, ends, |_| true)
+}
+
+/// Like [`step_row`], skipping rows where `enabled` returns `false`.
+pub fn step_row_where(
+    current: Option<usize>,
+    len: usize,
+    key: &str,
+    ends: Ends,
+    enabled: impl Fn(usize) -> bool,
+) -> Option<usize> {
+    if len == 0 {
+        return None;
+    }
+    let clamped = current.map(|at| at.min(len - 1));
+    match key {
+        "home" => (0..len).find(|&i| enabled(i)),
+        "end" => (0..len).rev().find(|&i| enabled(i)),
+        "down" => match clamped {
+            None => (0..len).find(|&i| enabled(i)),
+            Some(at) => match ends {
+                Ends::Wrap => ((at + 1)..len).chain(0..=at).find(|&i| enabled(i)),
+                Ends::Stop => ((at + 1)..len)
+                    .find(|&i| enabled(i))
+                    .or_else(|| enabled(at).then_some(at)),
+            },
+        },
+        "up" => match clamped {
+            None => (0..len).rev().find(|&i| enabled(i)),
+            Some(at) => match ends {
+                Ends::Wrap => (0..at).rev().chain((at..len).rev()).find(|&i| enabled(i)),
+                Ends::Stop => (0..at)
+                    .rev()
+                    .find(|&i| enabled(i))
+                    .or_else(|| enabled(at).then_some(at)),
+            },
+        },
+        _ => None,
+    }
+}
