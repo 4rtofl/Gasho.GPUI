@@ -119,8 +119,7 @@ orchestration-effort-range-about = Thường là { $usual }, còn với công vi
 
 orchestration-models = Đặc điểm của các mô hình
 orchestration-models-about = Agent điều phối đọc phần này khi chọn mô hình để giao việc. Giống nhau trên mọi thiết bị.
-orchestration-models-fold = Ẩn các mô hình hiện không dùng được
-orchestration-models-show-all = Hiển thị thêm { $count } mô hình hiện không dùng được
+orchestration-models-others = Mô hình khác ({ $count })
 orchestration-models-none = Chưa ghi đặc điểm nào
 orchestration-tags = Điểm mạnh (phân tách bằng dấu phẩy)
 orchestration-tags-example = Ví dụ: làm nhanh, nghiên cứu

@@ -101,6 +101,8 @@ sidebar-launch-failed = Не вдалося запустити сеанс.
 sidebar-state-resuming = Відновлення
 sidebar-state-waiting = Чекає
 sidebar-state-failed = Помилка
+sidebar-failed-tip-reason = { $name }: { $reason }
+sidebar-failed-tip-more = Ще { $count }
 
 ## Why a worktree cannot be named so, or deleted, or a repository removed (src/worktree.rs)
 

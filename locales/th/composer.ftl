@@ -19,6 +19,7 @@ composer-model-api-note = โมเดลของการเชื่อมต
 
 composer-model-others = โมเดลอื่นๆ
 composer-switches-on-send = จะสลับเมื่อส่ง
+composer-switches-on-send-simplify = จะสลับเมื่อส่ง (ทำให้คำตอบกระชับ: เปิด)
 composer-switches-on-send-to = จะสลับไปใช้ { $names } เมื่อส่ง
 composer-effort-low = เน้นความเร็ว
 composer-effort-medium = มาตรฐาน
@@ -28,6 +29,9 @@ composer-effort-max = คิดรอบคอบที่สุด
 composer-effort-and-ultracode = Effort และ Ultracode
 composer-tools-heading = เครื่องมือ
 composer-tools-both = Ultracode และ Fast
+composer-tools-simplify = ทำให้คำตอบกระชับ
+composer-tools-simplify-on = ทำให้คำตอบกระชับ (เปิด)
+composer-tools-goal = เป้าหมาย
 
 ## The message box
 
@@ -110,6 +114,7 @@ composer-schedule-change = เปลี่ยน
 composer-schedule-cancel = ยกเลิก
 composer-schedule-dismiss = ปิด
 composer-schedule-no-files = ตั้งเวลาข้อความที่มีไฟล์แนบไม่ได้ ให้นำไฟล์แนบออก หรือไม่ตั้งเวลา
+composer-schedule-no-goal = ตั้งเวลาเป้าหมายไม่ได้ ให้ปิดเป้าหมาย หรือไม่ตั้งเวลา
 composer-schedule-past = เลยเวลาที่จะส่งแล้ว ให้เลือกเวลาใหม่
 composer-schedule-not-kept = ตั้งเวลาไม่ได้
 composer-schedule-not-canceled = ยกเลิกไม่ได้

@@ -504,6 +504,80 @@ fn the_title_of_a_header_goes_on_in_the_next_lines_but_in_a_bar_and_a_panel(app:
     assert_eq!(words.size.height, line, "over a panel");
 }
 
+/// Heads the view asked for last with `title` over `subtitle`: how high `part` is drawn. The view is asked for again.
+fn high_with(
+    root: &Entity<Root>,
+    sent: &impl Fn() -> Option<Value>,
+    part: &str,
+    (title, subtitle): (&str, &str),
+    cx: &mut VisualTestContext,
+) -> Pixels {
+    let wire = render_last(sent);
+    let header = json!({"title": title, "subtitle": subtitle, "actions": []});
+    draws(root, &wire, header, json!([action("足す", "add")]), cx);
+    let high = there(part, cx).size.height;
+    let view = view_of(root, &wire, cx);
+    invalidate(root, &view, cx);
+    high
+}
+
+/// 4rtofl/Gasho.GPUI#1139 (1): a title of many lines, as a meeting's whole agenda, is in one line in the bar over a page
+/// as wide as the screen, with a space for its line breaks: the bar is as high as with a title of one line.
+#[test]
+fn a_title_of_many_lines_is_one_line_in_the_bar_over_a_page() {
+    let (written, mut app) = written();
+    let pages = json!({"page": [{"id": "wide", "label": "広い", "layout": "full"}]});
+    let (root, cx, sent) = with(&mut app, json!([kit(pages)]));
+    go(&root, page("kit", "wide", &[]), cx);
+    let mut bar = |title: &str| high_with(&root, &sent, "plugin-page-bar", (title, "きょう"), cx);
+    let line = bar("来期の計画");
+    assert_eq!(bar("# 来期の計画\n\n- 予算\r\n- 人\n"), line);
+    assert!(written.drew("# 来期の計画 - 予算 - 人"));
+    let agenda = format!("# 来期の計画\n\n{}", "- 予算を決める\n".repeat(40));
+    assert_eq!(bar(&agenda), line, "of more than goes in the line");
+}
+
+/// 4rtofl/Gasho.GPUI#1139 (2): what is said under a title is one line too, line breaks or not, wherever a header is cut
+/// in its line. Over a page, where it goes on in the next lines, its line breaks stay.
+#[gpui::test]
+fn line_breaks_make_a_header_no_higher_where_it_is_cut_in_its_line(app: &mut TestAppContext) {
+    let places = kit(json!({
+        "page": [{"id": "wide", "label": "広い", "layout": "full"}, {"id": "plain", "label": "ふつう"}],
+        "sessionPanel": [{"id": "list", "label": "PR"}],
+    }));
+    let (root, cx, sent) = with(app, json!([places]));
+    // With no line break, with some in the title, and with some under it.
+    let heads = |cx: &mut VisualTestContext| {
+        [
+            ("計画", "きょう"),
+            ("計画\n予算", "きょう"),
+            ("計画", "きょう\r\n\nあす"),
+        ]
+        .map(|said| high_with(&root, &sent, WORDS, said, cx))
+    };
+
+    go(&root, page("kit", "plain", &[]), cx);
+    let [line, title, subtitle] = heads(cx);
+    assert!(title > line && subtitle > line, "{line:?} {title:?} {subtitle:?}");
+
+    go(&root, page("kit", "wide", &[]), cx);
+    let [line, title, subtitle] = heads(cx);
+    assert_eq!([title, subtitle], [line; 2], "over a page as wide as the screen");
+
+    root.update(cx, |root, cx| root.go(on_session("m1", "s1"), cx));
+    redraw(&root, cx);
+    let at = bounds("meta-plugin-kit-list", cx).unwrap();
+    click(&root, at, cx);
+    let [line, title, subtitle] = heads(cx);
+    assert_eq!([title, subtitle], [line; 2], "over a panel");
+
+    cx.simulate_resize(size(px(390.), px(800.)));
+    redraw(&root, cx);
+    assert!(bounds("top-bar-panel", cx).is_some());
+    let [line, title, subtitle] = heads(cx);
+    assert_eq!([title, subtitle], [line; 2], "in the top bar of a narrow window");
+}
+
 /// 4rtofl/Gasho.GPUI#852 (7): a header takes the place of a page's label; that of a page as wide as the screen reaches
 /// from side to side over it. One with nothing under it is no failure.
 #[test]

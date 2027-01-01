@@ -90,3 +90,5 @@ conversation-subtask-done = Voltooid
 conversation-subtask-stopped = Gestopt
 conversation-subtask-unfinished = Niet voltooid
 conversation-subtask-not-started = Kon niet starten: { $error }
+conversation-subtasks-used = Ingeschakelde agents
+conversation-subtasks-more = Nog { $count }

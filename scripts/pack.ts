@@ -29,14 +29,14 @@ import { binaryName, NATIVE, RELEASE_TARGETS, ROOT, SOURCE_FILE, sourceHash } fr
 
 export const PACKAGE = "gasho-gpui";
 /** The packages with the version of [workspace.package], which Cargo.lock has once for each. */
-const VERSIONED = [PACKAGE, "gasho-gpui-core", "gasho-gpui-primitives", "gasho-gpui-ui-kit"];
+const VERSIONED = [PACKAGE, "gasho-gpui-core", "gasho-gpui-primitives", "gasho-gpui-protocol", "gasho-gpui-ui-kit"];
 export const CARGO_TOML = "Cargo.toml";
 export const CARGO_LOCK = "Cargo.lock";
 export const MANIFEST = "manifest.json";
 /**
  * The licenses of what the program carries (the fonts of crates/ui-kit/src/fonts.rs, Noto Emoji's 🙏 of assets/icon, the Windows
- * exe's icon, and what Gasho Canary draws PDFs with, the fonts and the CMaps, and writes a Word file's pictures with),
- * from assets/ to the same path in each archive.
+ * exe's icon, and what Gasho Canary draws PDFs with, the fonts and the CMaps, writes an Office file's pictures with, and
+ * draws a PowerPoint file's text in on a machine without its font), from assets/ to the same path in each archive.
  */
 export const LICENSES = [
   "licenses/gen-interface-jp-OFL.txt",
@@ -44,6 +44,12 @@ export const LICENSES = [
   "licenses/foxit-fonts-BSD.txt",
   "licenses/adobe-cmaps-BSD.txt",
   "licenses/jpeg-encoder-IJG.txt",
+  "licenses/carlito-OFL.txt",
+  "licenses/caladea-Apache.txt",
+  "licenses/gelasio-OFL.txt",
+  "licenses/liberation-OFL.txt",
+  "licenses/selawik-OFL.txt",
+  "licenses/noto-OFL.txt",
 ];
 
 /** What the archive of `platform` has, in its order. */

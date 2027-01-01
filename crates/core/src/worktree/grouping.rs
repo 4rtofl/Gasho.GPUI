@@ -29,6 +29,7 @@ impl Grouping {
     }
 }
 
+#[derive(Debug, PartialEq)]
 pub struct Group {
     pub id: String,
     pub title: String,

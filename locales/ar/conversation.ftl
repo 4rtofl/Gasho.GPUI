@@ -136,3 +136,11 @@ conversation-subtask-stopped = تم الإيقاف
 # It failed, or was stopped.
 conversation-subtask-unfinished = لم يكتمل
 conversation-subtask-not-started = تعذّر البدء: { $error }
+conversation-subtasks-used = الوكلاء المكلَّفون
+conversation-subtasks-more = { $count ->
+    [one] وكيل واحد آخر
+    [two] وكيلان آخران
+    [few] { $count } وكلاء آخرين
+    [many] { $count } وكيلًا آخر
+   *[other] { $count } وكيل آخر
+}

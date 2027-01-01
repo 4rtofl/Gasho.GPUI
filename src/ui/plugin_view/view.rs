@@ -109,6 +109,8 @@ pub(super) enum Said {
     Keep,
     /// The person changed the widths of the columns of a board of it, which this device keeps too.
     Widths,
+    /// What was done to something in it failed, for this reason, and that is gone: it cannot say so itself.
+    Failed(String),
     /// Its part took these drafts, each by its key.
     DraftsSent(Vec<(String, String)>),
     /// Its text fields are others.
@@ -259,8 +261,11 @@ pub(in crate::ui) struct PluginView {
     knows_nothing: Option<u64>,
     /// How the session it is for was, as its part was last asked for it.
     pub(super) session: String,
-    /// Why it could not be drawn (again), or what was done in it failed: under its tree, while it has one.
+    /// Why it could not be drawn (again): under its tree, while it has one.
     pub(super) trouble: Option<String>,
+    /// The nodes that say why what was done to them failed ([`Kept::failures`]), of which the person may not have read
+    /// it: they pressed nothing since.
+    unread: Vec<String>,
     pub(super) state: Rc<ViewState>,
     /// Its text fields by their node ([`Tree::state_key`]), kept as its tree is drawn again: what is being typed, or
     /// converted by the IME, goes on.
@@ -378,6 +383,7 @@ impl PluginView {
             knows_nothing: None,
             session: String::new(),
             trouble: None,
+            unread: Vec::new(),
             state: Rc::default(),
             fields: HashMap::new(),
             stops: kept.stops.clone(),
@@ -476,7 +482,7 @@ impl PluginView {
         self.kept.carried.take();
         self.close_what_waits();
         self.trouble = None;
-        self.interrupted(gone);
+        self.interrupted(gone, cx);
         cx.notify();
     }
 
@@ -510,7 +516,7 @@ impl PluginView {
     fn yes_too_late(&mut self, of: &str, cx: &mut Context<Self>) -> bool {
         if self.away {
             let why = i18n::text_with("plugins-view-not-sent-why", [("why", self.why_away().into())]);
-            self.failed(of, why);
+            self.failed(of, why, cx);
             cx.notify();
         }
         self.away
@@ -555,7 +561,7 @@ impl PluginView {
         self.away &= self.parts.current().is_some();
         if !self.away {
             self.lost = false;
-            self.interrupted(Gone::Part);
+            self.interrupted(Gone::Part, cx);
             self.lose_events();
         }
         cx.notify();
@@ -663,7 +669,7 @@ impl PluginView {
             None
         };
         match (why, sending) {
-            (Some(why), _) => self.failed(&told.of, why),
+            (Some(why), _) => self.failed(&told.of, why, cx),
             (None, Some(sending)) => self.form_sent(sending, cx),
             (None, None) => {}
         }
@@ -862,9 +868,9 @@ impl PluginView {
         node.is_some_and(|node| matches!(node.part, Part::Select { .. } | Part::Checkbox { .. }))
     }
 
-    /// What was done to the node kept by `of` failed with `why`, which it says itself, or the view once it is gone; what
-    /// was picked in it is as before.
-    fn failed(&mut self, of: &str, why: String) {
+    /// What was done to the node kept by `of` failed with `why`, which it says itself, or a notice once it is gone
+    /// ([`Said::Failed`]); what was picked in it is as before.
+    fn failed(&mut self, of: &str, why: String, cx: &mut Context<Self>) {
         let (pressed, of) = (of, node_of(of));
         (self.kept.carried.borrow_mut()).take_if(|carried| carried.board == of);
         let part = (self.tree.as_ref()).and_then(|tree| Some(&tree.nodes[tree.node_of(of)?].part));
@@ -880,9 +886,25 @@ impl PluginView {
                     Rc::make_mut(&mut self.state).undo(of);
                 }
                 self.kept.failures.borrow_mut().insert(of.to_owned(), why);
+                if !self.unread.iter().any(|unread| unread == of) {
+                    self.unread.push(of.to_owned());
+                }
             }
-            None => self.trouble = Some(why),
+            None => cx.emit(Said::Failed(why)),
         }
+    }
+
+    /// Its new `tree` has no more some of the nodes that say why what was done to them failed: a notice says it for them,
+    /// unless the person went on since.
+    fn tell_failures_gone(&mut self, tree: &Tree, cx: &mut Context<Self>) {
+        let mut failures = self.kept.failures.borrow_mut();
+        self.unread.retain(|of| {
+            let there = tree.node_of(of).is_some();
+            if !there && let Some(why) = failures.remove(of) {
+                cx.emit(Said::Failed(why));
+            }
+            there
+        });
     }
 
     /// Whether the node kept by `of` is not pressed now: it was, and has no answer yet, or its part is away.
@@ -892,11 +914,11 @@ impl PluginView {
 
     /// No answer comes to what was pressed, as `gone` went: each says so where it was pressed, as when it failed. What
     /// changed waits on.
-    fn interrupted(&mut self, gone: Gone) {
+    fn interrupted(&mut self, gone: Gone, cx: &mut Context<Self>) {
         let presses = self.events.interrupted();
         self.presses_lost();
         for press in presses {
-            self.failed(&press.of, gone.why(press.sent).into());
+            self.failed(&press.of, gone.why(press.sent).into(), cx);
         }
     }
 
@@ -936,7 +958,7 @@ impl PluginView {
         self.made_anew();
         self.renders.lost();
         self.kept.carried.take();
-        self.interrupted(Gone::Hub);
+        self.interrupted(Gone::Hub, cx);
         cx.notify();
     }
 
@@ -1228,6 +1250,7 @@ impl PluginView {
                 .collect(),
         );
         self.kept.return_scrolls(self.tree.as_deref(), &tree);
+        self.tell_failures_gone(&tree, cx);
         for image in self.kept.follow(&tree) {
             cx.defer(move |cx| cx.drop_image(image, None));
         }
@@ -1450,6 +1473,7 @@ impl PluginView {
         let taken = !self.away && self.events.press(of, event);
         if taken {
             self.kept.failures.borrow_mut().remove(node_of(of));
+            self.unread.clear();
             Rc::make_mut(&mut self.state).press_sent();
             self.watch(of, cx);
             cx.emit(Said::Events);
@@ -1537,7 +1561,6 @@ impl PluginView {
             label: label.to_owned(),
             danger,
             since: cx.background_executor().now(),
-            early: Rc::default(),
             over: None,
         }));
     }

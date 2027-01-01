@@ -64,7 +64,13 @@ fn the_card_is_over_the_size_of_the_text_and_found_by_its_name(app: &mut TestApp
         let Screen::Connected(live) = &root.screen else {
             panic!("expected connected screen");
         };
-        categories(live, root.chat_text_size, &root.notify, root.ctrl_enter_send)
+        categories(
+            live,
+            root.chat_text_size,
+            &root.notify,
+            root.ctrl_enter_send,
+            super::super::super::trial::language_summary_of(root),
+        )
     });
     for word in ["ヘッダー", "Dynamic Island"] {
         let found = search(&rows, word);

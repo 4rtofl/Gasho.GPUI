@@ -23,9 +23,9 @@ mod place;
 mod tests;
 
 use gasho_gpui::i18n;
-use gasho_gpui::state::{MachineInfo, SessionInfo, SessionStatus};
+use gasho_gpui::session_ui_state::shows_status;
+use gasho_gpui::state::{MachineInfo, SessionInfo};
 use gasho_gpui::usage::{now_ms, relative_time};
-use gasho_gpui::worktree::shown_status;
 use gpui::{AnyElement, Context, IntoElement, div, prelude::*, px};
 
 use super::anim::Slots;
@@ -75,7 +75,7 @@ pub(super) fn render(
         .text_color(MUTED_FG());
     let Some((machine, session)) = live.open_session() else {
         // The working server no longer has it: where it was is all there is to say.
-        return row.child(div().min_w_0().truncate().child(detail.transcript.machine.clone()));
+        return row.child(div().min_w_0().truncate().child(detail.transcript().machine.clone()));
     };
     let shown = Shown {
         repo: width >= REPO_FROM,
@@ -98,7 +98,7 @@ pub(super) fn render(
 /// (4rtofl/Gasho.Epic#1751).
 fn state(live: &Live, machine: &MachineInfo, session: &SessionInfo, over: &Slots) -> Option<AnyElement> {
     let failed = live.machines.stopped_by_error(machine, session);
-    (machine.connected && shown_status(session) != SessionStatus::Waiting)
+    shows_status(machine, session)
         .then(|| worded("header-ping", session, failed, over))
         .flatten()
 }
@@ -106,7 +106,7 @@ fn state(live: &Live, machine: &MachineInfo, session: &SessionInfo, over: &Slots
 /// When the session was last used and its cost, each saying what it is under the pointer. None where neither is known.
 fn used(session: &SessionInfo) -> Option<AnyElement> {
     let ago = session.last_activity_at.map(|at| relative_time(at, now_ms()));
-    let cost = session.cost_usd.map(|cost| format!("{cost:.2}"));
+    let cost = session.cost_usd;
     if ago.is_none() && cost.is_none() {
         return None;
     }
@@ -134,11 +134,8 @@ fn used(session: &SessionInfo) -> Option<AnyElement> {
             div()
                 .id("header-cost")
                 .debug_selector(|| "header-cost".into())
-                .tooltip(tooltip::text(i18n::text_with(
-                    "tabs-cost",
-                    [("cost", cost.clone().into())],
-                )))
-                .child(format!("${cost}"))
+                .tooltip(tooltip::text(i18n::cost_label(cost)))
+                .child(i18n::cost_usd(cost))
         }));
     Some(line.into_any_element())
 }

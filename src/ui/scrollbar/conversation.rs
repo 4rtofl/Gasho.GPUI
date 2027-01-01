@@ -5,11 +5,14 @@
 //! The scrollbars of the conversation's boxes, each where gasho-web's has one: `::-webkit-scrollbar` is of every box
 //! that scrolls.
 
-use gpui::{Entity, Modifiers, MouseButton, TestAppContext, VisualTestContext, size};
+use std::time::Duration;
+
+use gpui::{Bounds, Entity, Modifiers, MouseButton, Pixels, TestAppContext, VisualTestContext, point, px, size};
 use serde_json::{Value, json};
 
 use super::super::parts::window_for_test;
 use super::super::tests::{bmp, root_for_test};
+use super::super::theme::{RADIUS_LG, RADIUS_MD};
 use super::super::{Popover, Root, Screen};
 use super::*;
 use gasho_gpui::media_controller::Outcome;
@@ -34,8 +37,9 @@ fn window(
         }]))
         .expect("a machine");
         live.follow_open_session();
-        let transcript = &mut live.detail.as_mut().expect("the session is open").transcript;
+        let mut transcript = live.detail.as_mut().expect("the session is open").transcript_mut();
         transcript.entries = serde_json::from_value(entries).expect("entries");
+        drop(transcript);
         root
     });
     root.update(cx, |root, cx| root.sync_forms(cx));
@@ -85,13 +89,10 @@ fn has_one_down(id: &str) {
 #[track_caller]
 fn has_one_across(end: &str) {
     let bars = format!("{end}-scrollbars");
-    let id = PAINTED_ON.with_borrow(|on| {
-        (on.keys().find_map(|id| {
-            id.ends_with(&bars)
-                .then(|| id.trim_end_matches("-scrollbars").to_owned())
-        }))
-        .unwrap_or_else(|| panic!("no scrollbar on what ends with {end}: {:?}", on.keys()))
-    });
+    let painted = painted_ids();
+    let id = (painted.iter().find(|id| id.ends_with(&bars)))
+        .map(|id| id.trim_end_matches("-scrollbars").to_owned())
+        .unwrap_or_else(|| panic!("no scrollbar on what ends with {end}: {painted:?}"));
     let thumb = thumb(&id);
     assert!(
         thumb.size.height == px(6.) && thumb.size.width >= px(MIN_THUMB),
@@ -126,7 +127,7 @@ fn a_page_longer_than_the_window_has_a_thumb_at_its_right_and_lies_where_a_short
     ]);
     let (root, cx) = window(&mut app, json!({}), entries, 900.);
     root.update(cx, |root, _| {
-        let transcript = &mut root.detail_mut().expect("the session is open").transcript;
+        let mut transcript = root.detail_mut().expect("the session is open").transcript_mut();
         transcript.turns = serde_json::from_value(json!([
             {"index": 0, "uuid": "e0", "prompt": "短く", "endTs": "2026-12-13T03:10:00Z"},
             {"index": 2, "uuid": "e2", "prompt": "長く", "endTs": "2026-12-13T03:40:00Z"}
@@ -239,7 +240,7 @@ fn the_lists_of_what_was_sent_have_a_thumb_where_they_overflow() {
             .map(|i| json!({"index": i, "uuid": format!("e{i}"), "prompt": format!("{i} 番目の指示")}))
             .collect();
         let detail = root.detail_mut().expect("the session is open");
-        detail.transcript.turns = Some(serde_json::from_value(json!(turns)).expect("turns"));
+        detail.transcript_mut().turns = Some(serde_json::from_value(json!(turns)).expect("turns"));
         detail.paging.list_open = true;
     });
     settle(&root, cx);
@@ -337,4 +338,36 @@ fn the_list_of_the_work_in_the_background_has_a_thumb_where_it_overflows() {
     });
     settle(&root, cx);
     has_one_down("background-tasks");
+}
+
+// 4rtofl/Gasho.Epic#1907.
+#[test]
+fn the_thumbs_of_a_plan_and_of_a_summary_stay_inside_the_round_corners_of_their_boxes() {
+    let inside = |cx: &mut VisualTestContext, id: &str, selector: &'static str, radius: f32| {
+        let panel = bounds(cx, selector);
+        let out = out_at_ends(cx, id, panel, radius);
+        assert!(out.iter().all(|out| *out < 0.01), "{id}: {out:?}px out of {panel:?}");
+    };
+
+    let mut app = TestAppContext::single();
+    let request = json!({"id": "p1", "toolName": "ExitPlanMode", "input": "{}", "plan": paragraphs(60)});
+    let asked = json!({"status": "waiting", "permissionRequests": [request]});
+    let (_, cx) = window(&mut app, asked, json!([]), 900.);
+    inside(cx, "plan-0", "plan-0", RADIUS_LG);
+
+    let mut app = TestAppContext::single();
+    let summary = json!([{"uuid": "s", "role": "user", "compaction": "summary",
+        "blocks": [{"type": "text", "text": paragraphs(60)}]}]);
+    let (root, cx) = window(&mut app, json!({}), summary, 900.);
+    let line = bounds(cx, "compaction").center();
+    cx.simulate_click(line, Modifiers::none());
+    settle(&root, cx);
+    let painted = painted_ids();
+    let id = (painted.iter())
+        .find_map(|id| {
+            id.strip_suffix("-body-scrollbars")
+                .filter(|id| id.starts_with("compaction"))
+        })
+        .unwrap_or_else(|| panic!("no scrollbar on the summary: {painted:?}"));
+    inside(cx, &format!("{id}-body"), "compaction-summary", RADIUS_MD);
 }

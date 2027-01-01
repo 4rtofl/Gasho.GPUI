@@ -144,11 +144,7 @@ orchestration-effort-range-about = Usually { $usual }, and { $hard } for hard wo
 
 orchestration-models = What the models are good at
 orchestration-models-about = The orchestrator reads this when it chooses a model for the work. The same on all your devices.
-orchestration-models-fold = Hide the models that can’t be used now
-orchestration-models-show-all = { $count ->
-    [one] Show { $count } model that can’t be used now
-   *[other] Show { $count } models that can’t be used now
-}
+orchestration-models-others = Other models ({ $count })
 orchestration-models-none = Nothing written yet
 orchestration-tags = Good at (separate with commas)
 orchestration-tags-example = e.g. fast, research

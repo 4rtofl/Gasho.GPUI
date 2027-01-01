@@ -19,6 +19,7 @@ composer-model-api-note = El modelo de la conexión de API (no se puede cambiar)
 
 composer-model-others = Otros modelos
 composer-switches-on-send = Cambia al enviar
+composer-switches-on-send-simplify = Cambia al enviar (Simplificar respuestas: sí)
 composer-switches-on-send-to = Cambia a { $names } al enviar
 composer-effort-low = Prioriza la velocidad
 composer-effort-medium = Estándar
@@ -28,6 +29,9 @@ composer-effort-max = Piensa con el máximo detenimiento
 composer-effort-and-ultracode = Effort y Ultracode
 composer-tools-heading = Herramientas
 composer-tools-both = Ultracode y Fast
+composer-tools-simplify = Simplificar respuestas
+composer-tools-simplify-on = Simplificar respuestas (sí)
+composer-tools-goal = Objetivo
 
 ## The message box
 
@@ -128,6 +132,7 @@ composer-schedule-change = Cambiar
 composer-schedule-cancel = Cancelar
 composer-schedule-dismiss = Descartar
 composer-schedule-no-files = No se puede programar un mensaje con adjuntos. Quítalos o no programes el mensaje.
+composer-schedule-no-goal = No se puede programar un objetivo. Desactiva Objetivo o no programes el mensaje.
 composer-schedule-past = Ya pasó la hora de envío. Elige otra.
 composer-schedule-not-kept = No se pudo programar.
 composer-schedule-not-canceled = No se pudo cancelar.

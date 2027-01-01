@@ -33,6 +33,14 @@ mod subtasks;
 
 pub(super) use subtasks::*;
 
+#[cfg(feature = "canary")]
+mod update_together;
+#[cfg(not(feature = "canary"))]
+#[path = "trial/no_update_together.rs"]
+mod update_together;
+
+pub(super) use update_together::*;
+
 #[cfg(all(feature = "canary", not(target_family = "wasm")))]
 mod file_viewer;
 #[cfg(not(all(feature = "canary", not(target_family = "wasm"))))]
@@ -47,6 +55,8 @@ pub(super) type OpenFile = Box<dyn Fn(&mut super::Root, &mut gpui::Context<super
 /// What the page of a worktree without a session says to do, as its tabs are, by its id.
 const NO_SESSION: &str = "app-worktree-empty";
 
+#[cfg(all(test, target_os = "linux"))]
+mod agent_tools_tests;
 #[cfg(all(test, target_os = "linux"))]
 mod slash_command_tests;
 #[cfg(all(test, target_os = "linux"))]

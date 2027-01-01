@@ -19,6 +19,7 @@ composer-model-api-note = API 連線的模型（無法切換）
 
 composer-model-others = 其他模型
 composer-switches-on-send = 傳送時切換
+composer-switches-on-send-simplify = 傳送時切換（簡化回覆：開啟）
 composer-switches-on-send-to = 傳送時切換到 { $names }
 composer-effort-low = 速度優先
 composer-effort-medium = 標準
@@ -28,6 +29,9 @@ composer-effort-max = 盡可能仔細地思考
 composer-effort-and-ultracode = Effort 和 Ultracode
 composer-tools-heading = 工具
 composer-tools-both = Ultracode 和 Fast
+composer-tools-simplify = 簡化回覆
+composer-tools-simplify-on = 簡化回覆（開啟）
+composer-tools-goal = 目標
 
 ## The message box
 
@@ -110,6 +114,7 @@ composer-schedule-change = 變更
 composer-schedule-cancel = 取消
 composer-schedule-dismiss = 移除
 composer-schedule-no-files = 無法排程有附件的訊息。請移除附件，或取消排程。
+composer-schedule-no-goal = 無法排程目標。請關閉「目標」，或取消排程。
 composer-schedule-past = 傳送時間已過。請重新選擇時間。
 composer-schedule-not-kept = 無法排程。
 composer-schedule-not-canceled = 無法取消。

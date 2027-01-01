@@ -19,6 +19,7 @@ composer-model-api-note = Το μοντέλο της σύνδεσης API (δε�
 
 composer-model-others = Άλλα μοντέλα
 composer-switches-on-send = Η αλλαγή γίνεται κατά την αποστολή
+composer-switches-on-send-simplify = Η αλλαγή γίνεται κατά την αποστολή (Απλοποίηση απαντήσεων: ναι)
 composer-switches-on-send-to = Αλλαγή σε { $names } κατά την αποστολή
 composer-effort-low = Προτεραιότητα στην ταχύτητα
 composer-effort-medium = Τυπικό
@@ -28,6 +29,9 @@ composer-effort-max = Σκέφτεται όσο πιο προσεκτικά γί
 composer-effort-and-ultracode = Effort και Ultracode
 composer-tools-heading = Εργαλεία
 composer-tools-both = Ultracode και Fast
+composer-tools-simplify = Απλοποίηση απαντήσεων
+composer-tools-simplify-on = Απλοποίηση απαντήσεων (ναι)
+composer-tools-goal = Στόχος
 
 ## The message box
 
@@ -128,6 +132,7 @@ composer-schedule-change = Αλλαγή
 composer-schedule-cancel = Ακύρωση
 composer-schedule-dismiss = Αφαίρεση
 composer-schedule-no-files = Δεν είναι δυνατός ο προγραμματισμός μηνύματος με συνημμένα. Αφαιρέστε τα ή στείλτε το χωρίς προγραμματισμό.
+composer-schedule-no-goal = Δεν είναι δυνατός ο προγραμματισμός στόχου. Απενεργοποιήστε τον στόχο ή στείλτε το μήνυμα χωρίς προγραμματισμό.
 composer-schedule-past = Η ώρα αποστολής έχει περάσει. Επιλέξτε άλλη ώρα.
 composer-schedule-not-kept = Ο προγραμματισμός απέτυχε.
 composer-schedule-not-canceled = Η ακύρωση απέτυχε.

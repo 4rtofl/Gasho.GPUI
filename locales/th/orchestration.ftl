@@ -119,8 +119,7 @@ orchestration-effort-range-about = ปกติใช้ { $usual } ส่วน
 
 orchestration-models = จุดเด่นของโมเดล
 orchestration-models-about = ออร์เคสเตรเตอร์จะอ่านข้อมูลนี้ เมื่อเลือกโมเดลที่จะมอบหมายงานให้ การตั้งค่านี้เหมือนกันทุกอุปกรณ์
-orchestration-models-fold = ซ่อนโมเดลที่ตอนนี้ใช้ไม่ได้
-orchestration-models-show-all = แสดงโมเดลที่ตอนนี้ใช้ไม่ได้อีก { $count } โมเดล
+orchestration-models-others = โมเดลอื่นๆ ({ $count })
 orchestration-models-none = ยังไม่ได้เขียนจุดเด่น
 orchestration-tags = สิ่งที่ถนัด (คั่นด้วยเครื่องหมายจุลภาค)
 orchestration-tags-example = ตัวอย่าง: เร็ว, ค้นคว้า

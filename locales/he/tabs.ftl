@@ -31,6 +31,7 @@ tabs-background = { $count ->
 tabs-order-not-saved = שמירת סדר הכרטיסיות נכשלה. { $error }
 tabs-not-pinned = הצמדת הכרטיסייה נכשלה.
 tabs-not-unpinned = ביטול הצמדת הכרטיסייה נכשל.
+tabs-reaction = Reaction
 
 ## The past conversations, under the button before the tabs
 
@@ -60,7 +61,7 @@ tabs-files-tip = פתיחת הקבצים שבתיקייה של הסשן הזה
 # { $ago }: how long ago, such as 3 hours ago.
 tabs-last-active = פעילות אחרונה { $ago }
 # { $cost }: in US dollars, such as 1.25.
-tabs-cost = עלות: { $cost }$
+tabs-cost = עלות: { "\u200F" }{ "\u2066" }${ $cost }{ "\u2069" }
 
 ## The session's repositories and branches, in the header
 

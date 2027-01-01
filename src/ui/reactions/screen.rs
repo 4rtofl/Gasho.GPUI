@@ -755,7 +755,10 @@ pub(in crate::ui) fn transcript(
     wide: bool,
     cx: &Context<Root>,
 ) -> AnyElement {
-    let detail_key = (detail.transcript.machine.clone(), detail.transcript.session_id.clone());
+    let detail_key = (
+        detail.transcript().machine.clone(),
+        detail.transcript().session_id.clone(),
+    );
     let transcript = detail::TranscriptLook {
         popover: root.popover,
         chat_text_size: root.chat_text_size,
@@ -770,6 +773,8 @@ pub(in crate::ui) fn transcript(
         under_panel: false,
         ends: Default::default(),
         covered: 0.,
+        in_part: None,
+        by_rows: false,
     };
     let transcript = detail::render_transcript_area(live, detail, &transcript, &Clock::new(now_ms()), cx);
     // Its pages go on under the message box's top corners, which takes the pointer there.

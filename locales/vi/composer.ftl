@@ -19,6 +19,7 @@ composer-model-api-note = Mô hình của kết nối API (không thể chuyển
 
 composer-model-others = Mô hình khác
 composer-switches-on-send = Sẽ chuyển khi bạn gửi
+composer-switches-on-send-simplify = Sẽ chuyển khi bạn gửi (Đơn giản hóa phản hồi: bật)
 composer-switches-on-send-to = Sẽ chuyển sang { $names } khi bạn gửi
 composer-effort-low = Ưu tiên tốc độ
 composer-effort-medium = Tiêu chuẩn
@@ -28,6 +29,9 @@ composer-effort-max = Suy nghĩ kỹ nhất có thể
 composer-effort-and-ultracode = Effort và Ultracode
 composer-tools-heading = Công cụ
 composer-tools-both = Ultracode và Fast
+composer-tools-simplify = Đơn giản hóa phản hồi
+composer-tools-simplify-on = Đơn giản hóa phản hồi (bật)
+composer-tools-goal = Mục tiêu
 
 ## The message box
 
@@ -110,6 +114,7 @@ composer-schedule-change = Đổi
 composer-schedule-cancel = Hủy
 composer-schedule-dismiss = Xóa
 composer-schedule-no-files = Không thể lên lịch tin nhắn có tệp đính kèm. Hãy gỡ các tệp đó hoặc bỏ lên lịch.
+composer-schedule-no-goal = Không thể lên lịch mục tiêu. Hãy tắt “Mục tiêu” hoặc bỏ lên lịch.
 composer-schedule-past = Đã qua thời điểm gửi. Hãy chọn thời điểm khác.
 composer-schedule-not-kept = Không thể lên lịch.
 composer-schedule-not-canceled = Không thể hủy.

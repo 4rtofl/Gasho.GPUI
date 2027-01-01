@@ -27,6 +27,7 @@ tabs-background = { $count ->
 tabs-order-not-saved = Die Reihenfolge der Tabs konnte nicht gespeichert werden. { $error }
 tabs-not-pinned = Der Tab konnte nicht angeheftet werden.
 tabs-not-unpinned = Der Tab konnte nicht gelöst werden.
+tabs-reaction = Reaction
 
 ## The past conversations, under the button before the tabs
 
@@ -48,7 +49,7 @@ tabs-header-account = Konto: { $account }
 tabs-files = Dateien
 tabs-files-tip = Dateien im Ordner dieser Sitzung öffnen
 tabs-last-active = Zuletzt aktiv: { $ago }
-tabs-cost = Kosten: { $cost } $
+tabs-cost = Kosten: { $cost } $
 
 ## The session's repositories and branches, in the header
 

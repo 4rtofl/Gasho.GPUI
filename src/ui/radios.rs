@@ -15,10 +15,10 @@ use std::rc::Rc;
 
 use gpui::{App, Context, FocusHandle, KeyDownEvent, ScrollHandle, StatefulInteractiveElement, Window, prelude::*};
 
-use super::dialogs::next_stop;
 use super::reading;
 use super::tab_stops::reveal;
 use super::{Root, ScrollFocus};
+use gasho_gpui_ui_kit::tab_stops::next_stop;
 
 /// What picks one of a group.
 type Pick = Rc<dyn Fn(&usize, &mut Window, &mut App)>;

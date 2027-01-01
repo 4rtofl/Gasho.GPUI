@@ -4,58 +4,17 @@
 
 //! The Console of a page: what it wrote and what went wrong in it, and that as a file for the agent.
 
-use serde::Deserialize;
+pub use gasho_gpui_protocol::browser::console::*;
 
 use super::address;
 use crate::not_shown;
 
-/// The answer to [`super::Request::ConsoleGet`]: the newest entries, the oldest of them first.
-#[derive(Clone, PartialEq, Deserialize)]
-#[serde(rename_all = "camelCase")]
-pub struct Read {
-    pub view: String,
-    pub request_id: String,
-    pub tab: String,
-    #[serde(default)]
-    pub entries: Vec<Entry>,
-    pub error: Option<String>,
-}
-
-// Not what the page wrote, which no log keeps.
-impl std::fmt::Debug for Read {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.debug_struct("Read")
-            .field("view", &self.view)
-            .field("entries", &self.entries.len())
-            .field("error", &self.error)
-            .finish_non_exhaustive()
-    }
-}
-
-#[derive(Clone, PartialEq, Deserialize)]
-pub struct Entry {
-    pub level: Level,
-    pub text: String,
-    /// Where it came from ("items.tsx:24").
-    pub source: Option<String>,
-}
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]
-#[serde(rename_all = "lowercase")]
-pub enum Level {
-    Error,
-    Warning,
-    #[serde(other)]
-    Info,
-}
-
-impl Level {
-    fn name(self) -> &'static str {
-        match self {
-            Self::Error => "error",
-            Self::Warning => "warning",
-            Self::Info => "info",
-        }
+/// What the agent is told `level` as.
+fn name(level: Level) -> &'static str {
+    match level {
+        Level::Error => "error",
+        Level::Warning => "warning",
+        Level::Info => "info",
     }
 }
 
@@ -66,7 +25,7 @@ pub fn text(url: &str, entries: &[Entry]) -> String {
     // The agent is told in the same words whichever language the screens are in.
     let mut text = not_shown!(format!("{page} の Console（{} 件）\n", entries.len()));
     for entry in entries {
-        text.push_str(&format!("\n[{}] ", entry.level.name()));
+        text.push_str(&format!("\n[{}] ", name(entry.level)));
         for (i, line) in entry.text.lines().enumerate() {
             if i > 0 {
                 text.push_str("\n    ");

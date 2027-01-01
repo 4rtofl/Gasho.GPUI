@@ -19,6 +19,7 @@ composer-model-api-note = Het model van de API-verbinding (kan niet worden gewij
 
 composer-model-others = Andere modellen
 composer-switches-on-send = Schakelt over bij het versturen
+composer-switches-on-send-simplify = Schakelt over bij het versturen (Antwoorden vereenvoudigen: aan)
 composer-switches-on-send-to = Schakelt bij het versturen over naar { $names }
 composer-effort-low = Geeft voorrang aan snelheid
 composer-effort-medium = Standaard
@@ -28,6 +29,9 @@ composer-effort-max = Denkt zo zorgvuldig mogelijk na
 composer-effort-and-ultracode = Effort en Ultracode
 composer-tools-heading = Tools
 composer-tools-both = Ultracode en Fast
+composer-tools-simplify = Antwoorden vereenvoudigen
+composer-tools-simplify-on = Antwoorden vereenvoudigen (aan)
+composer-tools-goal = Doel
 
 ## The message box
 
@@ -125,6 +129,7 @@ composer-schedule-change = Wijzigen
 composer-schedule-cancel = Annuleren
 composer-schedule-dismiss = Verwijderen
 composer-schedule-no-files = Een bericht met bijlagen kan niet worden ingepland. Verwijder de bijlagen of plan het bericht niet in.
+composer-schedule-no-goal = Een doel kan niet worden ingepland. Zet Doel uit of plan het bericht niet in.
 composer-schedule-past = Het tijdstip om te versturen is voorbij. Kies een ander tijdstip.
 composer-schedule-not-kept = Inplannen is niet gelukt.
 composer-schedule-not-canceled = Annuleren is niet gelukt.

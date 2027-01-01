@@ -266,18 +266,20 @@ impl Root {
         }
     }
 
-    /// Whether the dialog that asks whether to update this app is open.
+    /// Whether a dialog that asks whether to update this app is open.
     fn app_update_asked(&self, cx: &App) -> bool {
         let Screen::Connected(live) = &self.screen else {
             return false;
         };
-        matches!(
-            live.dialog(cx),
-            Some(Dialog::DeviceUpdate(UpdateDialog {
-                ask: UpdateAsk::App(_),
-                ..
-            }))
-        )
+        match live.dialog(cx) {
+            Some(Dialog::DeviceUpdate(UpdateDialog { ask, .. })) => match ask {
+                UpdateAsk::App(_) => true,
+                // Gasho Canary's 「すべて更新」 asks of this app with the rest.
+                UpdateAsk::Together(ask) => trial::update_together_asks_app(ask),
+                UpdateAsk::One(_) | UpdateAsk::All(_) => false,
+            },
+            _ => false,
+        }
     }
 
     /// Downloads the version offered, or the one that failed again.
@@ -327,7 +329,8 @@ impl Root {
                 };
                 match done {
                     Err(why) => this.updates.state = State::Failed(offer, why.to_string()),
-                    Ok(ready) if this.something_written(cx) => {
+                    // Before the rest are updated too (Gasho Canary's update-together), it waits for them.
+                    Ok(ready) if trial::update_together_holds_app(this) || this.something_written(cx) => {
                         this.updates.state = State::Waiting(offer, Box::new(ready));
                     }
                     Ok(ready) => this.hand_over(offer, ready, cx),
@@ -478,6 +481,10 @@ fn by_hand_text(version: Version, why: ByHand) -> String {
 fn of_version(id: &str, version: Version) -> String {
     i18n::text_with(id, [("version", version.to_string().into())])
 }
+
+/// What Gasho Canary's update-together asks of this app's update.
+#[cfg(feature = "canary")]
+mod together;
 
 #[cfg(all(test, target_os = "linux"))]
 mod tests;

@@ -14,8 +14,10 @@ use gpui::{
 };
 use serde_json::json;
 
+use super::super::dialogs::Dialog;
 use super::super::parts::drawn;
 use super::super::{Root, Screen, input::TextInput};
+use super::DeviceDialog;
 use super::dialog_tests::{bounds, device, redraw, screen};
 
 /// How many times the window's state and the conversation were drawn.
@@ -177,6 +179,36 @@ fn what_the_devices_hear_by_themselves_draws_only_their_screen(app: &mut TestApp
     assert_eq!(drawn, (0, 0), "a time reads otherwise");
 }
 
+#[cfg(feature = "canary")]
+#[gpui::test]
+fn offline_senju_card_records_its_next_redraw_time_on_the_devices_clock(app: &mut TestAppContext) {
+    let (root, cx) = screen(app);
+    // Use 30s ago so even under load the +45s boundary (15s ahead) is not passed before rendering.
+    let last_seen = now_ms() - 30_000.;
+    root.update(cx, |root, cx| {
+        let Screen::Connected(live) = &mut root.screen else {
+            unreachable!("the tests' window is connected")
+        };
+        // Working servers are connected (browsers in the fixture have last_seen_at: None), so only the offline Senju
+        // sets redraw_at.
+        for m in live.machines.list.iter_mut() {
+            m.connected = true;
+            m.last_seen = None;
+        }
+        live.machines.senju = serde_json::from_value(json!([
+            {"id": "d1", "name": "DELL-PC", "connected": false, "lastSeen": last_seen, "screens": [], "policy": "ask"}
+        ]))
+        .expect("a senju");
+        cx.notify();
+    });
+    redraw(&root, cx);
+    let redraw_at = root.read_with(cx, |root, cx| root.devices.read(cx).page.redraw_at.get());
+    assert!(
+        redraw_at.is_finite() && redraw_at <= last_seen + 46_000.,
+        "expected Senju card to schedule redraw near +45s, got {redraw_at}"
+    );
+}
+
 /// Reads the list, which starts the screen's clock. No server answers here: why shows in the browsers' place.
 fn read_the_list(root: &Entity<Root>, cx: &mut VisualTestContext) {
     cx.executor().allow_parking();
@@ -248,10 +280,16 @@ fn a_device_s_new_name_is_typed_in_none_of_the_window_s_fields(app: &mut TestApp
         root.save_device_name(cx);
     });
     // Asked, or already answered that nothing is there to ask.
-    let sent = root.update(cx, |root, cx| {
-        root.change_device_dialog(cx, |d| d.busy || d.error.is_some()) == Some(true)
-    });
+    let sent = renaming(&root, cx, |d| d.busy || d.error.is_some()) == Some(true);
     assert!(sent);
+}
+
+/// What `read` makes of the dialog open that renames a device.
+fn renaming<T>(root: &Entity<Root>, cx: &mut VisualTestContext, read: impl FnOnce(&DeviceDialog) -> T) -> Option<T> {
+    root.read_with(cx, |root, cx| match &root.overlay.read(cx).dialog {
+        Some(Dialog::DeviceRename(d, _)) => Some(read(d)),
+        _ => None,
+    })
 }
 
 // What the IME converts takes the keys first: neither Esc nor Enter reaches the dialog.
@@ -270,7 +308,7 @@ fn the_keys_of_a_name_being_converted_do_not_reach_the_dialog(app: &mut TestAppC
     cx.simulate_keystrokes("escape");
     assert!(dialog_open(&root, cx), "Esc is the IME's");
     root.update(cx, |root, cx| root.save_device_name(cx));
-    let busy = root.update(cx, |root, cx| root.change_device_dialog(cx, |d| d.busy) == Some(true));
+    let busy = renaming(&root, cx, |d| d.busy) == Some(true);
     assert!(!busy, "nothing is sent of it");
     cx.update(|window, cx| field.update(cx, |field, cx| field.unmark_text(window, cx)));
     cx.simulate_keystrokes("escape");

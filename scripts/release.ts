@@ -25,8 +25,8 @@
 // The release says which Gasho.Epic issue moved the series, and the pull request of Gasho.Epic that moved the gitlink when
 // it can tell. Nothing is committed: the tag goes on the gitlink's commit as it is, and only the tag is pushed. The version
 // is written into the source ([workspace.package] in Cargo.toml, and the packages gasho-gpui, gasho-gpui-core,
-// gasho-gpui-primitives and gasho-gpui-ui-kit in Cargo.lock) only to build it; on main, the source keeps an old version
-// (the tag wins).
+// gasho-gpui-primitives, gasho-gpui-protocol and gasho-gpui-ui-kit in Cargo.lock) only to build it; on main, the source
+// keeps an old version (the tag wins).
 //
 // A release is made as a draft, given all its files, and then published: a version counts as released when its release
 // is published (not a draft). A tag pushed without a published release (a run that failed after the push) is published

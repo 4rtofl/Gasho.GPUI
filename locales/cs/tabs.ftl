@@ -29,6 +29,7 @@ tabs-background = { $count ->
 tabs-order-not-saved = Pořadí karet se nepodařilo uložit. { $error }
 tabs-not-pinned = Kartu se nepodařilo připnout.
 tabs-not-unpinned = Kartu se nepodařilo odepnout.
+tabs-reaction = Reaction
 
 ## The past conversations, under the button before the tabs
 

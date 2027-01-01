@@ -212,6 +212,7 @@ struct Ports {
 /// The page's selected text asked for.
 struct Copying {
     request: String,
+    tab: String,
     /// It goes from the page once it is copied.
     cut: bool,
 }
@@ -342,6 +343,11 @@ impl Browser {
             View::Open(open) => Some(open),
             _ => None,
         }
+    }
+
+    /// The view open on the browser of `of`; none, where the one open is another session's.
+    fn view_of(&self, of: &Of) -> Option<&str> {
+        (self.open().filter(|_| self.of.as_ref() == Some(of))).map(|open| open.id.as_str())
     }
 
     /// The view `id`, if it is the one open.
@@ -872,6 +878,7 @@ impl Browser {
         };
         open.copying = Some(Copying {
             request: request.clone(),
+            tab: tab.clone(),
             cut,
         });
         let ask = Request::SelectionGet {
@@ -903,6 +910,8 @@ impl Browser {
         let Some(copying) = open.copying.take_if(|copying| copying.request == selection.request_id) else {
             return;
         };
+        // Another tab may be shown by now, whose text was not asked for.
+        let cut = copying.cut && open.tab().is_some_and(|tab| tab.id == copying.tab);
         if let Some(error) = selection.error {
             self.say(error.into(), cx);
             return;
@@ -913,7 +922,7 @@ impl Browser {
         cx.write_to_clipboard(ClipboardItem::new_string(selection.text));
         if selection.truncated {
             self.say(i18n::text("browser-copied-in-part").into(), cx);
-        } else if copying.cut {
+        } else if cut {
             self.delete_selection(cx);
         }
     }
@@ -1103,7 +1112,9 @@ impl Browser {
 
     fn ask_data(&mut self, cx: &mut Context<Self>) {
         self.menu = None;
-        self.ask(cx, |root, cx| root.ask_browser_data(cx));
+        if let Some(of) = self.of.clone() {
+            self.ask(cx, |root, cx| root.ask_browser_data(of, cx));
+        }
         cx.notify();
     }
 }

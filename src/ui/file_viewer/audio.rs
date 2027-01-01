@@ -40,14 +40,14 @@ const DRAWN_WITHIN: Duration = Duration::from_secs(3);
 /// those before them.
 const RUN: u64 = 20_000;
 /// The most frames a second a sound has: a file that tells more is broken, and 20ms of it would fill the app's memory.
-const MAX_RATE: u32 = 768_000;
+pub(super) const MAX_RATE: u32 = 768_000;
 /// The frames of each packet of an AAC sound, as an m4a's.
 const AAC_FRAMES: u64 = 1024;
 /// The ticks a second the packets of an mp3 are measured in: a whole number of them is a frame at any rate of an mp3.
 const MP3_TICKS: u32 = 14_112_000;
 /// How many frames before a packet its first ones are made of too, where its rate is not the sound's: as many of the
 /// highest rate of an mp3 as one of the lowest lasts.
-const BEFORE: usize = 6;
+pub(super) const BEFORE: usize = 6;
 /// The id of what is said of a sound that cannot be read.
 const BROKEN: &str = "viewer-sound-broken";
 
@@ -195,7 +195,7 @@ fn told_by_mp3(packet: &[u8]) -> Option<(u64, u32)> {
 
 /// `frames`, which go on from those of `before`, made `count` of them that last as long. Each is made of those near it,
 /// the nearer the more: of as many of them as it lasts, so that what is too high for fewer frames is left out.
-fn stretched(before: &[[f32; 2]], frames: &[[f32; 2]], count: usize) -> Vec<[f32; 2]> {
+pub(super) fn stretched(before: &[[f32; 2]], frames: &[[f32; 2]], count: usize) -> Vec<[f32; 2]> {
     let all = [before, frames].concat();
     let step = frames.len() as f64 / count as f64;
     let near = step.max(1.);
@@ -320,7 +320,7 @@ impl Sound {
 }
 
 /// The left and the right of a frame, whatever its channels: those after the first two are in both.
-fn sides(frame: &[f32]) -> [f32; 2] {
+pub(super) fn sides(frame: &[f32]) -> [f32; 2] {
     match frame {
         [] => [0.; 2],
         [one] => [*one; 2],

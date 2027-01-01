@@ -10,7 +10,7 @@ use gasho_gpui::markdown;
 use gpui::ImageFormat;
 
 /// The most an image may hold decoded, its frames together: 256 MiB.
-const MOST: u64 = 256 << 20;
+pub(super) const MOST: u64 = 256 << 20;
 
 /// `bytes`, an image of `format`, to be decoded: [`bounded`] in Gasho Canary, and in Gasho as they are.
 pub(super) fn to_decode(format: ImageFormat, bytes: Vec<u8>) -> Option<Vec<u8>> {
@@ -77,7 +77,7 @@ fn png(bytes: &[u8]) -> Option<(u64, u64)> {
     Some((be(bytes, 16, 4)?, be(bytes, 20, 4)?))
 }
 
-fn jpeg(bytes: &[u8]) -> Option<(u64, u64)> {
+pub(super) fn jpeg(bytes: &[u8]) -> Option<(u64, u64)> {
     (part(bytes, 0, 2)? == [0xff, 0xd8]).then_some(())?;
     let mut size = None;
     let mut at = 2;

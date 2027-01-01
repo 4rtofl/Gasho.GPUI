@@ -46,6 +46,7 @@ language-name-ro = רומנית
 language-name-fi = פינית
 language-name-sv = שוודית
 language-name-vi = וייטנאמית
+language-name-tok = טוקי פונה
 language-name-tr = טורקית
 language-name-el = יוונית
 language-name-ru = רוסית

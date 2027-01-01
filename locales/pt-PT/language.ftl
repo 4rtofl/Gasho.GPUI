@@ -44,6 +44,7 @@ language-name-ro = Romeno
 language-name-fi = Finlandês
 language-name-sv = Sueco
 language-name-vi = Vietnamita
+language-name-tok = Toki pona
 language-name-tr = Turco
 language-name-el = Grego
 language-name-ru = Russo

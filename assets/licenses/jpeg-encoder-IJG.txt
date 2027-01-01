@@ -1,6 +1,7 @@
-Gasho Canary writes the pictures of Word files with jpeg-encoder 0.7.1, whose src/fdct.rs and src/avx2/fdct.rs are
-ported from the Independent JPEG Group's software: this software is based in part on the work of the Independent JPEG
-Group. In the terms below, as jpeg-encoder has them, "this software" is those files.
+Gasho Canary writes the pictures of Word files with jpeg-encoder 0.7.1, and those of PowerPoint files with 0.6.0. The
+src/fdct.rs and src/avx2/fdct.rs of both are ported from the Independent JPEG Group's software: this software is based
+in part on the work of the Independent JPEG Group. In the terms below, as jpeg-encoder has them, "this software" is
+those files.
 
 Conditions of distribution and use
 ==================================

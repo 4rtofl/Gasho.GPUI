@@ -9,6 +9,7 @@
 #![cfg(feature = "canary")]
 
 use std::io::{BufRead, BufReader, Cursor, Read, Write};
+use std::path::Path;
 use std::process::{Child, ChildStdin, ChildStdout, Command, Output, Stdio};
 use std::time::{Duration, Instant};
 
@@ -18,11 +19,21 @@ use serde_json::{Value, json};
 const GIB: &str = "1073741824";
 
 fn read(args: &[&str], bytes: &[u8]) -> Output {
-    run("--read-file", args, bytes)
+    read_in(Path::new("."), args, bytes)
+}
+
+/// [`read`], started in `folder`.
+fn read_in(folder: &Path, args: &[&str], bytes: &[u8]) -> Output {
+    run_in(folder, "--read-file", args, bytes)
 }
 
 fn run(asked: &str, args: &[&str], bytes: &[u8]) -> Output {
+    run_in(Path::new("."), asked, args, bytes)
+}
+
+fn run_in(folder: &Path, asked: &str, args: &[&str], bytes: &[u8]) -> Output {
     let mut app = Command::new(env!("CARGO_BIN_EXE_gasho-gpui"))
+        .current_dir(folder)
         .arg(asked)
         .args(args)
         .stdin(Stdio::piped())
@@ -218,6 +229,364 @@ fn answers_the_part_asked_for_of_a_sound_and_that_a_broken_one_is_refused() {
     }
 }
 
+/// The app, started to read `video` as the app that shows it does, a message at a time (`video/messages.rs`).
+struct Player {
+    app: Child,
+    video: &'static [u8],
+}
+
+impl Player {
+    fn start(video: &'static [u8]) -> Self {
+        let app = Command::new(env!("CARGO_BIN_EXE_gasho-gpui"))
+            .args(["--read-file", "video", GIB, &video.len().to_string()])
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .spawn()
+            .unwrap();
+        Self { app, video }
+    }
+
+    fn ask(&mut self, message: &Value, bytes: &[u8]) {
+        let json = message.to_string();
+        let mut input = self.app.stdin.as_ref().unwrap();
+        for length in [json.len(), bytes.len()] {
+            input.write_all(&(length as u32).to_be_bytes()).unwrap();
+        }
+        input.write_all(json.as_bytes()).unwrap();
+        input.write_all(bytes).unwrap();
+    }
+
+    /// Its next answer and the bytes that go with it, once it has those of the file it asks for before.
+    fn answer(&mut self) -> (Value, Vec<u8>) {
+        loop {
+            let output = self.app.stdout.as_mut().unwrap();
+            let [json, bytes] = [(); 2].map(|()| {
+                let mut length = [0; 4];
+                output.read_exact(&mut length).unwrap();
+                vec![0; u32::from_be_bytes(length) as usize]
+            });
+            let [json, bytes] = [json, bytes].map(|mut part| {
+                output.read_exact(&mut part).unwrap();
+                part
+            });
+            let answer: Value = serde_json::from_slice(&json).unwrap();
+            let Some(asked) = answer.get("read") else {
+                return (answer, bytes);
+            };
+            let [from, length] = ["from", "length"].map(|key| asked[key].as_u64().unwrap() as usize);
+            let part = &self.video[from..from + length];
+            self.ask(&json!("bytes"), part);
+        }
+    }
+
+    /// The Viewer closes: it ends by itself.
+    fn close(mut self) {
+        drop(self.app.stdin.take());
+        assert!(self.app.wait().unwrap().success());
+    }
+}
+
+// Conditions 1, 2 and 6 of 4rtofl/Gasho.GPUI#742; what is read is tried in `src/ui/file_viewer/video/tests.rs`.
+#[test]
+fn answers_the_pictures_and_the_sound_asked_for_of_a_video_and_that_a_broken_one_is_refused() {
+    let webm = include_bytes!("fixtures/video/opus.webm");
+    for video in [&webm[..], include_bytes!("fixtures/video/colors.mp4")] {
+        let mut player = Player::start(video);
+        let (facts, _) = player.answer();
+        // Where nothing decodes H.264, which is then said.
+        if video.len() != webm.len() && !cfg!(target_os = "macos") && facts.get("refused").is_some() {
+            assert!(facts["refused"]["id"].as_str().unwrap().contains("h264"), "{facts}");
+            player.close();
+            continue;
+        }
+        assert_eq!(facts["facts"]["rate"], 48_000, "{facts}");
+        for (go_to, at) in [(json!(1.5), 1.5), (json!(null), 1.6)] {
+            player.ask(
+                &json!({"picture": {"goTo": go_to, "late": 0., "within": [160, 120]}}),
+                &[],
+            );
+            let (shown, planes) = player.answer();
+            let told = shown["picture"]["at"].as_f64().unwrap();
+            assert!((told - at).abs() < 0.01, "{shown}");
+            assert_eq!(planes.len(), 160 * 120 * 3 / 2, "{shown}");
+        }
+        player.ask(&json!({"sound": 0}), &[]);
+        let (answer, sound) = player.answer();
+        assert_eq!(answer, "sound");
+        assert_eq!(sound.len(), 65_536 * 4);
+        assert!(sound.iter().any(|&byte| byte != 0));
+        player.close();
+    }
+
+    let mut player = Player::start(&webm[..60]);
+    let (answer, _) = player.answer();
+    assert!(answer["refused"]["id"].is_string(), "{answer}");
+    player.close();
+}
+
+#[test]
+fn answers_where_the_values_of_a_json_and_of_each_line_of_a_jsonl_are() {
+    for (format, text, answer) in [
+        (
+            "json",
+            r#"{"a":[1]}"#,
+            r#"{"json":{"text":"{\"a\":[1]}","values":[[0,0,0,9],[0,1,5,8],[1,0,6,7]],"broken":[],"lines":false}}"#,
+        ),
+        (
+            "jsonl",
+            "[1]\n{\n",
+            r#"{"json":{"text":"[1]\n{\n","values":[[0,0,0,3],[0,0,1,2],[2,0,4,5]],"broken":[2],"lines":true}}"#,
+        ),
+        (
+            "json",
+            "[1",
+            r#"{"onlyText":{"text":"[1","why":{"brokenJson":{"line":1}}}}"#,
+        ),
+    ] {
+        let read = read(&[format, GIB, "0"], text.as_bytes());
+        assert!(read.status.success(), "{read:?}");
+        assert_eq!(String::from_utf8(read.stdout).unwrap(), answer);
+    }
+}
+
+/// What `text`, a Mermaid's, is read into: its text as it was, with the picture it says or with why there is none.
+fn mermaid(text: &str) -> Value {
+    let read = read(&["mermaid", GIB, "0"], text.as_bytes());
+    assert!(read.status.success(), "{read:?}");
+    let answer: Value = serde_json::from_slice(&read.stdout).unwrap();
+    let kept = answer["mermaid"]["text"]
+        .as_str()
+        .or(answer["onlyText"]["text"].as_str());
+    assert_eq!(kept, Some(text));
+    answer
+}
+
+// The conditions of 4rtofl/Gasho.GPUI#740, tried in the window in `src/ui/file_viewer/tests.rs`. Condition 1.
+#[test]
+fn answers_the_picture_a_flowchart_and_a_sequence_diagram_say() {
+    for text in [
+        "flowchart TD\n  A[受け付ける] --> B{在庫はある？}\n  B -->|はい| C[送る]\n  B -->|いいえ| D[断る]\n",
+        "graph LR; A-->B; B-->C",
+        "sequenceDiagram\n  participant U as 利用者\n  U->>+S: 送る\n  Note over U,S: 待つ\n  S-->>-U: 返す\n",
+        // As they are often written: with a theme, a title, groups, colors, links, lines broken and symbols.
+        "%%{init: {\"theme\": \"forest\"}}%%\nflowchart LR\n  A --> B\n",
+        "---\ntitle: 流れ\n---\nflowchart LR\n  subgraph G [組]\n    A(開始) -.-> B([終わり])\n  end\n  B ==> C[(DB)]\n",
+        "flowchart TD\n  A[\"1 行目<br/>2 行目\"] --> B\n  style A fill:#f9f,stroke:#333\n  classDef x fill:#fff\n  class B x\n",
+        "flowchart TD\n  A[\"完了 ✅\"] --> B\n  click B \"https://example.com\"\n",
+        // Saved by an editor that begins a file with a byte order mark.
+        "\u{feff}flowchart TD\n  A --> B\n",
+        "\u{feff}sequenceDiagram\n  A->>B: 送る\n",
+        // Laid out or drawn in a way there is none of here: as any other.
+        "---\nconfig:\n  layout: dagre\n---\nflowchart TD\n  A --> B\n",
+        "---\nconfig:\n  layout: elk\n  look: handDrawn\n---\nflowchart TD\n  A --> B\n",
+        "%%{init: {\"look\": \"handDrawn\"}}%%\nsequenceDiagram\n  A->>B: 送る\n",
+        "sequenceDiagram\n  autonumber\n  loop 毎分\n    A->>B: 見る\n  end\n  alt ある\n    B-->>A: 返す\n  else ない\n    B--xA: 断る\n  end\n",
+    ] {
+        let answer = mermaid(text);
+        let drawn = &answer["mermaid"];
+        let svg = drawn["svg"].as_str().unwrap_or_else(|| panic!("{text}: {answer}"));
+        assert!(svg.starts_with("<svg") && svg.contains("<path"), "{text}");
+        assert!(
+            !svg.contains("<text"),
+            "its letters are shapes, which need no font: {text}"
+        );
+        for side in ["width", "height"] {
+            assert!(drawn[side].as_f64().is_some_and(|side| side > 10.), "{text}: {side}");
+        }
+    }
+}
+
+// The letters are light on every ground: a light one a sequence diagram asks for is made a tint of the dark.
+#[test]
+fn the_ground_of_some_messages_or_actors_leaves_what_is_over_it_readable() {
+    for (color, painted, light) in [
+        ("rgb(240, 248, 255)", "#f0f8ff", true),
+        ("Aqua", "#00ffff", true),
+        ("rgb(0, 40, 80)", "#002850", false),
+    ] {
+        for text in [
+            format!("sequenceDiagram\n  rect {color}\n    A->>B: 送る\n  end\n"),
+            format!("sequenceDiagram\n  box {color} 組\n    participant A\n  end\n  A->>B: 送る\n"),
+        ] {
+            let answer = mermaid(&text);
+            let svg = answer["mermaid"]["svg"]
+                .as_str()
+                .unwrap_or_else(|| panic!("{text}: {answer}"));
+            let ground = svg.split('<').find(|tag| tag.contains(painted));
+            let ground = ground.unwrap_or_else(|| panic!("{text}: {svg}"));
+            assert_eq!(ground.contains("fill-opacity='0.2'"), light, "{text}: {ground}");
+        }
+    }
+}
+
+// Several of those tints in one another are light all the same.
+#[test]
+fn the_letters_over_tints_in_one_another_are_dark() {
+    let (open, close) = ("  rect rgb(255, 255, 255)\n".repeat(3), "  end\n".repeat(3));
+    let answer = mermaid(&format!(
+        "sequenceDiagram\n{open}    A->>B: 送る\n    B->>A: 返す\n{close}"
+    ));
+    let svg = answer["mermaid"]["svg"].as_str().unwrap_or_else(|| panic!("{answer}"));
+    assert_eq!(svg.matches("#0f172a").count(), 2, "those of the messages: {svg}");
+}
+
+// So are those of a flowchart, but over a light ground, whichever part it is of.
+#[test]
+fn the_letters_over_a_light_part_of_a_flowchart_are_dark() {
+    const LIGHT: &str = "#fafafa";
+    const DARK: &str = "#0f172a";
+    for (styles, dark) in [
+        ("style A fill:#fff", true),
+        ("style A fill:#ffffffcc", true),
+        ("style A fill:#e1f5fe,fill-opacity:0.8", true),
+        ("style A fill:#ffffff33", false),
+        ("style A fill:#000000cc", false),
+        ("style G fill:#e1f5fe\n  style A fill:none", true),
+    ] {
+        for label in ["受付", "**受付**と確認"] {
+            let answer = mermaid(&format!(
+                "flowchart TD\n  subgraph G [\" \"]\n    A[\"`{label}`\"]\n  end\n  {styles}\n"
+            ));
+            let svg = answer["mermaid"]["svg"]
+                .as_str()
+                .unwrap_or_else(|| panic!("{styles}: {answer}"));
+            assert_eq!(svg.contains(DARK), dark, "{styles}: {label}: {svg}");
+            assert_eq!(svg.contains(LIGHT), !dark, "{styles}: {label}: {svg}");
+        }
+    }
+    // Those in a color of its own stay in it.
+    let answer = mermaid("flowchart TD\n  A[受付]\n  style A fill:#ffffffcc,color:#c00000\n");
+    let svg = answer["mermaid"]["svg"].as_str().unwrap_or_else(|| panic!("{answer}"));
+    assert!(svg.contains("#c00000") && !svg.contains(DARK), "{svg}");
+}
+
+// Condition 3.
+#[test]
+fn answers_why_a_text_is_no_picture() {
+    let edges: String = (0..5001).map(|i| format!("  A{i} --> A{}\n", i + 1)).collect();
+    let edges = format!("flowchart TD\n{edges}");
+    // 30000 × 30000 in some 70 bytes: the window would hold all of it to paint it.
+    let picture = "iVBORw0KGgoAAAANSUhEUgAAdTAAAHUwCAAAAABDTKdmAAAACElEQVR4nAMAAAAAAUgGidIAAAAASUVORK5CYII=";
+    let picture =
+        format!("flowchart TD\n  A@{{ img: \"data:image/png;base64,{picture}\", label: \"a\", w: 60, h: 60 }}\n");
+    for (text, why) in [
+        (&*edges, json!("diagramTooLarge")),
+        (&*picture, json!("diagramTooLarge")),
+        (
+            "erDiagram\n  A ||--o{ B : has\n",
+            json!({"otherDiagram": {"kind": "erDiagram"}}),
+        ),
+        (
+            "---\ntitle: 流れ\n---\n%%{init: {\n  \"theme\": \"dark\"\n}}%%\n%% 状態\nstateDiagram-v2\n  a --> b\n",
+            json!({"otherDiagram": {"kind": "stateDiagram-v2"}}),
+        ),
+        (
+            "pie\n  \"a\" : 1\n  \"b\" : 2\n",
+            json!({"otherDiagram": {"kind": "pie"}}),
+        ),
+        (
+            "flowchart TD\n  A --> B\n  B --> --> C\n  C --> D\n",
+            json!({"brokenMermaid": {"line": 3}}),
+        ),
+        (
+            "sequenceDiagram\n  A->>B: 送る\n  loop 毎分\n    B->>A: 返す\n",
+            json!({"brokenMermaid": {"line": 3}}),
+        ),
+        ("買い物の一覧\n- 卵\n", json!("noDiagramKind")),
+    ] {
+        assert_eq!(mermaid(text)["onlyText"]["why"], why, "{text}");
+    }
+    for (bytes, answer) in [
+        (&b""[..], r#"{"text":""}"#),
+        ("\u{feff}\n".as_bytes(), "{\"text\":\"\u{feff}\\n\"}"),
+        (&b"\x82\xb1"[..], r#""unknown""#),
+    ] {
+        let read = read(&["mermaid", GIB, "0"], bytes);
+        assert_eq!(String::from_utf8(read.stdout).unwrap(), answer);
+    }
+}
+
+// Condition 6: whatever its size, the process ends before the app gives it up, in 30 seconds. It has the picture by then,
+// or says that there is too much of it, or ends for the memory it takes, of which the app says so.
+#[test]
+fn a_very_large_diagram_is_answered_in_time() {
+    // As many arrows as are read, each to somewhere else.
+    let flow: String = (0..4900)
+        .map(|i| format!("  N{}[項目 {i}] --> N{}\n", i % 1000, i * 7 % 997))
+        .collect();
+    let messages: String = (0..)
+        .map(|i| format!("  A{}->>A{}: 確認 {i}\n", i % 20, i * 7 % 19))
+        .take(20_000)
+        .collect();
+    for text in [format!("flowchart TD\n{flow}"), format!("sequenceDiagram\n{messages}")] {
+        assert!(text.len() < 1024 * 1024, "a text of this size is read");
+        let kind = text.lines().next().unwrap();
+        let started = Instant::now();
+        let read = read(&["mermaid", GIB, "0"], text.as_bytes());
+        assert!(
+            started.elapsed() < Duration::from_secs(30),
+            "{kind}: {:?}",
+            started.elapsed()
+        );
+        if !read.status.success() {
+            let said = String::from_utf8_lossy(&read.stderr);
+            assert!(said.contains("memory allocation of"), "{kind}: {read:?}");
+            continue;
+        }
+        let answer: Value = serde_json::from_slice(&read.stdout).unwrap();
+        if let Some(why) = answer["onlyText"]["why"].as_str() {
+            assert!(matches!(why, "diagramTooLarge" | "diagramTooLong"), "{kind}: {why}");
+        } else {
+            assert!(answer["mermaid"]["svg"].is_string(), "{kind}");
+        }
+    }
+}
+
+#[test]
+fn answers_the_cells_of_a_notebook() {
+    let text = r#"{"cells":[{"cell_type":"code","execution_count":3,"source":"1","outputs":[]}]}"#;
+    let read = read(&["notebook", GIB, "0"], text.as_bytes());
+    assert!(read.status.success(), "{read:?}");
+    let answer: serde_json::Value = serde_json::from_slice(&read.stdout).unwrap();
+    assert_eq!(
+        answer,
+        serde_json::json!({"notebook": {
+            "text": text,
+            "language": "text",
+            "cells": [{"kind": {"code": {"number": 3}}, "source": "1", "outputs": []}],
+            "leftOut": 0,
+        }})
+    );
+}
+
+#[test]
+fn answers_a_font_in_each_format_and_the_text_typed_after_it_and_why_another_is_refused() {
+    for file in [
+        &include_bytes!("fixtures/font/sample.ttf")[..],
+        include_bytes!("fixtures/font/sample.otf"),
+        include_bytes!("fixtures/font/sample.woff2"),
+    ] {
+        for (typed, lines) in [("", 5), ("B漢", 1)] {
+            let read = read(
+                &["font", GIB, &typed.len().to_string()],
+                &[file, typed.as_bytes()].concat(),
+            );
+            assert!(read.status.success(), "{read:?}");
+            let answer: serde_json::Value = serde_json::from_slice(&read.stdout).unwrap();
+            assert_eq!(answer["font"]["name"], "ガショー見本 Bold");
+            assert_eq!(answer["font"]["english"], "Gasho Sample Bold");
+            assert_eq!(answer["font"]["specimen"]["lines"].as_array().unwrap().len(), lines);
+        }
+        let read = read(&["font", GIB, "0"], &file[..file.len() / 2]);
+        assert!(read.status.success(), "{read:?}");
+        assert!(
+            String::from_utf8(read.stdout)
+                .unwrap()
+                .starts_with(r#"{"refused":"viewer-font-"#)
+        );
+    }
+}
+
 #[test]
 fn answers_the_sheet_asked_for_of_a_workbook_and_why_another_is_refused() {
     for book in [
@@ -251,12 +620,98 @@ fn answers_the_rows_of_a_csv_and_of_a_tsv_as_a_table() {
     }
 }
 
+// 完了の条件 6 of 4rtofl/Gasho.GPUI#748, on a database an app left in WAL mode, beside which SQLite makes files of its
+// own once it opens it by its path.
+#[test]
+fn answers_the_tables_of_a_database_and_leaves_it_and_its_folder_as_they_were() {
+    let folder = std::env::temp_dir().join(format!("gasho-database-{}", std::process::id()));
+    std::fs::create_dir_all(&folder).unwrap();
+    let file = folder.join("app.db");
+    let db = rusqlite::Connection::open(&file).unwrap();
+    db.execute_batch("PRAGMA journal_mode = WAL; CREATE TABLE t (v TEXT); INSERT INTO t VALUES ('hello');")
+        .unwrap();
+    db.close().unwrap();
+    let bytes = std::fs::read(&file).unwrap();
+    let modified = std::fs::metadata(&file).unwrap().modified().unwrap();
+
+    for (part, answer) in [
+        (
+            "0",
+            r#"{"tables":{"tables":[{"name":"t","rows":1,"broken":false,"columns":[{"name":"v","kind":"TEXT"}]}],"wal":true}}"#,
+        ),
+        (
+            "1",
+            "{\"rows\":{\"headed\":false,\"rows\":[\"\u{7f}hello\"],\"widths\":[229],\"merged\":[],\"cut\":false,\
+             \"cutInRow\":false}}",
+        ),
+    ] {
+        let read = read_in(&folder, &["sqlite", GIB, part], &bytes);
+        assert!(read.status.success(), "{read:?}");
+        assert_eq!(String::from_utf8(read.stdout).unwrap(), answer);
+    }
+
+    let files: Vec<_> = (std::fs::read_dir(&folder).unwrap())
+        .map(|entry| entry.unwrap().file_name())
+        .collect();
+    assert_eq!(files, ["app.db"], "no -wal, -shm nor -journal");
+    assert_eq!(std::fs::read(&file).unwrap(), bytes);
+    assert_eq!(std::fs::metadata(&file).unwrap().modified().unwrap(), modified);
+    std::fs::remove_dir_all(&folder).unwrap();
+}
+
+// 完了の条件 7 and 8 of 4rtofl/Gasho.GPUI#748.
+#[test]
+fn answers_why_a_database_is_refused() {
+    let header = b"SQLite format 3\0";
+    let mut broken = vec![0xff; 8192];
+    broken[..header.len()].copy_from_slice(header);
+    for bytes in [vec![0xa5; 8192], header.to_vec(), broken] {
+        let read = read(&["sqlite", GIB, "0"], &bytes);
+        assert!(read.status.success(), "{read:?}");
+        assert!(String::from_utf8(read.stdout).unwrap().starts_with(r#"{"refused":""#));
+    }
+}
+
 #[test]
 fn a_file_that_takes_more_memory_than_it_may_ends_the_process() {
     let text = vec![b'a'; 8 * 1024 * 1024];
     let read = read(&["text", "4194304", "0"], &text);
     assert!(!read.status.success(), "{:?}", read.status);
     assert!(read.stdout.len() < text.len());
+}
+
+// 4rtofl/Gasho.GPUI#732, condition 5: the largest model there is to be, whose triangles have no corner in common.
+#[test]
+fn answers_a_model_of_a_million_triangles_within_the_memory_and_the_answer_it_may() {
+    let mut stl = vec![0; 80];
+    stl.extend(1_000_000u32.to_le_bytes());
+    for at in 0..1_000_000 {
+        let (x, y) = ((at % 1000) as f32, (at / 1000) as f32);
+        let corners = [[x, y, 0.], [x + 0.5, y, 0.], [x, y + 0.5, 1.]];
+        stl.extend([0; 12]);
+        stl.extend(corners.iter().flatten().flat_map(|side| side.to_le_bytes()));
+        stl.extend([0; 2]);
+    }
+    let read = read(&["stl", GIB, "0"], &stl);
+    assert!(read.status.success(), "{:?}", read.status);
+    let answer: serde_json::Value = serde_json::from_slice(&read.stdout).unwrap();
+    let model = &answer["model"];
+    // Each of its 3,000,000 corners and of its triangles is 12 bytes, 16 as base64.
+    for (list, count) in [("points", 3_000_000), ("triangles", 1_000_000)] {
+        assert_eq!(model[list].as_str().map(str::len), Some(count * 16), "{list}");
+    }
+    // What is taken of it (`MAX_ANSWER`).
+    assert!(read.stdout.len() <= 64 * 1024 * 1024, "{}", read.stdout.len());
+}
+
+// #732, condition 6.
+#[test]
+fn answers_why_a_broken_model_is_not_read() {
+    for format in ["stl", "glb"] {
+        let read = read(&[format, GIB, "0"], b"glTF");
+        assert!(read.status.success(), "{read:?}");
+        assert_eq!(String::from_utf8(read.stdout).unwrap(), r#"{"declined":"broken"}"#);
+    }
 }
 
 #[test]
@@ -866,6 +1321,118 @@ fn a_word_file_that_does_not_open_is_told_why() {
     }
 }
 
+// Conditions 1 and 7 of 4rtofl/Gasho.GPUI#747. On a machine that has no Japanese font, as Linux in CI, the text is drawn
+// in the app's own.
+#[test]
+fn what_is_on_the_slides_of_a_pptx_is_drawn_where_it_is_on_them() {
+    let (mut drawer, opened) = Drawer::open_as("pptx", include_bytes!("fixtures/slides/deck.pptx"));
+    let size = json!({"width": 960., "height": 540.});
+    assert_eq!(opened, json!({"Made": vec![size; 5]}));
+    drawer.answer();
+    let first = drawer.pixels(0, 2., [0, 0, 1920, 1080]);
+    // Each is in a color of its own, given by its blue, green and red: its left, top, right and bottom, in points.
+    let sides = |what: &str, color: [u8; 3]| -> [f32; 4] {
+        let on = |pixel: &[u8; 4]| pixel.iter().zip(color).all(|(is, its)| is.abs_diff(its) < 40);
+        let rows = |row: &Vec<[u8; 4]>| row.iter().any(on);
+        let lefts = first.iter().filter_map(|row| row.iter().position(on));
+        let rights = first.iter().filter_map(|row| row.iter().rposition(on));
+        [
+            lefts.min().unwrap_or_else(|| panic!("no {what}")),
+            first.iter().position(rows).unwrap(),
+            rights.max().unwrap() + 1,
+            first.iter().rposition(rows).unwrap() + 1,
+        ]
+        .map(|pixels| pixels as f32 / 2.)
+    };
+    for (what, color, its) in [
+        ("picture", [255, 0, 255], [60., 60., 300., 180.]),
+        ("shape", [255, 0, 0], [480., 60., 600., 180.]),
+        ("table", [0, 192, 0], [60., 300., 300., 420.]),
+    ] {
+        let drawn = sides(what, color);
+        assert!(
+            drawn
+                .iter()
+                .zip(its)
+                .all(|(is, its): (&f32, f32)| (is - its).abs() <= 2.),
+            "{what}: {drawn:?}"
+        );
+    }
+    // Three characters of 40 points, from the top left corner of their box.
+    let [left, top, right, bottom] = sides("text", [0, 0, 255]);
+    assert!(
+        (480. ..490.).contains(&left) && (570. ..602.).contains(&right) && top >= 300. && bottom <= 365.,
+        "text: {left} {top} {right} {bottom}"
+    );
+
+    // 日, 本, 中 and 語, each on a slide at the same place: not the same box in place of each.
+    let slides = [1, 2, 3, 4].map(|slide| drawer.draw(slide, 1., [0, 0, 960, 540]).concat());
+    for (at, slide) in slides.iter().enumerate() {
+        assert!(slide.iter().filter(|dark| **dark > 128).count() > 1000, "{at}");
+        assert!(slides[..at].iter().all(|other| other != slide), "{at}");
+    }
+    drawer.close();
+}
+
+// Condition 2.
+#[test]
+fn the_text_of_each_slide_of_a_ppt_is_drawn_on_a_page_of_its_own() {
+    let (mut drawer, opened) = Drawer::open_as("ppt", include_bytes!("fixtures/slides/plain.ppt"));
+    let size = json!({"width": 720., "height": 540.});
+    assert_eq!(opened, json!({"Made": vec![size; 5]}));
+    drawer.answer();
+    let slides = [0, 1, 2, 3, 4].map(|slide| drawer.draw(slide, 2., [0, 0, 1440, 1080]).concat());
+    drawer.close();
+    let dark = |slide: &Vec<u8>| slide.iter().filter(|dark| **dark > 128).count();
+    // The third has no text; the last two are 日 and 本.
+    assert_eq!(
+        slides.each_ref().map(|slide| dark(slide) > 100),
+        [true, true, false, true, true]
+    );
+    assert_eq!(dark(&slides[2]), 0);
+    assert!(slides[3] != slides[4], "the same in place of each");
+}
+
+// Conditions 3 and 4.
+#[test]
+fn a_powerpoint_file_that_does_not_open_is_told_why() {
+    let broken = "ファイルを開けませんでした。PowerPoint のファイルとして読めません。壊れているか、別の形式のファイルの可能性があります。";
+    let empty = "空のファイルです。";
+    let locked = "パスワードが付いているので、開けません。";
+    let pptx = include_bytes!("fixtures/slides/deck.pptx");
+    let ppt = include_bytes!("fixtures/slides/plain.ppt");
+    // What tells one with a password, in its stream 「Current User」 (MS-PPT 2.3.2).
+    let locked_ppt = {
+        let token = |token: u32| token.to_le_bytes();
+        let at = ppt.windows(4).position(|four| four == token(0xE391_C05F)).unwrap();
+        let mut file = ppt.to_vec();
+        file[at..at + 4].copy_from_slice(&token(0xF3D1_C4DF));
+        file
+    };
+    let locked_pptx = include_bytes!("fixtures/slides/locked.pptx");
+    let files: [(&str, &[u8], &str); 12] = [
+        ("pptx", locked_pptx, locked),
+        ("ppt", &locked_ppt, locked),
+        ("ppt", locked_pptx, locked),
+        ("pptx", b"", empty),
+        ("pptx", b"PK\x03\x04\x00\x00", broken),
+        ("pptx", &pptx[..pptx.len() / 2], broken),
+        // The one named as the other, and those of Word.
+        ("pptx", ppt, broken),
+        ("ppt", pptx, broken),
+        ("pptx", include_bytes!("fixtures/word/plain.docx"), broken),
+        ("ppt", include_bytes!("fixtures/word/plain.doc"), broken),
+        ("ppt", b"", empty),
+        ("ppt", &ppt[..ppt.len() / 2], broken),
+    ];
+    for (format, file, why) in files {
+        let (drawer, opened) = Drawer::open_as(format, file);
+        let id = opened["Err"].as_str().unwrap_or_else(|| panic!("{opened}"));
+        assert_eq!(JAPANESE.text(id), why, "{format} of {} bytes", file.len());
+        drawer.close();
+    }
+}
+
 // Rather than another character in place of each, as if the text had it.
 #[test]
 fn a_character_the_font_of_the_app_has_not_is_a_square() {
@@ -889,4 +1456,29 @@ fn a_mark_that_is_not_seen_is_no_square() {
         assert_eq!((dark(&first), dark(&second)), (0, 0), "{characters}");
         assert!(dark(&sun) > 300, "{} dark pixels of 10000", dark(&sun));
     }
+}
+
+// Conditions 1, 4 and 5 of 4rtofl/Gasho.GPUI#728, by the app and in the memory it gives itself.
+#[test]
+fn answers_a_chapter_of_a_book_at_a_time_and_why_one_does_not_open() {
+    let answer = |bytes: &[u8], chapter: &str| {
+        let read = read(&["epub", GIB, chapter], bytes);
+        assert!(read.status.success(), "{read:?}");
+        String::from_utf8(read.stdout).unwrap()
+    };
+    let book = include_bytes!("fixtures/epub/three-chapters.epub");
+    let [first, second] = ["0", "1"].map(|chapter| answer(book, chapter));
+    for chapter in [&first, &second] {
+        assert!(
+            chapter.contains("三つの章の本") && chapter.contains("第三章　夜"),
+            "{chapter}"
+        );
+    }
+    assert!(first.contains("朝（あさ）の光が") && !first.contains("窓の外を見た。"));
+    assert!(second.contains("窓の外を見た。") && !second.contains("朝（あさ）の光が"));
+
+    let locked = answer(include_bytes!("fixtures/epub/drm.epub"), "0");
+    assert_eq!(locked, r#"{"refused":"viewer-book-drm"}"#);
+    let broken = answer(&book[..book.len() / 2], "0");
+    assert_eq!(broken, r#"{"refused":"viewer-book-broken"}"#);
 }

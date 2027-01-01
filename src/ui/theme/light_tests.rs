@@ -100,6 +100,7 @@ fn light_s_text_stands_out_from_its_ground() {
         ("violet-200", rgb(VIOLET_200)),
         ("violet-300", rgb(VIOLET_300)),
         ("violet-400", rgb(VIOLET_400)),
+        ("pink-300", rgb(PINK_300)),
         ("blue-300", rgb(BLUE_300)),
         ("blue-400", rgb(BLUE_400)),
         ("red-300", rgb(RED_300)),

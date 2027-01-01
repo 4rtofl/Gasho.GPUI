@@ -364,8 +364,12 @@ impl Root {
         if creating(detail) {
             return true;
         }
+        // None of the tools is kept with it: it would come as a plain message, and the next one sent would be the goal.
+        let goal = (super::agent_tools::offered(machine, session, &detail.picks).goal).is_some_and(|goal| goal.value);
         let refused = if !detail.attachments.is_empty() {
             Some("composer-schedule-no-files")
+        } else if goal {
+            Some("composer-schedule-no-goal")
         } else if send_at <= now() {
             Some("composer-schedule-past")
         } else {
@@ -392,7 +396,10 @@ impl Root {
                         request_id,
                         asked: Asked::Create { text: text.to_owned() },
                     });
-                    let key = (detail.transcript.machine.clone(), detail.transcript.session_id.clone());
+                    let key = (
+                        detail.transcript().machine.clone(),
+                        detail.transcript().session_id.clone(),
+                    );
                     self.composer.update(cx, |composer, _| composer.remember(key, text));
                 }
                 Err(e) => detail.error = Some(e),

@@ -18,17 +18,18 @@ use std::collections::BTreeMap;
 use gasho_gpui::i18n;
 use gasho_gpui::palette::fold;
 use gasho_gpui::plugin::PluginAt;
+use gasho_gpui::plugin_tree::Tone;
 use gasho_gpui::plugin_views::{Contributed, ViewFor, ViewKey, ViewOpen, contributed, on_machine, over_session, slot};
 use gasho_gpui::state::SessionInfo;
 use gasho_gpui::worktree;
-use gpui::{AnyElement, App, Context, Entity, FocusHandle, SharedString, Window, div, prelude::*, px};
+use gpui::{AnyElement, App, Context, Entity, FocusHandle, Rgba, SharedString, Window, div, prelude::*, px};
 
 use super::super::anim::{GroupHoverExt, HoverColorsExt};
 use super::super::dock_panel::Heading;
 use super::super::focus_ring;
 use super::super::icons::icon;
 use super::super::parts::under_tabs;
-use super::super::plugin_tree_view::named;
+use super::super::plugin_tree_view::{icon_color, named};
 use super::super::session_tabs::{self, TabSort};
 use super::super::tab_stops::{act, round_until};
 use super::super::theme::*;
@@ -127,6 +128,7 @@ struct Opener {
     at: PluginAt,
     label: String,
     icon: Option<String>,
+    tone: Tone,
     /// What it says under the pointer.
     title: Option<String>,
     /// A count or a short word after its label.
@@ -152,6 +154,7 @@ fn openers(live: &Live, place: &str, machine: &str, session: Option<&SessionInfo
                     },
                     label,
                     icon: of.icon,
+                    tone: Tone::Neutral,
                     title: of.title,
                     badge: None,
                 };
@@ -301,7 +304,7 @@ impl Root {
                     return;
                 };
                 let key = worktree::key(machine, path);
-                self.replacing(cx, |this, cx| this.open_worktree(&key, cx));
+                self.replacing(cx, |this, cx| this.visit_worktree(&key, true, cx));
             }
         }
     }
@@ -542,6 +545,7 @@ pub(in crate::ui) fn tabs(live: &Live, sort: &TabSort, before: usize, cx: &Conte
                 },
                 label: tab.label,
                 icon: tab.icon,
+                tone: tab.tone,
                 title: tab.tooltip,
                 badge: tab.badge,
             }),
@@ -556,6 +560,7 @@ pub(in crate::ui) fn tabs(live: &Live, sort: &TabSort, before: usize, cx: &Conte
             at,
             label,
             icon: name,
+            tone,
             title,
             badge,
             ..
@@ -571,10 +576,7 @@ pub(in crate::ui) fn tabs(live: &Live, sort: &TabSort, before: usize, cx: &Conte
             sort.opened((machine.to_owned(), id.to_string()), before + 1 + i);
         }
         let color = if lit { FOREGROUND() } else { MUTED_FG() };
-        let mark = name
-            .as_deref()
-            .and_then(named)
-            .map(|name| icon(name, 14., color).group_hover_now(id.clone(), |icon| icon.text_color(FOREGROUND())));
+        let mark = name.as_deref().and_then(|name| tab_icon(name, tone, color, id.clone()));
         let control = div()
             .id(id.clone())
             .debug_selector({
@@ -635,6 +637,16 @@ pub(in crate::ui) fn tabs(live: &Live, sort: &TabSort, before: usize, cx: &Conte
     std::iter::once(line.into_any_element()).chain(tabs).collect()
 }
 
+/// The icon `name` of a tab, in the color of its `tone`; of a neutral one in `color`, the tab's own, which lights with the
+/// tab `group` under the pointer.
+fn tab_icon(name: &str, tone: Tone, color: Rgba, group: SharedString) -> Option<impl IntoElement + Styled + use<>> {
+    let (color, pointed) = match tone {
+        Tone::Neutral => (color, FOREGROUND()),
+        tone => (icon_color(tone), icon_color(tone)),
+    };
+    Some(icon(named(name)?, 14., color).group_hover_now(group, |icon| icon.text_color(pointed)))
+}
+
 /// The heading of the panel `at`, or of one in the place of its session (`alone`): what its view says, or its label.
 pub(in crate::ui) fn heading(root: &Root, at: &PluginAt, alone: bool, cx: &App) -> Heading {
     let own = match &root.screen {
@@ -690,7 +702,7 @@ pub(in crate::ui) fn tab_page(root: &Root, live: &Live, machine: &str, path: &st
                 cx,
             ))
         })
-        .child(root.parts.tabs())
+        .child(root.parts.tabs(session_tabs::ROW))
         .children(rooms(root, Kind::Tab, cx).map(under_tabs))
         .into_any_element()
 }
@@ -701,4 +713,34 @@ fn rooms(root: &Root, kind: Kind, cx: &App) -> Option<impl IntoElement + use<>> 
         return None;
     };
     Some(room(placed_view(live, kind)?, cx).flex_1().min_h_0().w_full())
+}
+
+#[cfg(test)]
+mod tests {
+    use gpui::Hsla;
+
+    use super::*;
+
+    /// 4rtofl/Gasho.GPUI#1184: the icon of a tab a plugin adds has the color of its tone, open or not, and is as the
+    /// tab's words without one.
+    #[test]
+    fn the_icon_of_a_tab_has_the_color_of_its_tone_open_or_not() {
+        let drawn = |tone, color| {
+            let mut icon = tab_icon("git-pull-request", tone, color, "tab".into()).expect("the app has the icon");
+            icon.style().text.color.expect("it has a color")
+        };
+        let (open, not_open) = (FOREGROUND(), MUTED_FG());
+        for color in [open, not_open] {
+            for (tone, of_tone) in [
+                (Tone::Accent, SKY_400),
+                (Tone::Success, EMERALD_400),
+                (Tone::Warning, AMBER_400),
+                (Tone::Danger, RED_400),
+                (Tone::Merged, VIOLET_400),
+            ] {
+                assert_eq!(drawn(tone, color), Hsla::from(rgb(of_tone)), "{tone:?}");
+            }
+            assert_eq!(drawn(Tone::Neutral, color), Hsla::from(color));
+        }
+    }
 }

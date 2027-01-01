@@ -91,6 +91,8 @@ sidebar-launch-failed = Gagal memulai sesi.
 sidebar-state-resuming = Melanjutkan
 sidebar-state-waiting = Menunggu
 sidebar-state-failed = Error
+sidebar-failed-tip-reason = { $name }: { $reason }
+sidebar-failed-tip-more = { $count } lainnya
 
 ## Why a worktree cannot be named so, or deleted, or a repository removed (src/worktree.rs)
 

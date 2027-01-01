@@ -15,7 +15,7 @@ use gpui::{Context, Div, Stateful, div, prelude::*};
 
 use super::super::anim::Hovered;
 use super::super::dialogs::{self, Control, Stop, field_label, pressable_button};
-use super::super::select::{SelectOption, select};
+use super::super::select::{SelectOption, select_in_dialog};
 use super::super::theme::{MUTED_FG, TwText, switch};
 use super::super::{LaunchPlacement, Launcher, Live, Root, Screen};
 use super::{Drawn, selected_machine, tool_panel};
@@ -93,15 +93,15 @@ pub(in crate::ui) fn render(live: &Live, launcher: &Launcher, machine: &MachineI
         .into_iter()
         .map(|choice| (choice.id, SelectOption::new(choice.name)))
         .unzip();
-    Some(
-        panel.child(field_label(i18n::text("orchestration-commander-model")).child(select(
+    Some(panel.child(
+        field_label(i18n::text("orchestration-commander-model")).child(select_in_dialog(
             "launch-model",
             drawn.handle(Control::LaunchModel),
             options,
             Some(selected),
             drawn.pick(move |this, i, cx| this.pick_launch_model(&agent, ids[i].as_deref(), cx)),
-        ))),
-    )
+        )),
+    ))
 }
 
 /// Whether the menu of a 「＋」 that starts on `machine` has [`menu_item`].

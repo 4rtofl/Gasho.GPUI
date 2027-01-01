@@ -16,7 +16,19 @@ const TWO_LINES: Pixels = px(28.);
 
 /// The window of [`window`], `changes` made to s1, which switches all a session can.
 fn window_with(app: &mut TestAppContext, touch: bool, changes: Value) -> (Entity<Root>, &mut VisualTestContext) {
+    window_of(app, touch, &["plan", "goal", "orchestration"], changes)
+}
+
+/// [`window_with`], on a working server that switches `tools` besides Claude Code's own.
+fn window_of<'a>(
+    app: &'a mut TestAppContext,
+    touch: bool,
+    tools: &[&str],
+    changes: Value,
+) -> (Entity<Root>, &'a mut VisualTestContext) {
     let (root, cx) = window(app, touch, 0);
+    let own = ["model", "effort", "ultracode", "fast", "files", "background", "shell"];
+    let features = [&own[..], tools].concat();
     let mut session = json!({
         "sessionId": "s1", "managed": true, "cwd": "/r1", "status": "idle", "model": "既定（Opus 5.5）",
         "effort": "medium", "worktree": {"path": "/r1", "repo": "/r1", "branch": "s1"},
@@ -25,7 +37,7 @@ fn window_with(app: &mut TestAppContext, touch: bool, changes: Value) -> (Entity
     all.extend(changes.as_object().expect("what to change").clone());
     let machine = json!([{
         "id": "m1", "name": "box", "connected": true, "daemonVersion": "1.60.0",
-        "features": ["model", "effort", "ultracode", "fast", "files", "background", "shell"],
+        "features": features,
         "models": [{"id": "default", "name": "既定（Opus 5.5）"}, {"id": "opus", "name": "Opus 5.5"}],
         "sessions": [session],
     }]);
@@ -73,7 +85,10 @@ fn buttons(cx: &mut VisualTestContext) -> Vec<(&'static str, Bounds<Pixels>)> {
 #[test]
 fn the_buttons_under_the_message_stay_clear_of_the_one_that_sends() {
     let long = "a".repeat(MAX_INPUT - 10);
-    let full = |background: usize| json!({"effort": "xhigh", "ultracode": true, "fast": true, "background": tasks(background)});
+    let full = |background: usize| {
+        json!({"effort": "xhigh", "ultracode": true, "fast": true, "plan": true, "orchestration": true,
+            "background": tasks(background)})
+    };
     let rows = [
         ("the default model", json!({"ultracode": true}), "", 3),
         ("all lit", full(0), "", 3),
@@ -104,7 +119,8 @@ fn the_buttons_under_the_message_stay_clear_of_the_one_that_sends() {
 #[test]
 fn the_buttons_under_the_message_are_as_wide_as_before_on_a_device_not_used_by_touch() {
     let mut app = TestAppContext::single();
-    let (_, cx) = window_with(&mut app, false, json!({"ultracode": true}));
+    // Among the tools of every agent they are cut on any device (4rtofl/Gasho.GPUI#1154).
+    let (_, cx) = window_of(&mut app, false, &[], json!({"ultracode": true}));
     let narrow = laid(cx, "pick-model").size.width;
     cx.simulate_resize(size(px(600.), px(HEIGHT)));
     cx.run_until_parked();
@@ -150,7 +166,7 @@ fn what_the_message_box_holds_is_kept_over_the_keyboard() {
         let mut app = TestAppContext::single();
         let (root, cx) = window_with(&mut app, true, changes);
         root.update(cx, |root, _| {
-            let transcript = &mut root.detail_mut().expect("open").transcript;
+            let mut transcript = root.detail_mut().expect("open").transcript_mut();
             transcript.loaded = true;
             transcript.turns =
                 serde_json::from_value(json!([{"index": 0, "uuid": "e0", "prompt": "最初"}])).expect("a turn");

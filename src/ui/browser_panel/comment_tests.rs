@@ -346,7 +346,7 @@ fn comments_are_kept_in_the_stack_and_sent_together() {
 fn recorded(root: &Entity<Root>, cx: &mut VisualTestContext, text: &str, turns: Value) {
     root.update(cx, |root, cx| {
         let entry = json!({"uuid": "u", "role": "user", "blocks": [{"type": "text", "text": text}]});
-        let transcript = &mut root.detail_mut().unwrap().transcript;
+        let transcript = root.detail_mut().unwrap().transcript_mut();
         transcript.loaded = true;
         transcript.entries = vec![serde_json::from_value(entry).unwrap()];
         transcript.turns = serde_json::from_value(turns).unwrap();
@@ -701,7 +701,7 @@ fn comments_that_may_not_have_been_sent_go_from_the_stack_only_as_the_conversati
         root.update(cx, |root, cx| {
             let entry = json!({"uuid": text, "ts": "2100-01-01T00:00:00Z", "role": "user",
                 "blocks": [{"type": "text", "text": text}]});
-            let transcript = &mut root.detail_mut().unwrap().transcript;
+            let transcript = root.detail_mut().unwrap().transcript_mut();
             transcript.entries.push(serde_json::from_value(entry).unwrap());
             root.settle_open_pending(cx);
             assert!(root.pending_inputs.is_empty(), "{text} is delivered");
@@ -762,7 +762,7 @@ fn comments_wait_in_the_stack_while_claude_asks_something_over_the_message_box()
     let (root, cx) = window(&mut app, waiting);
     // The conversation is shown a page at a time.
     root.update(cx, |root, _| {
-        root.detail_mut().unwrap().transcript.turns = Some(Vec::new())
+        root.detail_mut().unwrap().transcript_mut().turns = Some(Vec::new())
     });
     let hub = hub(&root, cx, &["browser.open", "browser.element.get", "session.input"]);
     page_open(&root, cx, &hub);
@@ -878,6 +878,46 @@ fn what_is_picked_in_the_message_box_is_the_same_after_comments_as_after_a_messa
         after.push((switched, left));
     }
     assert!(after[0] == after[1]);
+}
+
+// The goal picked in the message box is of what is written there: comments go without it, and leave it as it was, taken,
+// refused or lost on their way.
+#[test]
+fn the_goal_picked_in_the_message_box_is_not_of_comments() {
+    let mut app = TestAppContext::single();
+    let (root, cx) = window(&mut app, json!({"features": ["goal"]}));
+    let hub = hub(&root, cx, &["browser.open", "browser.element.get", "session.input"]);
+    page_open(&root, cx, &hub);
+    root.update(cx, |root, _| root.detail_mut().unwrap().picks.goal = Some(true));
+    let goal = |root: &Entity<Root>, cx: &mut VisualTestContext| {
+        root.read_with(cx, |root, _| root.detail_ref().unwrap().picks.goal)
+    };
+    pick(&root, cx, &hub, "a", (100., 70.));
+    write(&root, cx, "一つ目");
+    for ok in [false, true] {
+        post_all(&root, cx);
+        let sent = hub();
+        assert_eq!((&sent["type"], &sent["goal"]), (&json!("session.input"), &Value::Null));
+        assert_eq!(goal(&root, cx), Some(true));
+        answer(&root, cx, &sent, ok);
+        assert_eq!(goal(&root, cx), Some(true), "{ok}");
+    }
+    pick(&root, cx, &hub, "b", (100., 170.));
+    write(&root, cx, "二つ目");
+    post_all(&root, cx);
+    assert_eq!(hub()["goal"], Value::Null);
+    root.update(cx, |root, cx| root.clear_inflight_inputs(cx));
+    redraw(&root, cx);
+    assert_eq!(goal(&root, cx), Some(true));
+    // What is written in the box goes with it.
+    root.update(cx, |root, cx| {
+        root.message_box(cx)
+            .update(cx, |input, cx| input.set_text("試験を通す", cx));
+        root.send_input(cx);
+    });
+    redraw(&root, cx);
+    assert_eq!(hub()["goal"], json!(true));
+    assert_eq!(goal(&root, cx), None);
 }
 
 // 7

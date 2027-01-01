@@ -22,8 +22,8 @@ use super::dock_panel::panel_button;
 use super::focus_ring::watch_pointer;
 use super::scrollbar::ScrollbarsExt;
 use super::tab_stops::{Stops, act};
-use super::theme::{MUTED_FG, RADIUS_XL, TwText, border, overlay};
-use super::{Root, Screen, enter, icons::icon, media::ImageState, tooltip, window_controls};
+use super::theme::{MUTED_FG, RADIUS_XL, TwText, border, overlay, rgb};
+use super::{Root, Screen, enter, icons::icon, media::ImageState, tooltip, trial, window_controls};
 
 /// The image open over the whole window, by its path on the working server.
 pub struct AttachedViewer {
@@ -35,6 +35,8 @@ pub struct AttachedViewer {
     stage: Option<Bounds<Pixels>>,
     /// Where the pointer was as the image is dragged.
     drag: Option<gpui::Point<Pixels>>,
+    /// Its frames, where it has several (the trial feature animated-images).
+    pub(super) playback: trial::Playback,
     /// It takes the place of a file open over the window (`file_viewer.rs`), and gives it back.
     pub(super) in_file: bool,
 }
@@ -48,6 +50,7 @@ impl AttachedViewer {
             view: None,
             stage: None,
             drag: None,
+            playback: Default::default(),
         }
     }
 }
@@ -67,6 +70,18 @@ fn stand_in(entry: Option<&ImageState>, online: bool) -> Option<StandIn> {
         None if online => Some(StandIn::Loading),
         None | Some(Media::Done(Outcome::Failed | Outcome::Unsupported(_))) => Some(StandIn::Cannot),
     }
+}
+
+/// Why the image cannot be shown.
+fn why_not(entry: Option<&ImageState>) -> String {
+    let why = match entry {
+        Some(Media::Done(Outcome::Unsupported(mime))) => trial::not_drawn(mime),
+        _ => None,
+    };
+    why.map_or_else(
+        || i18n::text("conversation-viewer-unreadable").into_owned(),
+        |why| i18n::text_with("images-why", [("why", why.into())]),
+    )
 }
 
 /// The image's size and the stage's, and where the image is in the stage; none until both are known.
@@ -216,6 +231,8 @@ pub(super) fn render(
         Some(Media::Done(Outcome::Loaded(image))) => Some(image.clone()),
         _ => None,
     };
+    let note = image.as_ref().and_then(trial::image_note);
+    let why = why_not(entry);
     let geometry = image.as_ref().and_then(|image| geometry(image, viewer));
     // gasho-web's `sm:`, from 640px on: wider margins.
     let wide = window.width >= px(640.);
@@ -245,6 +262,12 @@ pub(super) fn render(
             .absolute()
             .size_full(),
         );
+    let controls = image.as_ref().and_then(|image| {
+        let stop = |id: &'static str| stops.stop(id, cx);
+        // The ring of the button that closes it.
+        let ring = rgba(0xffffff99);
+        trial::frame_controls(&viewer.playback, image, rgb(0xffffff), ring, viewer.in_file, stop, cx)
+    });
     let stage = match (image, stand_in(entry, online)) {
         (Some(image), _) => {
             let dragging = viewer.drag.is_some();
@@ -261,15 +284,17 @@ pub(super) fn render(
                             CursorStyle::OpenHand
                         })
                     })
-                    .child(
-                        img(image)
+                    .child(trial::played(
+                        &viewer.playback,
+                        &image,
+                        img(image.clone())
                             .absolute()
                             .left(px(view.x))
                             .top(px(view.y))
                             .w(px(natural.width * view.scale))
                             .h(px(natural.height * view.scale))
                             .object_fit(ObjectFit::Fill),
-                    )
+                    ))
                 })
                 .on_scroll(cx.listener(|this, event: &ScrollEvent, _, cx| {
                     this.zoom_attached_image(event, cx);
@@ -298,7 +323,7 @@ pub(super) fn render(
                 .text_center()
                 .tw_text_sm()
                 .text_color(MUTED_FG())
-                .child(i18n::text("conversation-viewer-unreadable")),
+                .child(trial::on_lines(div()).child(why)),
         ),
         (None, _) => stage,
     };
@@ -331,6 +356,7 @@ pub(super) fn render(
             .tabular_nums()
             .text_color(MUTED_FG())
             .child(format!("{} × {} px", natural.width, natural.height))
+            .children(note.map(|note| div().debug_selector(|| "attached-viewer-pages".into()).child(note)))
             .child(
                 div()
                     .ml_auto()
@@ -416,7 +442,15 @@ pub(super) fn render(
                 .scroll_down()
                 .px(px(if wide { 16. } else { 8. }))
                 .pb(px(if wide { 16. } else { 8. }))
-                .child(div().flex().flex_col().gap_2().child(stage).children(info))
+                .child(
+                    div()
+                        .flex()
+                        .flex_col()
+                        .gap_2()
+                        .child(stage)
+                        .children(controls)
+                        .children(info),
+                )
                 .scrollbars(),
         );
     // By the names of the file's, what it takes the place of goes on: it does not fade in anew, the conversation seen
@@ -538,6 +572,21 @@ mod tests {
         assert!(images.want_opened(PATH).is_some());
         assert_eq!(stand_in(images.get(PATH), true), Some(StandIn::Loading));
         assert_eq!(stand_in(None, true), Some(StandIn::Loading), "about to be read");
+        let unreadable = i18n::text("conversation-viewer-unreadable").into_owned();
+        assert_eq!(why_not(Some(&failed)), unreadable);
+        let jxl = Media::Done(Outcome::Unsupported("image/jxl".into()));
+        assert_eq!(why_not(Some(&jxl)), unreadable);
+    }
+
+    /// 完了の条件 6 and 7 of 4rtofl/Gasho.GPUI#695: Gasho says the same words of any image it does not show, and Gasho
+    /// Canary what is the matter with one it read, or does not read on this OS.
+    #[test]
+    fn an_attached_image_that_was_read_or_never_is_is_not_said_to_be_gone() {
+        for mime in ["image/tiff", "image/heic", "application/octet-stream"] {
+            let why = why_not(Some(&Media::Done(Outcome::Unsupported(mime.into()))));
+            let unreadable = i18n::text("conversation-viewer-unreadable");
+            assert_eq!(why == unreadable, cfg!(not(feature = "canary")), "{mime}: {why}");
+        }
     }
 
     #[test]
