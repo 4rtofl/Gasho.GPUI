@@ -2021,7 +2021,7 @@ setup-choose-machine e978b595 81e04479
 setup-confirm-daemon 8782c6b4 0f57a2cc
 setup-confirm-daemon-note b822863c c47cb5ad
 setup-confirm-title d5b427fd 324cd8c3
-setup-confirm-windows be885919 28e7c995
+setup-confirm-windows ac028fd1 14e9797e
 setup-connect d528fb88 0ac3d2cb
 setup-connect-title 66407151 6347afbc
 setup-connecting 8d7881d2 61d69504
@@ -2089,6 +2089,7 @@ setup-relay-find 23d7a5e7 7af1bb0e
 setup-relay-none 7d4261b4 84168ec8
 setup-relay-note bd6ff9fd 1fbec625
 setup-relay-unreachable fa897546 410bfe93
+setup-relay-windows 9e93d32e 6c8f9b2b
 setup-servers 2d55f5e7 7ae0a436
 setup-servers-note 37261a19 cffb2c1f
 setup-software-none 43e53e15 2730a2d8

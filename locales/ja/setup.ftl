@@ -81,16 +81,18 @@ setup-refused-pc = この PC の公開鍵をマシンに登録してから、も
 setup-confirm-title = インストールの確認
 setup-confirm-daemon = Daemon をインストールするマシン
 setup-confirm-daemon-note = Daemonは、GashoがAgentを制御するための常駐アプリケーションです。
-setup-confirm-windows = Windows のマシンには Daemon をインストールできません。中継サーバーには選べます。
+setup-confirm-windows = Windows のマシンには Daemon をインストールできません。
 # The machine gasho-hub runs on, which every Daemon connects to.
 setup-relay = 中継サーバー
 setup-relay-note = Gasho では各Daemonをまとめる中継サーバーが必要です。
+# Under the machine picked for the relay server, where it is on Windows: there is no gasho-hub for it yet.
+setup-relay-windows = Windows 向けの中継サーバーはまだ配布していません。Linux か Mac のマシンを選べます。
 # Beside the machine best for it.
 setup-relay-best = おすすめ
 setup-relay-find = マシンを検索
 setup-relay-none = マシンが見つかりません。
 setup-install = インストール
-# Over a command, such as “winget install …”.
+# Over a command, such as “qwen”.
 setup-terminal-run = { $machine } の端末で、次のコマンドを実行してください。
 
 ## The agents, Git and the GitHub CLI

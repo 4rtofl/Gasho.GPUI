@@ -5,7 +5,6 @@
 //! What the dialogs of the setup hold: a machine added, edited and connected to, the installation confirmed, the terms
 //! agreed to, the logins, Git's name and address, and the relay the person has.
 
-use gasho_gpui::server_setup::install::WINGET;
 use gasho_gpui::server_setup::machines::{Machine, System};
 use gasho_gpui::server_setup::software::Term;
 use gpui::{ClipboardItem, Div, FontWeight, Hsla, Stateful, anchored, deferred, relative};
@@ -61,6 +60,18 @@ fn said(text: impl Into<SharedString>) -> Div {
         .line_height(relative(1.7))
         .text_color(MUTED_FG())
         .child(text.into())
+}
+
+/// What is under the relay picked, where it is on Windows, and whether the installation may go on with it. The app does
+/// not install gasho-hub there: the person is to, with the exe of GitHub's releases (4rtofl/Gasho.Epic#2166). There is none
+/// yet, which is what it says. This alone changes once there is (4rtofl/Gasho.Epic#1565): it then shows the way to the
+/// exe, and the installation waits for that gasho-hub (`Work::run`).
+fn relay_on_windows() -> (Div, bool) {
+    let none_yet = said(i18n::text("setup-relay-windows"))
+        .debug_selector(|| "setup-relay-windows".into())
+        .mt(px(8.))
+        .text_size(px(13.));
+    (none_yet, false)
 }
 
 /// The buttons of a dialog, at its end.
@@ -476,6 +487,8 @@ impl Setup {
             }));
         let relay = self.machines.relay();
         let on_windows = relay.filter(|machine| machine.system() == System::Windows);
+        let on_windows = on_windows.map(|_| relay_on_windows());
+        let may_go = on_windows.as_ref().is_none_or(|(_, may_go)| *may_go);
         div()
             .child(self.closed_by_button("setup-confirm-title", cx))
             .child(part("setup-confirm-daemon", "setup-confirm-daemon-note").mt(px(20.)))
@@ -485,16 +498,12 @@ impl Setup {
             })
             .child(part("setup-relay", "setup-relay-note").mt(px(28.)))
             .child(self.relay_picker(picking, relay, window, cx).mt(px(12.)))
-            .children(on_windows.map(|machine| {
-                at_terminal(machine.place.shown(), &[WINGET])
-                    .debug_selector(|| "setup-winget".into())
-                    .mt(px(12.))
-            }))
+            .children(on_windows.map(|(shown, _)| shown))
             .child(buttons().child(self.cancel(cx)).child(self.button(
                 "setup-install",
                 Look::Primary,
                 i18n::text("setup-install"),
-                count > 0 && relay.is_some(),
+                count > 0 && relay.is_some() && may_go,
                 cx,
                 Self::start_install,
             )))

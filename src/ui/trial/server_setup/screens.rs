@@ -5,8 +5,8 @@
 //! The pages of the setup, one at a time over the whole window: 「始める」, 「セットアップの方法」, the machines and the
 //! software; and the buttons the dialogs share with them.
 
-use gasho_gpui::server_setup::install::{State, WINGET};
-use gasho_gpui::server_setup::machines::{Machine, System};
+use gasho_gpui::server_setup::install::State;
+use gasho_gpui::server_setup::machines::Machine;
 use gasho_gpui::server_setup::software::{At, Card};
 use gpui::{
     Div, ElementId, FontWeight, Hsla, KeyDownEvent, MouseButton, MouseDownEvent, Stateful, anchored, deferred,
@@ -980,14 +980,6 @@ impl Setup {
         troubles
     }
 
-    /// The command that installs gasho-hub on Windows, which the person runs there, until it answers.
-    fn relay_by_hand(&self) -> Option<Div> {
-        let install = self.install.as_ref()?;
-        let waits = (install.jobs().iter()).any(|job| job.part == Part::Relay && job.state != State::Done);
-        let relay = install.relay();
-        (waits && System::of(&relay.os) == System::Windows).then(|| at_terminal(relay.shown(), &[WINGET]))
-    }
-
     /// How the installation of Gasho itself is, at the left of the bottom.
     fn core_state(&self, cx: &Context<Self>) -> Div {
         let Some(install) = self.install.as_ref().filter(|install| !install.is_done()) else {
@@ -1040,7 +1032,6 @@ impl Setup {
         let page = title("setup-software-title", note)
             .child(cards(of_agents, agents).mt(px(24.)))
             .child(cards(others, tools))
-            .children(self.relay_by_hand().map(|by_hand| by_hand.mt(px(12.))))
             .children(self.product_troubles().into_iter().map(|trouble| trouble.mt(px(12.))));
         let under = div().child(self.core_state(cx)).child(self.button(
             "setup-open",

@@ -21,9 +21,6 @@ use crate::i18n;
 const RELEASES: &str = "https://gasho.4rtofl.org";
 /// The port gasho-hub listens on.
 pub const HUB_PORT: u16 = 7742;
-/// What the person runs on a Windows machine to install gasho-hub there, which the app does not do
-/// (4rtofl/Gasho.Epic#2166).
-pub const WINGET: &str = "winget install --id 4rtofl.gasho-hub -e";
 
 /// Turns on lingering for the user where it may: without it, the services end as the ssh connection does. Where only an
 /// administrator may, it fails with what they are to run.

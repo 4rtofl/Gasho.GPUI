@@ -81,16 +81,18 @@ setup-refused-pc = Register this PC’s public key on the machine, then connect 
 setup-confirm-title = Confirm installation
 setup-confirm-daemon = Machines to install Daemon on
 setup-confirm-daemon-note = Daemon is an app that keeps running so that Gasho can control agents.
-setup-confirm-windows = Daemon can’t be installed on Windows machines. You can choose one as the relay server.
+setup-confirm-windows = Daemon can’t be installed on Windows machines.
 # The machine gasho-hub runs on, which every Daemon connects to.
 setup-relay = Relay server
 setup-relay-note = Gasho needs a relay server that brings the Daemons together.
+# Under the machine picked for the relay server, where it is on Windows: there is no gasho-hub for it yet.
+setup-relay-windows = The relay server isn’t available for Windows yet. You can choose a Linux machine or a Mac.
 # Beside the machine best for it.
 setup-relay-best = Recommended
 setup-relay-find = Search machines
 setup-relay-none = No machines found.
 setup-install = Install
-# Over a command, such as “winget install …”.
+# Over a command, such as “qwen”.
 setup-terminal-run = Run this command in a terminal on { $machine }.
 
 ## The agents, Git and the GitHub CLI
