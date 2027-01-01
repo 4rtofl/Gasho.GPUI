@@ -64,6 +64,8 @@ const BLINK: Duration = Duration::from_millis(500);
 const DRAG_SCROLL: Duration = Duration::from_millis(50);
 /// The text of the terminal while the connection to gasho-hub comes back.
 const RECONNECTING: &str = "files-terminal-reconnecting";
+/// On the direct way there is no Gasho server to name.
+const RECONNECTING_DIRECTLY: &str = "usage-reconnecting";
 
 /// A terminal on the screen, as a view of its own: the one of a built-in plugin beside the conversation, or one in a
 /// plugin's view.
@@ -470,17 +472,22 @@ impl Root {
         }
     }
 
-    /// The connection to gasho-hub is coming back, and the terminal with it.
-    fn terminal_reconnecting(&self, panel: &Panel) -> bool {
-        matches!(&self.screen, Screen::Connected(live) if !matches!(live.link, Link::Online)) || panel.awaiting_snapshot
+    /// The connection is coming back, and the terminal with it: what is said of that.
+    fn terminal_reconnecting(&self, panel: &Panel) -> Option<&'static str> {
+        let (online, direct) = match &self.screen {
+            Screen::Connected(live) => (matches!(live.link, Link::Online), live.direct),
+            _ => (true, false),
+        };
+        let said = if direct { RECONNECTING_DIRECTLY } else { RECONNECTING };
+        (!online || panel.awaiting_snapshot).then_some(said)
     }
 
     pub(super) fn terminal_problem(&self, panel: &Panel) -> Option<String> {
         let Screen::Connected(live) = &self.screen else {
             return Some(not_connected().into());
         };
-        if self.terminal_reconnecting(panel) {
-            return Some(i18n::text(RECONNECTING).into());
+        if let Some(reconnecting) = self.terminal_reconnecting(panel) {
+            return Some(i18n::text(reconnecting).into());
         }
         // On the direct way there is no plugin to have the permission.
         if !live.direct
@@ -612,7 +619,7 @@ impl Render for Panel {
         let (reconnecting, problem) = (self.root)
             .read_with(cx, |root, _| {
                 let reconnecting = root.terminal_reconnecting(self);
-                let problem = (!reconnecting).then(|| root.terminal_problem(self)).flatten();
+                let problem = reconnecting.is_none().then(|| root.terminal_problem(self)).flatten();
                 (reconnecting, problem)
             })
             .unwrap_or_default();
@@ -622,9 +629,10 @@ impl Render for Panel {
             Some(Status::Failed(error) | Status::Exited(error)) => Some(error.clone()),
             _ => None,
         });
-        let opening =
-            message.is_none() && !reconnecting && matches!(status, Some(Status::Waiting | Status::Opening { .. }));
-        let said = message.or_else(|| reconnecting.then(|| i18n::text(RECONNECTING).into()));
+        let opening = message.is_none()
+            && reconnecting.is_none()
+            && matches!(status, Some(Status::Waiting | Status::Opening { .. }));
+        let said = message.or_else(|| reconnecting.map(|said| i18n::text(said).into()));
         let shown = problem.is_none().then(|| {
             let surface = div()
                 .id("terminal-surface")
