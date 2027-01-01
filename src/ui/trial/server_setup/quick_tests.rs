@@ -275,14 +275,24 @@ fn the_login_becomes_the_default(before: Value, app: &mut TestAppContext) {
     let mut accounts = before.as_array().unwrap().clone();
     accounts.push(account);
     tell(&root, machine(json!({"accounts": accounts, "login": null})), cx);
-    let mut next = sent().expect("what follows the login");
-    if next["type"] == "setup.get" {
-        next = sent().expect("the default is set");
-    }
+    let (gets, mut sets): (Vec<_>, Vec<_>) = std::iter::from_fn(&sent).partition(|sent| sent["type"] == "setup.get");
+    let set = sets.pop().expect("the default is set");
     assert_eq!(
-        (&next["type"], &next["agent"], &next["account"]),
+        (&set["type"], &set["agent"], &set["account"]),
         (&json!("account.default.set"), &json!("claude"), &json!("a1"))
     );
+
+    // What was asked before the default is another is answered of the one there was.
+    for get in gets {
+        let tools = json!([tool("claude", true, Some("loginRequired"))]);
+        answer(&root, &get, json!({"ok": true, "setupTools": tools}), cx);
+    }
+    answer(&root, &set, json!({"ok": true}), cx);
+    let get = sent().expect("the tools are asked for again");
+    assert_eq!(get["type"], "setup.get");
+    let tools = json!([tool("claude", true, Some("available"))]);
+    answer(&root, &get, json!({"ok": true, "setupTools": tools}), cx);
+    assert!(!is_drawn("setup-act-claude", cx), "it is logged in");
 }
 
 // 7
