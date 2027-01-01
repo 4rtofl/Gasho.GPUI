@@ -511,7 +511,7 @@ impl Drawn<'_, '_> {
                 )
                 .children(sub.map(said))
             });
-        // In a window this narrow, the button has no room beside the logo.
+        // In a window this narrow, the buttons have no room beside the name: they are under it.
         let under = self.page.sidebar.window_width < 380.;
         let menu = this.map(|d| {
             let card = d.id.clone();
@@ -525,10 +525,8 @@ impl Drawn<'_, '_> {
                 .flex()
                 .flex_none()
                 .items_center()
-                .justify_end()
                 .gap(px(4.))
-                .when(narrow, |b| b.w_full())
-                .when(under, |b| b.justify_between())
+                .when(under, |b| b.w_full().pl(px(76.)))
                 .children(app.action)
                 .children(menu)
         });
@@ -587,7 +585,7 @@ impl Drawn<'_, '_> {
             .pt(px(14.))
             .pr(px(16.))
             .pb(px(14.))
-            .pl(px(if self.page.narrow { 16. } else { 24. }))
+            .pl(px(24.))
             .border_t_1()
             .border_color(border())
             .child(
