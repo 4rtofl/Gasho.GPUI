@@ -101,12 +101,12 @@ case "$answer" in y*) printf '%s\n' "${answer#y}" ;; *) exit 1 ;; esac
 "#;
 
 /// gasho's install.sh, and gasho-hub's own answer as it runs. One of `fails-<machine>` cannot fetch gasho-daemon's, and
-/// one of `cut-off-<machine>` reaches no other machine. A gasho-hub at an address of Tailscale's takes the connections its
+/// the gasho-hub of `stopped-<machine>` runs once it is installed again, and one of `cut-off-<machine>` reaches no other machine. A gasho-hub at an address of Tailscale's takes the connections its
 /// machine's hub.env has it take.
 const CURL: &str = r#"#!/usr/bin/env bash
 for url in "$@"; do case "$url" in http*) break ;; esac; done
 case "$url" in
-  http://127.0.0.1:7742/api/health) [ -e "$HOME/.local/bin/gasho-hub" ] ;;
+  http://127.0.0.1:7742/api/health) [ -e "$HOME/.local/bin/gasho-hub" ] && [ ! -e "$SETUP_DIR/stopped-$MACHINE" ] ;;
   */api/health)
     [ ! -e "$SETUP_DIR/cut-off-$MACHINE" ] || exit 7
     at=${url#http://}; at=${at%%:*}; ip=$at status=200
@@ -127,6 +127,7 @@ esac
 const HUB_INSTALL: &str = r#"mkdir -p "$HOME/.local/bin"
 cp "$SETUP_DIR/bin/gasho-hub" "$HOME/.local/bin/gasho-hub"
 echo "$MACHINE" >>"$SETUP_DIR/hubs.log"
+rm -f "$SETUP_DIR/stopped-$MACHINE"
 cp "$HOME/.config/gasho/hub.env" "$SETUP_DIR/starts-with" 2>/dev/null || :
 "#;
 
@@ -858,6 +859,25 @@ fn a_relay_that_was_there_is_told_of_and_not_changed() {
     let install = set_up(&lan, RELAY, WORKER);
     assert!(!lan.hub_env(RELAY).exists());
     assert_eq!(failed(&install), [(2, Part::Daemon, install::shut_out(RELAY))]);
+    assert!(
+        lan.lines("hubs.log").is_empty(),
+        "install.sh would update it, and start it again"
+    );
+}
+
+// 4rtofl/Gasho.GPUI#1262: on the LAN too, and one that does not run is started by install.sh.
+#[test]
+fn a_relay_that_runs_is_not_installed_again() {
+    for stopped in [false, true] {
+        let lan = Lan::new(&[("192.168.1.20", ""), ("192.168.1.52", "")]);
+        lan.put_hub("192.168.1.20");
+        if stopped {
+            fs::write(lan.dir.join("stopped-192.168.1.20"), "").unwrap();
+        }
+        let install = set_up(&lan, "192.168.1.20", "192.168.1.52");
+        assert!(install.is_done(), "{:?}", install.jobs());
+        assert_eq!(lan.lines("hubs.log").len(), usize::from(stopped));
+    }
 }
 
 // 4rtofl/Gasho.GPUI#1262, 完了の条件 3: 設定 › 端末 adds a machine to the relay there is.
