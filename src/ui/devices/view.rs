@@ -50,7 +50,6 @@ impl Render for DevicesView {
                 let app = root.app_update(&page.stops, cx);
                 let viewport = f32::from(touch::room(window).width);
                 let direct = trial::direct_card(root, page, over, cx);
-                page.alone.set(direct.is_some());
                 let screen = cards::render(live, page, &root.together, direct, app, viewport, root.room(), over, cx);
                 Parts::dragged_by_its_top(screen)
             })

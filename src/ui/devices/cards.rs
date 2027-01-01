@@ -79,7 +79,7 @@ pub(in crate::ui) struct AppUpdate {
 /// The page, as gasho-web's `DevicesCards`. What goes on moving in it is laid out in `over`, drawn over it; `viewport`
 /// is the window's width, which gasho-web's `sm:` and `md:` go by, and `room` what the sidebar leaves the page, which the
 /// sentence at the top goes by. `together`: what Gasho Canary keeps of updating all at once; `direct`: its card in the
-/// place of the Gasho server's, where there is none ([`Devices::alone`]).
+/// place of the Gasho server's, where there is none ([`Live::direct`]).
 #[allow(clippy::too_many_arguments)]
 pub(in crate::ui) fn render(
     live: &Live,
@@ -159,7 +159,6 @@ pub(in crate::ui) fn render(
     let changes = changes_url(machines, &targets);
     let checking = latest.is_some_and(|l| l.checking);
 
-    let alone = devices.alone.get();
     let hub_card = direct.unwrap_or_else(|| {
         part_card(
             "hub",
@@ -333,7 +332,8 @@ pub(in crate::ui) fn render(
                 .child(i18n::text("devices-title"))
                 .into_any_element(),
         ))
-        .children((!alone).then(|| {
+        // gasho-daemon tells of the latest versions on its direct way too, but for one that is not updated from there.
+        .children((!live.direct || latest.is_some()).then(|| {
             item(summary_panel(
                 &summary,
                 count,
@@ -358,7 +358,7 @@ pub(in crate::ui) fn render(
                 section_heading(
                     "machines",
                     i18n::text("devices-machines"),
-                    (!alone).then_some(RegisterTab::Machine),
+                    (!live.direct).then_some(RegisterTab::Machine),
                     devices,
                     connected,
                     cx,
@@ -368,7 +368,7 @@ pub(in crate::ui) fn render(
             .into_any_element(),
         ))
         .children(senju_section.map(item))
-        .children((!alone).then(|| {
+        .children((!live.direct).then(|| {
             item(
                 section(
                     section_heading(
@@ -1076,7 +1076,7 @@ pub(in crate::ui) fn card_menu(
     cx: &Context<Root>,
 ) -> Option<AnyElement> {
     let running = devices.updating_all();
-    if devices.alone.get() || card_items(live, card, running).is_empty() {
+    if card_items(live, card, running).is_empty() {
         return None;
     }
     let key = card.unwrap_or("hub").to_owned();
@@ -1187,7 +1187,11 @@ pub(in crate::ui) fn card_items(live: &Live, card: Option<&str>, running: bool) 
         ),
         None => trial::senju_update_items(live, id, running),
     };
-    updates.into_iter().chain(device).collect()
+    // No device is registered on the direct way.
+    updates
+        .into_iter()
+        .chain(device.into_iter().filter(|_| !live.direct))
+        .collect()
 }
 
 impl Root {

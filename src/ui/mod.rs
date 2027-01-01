@@ -557,6 +557,8 @@ struct TabLaunch {
 struct Live {
     /// Written by [`Root::show_link`] alone.
     link: Link,
+    /// It is of gasho-daemon on its direct way (4rtofl/Gasho.Epic#2164), where there are no plugins and no devices.
+    direct: bool,
     machines: Machines,
     /// The runs of the Reactions, by working server: their posts and the records (4rtofl/Gasho.Epic#823).
     reaction_records: reactions::Records,
@@ -1999,7 +2001,8 @@ impl Root {
             return;
         };
         self.written_belongs_to(&server, cx);
-        if !gasho_gpui::direct::is_direct(&server) {
+        let direct = gasho_gpui::direct::is_direct(&server);
+        if !direct {
             self.set_value(URL, &server, cx);
         }
         self.devices_reset(cx);
@@ -2012,6 +2015,7 @@ impl Root {
         self.message = None;
         self.screen = Screen::Connected(Box::new(Live {
             link: Link::Stopped,
+            direct,
             machines: Machines::default(),
             reaction_records: reactions::Records::default(),
             senju: screens::SenjuOps::default(),
