@@ -1,0 +1,596 @@
+// SPDX-FileCopyrightText: 2027 4rtofl
+//
+// SPDX-License-Identifier: MPL-2.0
+
+//! The server setup over an `ssh` made up here (4rtofl/Gasho.GPUI#1236): it connects to nothing, asks as the real one
+//! does, and runs each script in a home of its own with a made-up curl. Nothing of the person's `~/.ssh` is read.
+
+#![cfg(all(feature = "canary", unix))]
+
+use std::fs;
+use std::os::unix::fs::PermissionsExt;
+use std::path::{Path, PathBuf};
+use std::sync::mpsc;
+
+use gasho_gpui_core::server_setup::hosts::{self, Place};
+use gasho_gpui_core::server_setup::install::{Install, Outcome, Part, State, WINGET};
+use gasho_gpui_core::server_setup::kept;
+use gasho_gpui_core::server_setup::machines::{Edited, Fault, Machines, System};
+use gasho_gpui_core::server_setup::software::{At, Card, Product, Software};
+use gasho_gpui_core::server_setup::ssh::{Answer, Ask, Password, Prompt, Ssh, Target, Trouble, same_fingerprint};
+use gasho_gpui_core::state::SetupTool;
+use gasho_gpui_test_support::temp_dir;
+
+const PRINT: &str = "SHA256:n4Q1dXk7uV0mZr8sYbT2LhEw9cJf3GpA6iKoRz5NvUe";
+const SECRET: &str = "made-up-for-the-test";
+
+/// The made-up `ssh`. What each machine is, is in `machines/<name>`.
+const SSH: &str = r#"#!/usr/bin/env bash
+dir=$(cd "$(dirname "$0")" && pwd)
+printf '%s\n' "$*" >>"$dir/args.log"
+env >>"$dir/env.log"
+user=dev port=22 show=
+while :; do
+  case "$1" in
+    -F|-o) shift 2 ;;
+    -l) user=$2; shift 2 ;;
+    -p) port=$2; shift 2 ;;
+    -G) show=1; shift ;;
+    -T) shift ;;
+    --) shift; break ;;
+    *) echo "unknown option: $1" >&2; exit 255 ;;
+  esac
+done
+name=$1; shift
+if [ -n "$show" ]; then
+  host=$name
+  [ "$name" = build ] && host=192.168.1.20
+  printf 'user %s\nhostname %s\nport %s\nuserknownhostsfile %s\n' "$user" "$host" "$port" "$dir/known_hosts"
+  exit 0
+fi
+known=1 auth=key os=Linux down=
+. "$dir/machines/$name" 2>/dev/null || down=1
+if [ -n "$down" ]; then
+  echo "ssh: connect to host $name port $port: Connection refused" >&2; exit 255
+fi
+if [ "$known" = 0 ] && [ ! -e "$dir/trusted-$name" ]; then
+  answer=$("$SSH_ASKPASS" "The authenticity of host '$name ($name)' can't be established.
+ED25519 key fingerprint is SHA256:n4Q1dXk7uV0mZr8sYbT2LhEw9cJf3GpA6iKoRz5NvUe.
+This key is not known by any other names.
+Are you sure you want to continue connecting (yes/no/[fingerprint])? ")
+  if [ "$answer" != yes ]; then echo "Host key verification failed." >&2; exit 255; fi
+  : >"$dir/trusted-$name"
+fi
+case "$auth" in
+  refused) echo "$user@$name: Permission denied (publickey)." >&2; exit 255 ;;
+  password)
+    for _ in 1 2 3; do
+      answer=$("$SSH_ASKPASS" "$user@$name's password: ") || answer=
+      [ "$answer" = "$(cat "$dir/secret")" ] && break
+      answer=
+      echo "Permission denied, please try again." >&2
+    done
+    if [ -z "$answer" ]; then echo "$user@$name: Permission denied (publickey,password)." >&2; exit 255; fi ;;
+esac
+export HOME="$dir/home/$name" PATH="$dir/bin:$PATH" MACHINE="$name" MACHINE_OS="$os" SETUP_DIR="$dir"
+mkdir -p "$HOME"
+if [ "$os" = Windows ]; then
+  cat >/dev/null
+  if [ "$1" = sh ]; then
+    echo "'sh' is not recognized as an internal or external command," >&2
+    echo "operable program or batch file." >&2
+    exit 1
+  fi
+fi
+exec "$@"
+"#;
+
+/// Asks as this app does when `ssh` runs it, in bash: the app itself is in `tests/server_setup.rs` of the workspace.
+const ASKPASS: &str = r#"#!/usr/bin/env bash
+set -- "$1" $GASHO_SSH_ASKPASS
+exec 3<>"/dev/tcp/127.0.0.1/$2" || exit 1
+printf '%s\n%s\0' "$3" "$1" >&3
+answer=$(cat <&3)
+case "$answer" in y*) printf '%s\n' "${answer#y}" ;; *) exit 1 ;; esac
+"#;
+
+/// gasho's install.sh, and gasho-hub's own answer as it runs. One of `fails-<machine>` cannot fetch gasho-daemon's.
+const CURL: &str = r#"#!/usr/bin/env bash
+for url in "$@"; do case "$url" in http*) break ;; esac; done
+case "$url" in
+  */api/health) [ -e "$HOME/.local/bin/gasho-hub" ] ;;
+  https://gasho.4rtofl.org/hub/install.sh) cp "$SETUP_DIR/hub.sh" "${!#}" ;;
+  https://gasho.4rtofl.org/daemon/install.sh)
+    if [ -e "$SETUP_DIR/fails-$MACHINE" ]; then echo "curl: (6) Could not resolve host" >&2; exit 6; fi
+    cp "$SETUP_DIR/daemon.sh" "${!#}" ;;
+  *) echo "curl: $url" >&2; exit 22 ;;
+esac
+"#;
+
+const HUB_INSTALL: &str = r#"mkdir -p "$HOME/.local/bin"
+cp "$SETUP_DIR/bin/gasho-hub" "$HOME/.local/bin/gasho-hub"
+echo "$MACHINE" >>"$SETUP_DIR/hubs.log"
+"#;
+
+const HUB: &str = r#"#!/usr/bin/env bash
+[ "$1 $2" = "pair --kind" ] || exit 2
+echo "$3" >>"$SETUP_DIR/codes.log"
+echo "registration code: CODE-$(wc -l <"$SETUP_DIR/codes.log" | tr -d ' ')"
+"#;
+
+const DAEMON_INSTALL: &str = r#"[ "$1" = --server ] && [ "$3" = --name ] && [ -n "$GASHO_CODE" ] || exit 2
+echo "$MACHINE $2 $GASHO_CODE" >>"$SETUP_DIR/daemons.log"
+echo "registered \"$4\" (m-$MACHINE) with $2"
+"#;
+
+struct Lan {
+    dir: PathBuf,
+    ssh: Ssh,
+}
+
+impl Drop for Lan {
+    fn drop(&mut self) {
+        fs::remove_dir_all(&self.dir).ok();
+    }
+}
+
+impl Lan {
+    /// The machines, each by its name and what it is.
+    fn new(machines: &[(&str, &str)]) -> Self {
+        let dir = temp_dir("server-setup").canonicalize().unwrap();
+        fs::create_dir(dir.join("machines")).unwrap();
+        fs::create_dir(dir.join("bin")).unwrap();
+        for (name, is) in machines {
+            fs::write(dir.join("machines").join(name), is).unwrap();
+        }
+        let program = |name: &str, text: &str| {
+            let path = dir.join(name);
+            fs::write(&path, text).unwrap();
+            fs::set_permissions(&path, fs::Permissions::from_mode(0o755)).unwrap();
+            path
+        };
+        let mut ssh = Ssh::new(program("askpass", ASKPASS));
+        ssh.program = program("ssh", SSH);
+        ssh.keygen = program("ssh-keygen", "#!/bin/sh\ngrep -q \"^$2 \" \"$4\"\n");
+        ssh.config = Some(dir.join("config"));
+        program("bin/curl", CURL);
+        program("bin/gasho-hub", HUB);
+        program("bin/uname", "#!/bin/sh\necho \"$MACHINE_OS\"\n");
+        program("bin/sw_vers", "#!/bin/sh\necho 26.1\n");
+        program("bin/loginctl", "#!/bin/sh\necho yes\n");
+        program("hub.sh", HUB_INSTALL);
+        program("daemon.sh", DAEMON_INSTALL);
+        fs::write(dir.join("secret"), SECRET).unwrap();
+        Self { dir, ssh }
+    }
+
+    fn connect(&self, name: &str, ask: impl FnMut(Ask) -> Answer) -> Result<String, Trouble> {
+        self.ssh.connect(&place(name, "").target(), ask)
+    }
+
+    fn lines(&self, file: &str) -> Vec<String> {
+        let text = fs::read_to_string(self.dir.join(file)).unwrap_or_default();
+        text.lines().map(str::to_owned).collect()
+    }
+}
+
+fn place(name: &str, os: &str) -> Place {
+    Place {
+        name: None,
+        ssh: name.to_owned(),
+        user: "dev".to_owned(),
+        host: name.to_owned(),
+        port: 22,
+        os: os.to_owned(),
+    }
+}
+
+fn nothing_asked(ask: Ask) -> Answer {
+    panic!("asked {ask:?}")
+}
+
+/// The list with each of `machines` added, by its name and what it runs.
+fn added(machines: &[(&str, &str)]) -> (Machines, Vec<u64>) {
+    let mut list = Machines::default();
+    let ids = (machines.iter())
+        .map(|(name, os)| list.joined(place(name, ""), (*os).to_owned(), false))
+        .collect();
+    (list, ids)
+}
+
+/// Runs what may run until nothing more may, each job on a thread of its own, as the screen does. This app is
+/// registered with every code it is given.
+fn run(install: &mut Install, ssh: &Ssh) -> Vec<(String, String)> {
+    let (ends, ended) = mpsc::channel();
+    let (mut running, mut codes) = (0, Vec::new());
+    loop {
+        for work in install.start() {
+            running += 1;
+            let (ssh, ends) = (ssh.clone(), ends.clone());
+            std::thread::spawn(move || ends.send((work.machine, work.part, work.run(&ssh))));
+        }
+        if running == 0 {
+            return codes;
+        }
+        let (machine, part, end) = ended.recv().unwrap();
+        running -= 1;
+        if let Ok(Outcome::Code { server, code }) = &end {
+            codes.push((server.clone(), code.clone()));
+            install.app_registered(Ok(()));
+        }
+        install.ended(machine, part, end);
+    }
+}
+
+// 完了の条件 3
+#[test]
+fn a_machine_that_takes_a_key_is_connected_to_without_a_question() {
+    let lan = Lan::new(&[("build-01", ""), ("studio", "os=Darwin")]);
+    assert!(lan.connect("build-01", nothing_asked).is_ok());
+    assert_eq!(lan.connect("studio", nothing_asked).as_deref(), Ok("macOS 26.1"));
+}
+
+// 完了の条件 4
+#[test]
+fn a_machine_not_met_before_is_trusted_by_the_person_alone() {
+    let lan = Lan::new(&[("nas", "known=0")]);
+    let mut asked = Vec::new();
+    let refused = lan.connect("nas", |ask| {
+        asked.push(ask);
+        Answer::GiveUp
+    });
+    assert_eq!(refused, Err(Trouble::GivenUp));
+    assert_eq!(asked, [Ask::Fingerprint(PRINT.to_owned())]);
+    assert!(!lan.dir.join("trusted-nas").exists(), "ssh was not told yes");
+
+    assert!(lan.connect("nas", |_| Answer::Trust).is_ok());
+    assert!(lan.connect("nas", nothing_asked).is_ok(), "it is known from then on");
+}
+
+// 完了の条件 5
+#[test]
+fn a_fingerprint_written_is_the_one_shown_or_not() {
+    assert!(same_fingerprint(PRINT, PRINT));
+    assert!(same_fingerprint(&format!("  {} ", &PRINT["SHA256:".len()..]), PRINT));
+    for other in ["", "SHA256:", "yes", &PRINT[..PRINT.len() - 1], &PRINT.to_lowercase()] {
+        assert!(!same_fingerprint(other, PRINT), "{other:?}");
+    }
+}
+
+// 完了の条件 6
+#[test]
+fn a_machine_that_takes_no_password_asks_for_none() {
+    let lan = Lan::new(&[("gpu-01", "auth=refused")]);
+    assert_eq!(lan.connect("gpu-01", nothing_asked), Err(Trouble::Refused));
+}
+
+#[test]
+fn a_password_that_is_not_right_is_asked_for_again_and_a_right_one_is_not() {
+    let lan = Lan::new(&[("studio", "auth=password")]);
+    let mut again = Vec::new();
+    let connected = lan.connect("studio", |ask| {
+        let Ask::Password { again: this } = ask else {
+            panic!("{ask:?}")
+        };
+        again.push(this);
+        // More than one ssh asks for.
+        Answer::Password(Password::new(if again.len() == 5 { SECRET } else { "wrong" }))
+    });
+    assert!(connected.is_ok(), "{connected:?}");
+    assert_eq!(again, [false, true, true, true, true]);
+    let said = lan.ssh.run(&place("studio", "").target(), "echo here\n");
+    assert_eq!(said.as_deref(), Ok("here\n"), "what was answered is kept for the setup");
+}
+
+#[test]
+fn a_machine_that_does_not_answer_says_so() {
+    let lan = Lan::new(&[]);
+    let Err(Trouble::Unreachable(why)) = lan.connect("gone", nothing_asked) else {
+        panic!("it is not there")
+    };
+    assert_eq!(why, "ssh: connect to host gone port 22: Connection refused");
+}
+
+#[test]
+fn what_ssh_asks_is_told_apart() {
+    assert_eq!(Prompt::read("dev@nas's password: "), Prompt::Password);
+    assert_eq!(Prompt::read("(dev@nas) Password: "), Prompt::Password);
+    for other in [
+        "Enter passphrase for key '/home/dev/.ssh/id_ed25519': ",
+        "(dev@nas) Verification code: ",
+        "",
+    ] {
+        assert_eq!(Prompt::read(other), Prompt::Other, "{other:?}");
+    }
+}
+
+// 完了の条件 7
+#[test]
+fn both_machines_and_the_app_are_registered_with_the_relay() {
+    let lan = Lan::new(&[("build-01", ""), ("studio", "os=Darwin auth=password")]);
+    let password = |_| Answer::Password(Password::new(SECRET));
+    lan.connect("studio", password).unwrap();
+    let (list, ids) = added(&[("build-01", "Ubuntu 24.04"), ("studio", "macOS 26.1")]);
+    let relay = list.relay().unwrap();
+    assert_eq!(relay.id, ids[0]);
+    let workers = list.workers().iter().map(|m| (m.id, m.place.clone())).collect();
+    let mut install = Install::new((relay.id, relay.place.clone()), workers);
+    let codes = run(&mut install, &lan.ssh);
+    assert!(install.is_done(), "{:?}", install.jobs());
+    assert_eq!(lan.lines("hubs.log"), ["build-01"]);
+    assert_eq!(codes.len(), 1);
+    assert_eq!(codes[0].0, "http://build-01:7742");
+    let mut kinds = lan.lines("codes.log");
+    kinds.sort();
+    assert_eq!(kinds, ["browser", "machine", "machine"]);
+    let mut daemons: Vec<String> = (lan.lines("daemons.log").iter())
+        .map(|line| line.rsplit_once(' ').unwrap().0.to_owned())
+        .collect();
+    daemons.sort();
+    assert_eq!(
+        daemons,
+        ["build-01 http://127.0.0.1:7742", "studio http://build-01:7742"]
+    );
+    assert_eq!(install.registered(ids[0]), Some("m-build-01"));
+    assert_eq!(install.registered(ids[1]), Some("m-studio"));
+}
+
+// 完了の条件 8
+#[test]
+fn one_machine_that_fails_leaves_the_other_and_is_tried_again_alone() {
+    let lan = Lan::new(&[("build-01", ""), ("gpu-01", "")]);
+    fs::write(lan.dir.join("fails-gpu-01"), "").unwrap();
+    let machines = [
+        (1, place("build-01", "Ubuntu 24.04")),
+        (2, place("gpu-01", "Ubuntu 22.04")),
+    ];
+    let mut install = Install::new(machines[0].clone(), machines.to_vec());
+    run(&mut install, &lan.ssh);
+    let failed: Vec<_> = install
+        .failed()
+        .map(|(job, why)| (job.machine, job.part, why.to_owned()))
+        .collect();
+    let why = "could not fetch https://gasho.4rtofl.org/daemon/install.sh".to_owned();
+    assert_eq!(failed, [(2, Part::Daemon, why)]);
+    assert_eq!(install.jobs().iter().filter(|job| job.state == State::Done).count(), 3);
+
+    fs::remove_file(lan.dir.join("fails-gpu-01")).unwrap();
+    install.again();
+    run(&mut install, &lan.ssh);
+    assert!(install.is_done());
+    assert_eq!(lan.lines("hubs.log").len(), 1, "gasho-hub is not installed again");
+    let daemons = lan.lines("daemons.log");
+    assert_eq!(daemons.iter().filter(|line| line.starts_with("build-01")).count(), 1);
+}
+
+// 完了の条件 9
+#[test]
+fn the_relay_recommended_is_linux_rather_than_windows() {
+    let (list, ids) = added(&[
+        ("desk", "Windows"),
+        ("studio", "macOS 26.1"),
+        ("build-01", "Ubuntu 24.04"),
+    ]);
+    assert_eq!(list.recommended().map(|m| m.id), Some(ids[2]));
+    let (list, ids) = added(&[("desk", "Windows"), ("studio", "macOS 26.1")]);
+    assert_eq!(list.recommended().map(|m| m.id), Some(ids[1]));
+}
+
+#[test]
+fn the_relay_the_person_picks_is_kept() {
+    let (mut list, ids) = added(&[("build-01", "Ubuntu 24.04"), ("desk", "Windows")]);
+    list.pick_relay(ids[1]);
+    assert_eq!(list.relay().map(|m| m.id), Some(ids[1]));
+    let found: Vec<u64> = list.relays("DES").iter().map(|m| m.id).collect();
+    assert_eq!(found, [ids[1]]);
+    let only = list.joined(place("relay", ""), "Debian 13".to_owned(), true);
+    assert_eq!(list.relay().map(|m| m.id), Some(only), "one added for the relay is it");
+    assert!(list.workers().iter().all(|m| m.id != only));
+    assert!(list.shown().all(|m| m.id != only));
+    list.leave(only);
+    assert_eq!(list.relay().map(|m| m.id), Some(ids[0]));
+}
+
+// 完了の条件 10
+#[test]
+fn gasho_hub_is_not_installed_on_windows() {
+    let lan = Lan::new(&[("desk", "os=Windows"), ("build-01", "")]);
+    assert_eq!(lan.connect("desk", nothing_asked).as_deref(), Ok("Windows"));
+    let (mut list, ids) = added(&[("desk", "Windows"), ("build-01", "Ubuntu 24.04")]);
+    list.pick_relay(ids[0]);
+    assert!(list.leaves_windows_out());
+    let workers: Vec<_> = list.workers().iter().map(|m| (m.id, m.place.clone())).collect();
+    assert_eq!(workers.iter().map(|(id, _)| *id).collect::<Vec<_>>(), [ids[1]]);
+    let mut install = Install::new((ids[0], list.relay().unwrap().place.clone()), workers);
+    run(&mut install, &lan.ssh);
+    assert!(install.is_done(), "{:?}", install.jobs());
+    assert!(lan.lines("hubs.log").is_empty(), "the person installs it");
+    assert!(WINGET.starts_with("winget install "));
+}
+
+fn tool(json: &str) -> SetupTool {
+    serde_json::from_str(json).unwrap()
+}
+
+// 完了の条件 11
+#[test]
+fn nothing_is_asked_for_before_its_terms_are_agreed_to() {
+    let mut software = Software::new([(1, "build-01"), (2, "studio")]);
+    software.told(1, vec![tool(r#"{"id":"codex","installed":false}"#)]);
+    software.told(2, vec![tool(r#"{"id":"codex","installed":false}"#)]);
+    let terms = software.terms(Product::Codex, None).unwrap();
+    assert_eq!(terms.machines, [1, 2]);
+    assert!(!terms.product.terms().is_empty());
+    assert!(software.take_wanted(1).is_empty() && software.take_wanted(2).is_empty());
+    assert_eq!(software.card(Product::Codex), Card::Missing);
+
+    software.install(terms.agree());
+    assert_eq!(software.take_wanted(1), [Product::Codex], "what was agreed to alone");
+    assert_eq!(software.card(Product::Codex), Card::Waiting);
+    assert_eq!(software.card(Product::Claude), Card::Missing);
+}
+
+#[test]
+fn what_is_asked_for_waits_for_the_machine_to_tell_what_it_has() {
+    let mut software = Software::new([(1, "build-01")]);
+    software.install(software.terms(Product::Claude, None).unwrap().agree());
+    assert!(software.take_wanted(1).is_empty());
+    software.told(
+        1,
+        vec![tool(
+            r#"{"id":"claude","installed":true,"login":"loginRequired","canLogin":true}"#,
+        )],
+    );
+    assert!(software.take_wanted(1).is_empty(), "it is there already");
+    assert_eq!(software.card(Product::Claude), Card::Login);
+    assert!(software.can_login(1, Product::Claude) && software.has_agent());
+}
+
+#[test]
+fn the_cards_follow_the_machines() {
+    let mut software = Software::new([(1, "build-01"), (2, "studio")]);
+    let all = |state: &str| tool(&format!(r#"{{"id":"qwen","installed":false,"install":{state}}}"#));
+    software.told(1, vec![all(r#"{"state":"downloading"}"#)]);
+    software.told(2, vec![all(r#"{"state":"failed","error":"no space"}"#)]);
+    assert_eq!(software.card(Product::Qwen), Card::Running);
+    software.told_one(1, tool(r#"{"id":"qwen","installed":true,"login":"available"}"#));
+    assert_eq!(software.card(Product::Qwen), Card::Failed);
+    let at: Vec<At> = software.on(Product::Qwen).map(|(_, _, at)| at).collect();
+    assert_eq!(at, [At::Done, At::Failed("no space".to_owned())]);
+    software.again(Product::Qwen);
+    assert_eq!(software.take_wanted(2), [Product::Qwen]);
+    software.answered(2, Product::Qwen, Some("offline".to_owned()));
+    software.told_one(2, tool(r#"{"id":"qwen","installed":false}"#));
+    assert_eq!(software.card(Product::Qwen), Card::Failed);
+
+    software.told_one(
+        1,
+        tool(r#"{"id":"git","installed":false,"manualCommand":"sudo apt-get install -y git"}"#),
+    );
+    assert_eq!(software.manual(Product::Git), [1]);
+    software.told_one(1, tool(r#"{"id":"git","installed":true,"identity":{"name":"Dev"}}"#));
+    assert_eq!(software.owes(Product::Git), [1]);
+}
+
+// 完了の条件 13
+#[test]
+fn the_password_is_left_nowhere() {
+    let lan = Lan::new(&[("studio", "auth=password"), ("nas", "auth=password known=0")]);
+    let mut list = Machines::default();
+    for name in ["studio", "nas"] {
+        let os = lan.connect(name, |ask| match ask {
+            Ask::Fingerprint(_) => Answer::Trust,
+            Ask::Password { .. } => Answer::Password(Password::new(SECRET)),
+        });
+        list.joined(place(name, ""), os.unwrap(), false);
+    }
+    let config = lan.dir.join("gasho").join("gpui-canary.json");
+    kept::save(&config, list.kept()).unwrap();
+    assert!(!config.exists(), "the app is as new as it was");
+    assert_eq!(kept::load(&config).len(), 2);
+    assert_eq!(
+        fs::metadata(kept::path(&config)).unwrap().permissions().mode() & 0o777,
+        0o600
+    );
+    let machines: Vec<_> = list.workers().iter().map(|m| (m.id, m.place.clone())).collect();
+    let mut install = Install::new(machines[0].clone(), machines);
+    run(&mut install, &lan.ssh);
+    assert!(install.is_done(), "{:?}", install.jobs());
+
+    // Every file: the settings, the arguments and the environment ssh was run with, what the scripts left. The made-up
+    // machines' own is where they look up what is right.
+    let mut looked_at = 0;
+    each_file(&lan.dir, &mut |path| {
+        if path != lan.dir.join("secret") {
+            looked_at += 1;
+            let text = String::from_utf8_lossy(&fs::read(path).unwrap()).into_owned();
+            assert!(!text.contains(SECRET), "{}", path.display());
+        }
+    });
+    assert!(looked_at > 12 && !lan.lines("args.log").is_empty() && !lan.lines("env.log").is_empty());
+    assert_eq!(format!("{:?}", Password::new(SECRET)), "Password(…)");
+}
+
+fn each_file(dir: &Path, look: &mut dyn FnMut(&Path)) {
+    for entry in fs::read_dir(dir).unwrap() {
+        let path = entry.unwrap().path();
+        if path.is_dir() {
+            each_file(&path, look)
+        } else {
+            look(&path)
+        }
+    }
+}
+
+#[test]
+fn the_machines_met_before_are_listed() {
+    let lan = Lan::new(&[]);
+    let home = lan.dir.join("home");
+    fs::create_dir(&home).unwrap();
+    fs::write(
+        lan.dir.join("config"),
+        "Host build\n  HostName 192.168.1.20\nHost *.lan never-met\n",
+    )
+    .unwrap();
+    let met = "192.168.1.20 ssh-ed25519 A\nstudio.local ssh-ed25519 A\n[nas]:2222 ssh-ed25519 A\n\
+               github.com ssh-ed25519 A\n|1|a|b ssh-ed25519 A\n";
+    fs::write(lan.dir.join("known_hosts"), met).unwrap();
+    let known = hosts::known(&lan.ssh, &home);
+    let listed: Vec<_> = known.iter().map(|place| (place.shown(), place.address())).collect();
+    assert_eq!(
+        listed,
+        [
+            ("build", "dev@192.168.1.20".to_owned()),
+            ("studio.local", "dev@studio.local".to_owned()),
+            ("nas", "dev@nas:2222".to_owned()),
+        ]
+    );
+    assert_eq!(
+        known[0].target(),
+        Target {
+            name: "build".to_owned(),
+            user: Some("dev".to_owned()),
+            port: Some(22)
+        }
+    );
+}
+
+#[test]
+fn what_the_person_writes_of_a_machine_is_checked() {
+    let (mut list, ids) = added(&[("build-01", "Ubuntu 24.04"), ("studio", "macOS 26.1")]);
+    assert_eq!(list.write("", "nas", ""), Err(Fault::NoNameOrHost));
+    assert_eq!(list.write("nas", "dev@", ""), Err(Fault::NoNameOrHost));
+    assert_eq!(
+        list.write("nas", "-oProxyCommand=x", ""),
+        Err(Fault::NoNameOrHost),
+        "no option of ssh's"
+    );
+    for port in ["0", "65536", "+22", "ssh"] {
+        assert_eq!(list.write("nas", "nas", port), Err(Fault::Port), "{port}");
+    }
+    assert_eq!(
+        list.write("b", "build-01", ""),
+        Err(Fault::Added("build-01".to_owned()))
+    );
+    let written = list.write(" nas ", "admin@192.168.1.50", "2222").unwrap();
+    assert_eq!((written.name.as_str(), written.host.as_str()), ("nas", "192.168.1.50"));
+    assert_eq!((written.user.as_deref(), written.port), (Some("admin"), Some(2222)));
+
+    let id = ids[0];
+    assert_eq!(list.edit(id, "b", "", "build-01", "22"), Err(Fault::NoUserOrHost));
+    assert_eq!(
+        list.edit(id, "b", "dev", "studio", "22"),
+        Err(Fault::Listed("studio".to_owned()))
+    );
+    assert_eq!(
+        list.edit(id, "b", "dev", "build-01", "22"),
+        Ok(Edited { rejoin: false })
+    );
+    assert!(list.get(id).unwrap().added && list.get(id).unwrap().place.shown() == "b");
+    assert_eq!(
+        list.edit(id, "b", "root", "build-01", "22"),
+        Ok(Edited { rejoin: true })
+    );
+    assert!(!list.get(id).unwrap().added, "it is connected to again");
+    assert_eq!(list.get(id).unwrap().system(), System::Linux);
+}
