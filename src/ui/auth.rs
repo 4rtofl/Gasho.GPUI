@@ -268,6 +268,7 @@ pub fn render(root: &Root, screen: &Screen, idle: bool, cx: &Context<Root>) -> A
                     pair.into_any_element()
                 }
             })
+            .children(trial::under_register(root, idle, cx))
             .child(
                 div()
                     .flex()

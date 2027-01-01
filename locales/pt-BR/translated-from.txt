@@ -131,6 +131,10 @@ app-connecting 10c53818 3c3ef6a7
 app-connects-to e58c0232 7568827b
 app-desktop-comment 0fba5dbb 87e20d6a
 app-device-name e5a0abde 476e0a5c
+app-direct-back f2d2aa01 0860a9bd
+app-direct-moved 9020ec92 976f61fc
+app-direct-not-registered 0d9fa6a3 1b5e454f
+app-direct-registers-both 890b7442 9b356feb
 app-file-not-saved e9023cb9 6f3b8131
 app-file-saved 4cbd1617 a9bbbcd5
 app-filter-conversations d7dd7430 6b94fdbb
@@ -826,6 +830,9 @@ devices-codex-old 9b43e9d3 e44756b0
 devices-db-failed aba026a2 2cd70c02
 devices-db-failing 0ea9f658 60587240
 devices-db-failing-note 30e1ffeb abe4e341
+devices-direct-note 3b50b4f6 b88740d4
+devices-direct-register 2068629d a16e63f0
+devices-direct-state 77ae84c5 100381f4
 devices-does-not-check 299ef03f a0b82f46
 devices-gave-up 247089dc cfa6d4a7
 devices-goes-back 463e594b ed5d92c9

@@ -196,3 +196,9 @@ devices-register-copy = 登録コードをコピー
 ## Claude Codes started outside Gasho (src/outside.rs)
 
 devices-outside-ended = { $count } 件の会話の Claude Code を終了しました。タブの左の過去の会話から、Gasho で開き直せます。
+
+## On gasho-daemon’s direct way, with no Gasho server (4rtofl/Gasho.Epic#2164)
+
+devices-direct-state = gasho-daemon に直接接続
+devices-direct-note = プラグインや Senju を使うとき、ほかの端末からも使うときは、Gasho サーバーに登録します。
+devices-direct-register = Gasho サーバーに登録

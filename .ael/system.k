@@ -202,6 +202,8 @@ impl.Bind(ref.component("hub_client")) {
     owns = [
         impl.glob("crates/core/src/auth_session.rs", purpose = "認証の寿命と世代。前の認証の応答を捨てる")
         impl.glob("crates/core/src/connection_controller.rs", purpose = "接続のライフサイクルの状態機械と、gasho-hub の場所を答える口（HubEndpointProvider）")
+        impl.glob("crates/core/src/direct.rs", purpose = "gasho-daemon の直接の通り道（Unix ソケット）を探し、HTTP と /ws/client をそこへ通す。Gasho Canary だけ")
+        impl.glob("crates/core/src/no_direct.rs", purpose = "直接の通り道が無いとき（Gasho・Windows・wasm32）の、同じ口")
         impl.glob("crates/core/src/http.rs")
         impl.glob("crates/core/src/http/**")
         impl.glob("crates/core/src/hub.rs")

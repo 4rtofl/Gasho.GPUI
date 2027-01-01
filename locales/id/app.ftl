@@ -313,6 +313,10 @@ app-page-version = Versi gashoHost tidak cocok (halaman web: { $page }, aplikasi
 app-page-stopped = Aplikasi berhenti: { $error }
 app-page-no-reason = Halaman web tidak memberikan alasan
 app-page-no-answer = Halaman web tidak merespons
+app-direct-registers-both = gasho-daemon di mesin ini juga didaftarkan, dan grup serta pengaturan tetap ada.
+app-direct-back = Pakai tanpa mendaftar
+app-direct-moved = gasho-daemon di mesin ini telah didaftarkan ke server Gasho. Daftarkan juga perangkat ini untuk melanjutkan.
+app-direct-not-registered = Gagal mendaftarkan gasho-daemon di mesin ini: { $error }
 
 ## Errors of the app of Android that holds this app (src/android_host.rs)
 

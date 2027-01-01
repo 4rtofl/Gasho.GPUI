@@ -328,6 +328,10 @@ app-page-version = Версії gashoHost не збігаються (сторі�
 app-page-stopped = Застосунок перестав працювати: { $error }
 app-page-no-reason = Сторінка не повідомила причину
 app-page-no-answer = Сторінка не відповіла
+app-direct-registers-both = Разом із застосунком реєструється і gasho-daemon на цьому комп’ютері; заголовки й налаштування збережуться.
+app-direct-back = Користуватися без реєстрації
+app-direct-moved = gasho-daemon на цьому комп’ютері зареєстровано на сервері Gasho. Зареєструйте й цей пристрій, щоб продовжити з того самого місця.
+app-direct-not-registered = Не вдалося зареєструвати gasho-daemon на цьому комп’ютері: { $error }
 
 ## Errors of the app of Android that holds this app (src/android_host.rs)
 
