@@ -73,6 +73,12 @@ description: Gasho.GPUI の画面に出す文（ボタン・見出し・説明�
 - ボタンと見出しには、終わりのピリオドを付けません。説明とエラーの文には付けます
 - 「〜できませんでした」は `Couldn’t …`、「〜できません」は `Can’t …` にします。アポストロフィーは `’`、引用符は `“ ”` を使います
 
+### toki pona
+
+- [toki pona の用語集](../../../locales/tok/glossary.md)の「単語」と「名前」だけで書きます。ほかの単語を使うと、検査が落ちます。日本語の文にラテン文字で書いてある名前（worktree・GitHub など）は、そのまま書けます
+- 用語集に無い用語は、単語を組み合わせて言います。単語や名前の一覧に足して通しません
+- 許可と拒否、停止と削除のように、押し間違えると困る操作は、用語集のとおりに別の言い方にします
+
 ### アラビア語・ヘブライ語
 
 - 数の形は、アラビア語が `[one]`・`[two]`・`[few]`・`[many]`・`*[other]`、ヘブライ語が `[one]`・`[two]`・`*[other]` です。`[one]` と `[two]` は、数字を出さずに語で書いてかまいません（`جلسة واحدة`・`جلستان`）
@@ -100,7 +106,8 @@ description: Gasho.GPUI の画面に出す文（ボタン・見出し・説明�
 5. `crates/core/src/i18n.rs` の `mod canary` に `language!` で足し、`crates/core/src/trial/canary.rs` の `LANGUAGES` に、その言語での名前の順に並べます
 6. `crates/core/src/working/phrases.txt` の終わりに、作業中に出る語（「考え中」など）を足します。先頭の 6 言語の並びは変えません（日本語の画面が、その並びで選びます）
 7. OS の言語のタグが、地域や文字の種類で分かれるときは、`crates/core/src/i18n.rs` の `as_named_here` に足します
-8. アプリのフォントに無い文字は、macOS と Windows では OS のフォントで出ます。中国語のように、日本語の字形で出てしまう言語は、`src/ui/fonts.rs` の `of_the_os` に OS のフォントを足します
-9. ページで動く Gasho Canary は OS のフォントを使えません。アプリのフォントにその言語の文字が無いと、`src/ui/fonts.rs` の試験 `the_fonts_of_the_web_have_every_symbol_the_app_draws` が落ちます。フォントは足さず、`crates/core/src/trial/canary.rs` の `NOT_ON_WEB` にタグを足し、`LANGUAGES` のその行に `#[cfg(not(target_family = "wasm"))]` を付けます
+8. アプリのフォントに無い文字は、macOS と Windows では OS のフォントで出ます。中国語のように、日本語の字形で出てしまう言語は、`crates/ui-kit/src/fonts.rs` の `of_the_os` に OS のフォントを足します
+9. ページで動く Gasho Canary は OS のフォントを使えません。アプリのフォントにその言語の文字が無いと、`src/ui/settings/language/font_tests.rs` の試験 `the_fonts_of_the_web_have_every_letter_of_the_languages_offered_there` が落ちます。フォントは足さず、`crates/core/src/trial/canary.rs` の `NOT_ON_WEB` にタグを足し、`LANGUAGES` のその行に `#[cfg(not(target_family = "wasm"))]` を付けます
+10. 使える単語が決まっている言語は、`locales/<タグ>/glossary.md` の `## 単語` と `## 名前` に並べます。並べると、ほかの単語を使った訳で検査が落ちます
 
 検査は `locales/` のフォルダーを読むので、変えずに済みます。`crates/core/src/working/phrases.txt` は検査が見ないので、忘れると英語で出ます。

@@ -12,8 +12,9 @@
 //! (`word.rs`, `powerpoint.rs`), goes on to draw its pages as they come into view (`pages.rs`, `page_pane.rs`). Closing
 //! the Viewer stops both. A video is played while its bytes are read, a part at a time (`video.rs`).
 //!
-//! A text that is also drawn as what it says, as a CSV is as a table and a JSON as a tree, is drawn so in the file
-//! panel too (`views.rs`).
+//! A text that is also drawn as what it says, as a CSV is as a table and a JSON as a tree, is drawn so in the file panel
+//! too (`views.rs`). A Mermaid's diagram is also drawn in the texts that have one (`diagram_fence.rs`), and opens over the
+//! window from them.
 
 mod ansi;
 mod archive;
@@ -22,6 +23,9 @@ mod audio;
 mod book;
 mod csv;
 mod database;
+mod diagram;
+mod diagram_fence;
+mod diagram_pane;
 mod doc;
 mod epub;
 mod excel;
@@ -36,6 +40,7 @@ mod local;
 mod mail;
 mod mail_pane;
 mod memory;
+mod mermaid;
 mod model;
 mod model_pane;
 mod notebook;
@@ -65,6 +70,7 @@ mod word;
 
 use std::path::Path;
 use std::process::Command;
+use std::rc::Rc;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 
@@ -77,13 +83,16 @@ use gasho_gpui::i18n;
 use gasho_gpui::image_view::is_previewed_image;
 use gasho_gpui::state::TranscriptBlock;
 use gpui::{
-    AnyElement, App, Canvas, Context, Div, Entity, FontWeight, KeyDownEvent, Keystroke, MouseDownEvent, MouseUpEvent,
-    Pixels, Rgba, ScrollHandle, SharedString, Size, Task, Window, canvas, div, prelude::*, px, rgba,
+    AnyElement, App, Canvas, Context, Div, Entity, FocusHandle, FontWeight, KeyDownEvent, Keystroke, MouseDownEvent,
+    MouseUpEvent, Pixels, Rgba, ScrollHandle, SharedString, Size, Task, Window, canvas, div, prelude::*, px, rgba,
 };
 
 use self::archive_pane::ArchivePane;
 use self::book::BookPane;
 use self::database::DatabasePane;
+use self::diagram::Drawing;
+use self::diagram_fence::Fences;
+use self::diagram_pane::DiagramPane;
 use self::font_pane::FontPane;
 use self::formats::{Contents, Format, LARGE_TEXT, MAX_TEXT, Reads, is_model, is_text_name, kind};
 use self::grid::{Keys, TablePane};
@@ -102,7 +111,7 @@ use self::video::VideoPane;
 use self::views::{View, only_text};
 use super::anim::HoverColorsExt;
 use super::dock_panel::panel_button;
-use super::files_panel::view_options_on_viewer;
+use super::files_panel::{Files, view_options_on_viewer};
 use super::focus_ring::{Acts, acted, button_pressed, kept_down, watch_pointer};
 use super::input::TextInput;
 use super::scrollbar::ScrollbarsExt;
@@ -113,6 +122,10 @@ use super::{
     Detail, Popover, Root, Screen, SidePanel, enter, icons::icon, reading, rich_text, tooltip, trial, window_controls,
 };
 
+pub(super) use self::diagram_fence::{
+    had_keys as fence_had_keys, hold as hold_fences, hold_box as hold_boxed_fences, panel_drawn,
+    render as render_fence, saved as diagram_saved,
+};
 pub(super) use self::views::PanelView;
 
 /// What writes the file to the path it is given, once it is moved to a thread of its own.
@@ -171,13 +184,19 @@ pub(super) fn watch_buttons(root: &Entity<Root>) -> AnyElement {
 #[derive(Default)]
 pub(super) struct FileViewing {
     open: Option<FileViewer>,
-    /// The files that hold the one open, the first opened first: closing it goes back to the last.
+    /// The files that hold the one open, or whose text the diagram open is of, the first opened first: closing it goes
+    /// back to the last.
     under: Vec<FileViewer>,
     /// The image opened from the file open, by its key among the images of the conversation.
     image: Option<String>,
     /// The control to give the keys to: the one that opened what has closed, or the first of an image that has come.
     to_focus: Option<SharedString>,
     panel: Option<PanelFile>,
+    /// The diagrams in its texts.
+    fences: Fences,
+    /// What had the keys in the file shown again as a diagram of its text closed ([`close_inner`]), until it has them
+    /// again.
+    back_to: Option<FocusHandle>,
     /// The first pictures of the videos in the conversation.
     covers: video::Covers,
     /// How much the person had done ([`Acts`]) as the file panel was asked for its file.
@@ -207,10 +226,10 @@ enum PanelFileAt {
     Readable,
 }
 
-/// A file open over the whole window.
+/// A file open over the whole window, or a diagram of a text or of the file panel.
 struct FileViewer {
-    /// Where it is on the working server, and what it is called.
-    path: String,
+    /// Where the file is on the working server: a diagram opened by itself is none to save or to open elsewhere.
+    path: Option<String>,
     name: String,
     /// What takes it out of the file that holds it, whose path its own begins with: it is on no server by itself.
     inner: Option<InnerFile>,
@@ -221,11 +240,22 @@ struct FileViewer {
     stop: Arc<AtomicBool>,
     /// It is being saved for another app to open.
     opening: bool,
-    /// What came of 「別のアプリで開く」 and of 「保存」, the last time each was pressed for this file. The conversation says
-    /// it as well, but one thing at a time, of any file and of whatever else it has to say.
+    /// What came of 「別のアプリで開く」 and of 「保存」, the last time each was pressed for this file, or of saving a
+    /// diagram. The conversation says it as well, but one thing at a time, of any file and of whatever else it has to say.
     opened: Option<Outcome>,
     saved: Option<Outcome>,
+    /// Whether a diagram opened by itself is shown as its text; a file is as the file panel shows one.
+    source: Option<bool>,
+    /// Of a diagram opened from the text of the file under it.
+    over: Option<Over>,
     _reading: Task<()>,
+}
+
+/// What the file under a diagram of its text gets back as that closes: the parts the keys come to there, which have
+/// where the code of a Markdown is scrolled to, and what had the keys before it opened.
+struct Over {
+    stops: Stops,
+    opener: Option<FocusHandle>,
 }
 
 /// What the press of a button came to, or why it failed, in words.
@@ -295,6 +325,11 @@ impl Drop for FileViewer {
 }
 
 impl FileViewer {
+    /// Whether what is also drawn as what it says is shown as its text.
+    fn source(&self, files: &Files) -> bool {
+        self.source.unwrap_or(files.source)
+    }
+
     /// The file's kind and its size, and what files it holds.
     fn facts(&self) -> String {
         let mut facts = vec![kind(&self.name)];
@@ -342,9 +377,18 @@ fn read_file(
     match format.reads {
         Reads::Whole(_) => {
             let bytes = Arc::new(bytes);
-            reader::read(command(), bytes.clone(), reader::WITHIN, &stop)
-                .map(|contents| ReadFile::Whole(contents, bytes))
-                .map_err(|failure| failure.said().into_owned())
+            let contents = reader::read(command(), bytes.clone(), reader::WITHIN, &stop).or_else(|failure| {
+                // A Mermaid's text is there to be shown whatever comes of drawing it.
+                let text = (format.id == mermaid::FORMAT).then(|| formats::text(bytes.to_vec()));
+                match text {
+                    Some(Contents::Text(text)) => Ok(Contents::OnlyText {
+                        text,
+                        why: diagram::not_drawn(&failure),
+                    }),
+                    _ => Err(failure.said().into_owned()),
+                }
+            });
+            contents.map(|contents| ReadFile::Whole(contents, bytes))
         }
         Reads::Pages(_) => {
             pages::open(command, bytes, reader::WITHIN, stop).map(|(pages, sizes)| ReadFile::Pages(pages, sizes))
@@ -458,19 +502,19 @@ pub(super) fn text_focused(root: &Root, window: &Window, cx: &App) -> bool {
         return false;
     };
     let files = &root.dock.read(cx).files;
-    let source = files.source;
     match &detail.file_viewing.open {
         Some(viewer) => match &viewer.stage {
             Stage::Book(pane) => pane.is_focused(window),
             Stage::Pages(pane) => pane.is_focused(window),
             Stage::Mail(pane) => pane.text().is_some_and(|text| text.is_focused(window)),
             stage => {
+                let source = viewer.source(files);
                 stage.text(source).is_some_and(|pane| pane.is_focused(window))
                     || stage.view(source).is_some_and(|view| view.text_focused(window))
             }
         },
         None => {
-            !source
+            !files.source
                 && !detail.viewing()
                 && matches!(root.panel, SidePanel::File { .. })
                 // Nor while the text is edited.
@@ -484,14 +528,13 @@ pub(super) fn text_focused(root: &Root, window: &Window, cx: &App) -> bool {
 pub(super) fn field<'a>(root: &'a Root, cx: &'a App) -> Option<&'a Entity<TextInput>> {
     let detail = root.detail_ref()?;
     let files = &root.dock.read(cx).files;
-    let source = files.source;
     let view = match &detail.file_viewing.open {
         Some(viewer) => match &viewer.stage {
             Stage::Font(_, field) => return Some(field),
-            stage => stage.view(source),
+            stage => stage.view(viewer.source(files)),
         },
         None => files.view.view().filter(|_| {
-            !source
+            !files.source
                 && !detail.viewing()
                 && matches!(root.panel, SidePanel::File { .. })
                 // Nor while the text is edited.
@@ -506,7 +549,7 @@ pub(super) fn picked_text(root: &Root, cx: &App) -> Option<String> {
     let viewing = &root.detail_ref()?.file_viewing;
     let viewer = viewing.open.as_ref()?;
     let files = &root.dock.read(cx).files;
-    if let Some(pane) = viewer.stage.text(files.source) {
+    if let Some(pane) = viewer.stage.text(viewer.source(files)) {
         return pane.picked(draws_markdown(&viewer.name, files), files.wrap);
     }
     if let Stage::Mail(pane) = &viewer.stage {
@@ -514,24 +557,42 @@ pub(super) fn picked_text(root: &Root, cx: &App) -> Option<String> {
         let seen = viewing.image.is_none().then(|| pane.text()).flatten();
         return seen?.picked(false, true);
     }
-    if let Some(text) = viewer.stage.view(files.source).and_then(|view| view.picked(cx)) {
+    if let Some(text) = viewer.stage.view(viewer.source(files)).and_then(|view| view.picked(cx)) {
         return Some(text);
     }
     // An empty cell leaves what was copied before.
-    Some(viewer.stage.table(files.source)?.read(cx).picked_text().to_owned()).filter(|text| !text.is_empty())
+    Some(
+        viewer
+            .stage
+            .table(viewer.source(files))?
+            .read(cx)
+            .picked_text()
+            .to_owned(),
+    )
+    .filter(|text| !text.is_empty())
 }
 
 /// Closes the file open and those that hold it.
 pub(super) fn close(detail: &mut Detail) {
     close_image(detail);
-    detail.file_viewing.open = None;
-    detail.file_viewing.under.clear();
-    detail.file_viewing.to_focus = None;
+    let viewing = &mut detail.file_viewing;
+    let over = (viewing.open.take()).and_then(|mut viewer| viewer.over.take());
+    viewing.under.clear();
+    viewing.to_focus = None;
+    viewing.back_to = None;
+    if let Some(over) = over {
+        detail.viewer_opener = over.opener;
+    }
 }
 
 /// The control in the Viewer to give the keys to, once: [`FileViewing::to_focus`].
 pub(super) fn take_focus(detail: &mut Detail) -> Option<SharedString> {
     detail.file_viewing.to_focus.take()
+}
+
+/// What the keys go back to, once, in the file shown again as a diagram of its text closed.
+pub(super) fn back_to(detail: &mut Detail) -> Option<FocusHandle> {
+    detail.file_viewing.back_to.take()
 }
 
 /// Whether what is open is a video that takes the whole screen.
@@ -599,7 +660,7 @@ impl Root {
         // Where the code of a Markdown is scrolled to is kept with them, by its place in the text alone.
         detail.viewer_stops = Stops::default();
         detail.file_viewing.open = Some(FileViewer {
-            path,
+            path: Some(path),
             name,
             inner: None,
             size,
@@ -608,16 +669,84 @@ impl Root {
             opening: false,
             opened: None,
             saved: None,
+            source: None,
+            over: None,
             _reading: reading,
         });
-        // They are drawn over the Viewer: the sidebar of a narrow window, the usage details, the bubble, and the card of
-        // a number, open or about to be.
+        self.close_over_viewer(cx);
+    }
+
+    /// The Viewer opens: what is drawn over it closes. The sidebar of a narrow window, the usage details, the bubble, and
+    /// the card of a number, open or about to be.
+    fn close_over_viewer(&mut self, cx: &mut Context<Self>) {
         self.close_drawer(cx);
         self.close_popover(cx);
         self.close_bubble(cx);
         rich_text::close_card(cx);
         tooltip::cover(true, cx);
         cx.notify();
+    }
+
+    /// Opens a diagram drawn elsewhere, called `name`, over the whole window: also over the file open in the Viewer, whose
+    /// text it is in.
+    fn open_diagram(&mut self, drawing: Arc<Drawing>, name: SharedString, cx: &mut Context<Self>) {
+        let text = Box::new(TextPane::new(&drawing.text, cx));
+        let stops = Stops::default();
+        let view = Self::viewed_diagram(drawing, name.clone(), stops.clone(), cx);
+        let Some(detail) = self.detail_mut() else {
+            return;
+        };
+        let over = match detail.file_viewing.open.take() {
+            Some(viewer) => {
+                detail.file_viewing.under.push(viewer);
+                // What a plugin was asked over the file does not close the diagram.
+                detail.viewing_now = Rc::default();
+                Some(Over {
+                    stops: detail.viewer_stops.clone(),
+                    // The keys go to the diagram's controls as to those of any file that opens.
+                    opener: detail.viewer_opener.take(),
+                })
+            }
+            None => {
+                detail.stop_viewing();
+                None
+            }
+        };
+        detail.viewer_stops = stops;
+        detail.file_viewing.open = Some(FileViewer {
+            path: None,
+            name: name.to_string(),
+            inner: None,
+            size: None,
+            stage: Stage::Drawn(view, Some(text)),
+            stop: Arc::default(),
+            opening: false,
+            opened: None,
+            saved: None,
+            // It is the diagram that was pressed, also where files are shown as their text.
+            source: Some(false),
+            over,
+            _reading: Task::ready(()),
+        });
+        self.close_over_viewer(cx);
+    }
+
+    /// `drawing`, drawn in the Viewer, whose parts the keys come to are `stops`.
+    fn viewed_diagram(drawing: Arc<Drawing>, name: SharedString, stops: Stops, cx: &mut Context<Self>) -> View {
+        let root = cx.weak_entity();
+        let place = Place { stops, within: None };
+        View::Diagram(cx.new(|cx| DiagramPane::new(drawing, name, root, place, cx)))
+    }
+
+    /// Shows what the Viewer has as its text (`source`) or as what it says: a file's is as the file panel shows it too.
+    pub(super) fn set_viewed_source(&mut self, source: bool, cx: &mut Context<Self>) {
+        let viewer = (self.detail_mut()).and_then(|detail| detail.file_viewing.open.as_mut());
+        if let Some(shown) = viewer.and_then(|viewer| viewer.source.as_mut()) {
+            *shown = source;
+            cx.notify();
+        } else {
+            self.set_file_source(source, cx);
+        }
     }
 
     fn read_viewed_file(
@@ -744,6 +873,12 @@ impl Root {
                 };
                 Stage::Drawn(View::json(document, place, cx), text)
             }
+            Ok(ReadFile::Whole(Contents::Mermaid(diagram), _)) => {
+                let text = Box::new(TextPane::new(&diagram.text, cx));
+                let name = SharedString::from(viewer.name.clone());
+                let view = Self::viewed_diagram(Drawing::new(diagram), name, keys.stops, cx);
+                Stage::Drawn(view, Some(text))
+            }
             Ok(ReadFile::Whole(Contents::Notebook(notebook), _)) => {
                 let text = notebook.text().map(|text| Box::new(TextPane::new(text, cx)));
                 let place = Place {
@@ -797,8 +932,10 @@ impl Root {
 
     /// The text open, a file's own or a mail's, also that of a file that may be drawn as what it says.
     fn viewed_text(&mut self, cx: &App) -> Option<&mut TextPane> {
-        let source = self.dock.read(cx).files.source;
-        match &mut self.detail_mut()?.file_viewing.open.as_mut()?.stage {
+        let shown = self.dock.read(cx).files.source;
+        let viewer = self.detail_mut()?.file_viewing.open.as_mut()?;
+        let source = viewer.source.unwrap_or(shown);
+        match &mut viewer.stage {
             Stage::Text(pane) | Stage::OnlyText(_, pane) => Some(pane.as_mut()),
             Stage::Drawn(_, pane) if source => pane.as_deref_mut(),
             Stage::Mail(pane) => pane.text_mut(),
@@ -831,8 +968,9 @@ impl Root {
     /// scroll it scroll a font, while no part of that takes them: whether `keystroke` was one of them.
     pub(super) fn viewed_view_key(&mut self, keystroke: &Keystroke, window: &Window, cx: &mut Context<Self>) -> bool {
         let on_button = self.presses_in_viewer("space", window);
-        let source = self.dock.read(cx).files.source;
+        let files = &self.dock.read(cx).files;
         let viewer = (self.detail_ref()).and_then(|detail| detail.file_viewing.open.as_ref());
+        let source = viewer.is_some_and(|viewer| viewer.source(files));
         let taken = match viewer.map(|viewer| &viewer.stage) {
             Some(Stage::Font(pane, _)) => scroll_by_keystroke(&pane.read(cx).scroll, keystroke, on_button),
             Some(stage) => (stage.view(source)).is_some_and(|view| view.key(keystroke, on_button, cx)),
@@ -861,7 +999,7 @@ impl Root {
     /// The table shown, whatever file it is of.
     fn viewed_table(&self, cx: &App) -> Option<&Entity<TablePane>> {
         let viewer = self.detail_ref()?.file_viewing.open.as_ref()?;
-        viewer.stage.table(self.dock.read(cx).files.source)
+        viewer.stage.table(viewer.source(&self.dock.read(cx).files))
     }
 
     /// The keys that pick another cell of the table, whatever has the focus while the Viewer is open: whether `keystroke`
@@ -883,7 +1021,10 @@ impl Root {
         let Some(viewer) = &detail.file_viewing.open else {
             return;
         };
-        let (path, name, inner) = (viewer.path.clone(), viewer.name.clone(), viewer.inner.clone());
+        let Some(path) = viewer.path.clone() else {
+            return;
+        };
+        let (name, inner) = (viewer.name.clone(), viewer.inner.clone());
         match inner {
             Some(file) => self.save_inner_file(&file, path, &name, cx),
             None => {
@@ -904,7 +1045,10 @@ impl Root {
         if viewer.opening || !viewer.opens_elsewhere() {
             return;
         }
-        let (path, name, stop) = (viewer.path.clone(), viewer.name.clone(), viewer.stop.clone());
+        let Some(path) = viewer.path.clone() else {
+            return;
+        };
+        let (name, stop) = (viewer.name.clone(), viewer.stop.clone());
         let (machine, session_id) = (
             detail.transcript().machine.clone(),
             detail.transcript().session_id.clone(),
@@ -912,7 +1056,7 @@ impl Root {
         let save: SaveTo = match &viewer.inner {
             Some(file) => Box::new(file.saving()),
             None => {
-                let Some(remote) = self.remote(&viewer.path) else {
+                let Some(remote) = self.remote(&path) else {
                     return;
                 };
                 Box::new(move |to: &Path| remote.save(to))
@@ -1242,7 +1386,7 @@ pub(super) fn render(root: &Root, online: bool, window: Size<Pixels>, cx: &Conte
                 .child(
                     div()
                         .id("file-viewer-title")
-                        .tooltip(tooltip::text_on_viewer(viewer.path.clone()))
+                        .when_some(viewer.path.clone(), |b, path| b.tooltip(tooltip::text_on_viewer(path)))
                         .flex_1()
                         .min_w_0()
                         .truncate()
@@ -1316,7 +1460,7 @@ fn render_stage(
         .border_color(border())
         .text_color(FOREGROUND());
     let files = &root.dock.read(cx).files;
-    let source = files.source;
+    let source = viewer.source(files);
     if let Some(view) = viewer.stage.view(source) {
         return stage.bg(SURFACE()).child(view.drawn());
     }
@@ -1325,10 +1469,14 @@ fn render_stage(
             Stage::OnlyText(why, _) => Some(only_text(why)),
             _ => None,
         };
+        let text = pane.render(&viewer.name, files, detail, cx).into_any_element();
+        // The text of a diagram opened from another comes over that one, which stays as it is.
+        let name = if viewer.path.is_some() { "viewer" } else { "diagram" };
         return stage
             .bg(SURFACE())
             .children(why.map(|why| why.px_3().py_2().border_b_1().border_color(border())))
-            .child(pane.render(&viewer.name, files, detail, cx));
+            .child(hold_fences(detail, name, Some(&pane.scroll), px(0.)))
+            .child(text);
     }
     let said = match &viewer.stage {
         Stage::Sound(pane) => return stage.bg(SURFACE()).child(pane.render(&detail.viewer_stops, cx)),
@@ -1414,20 +1562,24 @@ fn render_info(
 ) -> impl IntoElement + use<> {
     // The bytes of a file held by another are here already.
     let online = online || viewer.inner.is_some();
-    // Whether it has a text to be shown one way or another, and whether it is also drawn as what it says.
-    let text_options = |drawn: bool| {
-        view_options_on_viewer(&root.dock.read(cx).files, drawn, &detail.viewer_stops, cx).into_any_element()
-    };
+    let files = &root.dock.read(cx).files;
+    let source = viewer.source(files);
+    // Of a text also drawn as what it says, whether it is shown as its text.
+    let text_options =
+        |shown: Option<bool>| view_options_on_viewer(files, shown, &detail.viewer_stops, cx).into_any_element();
     let options = match &viewer.stage {
-        Stage::Text(_) | Stage::OnlyText(..) => Some(text_options(is_markdown(&viewer.name))),
-        Stage::Drawn(_, text) if text.is_some() => Some(text_options(true)),
+        Stage::Text(_) | Stage::OnlyText(..) => Some(text_options(is_markdown(&viewer.name).then_some(source))),
+        Stage::Drawn(_, text) if text.is_some() => Some(text_options(Some(source))),
         Stage::Model(pane) => Some(pane.render_options(detail, cx).into_any_element()),
         Stage::Pages(pane) => Some(pane.render_options(&detail.viewer_stops, cx).into_any_element()),
         _ => None,
     };
     let options_shown = options.is_some();
-    let facts = viewer.facts();
-    let selector = format!("file-viewer-facts {facts}");
+    let facts = viewer.path.is_some().then(|| {
+        let facts = viewer.facts();
+        let selector = format!("file-viewer-facts {facts}");
+        div().debug_selector(move || selector).child(facts)
+    });
     // A button waiting for what it was pressed for does nothing more and keeps the keys, as the image's 「保存」 does.
     let can_open = online && !viewer.opening;
     let open = viewer.opens_elsewhere().then(|| {
@@ -1447,31 +1599,33 @@ fn render_info(
     });
     // One file is saved at a time.
     let saving = detail.saving_file.is_some();
-    let saving_it = (detail.saving_file.as_ref()).is_some_and(|(_, path)| *path == viewer.path);
+    let saving_it = (detail.saving_file.as_ref()).is_some_and(|(_, path)| viewer.path.as_ref() == Some(path));
     let can_save = online && !saving;
-    let save = panel_button("file-viewer-save", can_save)
-        .debug_selector(|| "file-viewer-save".into())
-        .tooltip(tooltip::text_on_viewer(if saving && !saving_it {
-            i18n::text("viewer-save-tip-busy")
-        } else {
-            i18n::text("viewer-save-tip")
-        }))
-        .child(icon("download", 14., dim()))
-        .child(if saving_it {
-            div()
-                .debug_selector(|| "file-viewer-saving".into())
-                .child(SharedString::from(i18n::text("viewer-saving")))
-        } else {
-            div().child(SharedString::from(i18n::text("viewer-save")))
+    let save = viewer.path.is_some().then(|| {
+        let button = panel_button("file-viewer-save", can_save)
+            .debug_selector(|| "file-viewer-save".into())
+            .tooltip(tooltip::text_on_viewer(if saving && !saving_it {
+                i18n::text("viewer-save-tip-busy")
+            } else {
+                i18n::text("viewer-save-tip")
+            }))
+            .child(icon("download", 14., dim()))
+            .child(if saving_it {
+                div()
+                    .debug_selector(|| "file-viewer-saving".into())
+                    .child(SharedString::from(i18n::text("viewer-saving")))
+            } else {
+                div().child(SharedString::from(i18n::text("viewer-save")))
+            });
+        let press = act(cx, move |this, _, cx| {
+            if !saving {
+                this.save_viewed_file(cx);
+            }
         });
-    let press = act(cx, move |this, _, cx| {
-        if !saving {
-            this.save_viewed_file(cx);
-        }
+        (detail.viewer_stops.stop("save", cx))
+            .button(button, online.then_some(press))
+            .button_outline()
     });
-    let save = (detail.viewer_stops.stop("save", cx))
-        .button(save, online.then_some(press))
-        .button_outline();
     div()
         .flex()
         .flex_none()
@@ -1482,7 +1636,7 @@ fn render_info(
         .tw_text_xs()
         .tabular_nums()
         .text_color(dim())
-        .child(div().debug_selector(move || selector).child(facts))
+        .children(facts)
         .children(options)
         .child(
             div()
@@ -1492,7 +1646,7 @@ fn render_info(
                 .items_center()
                 .gap(px(6.))
                 .children(open)
-                .child(save),
+                .children(save),
         )
 }
 
@@ -1500,7 +1654,9 @@ fn render_info(
 fn viewers_on<'a>(detail: &'a mut Detail, path: &str) -> impl Iterator<Item = &'a mut FileViewer> {
     let viewing = &mut detail.file_viewing;
     viewing.open.iter_mut().chain(&mut viewing.under).filter(move |viewer| {
-        (path.strip_prefix(viewer.path.as_str())).is_some_and(|within| within.is_empty() || within.starts_with('/'))
+        (viewer.path.as_deref())
+            .and_then(|own| path.strip_prefix(own))
+            .is_some_and(|within| within.is_empty() || within.starts_with('/'))
     })
 }
 

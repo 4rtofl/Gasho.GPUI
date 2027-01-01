@@ -399,7 +399,7 @@ mod thirty {
     use std::collections::BTreeSet;
 
     use gasho_gpui_core::attachment::format_bytes;
-    use gasho_gpui_core::i18n::{CZECH, FRENCH, GERMAN, POLISH, ROMANIAN, RUSSIAN, SPANISH, UKRAINIAN};
+    use gasho_gpui_core::i18n::{CZECH, FRENCH, GERMAN, POLISH, ROMANIAN, RUSSIAN, SPANISH, TOKI_PONA, UKRAINIAN};
     use gasho_gpui_core::trial::LANGUAGES;
     use gasho_gpui_core::usage::relative_time;
 
@@ -430,7 +430,7 @@ mod thirty {
         let japanese = files("ja");
         let texts = texts(&japanese);
         assert!(texts.len() > 2000, "{}", texts.len());
-        assert_eq!(LANGUAGES.len(), 32);
+        assert_eq!(LANGUAGES.len(), 33);
         for language in LANGUAGES {
             for (id, names) in &texts {
                 assert!(language.has(id), "{id} is not in {language:?}");
@@ -476,6 +476,37 @@ mod thirty {
         assert_eq!(days(&CZECH), ["před 3 dny", "před 5 dny", "před 21 dny"]);
         assert_eq!(days(&UKRAINIAN), ["3 дні тому", "5 днів тому", "21 день тому"]);
         assert_eq!(days(&ROMANIAN), ["acum 3 zile", "acum 5 zile", "acum 21 de zile"]);
+    }
+
+    // Not `mute` (many), as toki pona has it: 4rtofl/Gasho.Epic#1311.
+    #[test]
+    fn toki_pona_says_numbers_in_digits() {
+        let texts = files("tok");
+        let counting = texts.lines().filter_map(|line| {
+            let (id, text) = line.split_once(" = ")?;
+            (!id.starts_with('#') && text.contains("{ $count }") && text.matches('$').count() == 1).then_some(id)
+        });
+        let mut counted = 0;
+        for id in counting {
+            for (count, said) in [(1, "1"), (12, "12"), (1234, "1,234")] {
+                let text = TOKI_PONA.text_with(id, [("count", count.into())]);
+                assert!(text.contains(said), "{id}: {text}");
+            }
+            counted += 1;
+        }
+        assert!(counted > 50, "{counted}");
+    }
+
+    #[test]
+    fn dates_are_written_as_toki_pona_writes_them() {
+        use_language_on_this_thread(&TOKI_PONA);
+        assert_eq!(dates::month_day(12, 6), "mun 12 suno 6");
+        assert_eq!(dates::year_month(2026, 1), "sike 2026 mun 1");
+        assert_eq!(dates::year_month_day(2026, 12, 16), "sike 2026 mun 12 suno 16");
+        assert_eq!(
+            dates::year_month_day_weekday(2026, 12, 16, 3),
+            "sike 2026 mun 12 suno 16 (telo)"
+        );
     }
 
     #[test]

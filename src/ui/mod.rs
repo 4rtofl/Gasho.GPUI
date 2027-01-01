@@ -178,7 +178,7 @@ mod markdown_view {
     mod shown;
 
     pub(super) use gasho_gpui_ui_kit::markdown_view::*;
-    pub(super) use shown::{FindPicture, Reply, figure_data, ref_key, reply_picture, shown};
+    pub(super) use shown::{FindPicture, Reply, Session, figure_data, ref_key, reply_picture, shown};
 }
 
 /// gasho-gpui-ui-kit's scrollbars, tested on the conversation's boxes.
@@ -1240,6 +1240,8 @@ struct Detail {
     scrolled: u64,
     /// The transcript scrolling smoothly to its end, while it does.
     glide: Rc<Cell<Option<detail::Glide>>>,
+    /// Whether the message box was last drawn with the button to the latest message.
+    to_latest_drawn: Cell<bool>,
     working_rows: u8,
     /// Whether the working server was connected as `working_rows` was last told.
     working_online: bool,
@@ -1431,6 +1433,7 @@ impl Detail {
             read_above: Cell::new(None),
             scrolled: 0,
             glide: Rc::default(),
+            to_latest_drawn: Cell::default(),
             working_rows: 0,
             working_online: true,
             sent_prompts_scroll: ScrollHandle::new(),

@@ -340,7 +340,17 @@ impl Root {
         };
         if detail.viewing() {
             if detail.viewer_opener.is_some() {
-                if !covered && let Some(control) = trial::file_viewer_focus(detail) {
+                if !covered && let Some(focus) = trial::back_in_file(detail) {
+                    // By the mouse, as a file it opens (`focus_into_viewer`).
+                    let focus = if super::focus_ring::key_pressed_last(cx) {
+                        focus
+                    } else {
+                        self.focus.clone()
+                    };
+                    window.defer(cx, move |window, cx| {
+                        super::focus_ring::focus_by_last_input(&focus, window, cx)
+                    });
+                } else if !covered && let Some(control) = trial::file_viewer_focus(detail) {
                     let control = detail.viewer_stops.get(control, cx);
                     // As in `focus_into_viewer`: Space, to go on in the mail, would open again what the mouse closed.
                     let unringed = trial::viewing_mail(detail) && !super::focus_ring::key_pressed_last(cx);

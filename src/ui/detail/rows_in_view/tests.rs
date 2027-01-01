@@ -507,6 +507,7 @@ fn a_figure_a_picture_and_what_is_open_are_drawn_out_of_view_too() {
     ));
     assert!(!still("- ![図](a.png)"));
     assert!(!still("> ```gasho-ui\n> {}\n> ```"));
+    assert!(!still("- ```mermaid\n  flowchart LR\n  ```"));
 
     let mut app = TestAppContext::single();
     let mut entries = turns(0..40);

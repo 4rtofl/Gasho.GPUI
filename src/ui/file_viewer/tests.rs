@@ -13,11 +13,17 @@
 use std::path::Path;
 
 use gasho_gpui::i18n;
+use gasho_gpui::image_view::{Point, Size};
+use merman::svg::TextStyle;
+use resvg::tiny_skia::Pixmap;
+use resvg::usvg::fontdb::Database;
+use resvg::usvg::{Group, Node, Tree, WriteOptions};
 
-use super::super::fonts::GEN_INTERFACE_JP_FILES;
+use super::super::fonts::{DEJAVU_SANS_FILE, GEN_INTERFACE_JP_FILES};
+use super::diagram::Drawing;
 use super::formats::{Contents, Format, Reads, kind};
 use super::local::{downloads_of, is_program, keep, keep_in, local_name, place_among, sweep};
-use super::{MAX_BYTES, TOO_LARGE, format_for, too_large};
+use super::{MAX_BYTES, TOO_LARGE, format_for, mermaid, too_large};
 
 // Condition 3, whose list is the same on every OS.
 #[test]
@@ -402,6 +408,210 @@ fn a_text_is_told_by_its_bytes_and_any_other_file_is_not_read_as_one() {
     assert_eq!(kind("server.log.1"), "ファイル");
     assert_eq!(kind("server.log.2026-12-26"), "ファイル");
     assert_eq!(kind("a.7z"), "7Z ファイル");
+}
+
+// Condition 8 of 4rtofl/Gasho.GPUI#740: the frames of a diagram are laid out around its letters as they are measured,
+// and the letters drawn are no wider.
+#[test]
+fn the_letters_of_a_diagram_take_the_room_they_are_measured_to() {
+    for text in [
+        "注文を受け付ける",
+        "「確認」・（例）、終わり。",
+        "Ready for review にする",
+        "AVATAR To Wa.",
+        "ｶﾅ １２３",
+    ] {
+        for weight in ["400", "500", "600", "bold"] {
+            let style = TextStyle {
+                font_size: 14.,
+                font_weight: Some(weight.into()),
+                ..TextStyle::default()
+            };
+            let measured = mermaid::width(text, &style);
+            let svg = format!(
+                r#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 400 40"><text y="20" font-size="14" font-family="sans-serif" font-weight="{weight}">{text}</text></svg>"#
+            );
+            let drawn = mermaid::shaped(&svg).unwrap().root().abs_bounding_box().width();
+            let drawn = f64::from(drawn);
+            assert!(drawn <= measured + 0.5, "{text} {weight}: {drawn} in {measured}");
+            assert!(drawn >= measured * 0.9, "{text} {weight}: {drawn} in {measured}");
+        }
+    }
+}
+
+/// `text` as `mermaid.rs` makes shapes of its letters, `family` being what the diagram names.
+fn letters(text: &str, family: &str) -> String {
+    let svg = format!(
+        r#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 400 40"><text y="20" font-size="14" font-family="{family}">{text}</text></svg>"#
+    );
+    mermaid::shaped(&svg).unwrap().to_string(&WriteOptions::default())
+}
+
+// Of an emoji of several characters beside other letters, no letter of its line was found in the font that has it: a box
+// was drawn for each of its emoji.
+#[test]
+fn an_emoji_of_several_characters_in_a_diagram_is_drawn_as_the_first_of_them() {
+    let style = TextStyle {
+        font_size: 14.,
+        ..TextStyle::default()
+    };
+    for (text, drawn) in [
+        ("👨‍💻 ✅ 完了", "👨 ✅ 完了"),
+        ("👩🏽‍🤝‍👨🏻 組", "👩 組"),
+        ("👍🏽 可", "👍 可"),
+        ("🇯🇵 日本", "JP 日本"),
+        ("1️⃣ 手順", "1 手順"),
+        ("⚙\u{fe0f} 設定", "⚙ 設定"),
+        ("🏴\u{e0067}\u{e0062}\u{e0065}\u{e006e}\u{e0067}\u{e007f} 旗", "🏴 旗"),
+    ] {
+        assert_eq!(letters(text, "sans-serif"), letters(drawn, "sans-serif"), "{text}");
+        assert_eq!(mermaid::width(text, &style), mermaid::width(drawn, &style), "{text}");
+    }
+}
+
+/// `text` with the attributes `on` made shapes of where the OS has DejaVu Sans alone: it has `✔`, and no letter of
+/// Japanese.
+fn shaped_by_dejavu(text: &str, on: &str) -> Tree {
+    let svg = format!(
+        r#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 400 40"><text y="20" font-size="14" {on}>{text}</text></svg>"#
+    );
+    let load = |fonts: &mut Database| fonts.load_font_data(DEJAVU_SANS_FILE.to_vec());
+    mermaid::shaped_in(&svg, load).unwrap()
+}
+
+fn letters_by_dejavu(text: &str) -> String {
+    shaped_by_dejavu(text, "").to_string(&WriteOptions::default())
+}
+
+// Condition 8: the line was drawn in the other font, wider than it was measured, where that has all of its letters, and
+// with a box in place of the letter where the two make another number of shapes of it, as of an arrow.
+#[test]
+fn a_letter_of_another_font_leaves_those_beside_it_as_they_are() {
+    let outline = |svg: &str| {
+        let (_, path) = svg.split_once(r#" d=""#).expect("its letters are shapes");
+        path.split_once('"').expect("the end of the shapes").0.to_owned()
+    };
+    let alone = letters_by_dejavu("abc");
+    let beside = letters_by_dejavu("abc ✔");
+    assert!(beside.contains(&outline(&alone)), "{beside}");
+    assert_ne!(beside, letters_by_dejavu("abc \u{f8ff}"), "it is no box");
+
+    for (text, drawn) in [
+        ("a -> ✔", "a → ✔"),
+        ("a => b ✔ c", "a ⇒ b ✔ c"),
+        // A voiced sound mark written by itself, as the names of files on macOS have it.
+        ("✔ か\u{3099}", "✔ が"),
+        ("か\u{3099} ✔", "が ✔"),
+        // What a letter that could not be read is.
+        ("a -> ✔ \u{fffd}", "a → ✔ \u{fffd}"),
+    ] {
+        assert_eq!(letters_by_dejavu(text), letters_by_dejavu(drawn), "{text}");
+    }
+    // Whatever another line has.
+    let outlines = |svg: &str| -> Vec<String> {
+        let paths = svg.split(r#" d=""#).skip(1);
+        paths
+            .map(|path| path.split_once('"').expect("the end of the shapes").0.to_owned())
+            .collect()
+    };
+    let alone = outlines(&letters_by_dejavu("a -> ✔"));
+    let beside = outlines(&letters_by_dejavu("a -> ✔</text><text>नमस्ते ✔"));
+    assert!(beside.len() > alone.len() && beside.starts_with(&alone), "{beside:?}");
+    // Nor does one a mark is put on, or one no font has, take the diagram away.
+    for text in ["✔\u{301} a", "✔\u{3099}✔ a", "한글 ✔", "✔✔ ☑", "नमस्ते ✔"] {
+        assert!(letters_by_dejavu(text).contains("<path"), "{text}");
+    }
+}
+
+// The middle of a line is elsewhere in each font.
+#[test]
+fn a_letter_of_another_font_stands_on_the_line_of_those_beside_it() {
+    fn tops(group: &Group, found: &mut Vec<f32>) {
+        for node in group.children() {
+            match node {
+                Node::Group(group) => tops(group, found),
+                Node::Text(text) => tops(text.flattened(), found),
+                Node::Path(path) => found.push(path.abs_bounding_box().top()),
+                Node::Image(_) => {}
+            }
+        }
+    }
+    let above = |on: &str| {
+        let mut found = Vec::new();
+        tops(shaped_by_dejavu("a ✔", on).root(), &mut found);
+        let [letter, other] = found[..] else {
+            panic!("{on}: {found:?}")
+        };
+        letter - other
+    };
+    let plain = above("");
+    for name in ["central", "middle"] {
+        // As the messages and the actors of a sequence diagram have them.
+        let on = format!(r#"dominant-baseline="{name}" alignment-baseline="{name}""#);
+        assert!((above(&on) - plain).abs() < 0.01, "{name}: {} for {plain}", above(&on));
+    }
+}
+
+// Condition 8, also where a letter of the diagram is in none but the OS's fonts, among which the one it names may be.
+#[test]
+fn the_letters_of_a_diagram_are_those_measured_whatever_font_it_names() {
+    let text = "確認 abc ✅";
+    let measured = letters(text, "sans-serif");
+    for family in ["Courier New", "Courier", "Arial", "DejaVu Sans Mono", "monospace"] {
+        assert_eq!(letters(text, family), measured, "{family}");
+    }
+}
+
+// What the window draws of a diagram.
+#[test]
+fn a_part_of_a_diagram_is_painted_where_it_is_and_in_its_colors() {
+    // Blue, green, red: as gpui has them.
+    const RED: [u8; 4] = [0, 0, 0xff, 0xff];
+    let [_, red, green, blue] = mermaid::GROUND.to_be_bytes();
+    let ground = [blue, green, red, 0xff];
+    let svg = r##"<svg xmlns="http://www.w3.org/2000/svg" width="40" height="20"><rect x="20" width="20" height="20" fill="#ff0000"/></svg>"##;
+    let drawing = Drawing::new(mermaid::Diagram {
+        text: String::new(),
+        svg: svg.into(),
+        width: 40.,
+        height: 20.,
+    });
+    for (from, width, scale, reds) in [(0., 40., 2., 40), (10., 20., 1., 10), (20., 20., 3., 0)] {
+        let size = Size { width, height: 20. };
+        let picture = drawing
+            .picture(Point { x: from, y: 0. }, size, scale)
+            .expect("it is painted");
+        let pixels = picture.as_bytes(0).expect("a picture").as_chunks::<4>().0;
+        let across = (width * scale) as usize;
+        assert_eq!(pixels.len(), across * (20. * scale) as usize);
+        for row in pixels.chunks(across) {
+            assert!(row[..reds].iter().all(|pixel| *pixel == ground), "from {from}");
+            assert!(row[reds..].iter().all(|pixel| *pixel == RED), "from {from}");
+        }
+    }
+}
+
+// Its text comes from an agent or from a file: nothing of this device is read for it.
+#[test]
+fn a_picture_a_diagram_names_is_not_looked_for_on_this_device() {
+    let file = std::env::temp_dir().join(format!("gasho-diagram-{}.png", std::process::id()));
+    Pixmap::new(2, 2).unwrap().save_png(&file).unwrap();
+    let svg = |href: &str| {
+        let svg = format!(
+            r#"<svg xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink" viewBox="0 0 40 40"><rect width="4" height="4"/><image width="20" height="20" xlink:href="{href}"/></svg>"#
+        );
+        mermaid::shaped(&svg).unwrap().to_string(&WriteOptions::default())
+    };
+    let named = svg(&file.to_string_lossy());
+    let written = svg(
+        "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==",
+    );
+    let _ = std::fs::remove_file(file);
+    assert!(!named.contains("<image"), "{named}");
+    assert!(
+        written.contains("<image"),
+        "one written in the text is drawn: {written}"
+    );
 }
 
 /// The text of each paragraph of `body` that has any (`doc::body`).
@@ -2137,11 +2347,13 @@ mod pages {
 #[cfg(target_os = "linux")]
 pub(in crate::ui) mod window {
     use std::cell::{Cell, RefCell};
+    use std::ffi::OsStr;
+    use std::os::unix::ffi::OsStrExt as _;
     use std::path::PathBuf;
     use std::process::Command;
     use std::rc::Rc;
     use std::sync::Arc;
-    use std::sync::atomic::{AtomicBool, Ordering};
+    use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
     use std::time::{Duration, Instant};
 
     use gasho_gpui::attachment::base64_encode;
@@ -2149,9 +2361,10 @@ pub(in crate::ui) mod window {
     use gpui::{
         Bounds, ClipboardItem, Entity, EntityInputHandler as _, ExternalPaths, FileDropEvent, Focusable, KeyDownEvent,
         KeyUpEvent, Keystroke, Modifiers, MouseButton, MouseDownEvent, MouseUpEvent, PinchEvent, Pixels, PlatformInput,
-        Point, ScrollDelta, ScrollEvent, TestAppContext, TestDispatcher, TouchPhase, VisualTestContext, point, px,
-        size,
+        Point, ScrollDelta, ScrollEvent, ScrollHandle, TestAppContext, TestDispatcher, TouchPhase, VisualTestContext,
+        point, px, size,
     };
+    use resvg::tiny_skia::Pixmap;
     use serde_json::json;
 
     use super::super::super::detail::layer_tests::Written;
@@ -2182,7 +2395,7 @@ pub(in crate::ui) mod window {
     use super::super::reader::READER;
     use super::super::sound::TICK;
     use super::super::{
-        FileViewer, MAX_BYTES, PanelFileAt, Stage, TextPane, csv, epub, field, json, notebook, text_focused,
+        FileViewer, MAX_BYTES, PanelFileAt, Stage, TextPane, csv, epub, field, json, mermaid, notebook, text_focused,
     };
 
     const ATTACHED: &str = "/home/me/gasho/attachments/s1/20261222T123456-1-";
@@ -2236,9 +2449,14 @@ pub(in crate::ui) mod window {
 
     /// The working server of the session s1 in /repo.
     fn machine(connected: bool) -> MachineInfo {
+        machine_with(connected, "idle")
+    }
+
+    /// The same, the session being `status`.
+    fn machine_with(connected: bool, status: &str) -> MachineInfo {
         serde_json::from_value(json!({
             "id": "m1", "name": "box", "connected": connected,
-            "sessions": [{"sessionId": "s1", "cwd": "/repo", "status": "idle"}]
+            "sessions": [{"sessionId": "s1", "cwd": "/repo", "status": status}]
         }))
         .expect("a machine")
     }
@@ -3441,10 +3659,14 @@ pub(in crate::ui) mod window {
 
     const JSON: &str = r#"{"items":[{"id":12345678901234567890,"name":"佐藤"},{"id":2,"tags":["a b"]}],"ok":true}"#;
 
-    /// A process that answers what the app reads `text`, a JSON or a notebook, into.
-    fn reads_json(read: fn(Vec<u8>) -> Contents, text: &str) -> Command {
-        let mut command = sh(r#"cat > /dev/null; printf %s "$0""#);
-        command.arg(serde_json::to_string(&read(text.into())).unwrap());
+    /// A process that answers what the app reads `text` into: given it in parts, none longer than Linux takes (128KB).
+    fn reads_text(read: fn(Vec<u8>) -> Contents, text: &str) -> Command {
+        let answer = serde_json::to_string(&read(text.into())).unwrap();
+        let parts = answer.as_bytes().chunks(100_000).map(OsStr::from_bytes);
+        // These alone: the part of the file it is to read is given it after them.
+        let given: String = (0..parts.len()).map(|i| format!(r#" "${{{i}}}""#)).collect();
+        let mut command = sh(&format!("cat > /dev/null; printf %s{given}"));
+        command.args(parts);
         command
     }
 
@@ -3484,7 +3706,7 @@ pub(in crate::ui) mod window {
     fn a_json_opens_as_a_tree_whose_rows_open_and_close_as_they_are_pressed() {
         let hub = hub(&[("a.json", JSON)]);
         let mut app = TestAppContext::single();
-        let (root, cx) = window(&mut app, &hub, || reads_json(json::read, JSON));
+        let (root, cx) = window(&mut app, &hub, || reads_text(json::read, JSON));
         sent(&root, cx, "/repo/a.json");
         click(&root, cx, "sent-file-chip");
         assert!(drawn(cx, "json-tree"));
@@ -3503,7 +3725,7 @@ pub(in crate::ui) mod window {
         const LOG: &str = "{\"level\":\"info\",\"at\":{\"line\":3}}\n{\"level\":\"warn\"}\n{\"lev";
         let hub = hub(&[("a.jsonl", LOG)]);
         let mut app = TestAppContext::single();
-        let (root, cx) = window(&mut app, &hub, || reads_json(json::read_lines, LOG));
+        let (root, cx) = window(&mut app, &hub, || reads_text(json::read_lines, LOG));
         attached(&root, cx, "a.jsonl");
         click(&root, cx, "attachment-chip");
         for row in ["json-row 1: = {2}", "json-row 2: = {1}", "json-row 3: = {\"lev"] {
@@ -3524,7 +3746,7 @@ pub(in crate::ui) mod window {
     fn what_is_searched_for_is_shown_from_inside_what_is_closed() {
         let hub = hub(&[("a.json", "{}")]);
         let mut app = TestAppContext::single();
-        let (root, cx) = window(&mut app, &hub, || reads_json(json::read, &long()));
+        let (root, cx) = window(&mut app, &hub, || reads_text(json::read, &long()));
         sent(&root, cx, "/repo/a.json");
         click(&root, cx, "sent-file-chip");
         assert!(drawn(cx, "json-row list = [201]"), "closed at first");
@@ -3566,7 +3788,7 @@ pub(in crate::ui) mod window {
     fn the_row_under_the_pointer_has_what_copies_its_way_and_its_value() {
         let hub = hub(&[("a.json", JSON)]);
         let mut app = TestAppContext::single();
-        let (root, cx) = window(&mut app, &hub, || reads_json(json::read, JSON));
+        let (root, cx) = window(&mut app, &hub, || reads_text(json::read, JSON));
         sent(&root, cx, "/repo/a.json");
         click(&root, cx, "sent-file-chip");
         point_at(&root, cx, "file-viewer-close");
@@ -3591,7 +3813,7 @@ pub(in crate::ui) mod window {
         const WHY: &str = "file-only-text JSON の文法が間違っています（4 行目）。テキストで表示しています。";
         let hub = hub(&[("a.json", BROKEN)]);
         let mut app = TestAppContext::single();
-        let (root, cx) = window(&mut app, &hub, || reads_json(json::read, BROKEN));
+        let (root, cx) = window(&mut app, &hub, || reads_text(json::read, BROKEN));
         sent(&root, cx, "/repo/a.json");
         click(&root, cx, "sent-file-chip");
         assert!(drawn(cx, WHY));
@@ -3613,7 +3835,7 @@ pub(in crate::ui) mod window {
     fn a_json_in_the_file_panel_is_a_tree_or_the_text_as_it_was() {
         let hub = hub(&[("a.json", JSON)]);
         let mut app = TestAppContext::single();
-        let (root, cx) = window(&mut app, &hub, || reads_json(json::read, JSON));
+        let (root, cx) = window(&mut app, &hub, || reads_text(json::read, JSON));
         read_in_panel(&root, cx, "a.json", JSON);
         assert!(drawn(cx, "json-tree"));
         assert!(!drawn(cx, "panel-file-text"));
@@ -3955,7 +4177,7 @@ pub(in crate::ui) mod window {
     #[test]
     fn a_tree_is_opened_copied_and_searched_by_the_keys_alone() {
         let hub = slow_hub(&[("a.json", JSON)]);
-        READER.set(Some(|| reads_json(json::read, JSON)));
+        READER.set(Some(|| reads_text(json::read, JSON)));
         let text = format!("見て\n@{ATTACHED}a.json");
         let entries = json!([{"uuid": "u", "role": "user", "blocks": [{"type": "text", "text": text}]}]);
         let mut app = TestAppContext::single();
@@ -4047,7 +4269,7 @@ pub(in crate::ui) mod window {
     fn the_keys_scroll_a_tree_wherever_the_focus_is_in_the_viewer() {
         let hub = hub(&[("a.json", "{}")]);
         let mut app = TestAppContext::single();
-        let (root, cx) = window(&mut app, &hub, || reads_json(json::read, &seven_rows()));
+        let (root, cx) = window(&mut app, &hub, || reads_text(json::read, &seven_rows()));
         sent(&root, cx, "/repo/a.json");
         click(&root, cx, "sent-file-chip");
         let mut press = |key: &str| {
@@ -4076,7 +4298,7 @@ pub(in crate::ui) mod window {
     fn a_row_partly_in_view_stays_where_it_is_as_the_mouse_presses_it() {
         let hub = hub(&[("a.json", "{}")]);
         let mut app = TestAppContext::single();
-        let (root, cx) = window(&mut app, &hub, || reads_json(json::read, &seven_rows()));
+        let (root, cx) = window(&mut app, &hub, || reads_text(json::read, &seven_rows()));
         sent(&root, cx, "/repo/a.json");
         click(&root, cx, "sent-file-chip");
         let row = row_cut_off(&root, cx, "file-viewer-stage");
@@ -4133,7 +4355,7 @@ pub(in crate::ui) mod window {
     fn what_copies_a_row_is_seen_as_the_palette_closed_by_the_mouse_gives_it_the_keys_back() {
         let hub = hub(&[("a.json", JSON)]);
         let mut app = TestAppContext::single();
-        let (root, cx) = window(&mut app, &hub, || reads_json(json::read, JSON));
+        let (root, cx) = window(&mut app, &hub, || reads_text(json::read, JSON));
         cx.update(|window, _| window.activate_window());
         sent(&root, cx, "/repo/a.json");
         click(&root, cx, "sent-file-chip");
@@ -4159,7 +4381,7 @@ pub(in crate::ui) mod window {
     fn in_light_the_row_under_the_pointer_is_told_from_the_others() {
         let hub = hub(&[("a.json", JSON)]);
         let mut app = TestAppContext::single();
-        let (root, cx) = window(&mut app, &hub, || reads_json(json::read, JSON));
+        let (root, cx) = window(&mut app, &hub, || reads_text(json::read, JSON));
         cx.update(|_, cx| theme::draw_with(&BuiltinTheme::Light.values(), cx));
         sent(&root, cx, "/repo/a.json");
         click(&root, cx, "sent-file-chip");
@@ -4185,7 +4407,7 @@ pub(in crate::ui) mod window {
     fn what_the_mouse_presses_in_a_tree_has_the_keys_next() {
         let hub = hub(&[("a.json", JSON)]);
         let mut app = TestAppContext::single();
-        let (root, cx) = window(&mut app, &hub, || reads_json(json::read, JSON));
+        let (root, cx) = window(&mut app, &hub, || reads_text(json::read, JSON));
         sent(&root, cx, "/repo/a.json");
         click(&root, cx, "sent-file-chip");
         // Once it has faded in: nothing of it is painted before.
@@ -4429,7 +4651,7 @@ pub(in crate::ui) mod window {
     fn what_steps_through_what_is_found_says_so_wherever_the_tree_is() {
         let hub = hub(&[("a.json", JSON)]);
         let mut app = TestAppContext::single();
-        let (root, cx) = window(&mut app, &hub, || reads_json(json::read, JSON));
+        let (root, cx) = window(&mut app, &hub, || reads_text(json::read, JSON));
         let said = |cx: &mut VisualTestContext| {
             ["json-previous", "json-next"].map(|button| tooltip::said_over(cx, button).map(|(said, _)| said))
         };
@@ -4525,7 +4747,7 @@ pub(in crate::ui) mod window {
     fn a_notebook_opens_as_its_cells_in_their_order_each_with_its_number_and_results() {
         let hub = hub(&[("a.ipynb", "{}")]);
         let mut app = TestAppContext::single();
-        let (root, cx) = window(&mut app, &hub, || reads_json(notebook::read, &some_cells()));
+        let (root, cx) = window(&mut app, &hub, || reads_text(notebook::read, &some_cells()));
         let shows = |cx: &mut VisualTestContext, at: &str| {
             let tops: Vec<_> = CELLS
                 .into_iter()
@@ -4562,7 +4784,7 @@ pub(in crate::ui) mod window {
                 "x = 1\nx",
                 json!({"output_type": "stream", "name": "stdout", "text": ""}),
             );
-            reads_json(notebook::read, &json!({"cells": [cell]}).to_string())
+            reads_text(notebook::read, &json!({"cells": [cell]}).to_string())
         });
         sent(&root, cx, "/repo/a.ipynb");
         click(&root, cx, "sent-file-chip");
@@ -4575,7 +4797,7 @@ pub(in crate::ui) mod window {
     fn a_notebook_is_shown_and_edited_as_the_text_it_was() {
         let hub = hub(&[("a.ipynb", "{}")]);
         let mut app = TestAppContext::single();
-        let (root, cx) = window(&mut app, &hub, || reads_json(notebook::read, &some_cells()));
+        let (root, cx) = window(&mut app, &hub, || reads_text(notebook::read, &some_cells()));
         let text = some_cells();
         read_in_panel(&root, cx, "a.ipynb", &text);
         assert!(drawn(cx, "notebook"));
@@ -4606,7 +4828,7 @@ pub(in crate::ui) mod window {
         const WHY: &str = "file-only-text JSON の文法が間違っています（4 行目）。テキストで表示しています。";
         let hub = hub(&[("a.ipynb", BROKEN)]);
         let mut app = TestAppContext::single();
-        let (root, cx) = window(&mut app, &hub, || reads_json(notebook::read, BROKEN));
+        let (root, cx) = window(&mut app, &hub, || reads_text(notebook::read, BROKEN));
         attached(&root, cx, "a.ipynb");
         click(&root, cx, "attachment-chip");
         assert!(drawn(cx, WHY));
@@ -4627,7 +4849,7 @@ pub(in crate::ui) mod window {
         let (root, cx) = window(&mut app, &hub, || {
             let output = json!({"output_type": "stream", "name": "stdout", "text": "1\n2\n3\n"});
             let cells: Vec<_> = (1..=200).map(|n| code(Some(n), "x", output.clone())).collect();
-            reads_json(notebook::read, &json!({"cells": cells}).to_string())
+            reads_text(notebook::read, &json!({"cells": cells}).to_string())
         });
         sent(&root, cx, "/repo/a.ipynb");
         click(&root, cx, "sent-file-chip");
@@ -4747,7 +4969,7 @@ pub(in crate::ui) mod window {
     fn the_text_of_a_notebook_is_picked_with_the_mouse_and_copied() {
         let hub = hub(&[("a.ipynb", "{}")]);
         let mut app = TestAppContext::single();
-        let (root, cx) = notebook_open(&mut app, &hub, || reads_json(notebook::read, &words()));
+        let (root, cx) = notebook_open(&mut app, &hub, || reads_text(notebook::read, &words()));
         for place in ["the Viewer", "the panel"] {
             if place == "the panel" {
                 close(&root, cx);
@@ -4780,7 +5002,7 @@ pub(in crate::ui) mod window {
         let (root, cx) = notebook_open(&mut app, &hub, || {
             let long = printed(&"1\n".repeat(200));
             let cells = ["gamma", "delta", "omega"].map(|source| code(Some(1), source, long.clone()));
-            reads_json(notebook::read, &cells_of(&cells))
+            reads_text(notebook::read, &cells_of(&cells))
         });
         let [first, last] = [1, 3].map(|n| cell(cx, n, "code").expect("Tab goes to it from anywhere"));
         let code = cx.debug_bounds("code-scroll").expect("that of the last");
@@ -4799,7 +5021,7 @@ pub(in crate::ui) mod window {
         let mut app = TestAppContext::single();
         let (_root, cx) = notebook_open(&mut app, &hub, || {
             let cells: Vec<_> = (1..=100).map(|n| markdown(&format!("word{n}"))).collect();
-            reads_json(notebook::read, &cells_of(&cells))
+            reads_text(notebook::read, &cells_of(&cells))
         });
         let first = cell(cx, 1, "markdown").expect("it is drawn");
         let from = point(first.left() + px(53.), first.top() + px(10.));
@@ -4858,7 +5080,7 @@ pub(in crate::ui) mod window {
     fn the_keys_pick_all_of_a_notebook_or_of_the_result_pressed() {
         let hub = hub(&[("a.ipynb", "{}")]);
         let mut app = TestAppContext::single();
-        let (root, cx) = notebook_open(&mut app, &hub, || reads_json(notebook::read, &words()));
+        let (root, cx) = notebook_open(&mut app, &hub, || reads_text(notebook::read, &words()));
         let all = |cx: &mut VisualTestContext| {
             cx.simulate_keystrokes("ctrl-a");
             redraw(&root, cx);
@@ -4890,7 +5112,7 @@ pub(in crate::ui) mod window {
         let mut app = TestAppContext::single();
         let (root, cx) = notebook_open(&mut app, &hub, || {
             let cells: Vec<_> = (1..=200).map(|n| markdown(&format!("word{n}"))).collect();
-            reads_json(notebook::read, &cells_of(&cells))
+            reads_text(notebook::read, &cells_of(&cells))
         });
         cx.simulate_keystrokes("ctrl-a");
         redraw(&root, cx);
@@ -4967,7 +5189,7 @@ pub(in crate::ui) mod window {
             let cells: Vec<_> = (1..=60)
                 .map(|n| json!({"cell_type": "code", "execution_count": n, "source": wide, "outputs": []}))
                 .collect();
-            reads_json(notebook::read, &cells_of(&cells))
+            reads_text(notebook::read, &cells_of(&cells))
         });
         press_and_let_go(&root, cx, "end");
         settle(&root, cx);
@@ -4993,7 +5215,7 @@ pub(in crate::ui) mod window {
     fn a_notebook_is_scrolled_by_the_keys_and_stays_open_once_it_is_pressed() {
         let hub = hub(&[("a.ipynb", "{}")]);
         let mut app = TestAppContext::single();
-        let (root, cx) = notebook_open(&mut app, &hub, || reads_json(notebook::read, &runs(60, 3)));
+        let (root, cx) = notebook_open(&mut app, &hub, || reads_text(notebook::read, &runs(60, 3)));
         let press = |cx: &mut VisualTestContext, key: &'static str| {
             press_and_let_go(&root, cx, key);
             assert!(drawn(cx, "file-viewer"), "{key}");
@@ -5030,7 +5252,7 @@ pub(in crate::ui) mod window {
     fn a_press_under_a_long_notebook_lets_go_of_what_is_picked_and_one_of_its_scrollbar_does_not() {
         let hub = hub(&[("a.ipynb", "{}")]);
         let mut app = TestAppContext::single();
-        let (root, cx) = notebook_open(&mut app, &hub, || reads_json(notebook::read, &runs(60, 3)));
+        let (root, cx) = notebook_open(&mut app, &hub, || reads_text(notebook::read, &runs(60, 3)));
         let result = cx.debug_bounds("notebook-output 1.1 text: 1").expect("it is drawn");
         clicks(&root, cx, result.origin + point(px(17.), px(15.)), 2);
         assert_eq!(copied(cx).as_deref(), Some("1"));
@@ -5361,7 +5583,7 @@ pub(in crate::ui) mod window {
         let mut app = TestAppContext::single();
         let (root, cx) = notebook_open(&mut app, &hub, || {
             let cells: Vec<_> = (1..=40).map(|_| markdown(&"段落の文。".repeat(100))).collect();
-            reads_json(notebook::read, &cells_of(&cells))
+            reads_text(notebook::read, &cells_of(&cells))
         });
         wheel_over(&root, cx, "file-viewer-stage", -2000.);
         let at_top = |cx: &mut VisualTestContext| {
@@ -5521,7 +5743,7 @@ pub(in crate::ui) mod window {
     fn what_an_error_wrote_is_on_a_red_ground() {
         let hub = hub(&[("a.ipynb", "{}")]);
         let mut app = TestAppContext::single();
-        let (_root, cx) = notebook_open(&mut app, &hub, || reads_json(notebook::read, &some_cells()));
+        let (_root, cx) = notebook_open(&mut app, &hub, || reads_text(notebook::read, &some_cells()));
         let mut ground = |part: &'static str| {
             let part = cx.debug_bounds(part).expect("it is drawn");
             let on = (painted_boxes(cx).into_iter()).find(|b| {
@@ -5536,6 +5758,1062 @@ pub(in crate::ui) mod window {
         let red = ground("notebook-output 4.1 error: ZeroDivisionError: division by zero").expect("a ground");
         let [r, g, b, _] = red.to_be_bytes();
         assert!(r > 0xc0 && g < 0x80 && b < 0x80, "{red:08x}");
+    }
+
+    // The conditions of 4rtofl/Gasho.GPUI#740. What a text is read into is tried in `tests/file_viewer.rs`.
+
+    const FLOW: &str = "flowchart LR\n  A[a] --> B[b]\n";
+    const PIE: &str = "pie\n  \"a\" : 1\n";
+    const NO_PIE: &str =
+        "file-only-text 図にできるのは、フローチャートとシーケンス図です。この図（pie）は、テキストで表示しています。";
+
+    /// Claude says `text`.
+    fn replied(root: &Entity<Root>, cx: &mut VisualTestContext, text: &str) {
+        let entry = json!({"uuid": "a", "role": "assistant", "blocks": [{"type": "text", "text": text}]});
+        said(root, cx, serde_json::from_value(entry).expect("an entry"));
+    }
+
+    /// Claude says `text` with a file it sends. While it works, what it says alone is on a line of what it does; this is
+    /// drawn as a reply all along.
+    fn replied_with_a_file(root: &Entity<Root>, cx: &mut VisualTestContext, text: &str) {
+        let entry = json!({"uuid": "a", "role": "assistant", "blocks": [
+            {"type": "text", "text": text},
+            {"type": "tool_use", "id": "t1", "name": "SendUserFile", "sent": {"files": [{"path": "/repo/a.txt", "kind": "file"}]}}
+        ]});
+        said(root, cx, serde_json::from_value(entry).expect("an entry"));
+    }
+
+    fn fenced(code: &str) -> String {
+        format!("図です。\n\n```mermaid\n{code}```\n\n以上です。")
+    }
+
+    // Conditions 1 and 5.
+    #[test]
+    fn a_mermaid_file_opens_as_its_diagram_which_is_zoomed_and_saved_as_a_picture() {
+        let hub = hub(&[("a.mmd", FLOW)]);
+        let mut app = TestAppContext::single();
+        let (root, cx) = window(&mut app, &hub, || reads_text(mermaid::read, FLOW));
+        sent(&root, cx, "/repo/a.mmd");
+        click(&root, cx, "sent-file-chip");
+        assert!(drawn(cx, "diagram-drawn"));
+        assert!(!drawn(cx, "file-viewer-text"));
+        assert!(drawn(cx, "diagram-scale 100%"), "as large as it is");
+
+        let stage = cx.debug_bounds("diagram-stage").unwrap();
+        cx.simulate_event(ScrollEvent {
+            position: stage.center(),
+            delta: ScrollDelta::Lines(point(0., 30.)),
+            ..Default::default()
+        });
+        redraw(&root, cx);
+        assert!(drawn(cx, "diagram-scale 200%"));
+        assert!(drawn(cx, "diagram-part"), "what is seen of it is painted as large");
+        click(&root, cx, "diagram-fit");
+        assert!(drawn(cx, "diagram-scale 100%"));
+
+        click(&root, cx, "diagram-save");
+        let said = picked(&root, cx);
+        assert!(drawn(cx, format!("file-viewer-outcome {said}").leak()));
+
+        click(&root, cx, "file-source-1");
+        assert!(drawn(cx, "file-viewer-text"));
+        assert!(!drawn(cx, "diagram-stage"));
+        click(&root, cx, "file-source-0");
+        assert!(drawn(cx, "diagram-drawn"));
+    }
+
+    /// The person picks where the picture is saved that a button was pressed to save: what is to be said of it then.
+    fn picked(root: &Entity<Root>, cx: &mut VisualTestContext) -> String {
+        // One for each: the tests go on beside each other.
+        static PICKED: AtomicUsize = AtomicUsize::new(0);
+        let number = PICKED.fetch_add(1, Ordering::Relaxed);
+        let file = std::env::temp_dir().join(format!("gasho-diagram-{}-{number}.png", std::process::id()));
+        cx.simulate_new_path_selection(|_| Some(file.clone()));
+        redraw(root, cx);
+        let bytes = std::fs::read(&file).expect("it is saved");
+        let _ = std::fs::remove_file(&file);
+        let picture = Pixmap::decode_png(&bytes).expect("a PNG");
+        // The diagram's shapes are near both of its sides.
+        let across = picture.width() as usize;
+        let ground = picture.pixels()[0];
+        for side in [0..across / 4, across * 3 / 4..across] {
+            let mut rows = picture.pixels().chunks(across);
+            assert!(rows.any(|row| row[side.clone()].iter().any(|pixel| *pixel != ground)));
+        }
+        format!("保存しました: {}", file.display())
+    }
+
+    #[test]
+    fn a_mermaid_in_the_file_panel_is_its_diagram_and_opens_over_the_window() {
+        let hub = hub(&[]);
+        let mut app = TestAppContext::single();
+        let (root, cx) = window(&mut app, &hub, || reads_text(mermaid::read, FLOW));
+        read_in_panel(&root, cx, "a.mmd", FLOW);
+        assert!(drawn(cx, "panel-file-view"));
+        assert!(drawn(cx, "diagram-drawn"));
+        assert!(!drawn(cx, "panel-file-text"));
+        click(&root, cx, "file-source-1");
+        assert!(drawn(cx, "panel-file-text"));
+        click(&root, cx, "file-source-0");
+
+        click(&root, cx, "diagram-large");
+        assert!(drawn(cx, "file-viewer"));
+        assert!(drawn(cx, "diagram-drawn"));
+        assert_eq!(hub.routes(), Vec::<String>::new(), "it is not read again");
+        close(&root, cx);
+        assert!(drawn(cx, "panel-file-view"));
+    }
+
+    #[test]
+    fn a_mermaid_in_a_cell_of_a_notebook_is_its_diagram() {
+        let hub = hub(&[]);
+        let mut app = TestAppContext::single();
+        let (root, cx) = window(&mut app, &hub, || reads_text(mermaid::read, FLOW));
+        read_in_panel(&root, cx, "a.ipynb", &cells_of(&[markdown(&fenced(FLOW))]));
+        settle(&root, cx);
+        assert!(drawn(cx, "notebook"));
+        assert!(drawn(cx, "diagram-picture"));
+    }
+
+    // The tools of a diagram say what they do where they can be seen: also over the Viewer, which hides the tooltips of
+    // what lies under it.
+    #[test]
+    fn the_tools_of_a_diagram_in_the_viewer_say_what_they_do() {
+        let hub = hub(&[("a.md", "# a")]);
+        let mut app = TestAppContext::single();
+        let (root, cx) = window(&mut app, &hub, || reads_text(mermaid::read, FLOW));
+        let says = |cx: &mut VisualTestContext, part| tooltip::said_over(cx, part).map(|(said, _)| said);
+        replied(&root, cx, &fenced(FLOW));
+        assert_eq!(says(cx, "diagram-large").as_deref(), Some("ウィンドウ全体で見る"));
+
+        click(&root, cx, "diagram-large");
+        assert!(drawn(cx, "file-viewer"));
+        assert_eq!(says(cx, "diagram-fit").as_deref(), Some("図の全体が収まる大きさに戻す"));
+        close(&root, cx);
+
+        // Those of a diagram in a Markdown's file there too.
+        READER.set(Some(|| reads_text(super::super::formats::text, &fenced(FLOW))));
+        sent(&root, cx, "/repo/a.md");
+        click(&root, cx, "sent-file-chip");
+        assert!(drawn(cx, "file-viewer-text"));
+        assert_eq!(says(cx, "diagram-large").as_deref(), Some("ウィンドウ全体で見る"));
+    }
+
+    // Conditions 2 and 5.
+    #[test]
+    fn a_mermaid_block_of_the_conversation_is_its_diagram_or_its_text() {
+        let hub = hub(&[]);
+        let mut app = TestAppContext::single();
+        let (root, cx) = window(&mut app, &hub, || reads_text(mermaid::read, FLOW));
+        replied(&root, cx, &fenced(FLOW));
+        assert!(drawn(cx, "diagram-picture"));
+        assert!(!drawn(cx, "code-copy"));
+        click(&root, cx, "diagram-source-1");
+        assert!(drawn(cx, "code-copy"), "its text, as any block of code");
+        assert!(!drawn(cx, "diagram-picture"));
+        click(&root, cx, "diagram-source-0");
+        assert!(drawn(cx, "diagram-picture"));
+
+        click(&root, cx, "diagram-save");
+        let said = picked(&root, cx);
+        assert_eq!(notice(&root, cx), Some(said));
+
+        click(&root, cx, "diagram-large");
+        assert!(drawn(cx, "file-viewer"));
+        assert!(drawn(cx, "diagram-stage"));
+        assert!(drawn(cx, "file-source-1"), "its text is there too");
+        assert!(!drawn(cx, "file-viewer-save"), "it is no file");
+        click(&root, cx, "file-source-1");
+        assert!(drawn(cx, "file-viewer-text"));
+        assert!(
+            !root.read_with(cx, |root, cx| root.dock.read(cx).files.source),
+            "files are shown as they were"
+        );
+        close(&root, cx);
+        root.update(cx, |root, cx| root.dock.update(cx, |dock, _| dock.files.source = true));
+        click(&root, cx, "diagram-large");
+        assert!(drawn(cx, "diagram-stage"), "it is the diagram that was pressed");
+        assert!(root.read_with(cx, |root, cx| root.dock.read(cx).files.source));
+        close(&root, cx);
+        root.update(cx, |root, cx| root.dock.update(cx, |dock, _| dock.files.source = false));
+
+        // The same text elsewhere is shown as it was.
+        let twice = format!("{}\n\n{}", fenced(FLOW), fenced(FLOW));
+        replied(&root, cx, &twice);
+        assert!(!drawn(cx, "code-copy"));
+        click(&root, cx, "diagram-source-1");
+        assert!(drawn(cx, "code-copy") && drawn(cx, "diagram-picture"));
+
+        // A block of another language is as it was.
+        replied(&root, cx, "```sh\nls\n```");
+        assert!(drawn(cx, "code-copy"));
+        assert!(!drawn(cx, "diagram-source-0"));
+    }
+
+    // Condition 3.
+    #[test]
+    fn a_diagram_that_cannot_be_drawn_is_its_text_under_why() {
+        let hub = hub(&[("a.mmd", PIE)]);
+        let mut app = TestAppContext::single();
+        let (root, cx) = window(&mut app, &hub, || reads_text(mermaid::read, PIE));
+        replied(&root, cx, &fenced(PIE));
+        assert!(drawn(cx, NO_PIE));
+        assert!(drawn(cx, "code-copy"));
+        assert!(!drawn(cx, "diagram-source-0"), "there is no other way to show it");
+
+        sent(&root, cx, "/repo/a.mmd");
+        click(&root, cx, "sent-file-chip");
+        assert!(drawn(cx, NO_PIE), "in the Viewer");
+        assert!(drawn(cx, "file-viewer-text"));
+        close(&root, cx);
+
+        read_in_panel(&root, cx, "a.mmd", PIE);
+        assert!(drawn(cx, NO_PIE), "in the panel");
+        assert!(drawn(cx, "panel-file-text"));
+
+        // Nor does one whose reading crashes take the text away.
+        READER.set(Some(|| sh("kill -SEGV $$")));
+        replied(&root, cx, &fenced("flowchart LR\n  C --> D\n"));
+        assert!(drawn(
+            cx,
+            "file-only-text 図にできませんでした。テキストで表示しています。"
+        ));
+        assert!(drawn(cx, "code-copy"));
+        sent(&root, cx, "/repo/a.mmd");
+        click(&root, cx, "sent-file-chip");
+        assert!(drawn(
+            cx,
+            "file-only-text 図にできませんでした。テキストで表示しています。"
+        ));
+        assert!(drawn(cx, "file-viewer-text"), "in the Viewer too");
+    }
+
+    /// Higher than its text.
+    const TALL: &str = "flowchart TD\n  A --> B --> C --> D --> E --> F --> G --> H\n";
+
+    /// Claude says `text`, and the person `before` and `after` it, each on a line of its own.
+    fn said_around(root: &Entity<Root>, cx: &mut VisualTestContext, before: usize, text: &str, after: usize) {
+        let entry = |value: serde_json::Value| -> TranscriptEntry { serde_json::from_value(value).expect("an entry") };
+        let said = |i: usize| {
+            entry(
+                json!({"uuid": format!("u{i}"), "role": "user", "blocks": [{"type": "text", "text": format!("{i} 行目")}]}),
+            )
+        };
+        let reply = json!({"uuid": "a", "role": "assistant", "blocks": [{"type": "text", "text": text}]});
+        root.update(cx, |root, _| {
+            let detail = root.detail_mut().expect("the session is open");
+            let before = (0..before).map(said).chain(std::iter::once(entry(reply)));
+            let mut transcript = detail.transcript_mut();
+            transcript.entries = before.chain((100..100 + after).map(said)).collect();
+            transcript.revision += 1;
+        });
+    }
+
+    /// The conversation is drawn once, and what it asks for as it is drawn does not come yet.
+    fn draw_once(root: &Entity<Root>, cx: &mut VisualTestContext, change: impl FnOnce(&mut Root)) {
+        root.update(cx, |root, cx| {
+            change(root);
+            root.redraw_conversation(cx);
+            cx.notify();
+        });
+    }
+
+    #[test]
+    fn the_conversation_stays_at_its_end_as_a_diagram_in_it_is_drawn() {
+        let hub = hub(&[]);
+        let mut app = TestAppContext::single();
+        let (root, cx) = window(&mut app, &hub, || reads_text(mermaid::read, TALL));
+        said_around(&root, cx, 60, &fenced(TALL), 0);
+        draw_once(&root, cx, |root| root.detail_mut().unwrap().scroll_to_bottom());
+        redraw(&root, cx);
+        assert!(drawn(cx, "diagram-picture"));
+        root.read_with(cx, |root, _| {
+            let scroll = &root.detail_ref().unwrap().scroll;
+            assert!(scroll.max_offset().y > px(500.));
+            assert_eq!(-scroll.offset().y, scroll.max_offset().y);
+        });
+    }
+
+    #[test]
+    fn what_is_read_of_the_conversation_stays_in_place_as_a_diagram_above_it_is_drawn() {
+        const ROW: usize = 30;
+        let hub = hub(&[]);
+        let mut app = TestAppContext::single();
+        let (root, cx) = window(&mut app, &hub, || reads_text(mermaid::read, TALL));
+        said_around(&root, cx, 0, &fenced(TALL), 60);
+        redraw(&root, cx);
+        let top = |cx: &mut VisualTestContext| {
+            root.read_with(cx, |root, _| {
+                let scroll = &root.detail_ref().unwrap().scroll;
+                scroll.bounds_for_item(ROW).expect("a row").top() + scroll.offset().y
+            })
+        };
+        draw_once(&root, cx, |root| {
+            let detail = root.detail_mut().unwrap();
+            let row = detail.scroll.bounds_for_item(ROW).expect("a row").top();
+            let to = detail.scroll.bounds().top() - row;
+            detail.scroll.set_offset(point(px(0.), to));
+        });
+        // Its text again, until it is read.
+        draw_once(&root, cx, |root| {
+            root.detail_mut().unwrap().file_viewing.fences.forget();
+        });
+        assert!(!drawn(cx, "diagram-picture"));
+        let before = top(cx);
+        redraw(&root, cx);
+        assert!(drawn(cx, "diagram-picture"));
+        assert!((top(cx) - before).abs() < px(1.), "{:?} from {before:?}", top(cx));
+    }
+
+    /// How far what is seen of what `scroll` scrolls is from its end.
+    fn from_end(scroll: &ScrollHandle) -> Pixels {
+        scroll.max_offset().y + scroll.offset().y
+    }
+
+    // A reply is one row: what is under its diagram is read as what is in the rows after it. So it is in a Markdown.
+    #[test]
+    fn what_is_read_under_a_diagram_of_the_same_text_stays_in_place_as_it_is_drawn() {
+        let hub = hub(&[("a.md", "# a")]);
+        let mut app = TestAppContext::single();
+        let (root, cx) = window(&mut app, &hub, || reads_text(mermaid::read, TALL));
+        let text = format!("{}{}", fenced(TALL), "\n\n続きです。".repeat(80));
+        let conversation = |root: &Root| root.detail_ref().unwrap().scroll.clone();
+        let viewer = |root: &Root| match &root.detail_ref().unwrap().file_viewing.open.as_ref().unwrap().stage {
+            Stage::Text(pane) => pane.scroll.clone(),
+            _ => panic!("a text is open"),
+        };
+        let stays = |cx: &mut VisualTestContext, scroll: ScrollHandle| {
+            redraw(&root, cx);
+            assert!(drawn(cx, "diagram-picture"));
+            draw_once(&root, cx, |_| {
+                scroll.set_offset(point(px(0.), -scroll.max_offset().y + px(400.)))
+            });
+            // Its text again, until it is read.
+            draw_once(&root, cx, |root| {
+                root.detail_mut().unwrap().file_viewing.fences.forget();
+            });
+            assert!(!drawn(cx, "diagram-picture"));
+            draw_once(&root, cx, |_| {
+                scroll.set_offset(point(px(0.), -scroll.max_offset().y + px(400.)))
+            });
+            redraw(&root, cx);
+            assert!(drawn(cx, "diagram-picture"));
+            assert!((from_end(&scroll) - px(400.)).abs() < px(1.), "{:?}", from_end(&scroll));
+        };
+        said_around(&root, cx, 0, &text, 0);
+        let scroll = root.read_with(cx, |root, _| conversation(root));
+        stays(cx, scroll);
+
+        said_around(&root, cx, 0, "図はありません。", 0);
+        read_in_panel(&root, cx, "a.md", &text);
+        let scroll = root.read_with(cx, |root, cx| root.dock.read(cx).files.scroll.clone());
+        stays(cx, scroll);
+
+        read_in_panel(&root, cx, "a.txt", "a");
+        READER.set(Some(|| {
+            let text = format!("{}{}", fenced(TALL), "\n\n続きです。".repeat(80));
+            reads_text(super::super::formats::text, &text)
+        }));
+        sent(&root, cx, "/repo/a.md");
+        click(&root, cx, "sent-file-chip");
+        READER.set(Some(|| reads_text(mermaid::read, TALL)));
+        root.update(cx, |root, _| {
+            root.detail_mut().unwrap().file_viewing.fences.forget();
+        });
+        let scroll = root.read_with(cx, |root, _| viewer(root));
+        stays(cx, scroll);
+    }
+
+    /// The panel has read its file again, as each of `texts`, and is drawn as the last one.
+    fn read_again(root: &Entity<Root>, cx: &mut VisualTestContext, texts: &[&str]) {
+        root.update(cx, |root, cx| {
+            for text in texts {
+                let file = json!({"path": "a.md", "size": text.len(), "mtime": 2, "text": text, "writable": true});
+                root.panel_file_received(serde_json::from_value(file).expect("a file"), cx);
+            }
+            cx.notify();
+        });
+    }
+
+    /// A Markdown with `text` in it, and enough above and under it to scroll.
+    fn around(text: &str) -> String {
+        let (above, under) = ("前置きです。\n\n".repeat(10), "\n\n続きです。".repeat(80));
+        format!("{above}{text}{under}")
+    }
+
+    // The one before it is there until it is read, all of it above what is seen or not.
+    #[test]
+    fn what_is_read_in_the_panel_stays_in_place_as_a_diagram_above_it_is_written_again() {
+        let hub = hub(&[]);
+        let mut app = TestAppContext::single();
+        let (root, cx) = window(&mut app, &hub, || reads_text(mermaid::read, TALL));
+        const KEY: &str = "dock-file-a.md-0";
+        let text = |code: &str| around(&fenced(code));
+        for is_seen in [false, true] {
+            READER.set(Some(|| reads_text(mermaid::read, TALL)));
+            root.update(cx, |root, _| {
+                root.detail_mut().unwrap().file_viewing.fences.forget();
+            });
+            read_in_panel(&root, cx, "a.md", &text(TALL));
+            let scroll = root.read_with(cx, |root, cx| root.dock.read(cx).files.scroll.clone());
+            draw_once(&root, cx, |_| scroll.set_offset(Point::default()));
+            let picture = cx.debug_bounds("diagram-picture").expect("the diagram is drawn");
+            let to = if is_seen {
+                scroll.bounds().top() + px(40.) - picture.bottom()
+            } else {
+                px(400.) - scroll.max_offset().y
+            };
+            draw_once(&root, cx, |_| scroll.set_offset(point(px(0.), to)));
+            let at = from_end(&scroll);
+            let stays = || (from_end(&scroll) - at).abs() < px(1.);
+
+            READER.set(Some(|| reads_text(mermaid::read, FLOW)));
+            read_again(&root, cx, &[&text(FLOW)]);
+            let before = cx.debug_bounds("diagram-picture").expect("the one before it is drawn");
+            assert_eq!(before.size, picture.size);
+            assert!(stays(), "{is_seen}: {:?} from {at:?}", from_end(&scroll));
+            // Its text may be asked for meanwhile.
+            for source in [true, false] {
+                draw_once(&root, cx, |root| {
+                    let fences = &mut root.detail_mut().unwrap().file_viewing.fences;
+                    fences.show_at(KEY, FLOW.trim_end(), source);
+                });
+                assert_ne!(drawn(cx, "diagram-picture"), source);
+                assert!(stays(), "{is_seen}: {source}: {:?} from {at:?}", from_end(&scroll));
+            }
+            redraw(&root, cx);
+            let after = cx.debug_bounds("diagram-picture").expect("it is drawn");
+            assert!(after.size.height < picture.size.height / 2., "{after:?}");
+            assert!(stays(), "{is_seen}: {:?} from {at:?}", from_end(&scroll));
+
+            // Written twice before the window is drawn again, it is still the one drawn last.
+            let [once, twice] = ["C", "D"].map(|to| text(&format!("flowchart LR\n  A --> {to}{is_seen}\n")));
+            read_again(&root, cx, &[&once, &twice]);
+            let before = cx.debug_bounds("diagram-picture").expect("the one before it is drawn");
+            assert_eq!(before.size, after.size);
+            assert!(stays(), "{is_seen}: {:?} from {at:?}", from_end(&scroll));
+
+            // So it is as only its line breaks are, and with something more above it, which it is another block after.
+            let more = format!("前書きです。\n\n{}", text("flowchart LR\n  A --> E\n"));
+            for again in [twice.replace('\n', "\r\n"), more] {
+                read_again(&root, cx, &[&again]);
+                let before = cx.debug_bounds("diagram-picture").expect("the one before it is drawn");
+                assert_eq!(before.size, after.size, "{again}");
+            }
+        }
+    }
+
+    #[test]
+    fn a_diagram_written_again_in_the_panel_is_there_until_the_one_in_its_place_is_painted() {
+        let hub = hub(&[]);
+        let mut app = TestAppContext::single();
+        let (root, cx) = window(&mut app, &hub, || reads_text(mermaid::read, TALL));
+        read_in_panel(&root, cx, "a.md", &fenced(TALL));
+        READER.set(Some(|| reads_text(mermaid::read, FLOW)));
+        read_again(&root, cx, &[&fenced(FLOW)]);
+        redraw(&root, cx);
+        assert!(drawn(cx, "diagram-painted"));
+        // What it says is known by now.
+        read_again(&root, cx, &[&fenced(TALL)]);
+        assert!(drawn(cx, "diagram-painted-before"));
+        redraw(&root, cx);
+        assert!(drawn(cx, "diagram-painted") && !drawn(cx, "diagram-painted-before"));
+        // The same one is another block after something more.
+        read_again(&root, cx, &[&format!("前書きです。\n\n{}", fenced(TALL))]);
+        assert!(drawn(cx, "diagram-painted"));
+    }
+
+    #[test]
+    fn a_diagram_shown_as_its_text_in_the_panel_stays_so_as_the_file_is_written_again() {
+        let hub = hub(&[]);
+        let mut app = TestAppContext::single();
+        let (root, cx) = window(&mut app, &hub, || reads_text(mermaid::read, FLOW));
+        read_in_panel(&root, cx, "a.md", &fenced(FLOW));
+        click(&root, cx, "diagram-source-1");
+        let is_text = |cx: &mut VisualTestContext| drawn(cx, "diagram-source-0") && !drawn(cx, "diagram-picture");
+        assert!(is_text(cx));
+        let more = format!("前書きです。\n\n{}", fenced(FLOW));
+        for text in [&more, &fenced("flowchart LR\n  A --> E\n")] {
+            read_again(&root, cx, &[text]);
+            assert!(is_text(cx), "{text}");
+            redraw(&root, cx);
+            assert!(is_text(cx), "{text}");
+        }
+        // One of the same text in another file is another.
+        read_in_panel(&root, cx, "b.md", &fenced("flowchart LR\n  A --> E\n"));
+        assert!(drawn(cx, "diagram-picture"));
+    }
+
+    // The end of the diagram was under what is seen, and that of the text is not.
+    #[test]
+    fn the_text_that_takes_the_place_of_a_diagram_in_the_panel_is_in_view() {
+        let hub = hub(&[]);
+        let mut app = TestAppContext::single();
+        let (root, cx) = window(&mut app, &hub, || reads_text(mermaid::read, TALL));
+        // Lower than the diagram.
+        cx.simulate_resize(size(px(1400.), px(500.)));
+        let text = |code: &str| around(&fenced(code));
+        read_in_panel(&root, cx, "a.md", &text(TALL));
+        let scroll = root.read_with(cx, |root, cx| root.dock.read(cx).files.scroll.clone());
+        let picture = cx.debug_bounds("diagram-picture").expect("the diagram is drawn");
+        draw_once(&root, cx, |_| {
+            scroll.set_offset(point(px(0.), scroll.bounds().top() - px(10.) - picture.top()))
+        });
+        let picture = cx.debug_bounds("diagram-picture").expect("the diagram is drawn");
+        let view = scroll.bounds();
+        assert!(
+            picture.top() < view.top() && picture.bottom() > view.bottom(),
+            "{picture:?} in {view:?}"
+        );
+        // One as high is where it was.
+        let at = scroll.offset().y;
+        read_again(&root, cx, &[&text(&format!("{TALL}  %% 追記\n"))]);
+        redraw(&root, cx);
+        assert!(drawn(cx, "diagram-picture"));
+        assert!(
+            (scroll.offset().y - at).abs() < px(1.),
+            "{:?} from {at:?}",
+            scroll.offset()
+        );
+
+        READER.set(Some(|| reads_text(mermaid::read, PIE)));
+        read_again(&root, cx, &[&text(PIE)]);
+        redraw(&root, cx);
+        let why = cx.debug_bounds(NO_PIE).expect("it is its text");
+        assert!(
+            why.top() > view.top() - px(1.) && why.bottom() < view.bottom() - px(60.),
+            "{why:?} in {view:?}"
+        );
+    }
+
+    // Nothing of the Markdown is drawn meanwhile.
+    #[test]
+    fn what_is_read_in_the_viewer_stays_in_place_as_a_diagram_above_it_is_read_under_another() {
+        let hub = hub(&[("a.md", "# a")]);
+        let mut app = TestAppContext::single();
+        let (root, cx) = window(&mut app, &hub, || {
+            let text = format!("{}{}", fenced(TALL), "\n\n続きです。".repeat(80));
+            reads_text(super::super::formats::text, &text)
+        });
+        sent(&root, cx, "/repo/a.md");
+        click(&root, cx, "sent-file-chip");
+        READER.set(Some(|| reads_text(mermaid::read, TALL)));
+        root.update(cx, |root, _| root.detail_mut().unwrap().file_viewing.fences.forget());
+        redraw(&root, cx);
+        assert!(drawn(cx, "diagram-picture"));
+        let scroll = root.read_with(cx, |root, _| {
+            match &root.detail_ref().unwrap().file_viewing.open.as_ref().unwrap().stage {
+                Stage::Text(pane) => pane.scroll.clone(),
+                _ => panic!("a text is open"),
+            }
+        });
+        // Its text again, until it is read.
+        let mut drawing = None;
+        draw_once(&root, cx, |root| {
+            drawing = root
+                .detail_mut()
+                .unwrap()
+                .file_viewing
+                .fences
+                .forget_one(TALL.trim_end());
+        });
+        assert!(!drawn(cx, "diagram-picture"));
+        draw_once(&root, cx, |_| {
+            scroll.set_offset(point(px(0.), -scroll.max_offset().y + px(400.)))
+        });
+        assert!((from_end(&scroll) - px(400.)).abs() < px(1.), "{:?}", from_end(&scroll));
+        root.update(cx, |root, cx| {
+            root.open_diagram(drawing.expect("it was read"), "図".into(), cx);
+            cx.notify();
+        });
+        redraw(&root, cx);
+        assert!(drawn(cx, "diagram-drawn") && !drawn(cx, "diagram-picture"));
+        click(&root, cx, "file-source-1");
+        click(&root, cx, "file-source-0");
+        click(&root, cx, "file-viewer-close");
+        assert!(drawn(cx, "diagram-picture"));
+        assert!((from_end(&scroll) - px(400.)).abs() < px(1.), "{:?}", from_end(&scroll));
+    }
+
+    // None is written again there, though each is where another was.
+    #[test]
+    fn the_panel_scrolls_by_no_diagram_as_what_is_written_before_them_moves_them() {
+        let hub = hub(&[]);
+        let mut app = TestAppContext::single();
+        let (root, cx) = window(&mut app, &hub, || reads_text(mermaid::read, TALL));
+        let text = [&*fenced(TALL), &fenced(FLOW), &"続きです。\n\n".repeat(80)].join("\n\n");
+        read_in_panel(&root, cx, "a.md", &text);
+        assert!(drawn(cx, "diagram-picture"));
+        let scroll = root.read_with(cx, |root, cx| root.dock.read(cx).files.scroll.clone());
+        draw_once(&root, cx, |_| {
+            scroll.set_offset(point(px(0.), -scroll.max_offset().y + px(400.)))
+        });
+        let (at, end) = (scroll.offset(), scroll.max_offset().y);
+        // The second is as many blocks after the first.
+        let text = format!("# 題\n\n段落です。\n\n段落です。\n\n{text}");
+        read_again(&root, cx, &[&text]);
+        redraw(&root, cx);
+        let longer = scroll.max_offset().y;
+        assert!(longer > end);
+        assert_eq!(scroll.offset(), at);
+
+        // Nor is one not read yet drawn as the one that was there, which is as high as a diagram may be.
+        let new = fenced("flowchart LR\n  A --> C\n");
+        read_again(
+            &root,
+            cx,
+            &[&format!("段落です。\n\n段落です。\n\n段落です。\n\n{new}\n\n{text}")],
+        );
+        let by = scroll.max_offset().y - longer;
+        assert!(by > px(0.) && by < px(480.), "{by:?}");
+    }
+
+    // The message box is over the end of what is seen of the conversation, and over that, the note that the working server
+    // is offline.
+    #[test]
+    fn a_diagram_whose_text_goes_on_above_and_under_what_is_seen_is_in_view() {
+        fn long() -> String {
+            format!("{TALL}{}", "  %% 注\n".repeat(200))
+        }
+        READER.set(Some(|| reads_text(mermaid::read, &long())));
+        for is_offline in [false, true] {
+            let mut app = TestAppContext::single();
+            let text = around(&fenced(&long()));
+            let reply = json!([{"uuid": "a", "role": "assistant", "blocks": [{"type": "text", "text": text}]}]);
+            let (root, cx) = session(&mut app, true, reply, json!([]));
+            // The diagram and its tools are lower than what is seen of the conversation over both.
+            cx.simulate_resize(size(px(1400.), px(1100.)));
+            root.update(cx, |root, _| {
+                let Screen::Connected(live) = &mut root.screen else {
+                    unreachable!("the tests' window is connected")
+                };
+                live.machines.list = serde_json::from_value(json!([{
+                    "id": "m1", "name": "box", "connected": !is_offline,
+                    "sessions": [{"sessionId": "s1", "cwd": "/repo", "status": "idle", "managed": true}]
+                }]))
+                .expect("a machine");
+            });
+            redraw(&root, cx);
+            assert_eq!(drawn(cx, "offline-note"), is_offline);
+            let scroll = root.read_with(cx, |root, _| root.detail_ref().unwrap().scroll.clone());
+            // Its text again, until it is read.
+            draw_once(&root, cx, |root| {
+                root.detail_mut().unwrap().file_viewing.fences.forget();
+            });
+            draw_once(&root, cx, |_| scroll.set_offset(point(px(0.), px(-2000.))));
+            let (view, over) = (scroll.bounds(), cx.debug_bounds("composer-column").unwrap().top());
+            let code = cx.debug_bounds("code-scroll").expect("its text is drawn");
+            assert!(
+                code.top() < view.top() && code.bottom() > view.bottom(),
+                "{code:?} in {view:?}"
+            );
+            if is_offline {
+                // Its end is behind the note.
+                let to = scroll.offset().y + over + px(20.) - code.bottom();
+                draw_once(&root, cx, |_| scroll.set_offset(point(px(0.), to)));
+            }
+            redraw(&root, cx);
+            let picture = cx.debug_bounds("diagram-picture").expect("the diagram is drawn");
+            let tools = cx.debug_bounds("diagram-source-0").expect("the tools are drawn");
+            assert!(picture.top() > view.top(), "{picture:?} in {view:?}");
+            assert!(
+                tools.bottom() < over,
+                "{tools:?} behind what is over it from {over:?} on, offline: {is_offline}"
+            );
+        }
+    }
+
+    // It goes on above and under what is seen.
+    #[test]
+    fn the_text_of_a_diagram_stays_in_place_as_it_turns_out_to_be_none() {
+        fn long() -> String {
+            format!("{PIE}{}", "  %% 注\n".repeat(200))
+        }
+        let hub = hub(&[]);
+        let mut app = TestAppContext::single();
+        let (root, cx) = window(&mut app, &hub, || reads_text(mermaid::read, &long()));
+        said_around(&root, cx, 0, &fenced(&long()), 0);
+        redraw(&root, cx);
+        assert!(drawn(cx, NO_PIE));
+        let scroll = root.read_with(cx, |root, _| root.detail_ref().unwrap().scroll.clone());
+        // Its text alone again, until it is read.
+        draw_once(&root, cx, |root| {
+            root.detail_mut().unwrap().file_viewing.fences.forget();
+        });
+        assert!(!drawn(cx, NO_PIE));
+        draw_once(&root, cx, |_| {
+            scroll.set_offset(point(px(0.), -scroll.max_offset().y + px(2000.)))
+        });
+        redraw(&root, cx);
+        assert!(drawn(cx, NO_PIE));
+        assert!(
+            (from_end(&scroll) - px(2000.)).abs() < px(1.),
+            "{:?}",
+            from_end(&scroll)
+        );
+    }
+
+    // The conversation is by the panel, which has its own.
+    #[test]
+    fn the_conversation_stays_where_it_is_as_a_diagram_of_the_panel_is_drawn() {
+        let hub = hub(&[]);
+        let mut app = TestAppContext::single();
+        let (root, cx) = window(&mut app, &hub, || reads_text(mermaid::read, FLOW));
+        said_around(&root, cx, 60, "図はありません。", 0);
+        read_in_panel(&root, cx, "a.txt", "a");
+        let scroll = root.read_with(cx, |root, _| root.detail_ref().unwrap().scroll.clone());
+        draw_once(&root, cx, |_| {
+            scroll.set_offset(point(px(0.), -scroll.max_offset().y + px(60.)))
+        });
+        redraw(&root, cx);
+        assert_eq!(from_end(&scroll), px(60.));
+        read_in_panel(&root, cx, "a.md", &fenced(FLOW));
+        assert!(drawn(cx, "diagram-picture"));
+        assert_eq!(from_end(&scroll), px(60.));
+    }
+
+    // Where it glides to is known as it begins to, before the diagram takes the place of its text.
+    #[test]
+    fn the_conversation_glides_to_what_was_asked_for_also_as_a_diagram_above_it_is_drawn() {
+        const ROW: usize = 30;
+        let hub = hub(&[]);
+        let mut app = TestAppContext::single();
+        let (root, cx) = window(&mut app, &hub, || reads_text(mermaid::read, TALL));
+        said_around(&root, cx, 0, &fenced(TALL), 60);
+        redraw(&root, cx);
+        let scroll = root.read_with(cx, |root, _| root.detail_ref().unwrap().scroll.clone());
+        for to_end in [false, true] {
+            // Its text again, until it is read.
+            draw_once(&root, cx, |root| {
+                root.detail_mut().unwrap().file_viewing.fences.forget();
+                scroll.set_offset(point(px(0.), px(0.)));
+            });
+            assert!(!drawn(cx, "diagram-picture"));
+            let now = cx.executor().now();
+            draw_once(&root, cx, |root| {
+                let detail = root.detail_mut().unwrap();
+                if to_end {
+                    detail.glide_to_end(now, false);
+                } else {
+                    detail.scroll_to_sent(ROW, px(0.), now, false);
+                }
+            });
+            cx.executor().advance_clock(Duration::from_millis(200));
+            redraw(&root, cx);
+            assert!(drawn(cx, "diagram-picture"));
+            assert!(root.read_with(cx, |root, _| root.detail_ref().unwrap().glide.get().is_some()));
+            for _ in 0..3 {
+                cx.executor().advance_clock(Duration::from_millis(400));
+                redraw(&root, cx);
+            }
+            let from = if to_end {
+                from_end(&scroll)
+            } else {
+                let row = scroll.bounds_for_item(ROW).expect("a row").top() + scroll.offset().y;
+                row - scroll.bounds().top() - px(16.)
+            };
+            assert!(from.abs() < px(1.), "to the end: {to_end}: {from:?} from it");
+        }
+    }
+
+    /// One whose text is much higher than it is as it is drawn.
+    fn many() -> String {
+        let arrows: String = (0..60).map(|i| format!("  A --> B{i}\n")).collect();
+        format!("flowchart LR\n{arrows}")
+    }
+
+    // The conversation gets shorter than where it was scrolled to.
+    #[test]
+    fn the_conversation_glides_on_as_a_diagram_lower_than_its_text_is_drawn_at_its_end() {
+        const ROW: usize = 5;
+        let hub = hub(&[]);
+        let mut app = TestAppContext::single();
+        let (root, cx) = window(&mut app, &hub, || reads_text(mermaid::read, &many()));
+        // There is room to see where the text begins.
+        cx.simulate_resize(size(px(1400.), px(1800.)));
+        said_around(&root, cx, 60, &fenced(&many()), 0);
+        redraw(&root, cx);
+        let scroll = root.read_with(cx, |root, _| root.detail_ref().unwrap().scroll.clone());
+        // Its text again, until it is read.
+        for _ in 0..2 {
+            draw_once(&root, cx, |root| {
+                let detail = root.detail_mut().unwrap();
+                detail.file_viewing.fences.forget();
+                detail.scroll_to_bottom();
+            });
+        }
+        assert!(!drawn(cx, "diagram-picture"));
+        let high = scroll.max_offset().y;
+        let now = cx.executor().now();
+        draw_once(&root, cx, |root| {
+            root.detail_mut().unwrap().scroll_to_sent(ROW, px(0.), now, false);
+        });
+        cx.executor().advance_clock(Duration::from_millis(50));
+        redraw(&root, cx);
+        assert!(drawn(cx, "diagram-picture"));
+        assert!(
+            scroll.max_offset().y < high - px(300.),
+            "{:?} of {high:?}",
+            scroll.max_offset().y
+        );
+        for _ in 0..3 {
+            cx.executor().advance_clock(Duration::from_millis(400));
+            redraw(&root, cx);
+        }
+        let row = scroll.bounds_for_item(ROW).expect("a row").top() + scroll.offset().y;
+        let from = row - scroll.bounds().top() - px(16.);
+        assert!(from.abs() < px(1.), "{from:?} from it");
+    }
+
+    // As the person sends a message meanwhile, which is at the end.
+    #[test]
+    fn the_conversation_stops_where_something_else_scrolled_it_also_as_a_diagram_in_it_is_drawn() {
+        let hub = hub(&[]);
+        let mut app = TestAppContext::single();
+        let (root, cx) = window(&mut app, &hub, || reads_text(mermaid::read, TALL));
+        said_around(&root, cx, 0, &fenced(TALL), 60);
+        redraw(&root, cx);
+        let scroll = root.read_with(cx, |root, _| root.detail_ref().unwrap().scroll.clone());
+        draw_once(&root, cx, |_| scroll.set_offset(point(px(0.), px(0.))));
+        let now = cx.executor().now();
+        draw_once(&root, cx, |root| {
+            root.detail_mut().unwrap().scroll_to_sent(30, px(0.), now, false);
+        });
+        cx.executor().advance_clock(Duration::from_millis(200));
+        draw_once(&root, cx, |root| {
+            let detail = root.detail_mut().unwrap();
+            let to = detail.glide.get().expect("it glides").to();
+            assert!(-to < detail.scroll.max_offset().y - px(100.), "{to:?}");
+            // Its text again, until it is read.
+            detail.file_viewing.fences.forget();
+            detail.scroll_to_bottom();
+        });
+        for _ in 0..3 {
+            cx.executor().advance_clock(Duration::from_millis(400));
+            redraw(&root, cx);
+        }
+        assert!(from_end(&scroll).abs() < px(1.), "{:?}", from_end(&scroll));
+    }
+
+    // Its text may be much higher than it is: the diagram asked for went out of view above.
+    #[test]
+    fn a_diagram_shown_again_from_under_its_text_is_in_view() {
+        let hub = hub(&[]);
+        let mut app = TestAppContext::single();
+        let (root, cx) = window(&mut app, &hub, || reads_text(mermaid::read, &many()));
+        said_around(&root, cx, 0, &fenced(&many()), 60);
+        redraw(&root, cx);
+        let scroll = root.read_with(cx, |root, _| root.detail_ref().unwrap().scroll.clone());
+        draw_once(&root, cx, |_| scroll.set_offset(point(px(0.), px(0.))));
+        click(&root, cx, "diagram-source-1");
+        let tools = cx.debug_bounds("diagram-source-0").expect("the tools are drawn").top();
+        let middle = scroll.bounds().center().y;
+        draw_once(&root, cx, |_| {
+            scroll.set_offset(scroll.offset() - point(px(0.), tools - middle))
+        });
+        redraw(&root, cx);
+        let before = cx.debug_bounds("diagram-source-0").expect("the tools are drawn").top();
+        assert!((before - middle).abs() < px(1.), "{before:?} at {middle:?}");
+        click(&root, cx, "diagram-source-0");
+        let after = cx.debug_bounds("diagram-source-0").expect("the tools are drawn").top();
+        assert!((after - before).abs() < px(1.), "{after:?} from {before:?}");
+        let picture = cx.debug_bounds("diagram-picture").expect("the diagram is drawn");
+        assert!(picture.bottom() > scroll.bounds().top(), "{picture:?}");
+    }
+
+    // As one in the conversation, those of a plan to approve and of a summary, which scroll in a box of their own.
+    #[test]
+    fn a_diagram_shown_again_in_a_box_of_its_own_is_in_view() {
+        READER.set(Some(|| reads_text(mermaid::read, &many())));
+        let lines: String = (0..60).map(|i| format!("\n\n{i} 行目")).collect();
+        let text = fenced(&many()) + &lines;
+        let plan = json!([{"id": "p1", "toolName": "ExitPlanMode", "input": "{}", "plan": text}]);
+        let summary = json!([
+            {"uuid": "s", "role": "user", "compaction": "summary", "blocks": [{"type": "text", "text": text}]}
+        ]);
+        for (entries, requests, selector) in [(json!([]), plan, "plan-0"), (summary, json!([]), "compaction-summary")] {
+            let mut app = TestAppContext::single();
+            let (root, cx) = session(&mut app, true, entries, requests);
+            if selector == "compaction-summary" {
+                click(&root, cx, "compaction");
+            }
+            settle(&root, cx);
+            let shown = cx.debug_bounds(selector).expect("the box is drawn");
+            let to_middle = |cx: &mut VisualTestContext, part: &'static str| {
+                let part = cx.debug_bounds(part).expect("it is drawn").center().y;
+                cx.simulate_event(ScrollEvent {
+                    position: shown.center(),
+                    delta: ScrollDelta::Pixels(point(px(0.), shown.center().y - part)),
+                    ..Default::default()
+                });
+                redraw(&root, cx);
+            };
+            to_middle(cx, "diagram-source-1");
+            click(&root, cx, "diagram-source-1");
+            assert!(!drawn(cx, "diagram-picture"), "{selector}");
+            to_middle(cx, "diagram-source-0");
+            let before = cx.debug_bounds("diagram-source-0").expect("the tools are drawn");
+            assert!(
+                (before.center().y - shown.center().y).abs() < px(1.),
+                "{selector}: {before:?} in {shown:?}"
+            );
+            click(&root, cx, "diagram-source-0");
+            let after = cx.debug_bounds("diagram-source-0").expect("the tools are drawn");
+            assert!(
+                (after.top() - before.top()).abs() < px(1.),
+                "{selector}: {after:?} from {before:?}"
+            );
+            let picture = cx.debug_bounds("diagram-picture").expect("the diagram is drawn");
+            assert!(picture.bottom() > shown.top(), "{selector}: {picture:?} in {shown:?}");
+        }
+    }
+
+    // The code, and the button that copies it, are drawn no more then, and get no key.
+    #[test]
+    fn the_keys_of_a_code_go_to_the_message_box_as_its_diagram_is_drawn() {
+        READER.set(Some(|| reads_text(mermaid::read, FLOW)));
+        let mut app = TestAppContext::single();
+        let reply = json!([{"uuid": "a", "role": "assistant", "blocks": [{"type": "text", "text": fenced(FLOW)}]}]);
+        let (root, cx) = session(&mut app, true, reply, json!([]));
+        for part in ["code-scroll", "code-copy"] {
+            // Its text again, until it is read.
+            draw_once(&root, cx, |root| {
+                root.detail_mut().unwrap().file_viewing.fences.forget();
+            });
+            assert!(!drawn(cx, "diagram-picture"));
+            click(&root, cx, part);
+            settle(&root, cx);
+            assert!(drawn(cx, "diagram-picture"));
+            assert_eq!(at(&root, cx), format!("input {INPUT}"), "from {part}");
+        }
+    }
+
+    // Nor are what a diagram was shown and opened by, once the panel's file is written again with none there.
+    #[test]
+    fn the_keys_of_a_diagram_go_to_the_message_box_as_its_text_is_drawn() {
+        READER.set(Some(|| reads_text(mermaid::read, FLOW)));
+        let mut app = TestAppContext::single();
+        let (root, cx) = session(&mut app, true, json!([]), json!([]));
+        read_in_panel(&root, cx, "a.md", &fenced(FLOW));
+        click(&root, cx, "diagram-source-1");
+        click(&root, cx, "diagram-source-0");
+        let tool = at(&root, cx);
+        assert!(tool.contains("diagram-source"), "{tool}");
+        READER.set(Some(|| reads_text(mermaid::read, PIE)));
+        read_again(&root, cx, &[&fenced(PIE)]);
+        settle(&root, cx);
+        assert!(drawn(cx, NO_PIE) && !drawn(cx, "diagram-source-0"));
+        assert_eq!(at(&root, cx), format!("input {INPUT}"));
+    }
+
+    // What the person says is as wide as what is in it.
+    #[test]
+    fn a_diagram_the_person_says_is_as_large_as_there_is_room_for() {
+        const WIDE: &str = "flowchart LR\n  A[注文を受け付ける] --> B[在庫を確かめる] --> C[倉庫へ送る] --> D[出荷する] --> E[知らせる]\n";
+        let hub = hub(&[]);
+        let mut app = TestAppContext::single();
+        let (root, cx) = window(&mut app, &hub, || reads_text(mermaid::read, WIDE));
+        let entry = json!({"uuid": "u", "role": "user", "blocks": [{"type": "text", "text": fenced(WIDE)}]});
+        said(&root, cx, serde_json::from_value(entry).expect("an entry"));
+        for width in [1400., 760.] {
+            cx.simulate_resize(size(px(width), px(900.)));
+            redraw(&root, cx);
+            let bubble = cx.debug_bounds("user-bubble").expect("the bubble is drawn");
+            let picture = cx.debug_bounds("diagram-picture").expect("the diagram is drawn");
+            let tools = cx.debug_bounds("diagram-source-0").expect("the tools are drawn");
+            let row = cx.debug_bounds("user-row").expect("the row is drawn");
+            // The row leaves 15 % free, and the bubble and the frame of the diagram have sides.
+            assert!(
+                picture.size.width > row.size.width * 0.85 - px(80.),
+                "{picture:?} in {row:?}"
+            );
+            assert!(picture.left() >= bubble.left() && picture.right() <= bubble.right());
+            assert!(picture.bottom() < tools.top() && tools.top() < picture.bottom() + px(40.));
+            assert!(tools.bottom() < bubble.bottom());
+        }
+    }
+
+    // There may be any number of them in a conversation, each some megabytes as it is painted.
+    #[test]
+    fn a_diagram_is_painted_only_while_it_is_near_what_is_seen() {
+        let hub = hub(&[]);
+        let mut app = TestAppContext::single();
+        let (root, cx) = window(&mut app, &hub, || reads_text(mermaid::read, TALL));
+        said_around(&root, cx, 0, &fenced(TALL), 100);
+        redraw(&root, cx);
+        let scrolled_to = |cx: &mut VisualTestContext, end: bool| {
+            draw_once(&root, cx, |root| {
+                let scroll = &root.detail_ref().unwrap().scroll;
+                let to = if end { -scroll.max_offset().y } else { px(0.) };
+                scroll.set_offset(point(px(0.), to));
+            });
+            redraw(&root, cx);
+            assert!(drawn(cx, "diagram-picture"));
+            drawn(cx, "diagram-painted")
+        };
+        assert!(scrolled_to(cx, false));
+        assert!(!scrolled_to(cx, true));
+        assert!(scrolled_to(cx, false), "again as it comes near");
+    }
+
+    #[test]
+    fn what_is_picked_across_a_diagram_has_its_text() {
+        let hub = hub(&[("a.md", "# a")]);
+        let mut app = TestAppContext::single();
+        let (root, cx) = window(&mut app, &hub, || reads_text(mermaid::read, FLOW));
+        replied(&root, cx, &fenced(FLOW));
+        READER.set(Some(|| reads_text(super::super::formats::text, &fenced(FLOW))));
+        sent(&root, cx, "/repo/a.md");
+        click(&root, cx, "sent-file-chip");
+        assert!(drawn(cx, "diagram-picture"));
+        cx.simulate_keystrokes("ctrl-a");
+        redraw(&root, cx);
+        let copied = copied(cx).expect("a text");
+        assert!(
+            copied.starts_with("図です。") && copied.ends_with("以上です。"),
+            "{copied}"
+        );
+        assert!(copied.contains("flowchart LR\n  A[a] --> B[b]"), "{copied}");
+    }
+
+    // It is opened from what is read, which is gone back to as it closes.
+    #[test]
+    fn a_diagram_of_a_markdown_in_the_viewer_closes_to_it() {
+        let hub = hub(&[("a.md", "# a")]);
+        let mut app = TestAppContext::single();
+        let (root, cx) = window(&mut app, &hub, || reads_text(mermaid::read, FLOW));
+        replied(&root, cx, &fenced(FLOW));
+        READER.set(Some(|| reads_text(super::super::formats::text, &fenced(FLOW))));
+        sent(&root, cx, "/repo/a.md");
+        click(&root, cx, "sent-file-chip");
+        // By which a plugin's button tells that it was pressed over something else.
+        let viewing =
+            |cx: &mut VisualTestContext| root.read_with(cx, |root, _| root.detail_ref().unwrap().viewing_now.clone());
+        for _ in 0..2 {
+            assert!(drawn(cx, "file-viewer-text"));
+            let in_file = viewing(cx);
+            click(&root, cx, "diagram-large");
+            assert!(drawn(cx, "diagram-stage"));
+            let in_diagram = viewing(cx);
+            assert!(!Rc::ptr_eq(&in_file, &in_diagram));
+            click(&root, cx, "file-viewer-close");
+            assert!(!drawn(cx, "diagram-stage"));
+            assert!(!Rc::ptr_eq(&in_diagram, &viewing(cx)));
+            // As in a file the mouse opened: Space goes on in the text, where it would open the diagram again.
+            settle(&root, cx);
+            assert_eq!(at(&root, cx), "the window's");
+            press_and_let_go(&root, cx, "space");
+            settle(&root, cx);
+            assert!(!drawn(cx, "diagram-stage"));
+        }
+        close(&root, cx);
+
+        // What closes the Viewer for something else closes both.
+        click(&root, cx, "sent-file-chip");
+        click(&root, cx, "diagram-large");
+        root.update(cx, |root, _| root.detail_mut().unwrap().stop_viewing());
+        redraw(&root, cx);
+        assert!(!drawn(cx, "file-viewer"));
     }
 
     /// A process that reads a sound of ten seconds, as `audio.rs` answers one: 8,000 frames a second, all at a quarter
@@ -6280,6 +7558,357 @@ pub(in crate::ui) mod window {
         assert!(!drawn(cx, "file-viewer"));
     }
 
+    // As a file does.
+    #[test]
+    fn what_lies_over_the_conversation_closes_as_a_diagram_opens() {
+        let hub = hub(&[]);
+        let mut app = TestAppContext::single();
+        let (root, cx) = window(&mut app, &hub, || reads_text(mermaid::read, FLOW));
+        replied(&root, cx, &fenced(FLOW));
+        root.update(cx, |root, _| {
+            root.popover = Some(Popover::Usage);
+            root.sidebar.drawer = true;
+        });
+        click(&root, cx, "diagram-large");
+        assert!(drawn(cx, "file-viewer"));
+        assert_eq!(root.read_with(cx, |root, _| root.popover), None);
+        assert!(!root.read_with(cx, |root, _| root.sidebar.drawer));
+    }
+
+    #[test]
+    fn what_came_of_saving_a_file_is_said_under_it_once_the_diagram_over_it_closes() {
+        let hub = hub(&[("a.md", "# a")]);
+        let mut app = TestAppContext::single();
+        let (root, cx) = window(&mut app, &hub, || reads_text(mermaid::read, FLOW));
+        replied(&root, cx, &fenced(FLOW));
+        READER.set(Some(|| reads_text(super::super::formats::text, &fenced(FLOW))));
+        sent(&root, cx, "/repo/a.md");
+        click(&root, cx, "sent-file-chip");
+        click(&root, cx, "file-viewer-save");
+        click(&root, cx, "diagram-large");
+        assert!(drawn(cx, "diagram-stage"));
+        let file = std::env::temp_dir().join(format!("gasho-under-a-diagram-{}.md", std::process::id()));
+        save_to(&root, cx, file.clone());
+        let _ = std::fs::remove_file(&file);
+        let said = outcome(format!("保存しました: {}", file.display()));
+        assert!(!drawn(cx, said), "the diagram is another");
+        click(&root, cx, "file-viewer-close");
+        assert!(drawn(cx, said));
+    }
+
+    #[test]
+    fn a_diagram_is_saved_though_what_shows_it_is_closed_meanwhile() {
+        let hub = hub(&[("a.mmd", FLOW)]);
+        let mut app = TestAppContext::single();
+        let (root, cx) = window(&mut app, &hub, || reads_text(mermaid::read, FLOW));
+        sent(&root, cx, "/repo/a.mmd");
+        click(&root, cx, "sent-file-chip");
+        click(&root, cx, "diagram-save");
+        close(&root, cx);
+        let said = picked(&root, cx);
+        assert_eq!(notice(&root, cx), Some(said));
+    }
+
+    /// What the conversation says over the message box.
+    fn notice(root: &Entity<Root>, cx: &VisualTestContext) -> Option<String> {
+        root.read_with(cx, |root, _| {
+            let notice = root.detail_ref()?.notice.as_ref()?;
+            Some(notice.to_string())
+        })
+    }
+
+    // The message box, which says it, is not there.
+    #[test]
+    fn what_came_of_saving_a_diagram_of_a_session_that_ended_is_said_in_its_conversation() {
+        let hub = hub(&[]);
+        let mut app = TestAppContext::single();
+        let (root, cx) = window(&mut app, &hub, || reads_text(mermaid::read, FLOW));
+        replied(&root, cx, &fenced(FLOW));
+        root.update(cx, |root, _| {
+            let Screen::Connected(live) = &mut root.screen else {
+                unreachable!("the tests' window is connected")
+            };
+            let machine = json!({"id": "m1", "name": "box", "connected": true, "sessions": []});
+            live.machines.list = vec![serde_json::from_value::<MachineInfo>(machine).expect("a machine")].into();
+        });
+        redraw(&root, cx);
+        assert!(!drawn(cx, "diagram-saved"));
+        click(&root, cx, "diagram-save");
+        picked(&root, cx);
+        assert!(drawn(cx, "diagram-saved"));
+        // It was closed, or gone as something else was done, before the session ended.
+        root.update(cx, |root, _| root.detail_mut().unwrap().notice = None);
+        redraw(&root, cx);
+        assert!(!drawn(cx, "diagram-saved"));
+    }
+
+    /// What the conversation says went wrong.
+    fn error(root: &Entity<Root>, cx: &VisualTestContext) -> Option<String> {
+        root.read_with(cx, |root, _| {
+            let error = root.detail_ref()?.error.as_ref()?;
+            Some(error.to_string())
+        })
+    }
+
+    // What went wrong with the one before reads as of this one.
+    #[test]
+    fn a_diagram_saved_in_the_panel_leaves_nothing_said_of_the_one_before() {
+        let hub = hub(&[]);
+        let mut app = TestAppContext::single();
+        let (root, cx) = window(&mut app, &hub, || reads_text(mermaid::read, FLOW));
+        replied(&root, cx, &fenced(FLOW));
+        click(&root, cx, "diagram-save");
+        let nowhere = std::env::temp_dir().join(format!("gasho-diagram-{}-none/a.png", std::process::id()));
+        cx.simulate_new_path_selection(|_| Some(nowhere.clone()));
+        redraw(&root, cx);
+        let failed = error(&root, cx).expect("it could not be saved");
+        assert!(failed.starts_with("保存できませんでした: "), "{failed}");
+        root.update(cx, |root, cx| root.saving_diagram(true, cx));
+        assert_eq!(error(&root, cx), None);
+
+        root.update(cx, |root, cx| {
+            root.detail_mut().unwrap().error = Some("送れませんでした。".into());
+            root.saving_diagram(true, cx);
+        });
+        assert_eq!(
+            error(&root, cx).as_deref(),
+            Some("送れませんでした。"),
+            "it is of something else"
+        );
+    }
+
+    // The conversation lies under the Viewer.
+    #[test]
+    fn what_came_of_saving_a_diagram_is_said_under_the_viewer_also_once_it_shows_something_else() {
+        let hub = hub(&[("a.md", "# a")]);
+        let mut app = TestAppContext::single();
+        let (root, cx) = window(&mut app, &hub, || {
+            reads_text(super::super::formats::text, &fenced(FLOW))
+        });
+        sent(&root, cx, "/repo/a.md");
+        click(&root, cx, "sent-file-chip");
+        READER.set(Some(|| reads_text(mermaid::read, FLOW)));
+        root.update(cx, |root, _| {
+            root.detail_mut().unwrap().file_viewing.fences.forget();
+        });
+        redraw(&root, cx);
+        click(&root, cx, "diagram-large");
+        for meanwhile in ["file-source-1", "file-source-0", "file-viewer-close"] {
+            if drawn(cx, "file-viewer-text") {
+                click(&root, cx, "file-source-0");
+            }
+            click(&root, cx, "diagram-save");
+            click(&root, cx, meanwhile);
+            let said = picked(&root, cx);
+            let outcome: &str = format!("file-viewer-outcome {said}").leak();
+            assert!(drawn(cx, outcome), "{meanwhile}");
+            assert!(!drawn(cx, "diagram-saved"), "{meanwhile}: it is said once");
+        }
+        assert!(drawn(cx, "file-viewer-text"), "the Markdown it is in");
+    }
+
+    // The conversation is not there to say it where the panel takes its place.
+    #[test]
+    fn what_came_of_saving_a_diagram_in_the_panel_is_said_by_it_however_the_file_is_shown_by_then() {
+        let hub = hub(&[]);
+        let mut app = TestAppContext::single();
+        let (root, cx) = window(&mut app, &hub, || reads_text(mermaid::read, FLOW));
+        for (name, text, again) in [
+            ("a.mmd", FLOW.to_owned(), format!("{FLOW}  %% 追記\n")),
+            ("a.md", fenced(FLOW), format!("追記\n\n{}", fenced(FLOW))),
+        ] {
+            read_in_panel(&root, cx, name, &text);
+            assert!(!drawn(cx, "diagram-saved"), "{name}: of another file");
+            click(&root, cx, "diagram-save");
+            click(&root, cx, "diagram-save");
+            click(&root, cx, "file-source-1");
+            picked(&root, cx);
+            assert!(!cx.did_prompt_for_new_path(), "{name}: it was asked for once");
+            assert!(drawn(cx, "diagram-saved"), "{name}: as its text");
+            click(&root, cx, "file-source-0");
+            assert!(drawn(cx, "diagram-saved"), "{name}");
+
+            click(&root, cx, "diagram-save");
+            assert!(!drawn(cx, "diagram-saved"), "{name}: of the one before");
+            read_in_panel(&root, cx, name, &again);
+            picked(&root, cx);
+            assert!(drawn(cx, "diagram-saved"), "{name}: written meanwhile");
+            assert_eq!(notice(&root, cx), None, "{name}: it is said once");
+        }
+    }
+
+    // That panel keeps the mouse from the window's own, whose rings stay as a key left them.
+    #[test]
+    fn a_button_of_a_diagram_pressed_in_the_panel_over_the_conversation_after_a_key_has_no_ring() {
+        let hub = hub(&[]);
+        let mut app = TestAppContext::single();
+        READER.set(Some(|| reads_text(mermaid::read, FLOW)));
+        let (root, cx) = session(&mut app, true, json!([]), json!([]));
+        root.update(cx, |root, _| {
+            root.connection.move_for_test(hub.url.clone());
+        });
+        cx.simulate_resize(size(px(900.), px(900.)));
+        let message = root.read_with(cx, |root, cx| root.focus(INPUT, cx));
+        for (name, text, button, takes) in [
+            ("a.mmd", FLOW.to_owned(), "diagram-fit", "files:diagram-fit"),
+            ("a.md", fenced(FLOW), "diagram-source-1", "session:diagram-source-"),
+        ] {
+            read_in_panel(&root, cx, name, &text);
+            cx.update(|window, cx| window.focus(&message, cx));
+            redraw(&root, cx);
+            cx.simulate_input("a");
+            redraw(&root, cx);
+            assert_eq!(at(&root, cx), format!("input {INPUT}"));
+
+            click(&root, cx, button);
+            let focused = at(&root, cx);
+            assert!(focused.starts_with(takes), "{name}: {focused}");
+            let ringed = cx.update(|window, cx| {
+                let focus = window.focused(cx).expect("the button has the focus");
+                focus_visible(&focus, window, cx)
+            });
+            assert!(!ringed, "{name}: {focused}");
+        }
+    }
+
+    #[test]
+    fn a_diagram_in_the_panel_stays_as_large_as_its_file_is_written() {
+        let hub = hub(&[]);
+        let mut app = TestAppContext::single();
+        let (root, cx) = window(&mut app, &hub, || reads_text(mermaid::read, FLOW));
+        read_in_panel(&root, cx, "a.mmd", FLOW);
+        let stage = cx.debug_bounds("diagram-stage").unwrap();
+        let view = cx.debug_bounds("panel-file-view").unwrap();
+        assert!(
+            stage.bottom() <= view.bottom(),
+            "none of {stage:?} is cut off by {view:?}"
+        );
+        cx.simulate_event(ScrollEvent {
+            position: stage.center(),
+            delta: ScrollDelta::Lines(point(0., 30.)),
+            ..Default::default()
+        });
+        redraw(&root, cx);
+        assert!(drawn(cx, "diagram-scale 200%"));
+        read_in_panel(&root, cx, "a.mmd", &format!("{FLOW}  %% 追記\n"));
+        assert!(drawn(cx, "diagram-drawn"));
+        assert!(drawn(cx, "diagram-scale 200%"));
+        read_in_panel(&root, cx, "b.mmd", FLOW);
+        assert!(!drawn(cx, "diagram-scale 200%"), "another file is shown whole");
+    }
+
+    #[test]
+    fn a_diagram_is_zoomed_back_opened_and_saved_by_the_keys_alone() {
+        let hub = hub(&[("a.md", "# a")]);
+        let mut app = TestAppContext::single();
+        READER.set(Some(|| reads_text(mermaid::read, FLOW)));
+        let (root, cx) = session(&mut app, true, json!([]), json!([]));
+        root.update(cx, |root, _| {
+            root.connection.move_for_test(hub.url.clone());
+        });
+        read_in_panel(&root, cx, "a.mmd", FLOW);
+        let gone = round_from_the_box(&root, cx, false);
+        let tools: Vec<&str> = gone.iter().filter_map(|at| at.strip_prefix("files:diagram-")).collect();
+        assert_eq!(tools, ["fit", "large", "save"], "{gone:?}");
+        tab_to(&root, cx, "files:diagram-large");
+        press_and_let_go(&root, cx, "enter");
+        settle(&root, cx);
+        assert!(drawn(cx, "file-viewer"));
+        for tool in ["viewer:diagram-fit", "viewer:diagram-save"] {
+            tab_to(&root, cx, tool);
+        }
+        press_and_let_go(&root, cx, "space");
+        assert!(cx.did_prompt_for_new_path());
+        cx.simulate_new_path_selection(|_| None);
+        settle(&root, cx);
+        assert_eq!(at(&root, cx), "viewer:diagram-save");
+        press_and_let_go(&root, cx, "escape");
+        settle(&root, cx);
+        assert_eq!(at(&root, cx), "files:diagram-large");
+
+        // Those of one in a Markdown: Space presses them, and does not scroll the text.
+        replied(&root, cx, &fenced(FLOW));
+        READER.set(Some(|| reads_text(super::super::formats::text, &fenced(FLOW))));
+        sent(&root, cx, "/repo/a.md");
+        click(&root, cx, "sent-file-chip");
+        settle(&root, cx);
+        let large = tab_until(&root, cx, |at| at.starts_with("viewer:diagram-large"));
+        press_and_let_go(&root, cx, "space");
+        settle(&root, cx);
+        assert!(drawn(cx, "diagram-stage"));
+        press_and_let_go(&root, cx, "escape");
+        settle(&root, cx);
+        assert!(drawn(cx, "file-viewer-text"));
+        assert_eq!(at(&root, cx), large, "the keys are where they were in the file");
+    }
+
+    // Condition 4.
+    #[test]
+    fn a_mermaid_block_being_written_is_its_text_until_it_is_closed() {
+        let hub = hub(&[]);
+        let mut app = TestAppContext::single();
+        let (root, cx) = window(&mut app, &hub, || reads_text(mermaid::read, FLOW));
+        let status = |root: &Entity<Root>, cx: &mut VisualTestContext, status: &str| {
+            root.update(cx, |root, _| {
+                let Screen::Connected(live) = &mut root.screen else {
+                    unreachable!("the tests' window is connected")
+                };
+                live.machines.list = vec![machine_with(true, status)].into();
+            });
+            redraw(root, cx);
+        };
+        let unread = |root: &Entity<Root>, cx: &mut VisualTestContext| {
+            root.read_with(cx, |root, _| root.detail_ref().unwrap().file_viewing.fences.is_empty())
+        };
+        let written = "図です。\n\n```mermaid\nflowchart LR\n  A[a] --> ";
+        status(&root, cx, "busy");
+        replied(&root, cx, written);
+        assert!(drawn(cx, "working-said"));
+        assert!(!drawn(cx, "diagram-picture"));
+        assert!(unread(&root, cx), "nothing is read of it yet");
+
+        replied_with_a_file(&root, cx, written);
+        assert!(drawn(cx, "code-copy"));
+        assert!(!drawn(cx, "diagram-picture"));
+        assert!(unread(&root, cx), "nor of one drawn as a block of code");
+
+        replied_with_a_file(&root, cx, &fenced(FLOW));
+        assert!(drawn(cx, "diagram-picture"), "though Claude goes on");
+        assert!(!drawn(cx, "code-copy"));
+
+        // One never closed is all there once Claude is done, as Markdown reads it.
+        replied_with_a_file(&root, cx, "```mermaid\nflowchart LR\n  C --> D");
+        assert!(drawn(cx, "code-copy"));
+        status(&root, cx, "idle");
+        assert!(drawn(cx, "diagram-picture"));
+    }
+
+    // Condition 6: a diagram is read by a process of its own and painted away from the window, which goes on meanwhile.
+    #[test]
+    fn the_window_goes_on_while_a_diagram_is_read() {
+        let hub = hub(&[]);
+        let mut app = TestAppContext::single();
+        let (root, cx) = window(&mut app, &hub, || reads_text(mermaid::read, FLOW));
+        root.update(cx, |root, cx| {
+            root.read_fence(FLOW.into(), cx);
+            root.read_fence("flowchart LR\n  C --> D\n".into(), cx);
+            let fences = &root.detail_ref().unwrap().file_viewing.fences;
+            assert!(
+                fences.is_reading(FLOW) && fences.is_reading("flowchart LR\n  C --> D\n"),
+                "one does not wait for the other"
+            );
+            assert!(fences.is_empty());
+            // What the person does meanwhile is done at once.
+            root.open_file("a.txt".into(), cx);
+            assert!(matches!(&root.panel, SidePanel::File { path } if path == "a.txt"));
+        });
+        redraw(&root, cx);
+        root.read_with(cx, |root, _| {
+            let fences = &root.detail_ref().unwrap().file_viewing.fences;
+            assert!(!fences.is_reading(FLOW) && !fences.is_empty());
+        });
+    }
+
     // Tab goes on while an image is read. The buttons under what is said meanwhile go as the image comes.
     #[test]
     fn an_image_that_comes_takes_the_keys_from_a_button_that_goes() {
@@ -6303,7 +7932,7 @@ pub(in crate::ui) mod window {
     }
 
     /// A process that reads any archive as one of 200 files.
-    fn many() -> Command {
+    fn many_files() -> Command {
         sh(
             r#"cat > /dev/null; printf '{"archive":{"files":200,"size":200,"cut":false,"rows":['
             i=0
@@ -6320,7 +7949,7 @@ pub(in crate::ui) mod window {
     fn a_row_out_of_view_is_brought_into_it_as_the_keys_come_to_it() {
         let hub = hub(&[("a.zip", "PK")]);
         let mut app = TestAppContext::single();
-        let (root, cx) = window(&mut app, &hub, many);
+        let (root, cx) = window(&mut app, &hub, many_files);
         cx.update(|window, _| window.activate_window());
         sent(&root, cx, "/repo/a.zip");
         click(&root, cx, "sent-file-chip");
@@ -6358,7 +7987,7 @@ pub(in crate::ui) mod window {
     fn the_keys_gone_back_to_a_button_bring_its_whole_row_into_view() {
         let hub = hub(&[("a.zip", "PK")]);
         let mut app = TestAppContext::single();
-        let (root, cx) = window(&mut app, &hub, many);
+        let (root, cx) = window(&mut app, &hub, many_files);
         cx.update(|window, _| window.activate_window());
         sent(&root, cx, "/repo/a.zip");
         click(&root, cx, "sent-file-chip");
@@ -6730,7 +8359,7 @@ pub(in crate::ui) mod window {
     fn the_keys_scroll_the_list_of_an_archive() {
         let hub = hub(&[("a.zip", "PK")]);
         let mut app = TestAppContext::single();
-        let (root, cx) = window(&mut app, &hub, many);
+        let (root, cx) = window(&mut app, &hub, many_files);
         sent(&root, cx, "/repo/a.zip");
         click(&root, cx, "sent-file-chip");
         let (_, end) = list_scrolled(&root, cx);

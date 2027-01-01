@@ -3,7 +3,8 @@
 // SPDX-License-Identifier: MPL-2.0
 
 //! Shown in pages, the conversation has the button of the way to the latest message for the end of the reply of the page
-//! shown (4rtofl/Gasho.Epic#2141): when it comes and goes, where a press on it goes, and what is left as it was.
+//! shown (4rtofl/Gasho.Epic#2141): when it comes and goes, where a press on it goes, and what is left as it was. Over the
+//! conversation shown whole, it comes and goes as the wheel alone scrolls it (4rtofl/Gasho.Epic#2145).
 
 use std::time::Duration;
 
@@ -11,6 +12,7 @@ use gpui::{Entity, Pixels, TestAppContext, VisualTestContext, point, px};
 use serde_json::{Value, json};
 
 use super::super::anim::set_motion_reduced;
+use super::super::parts::drawn;
 use super::super::{FOLLOW, Root};
 use super::press_tests::{
     HREF, WIDTHS, bounds, bring, click, link, on_link, said, scrolled as list_scrolled, settle, wheel, window,
@@ -309,6 +311,86 @@ fn over_the_conversation_shown_whole_it_is_there_from_120px_off_its_end_as_befor
                 assert_eq!(column.top() - button.bottom(), px(12.), "{width}");
                 assert!((column.center().x - button.center().x).abs() < px(1.), "{width}");
             }
+        }
+    }
+}
+
+/// Scrolls the conversation shown whole until it is `off` its end, with the wheel alone: nothing else has the box drawn
+/// again.
+#[track_caller]
+fn wheel_to(root: &Entity<Root>, cx: &mut VisualTestContext, off: f32) {
+    let max = root.read_with(cx, |root, _| {
+        root.detail_ref().expect("the session is open").scroll.max_offset().y
+    });
+    let over = bounds(cx, "conversation").origin + point(px(10.), px(100.));
+    let by = px(off) - max - list_scrolled(root, cx);
+    wheel(cx, over, by);
+    cx.run_until_parked();
+    let now = list_scrolled(root, cx) + max;
+    assert!((now - px(off)).abs() < px(1.), "{now:?} off the end, not {off}px");
+}
+
+// Gasho.Epic#2145: 続けて並べる形で、ホイールだけで上へ動かしても、120px の境目を越えたところで出る.
+#[test]
+fn over_the_conversation_shown_whole_the_wheel_alone_brings_it() {
+    for width in WIDTHS {
+        let mut app = TestAppContext::single();
+        let (root, cx) = window(&mut app, width, json!({}));
+        wheel_to(&root, cx, 0.);
+        settle(&root, cx);
+        assert!(!shown(cx), "{width}: at the end");
+        for (off, there) in [(FOLLOW - 2., false), (FOLLOW + 2., true), (3. * FOLLOW, true)] {
+            wheel_to(&root, cx, off);
+            assert_eq!(shown(cx), there, "{width}: {off}px off the end");
+        }
+    }
+}
+
+// Gasho.Epic#2145: ホイールだけで戻しても、120px の境目を越えたところで消え、一番下に残らない.
+#[test]
+fn over_the_conversation_shown_whole_the_wheel_alone_takes_it_away() {
+    for width in WIDTHS {
+        for near in [FOLLOW - 2., 0.] {
+            let mut app = TestAppContext::single();
+            let (root, cx) = window(&mut app, width, json!({}));
+            wheel_to(&root, cx, 3. * FOLLOW);
+            settle(&root, cx);
+            for (off, there) in [(FOLLOW + 2., true), (near, false)] {
+                wheel_to(&root, cx, off);
+                assert_eq!(shown(cx), there, "{width}: {off}px off the end");
+            }
+        }
+    }
+}
+
+// Gasho.Epic#2145: 会話をスクロールするあいだ、入力欄を描き直すのは、ボタンが出る・消えるときだけ.
+#[test]
+fn as_the_wheel_scrolls_the_conversation_shown_whole_the_box_is_drawn_again_only_for_it() {
+    for width in WIDTHS {
+        let mut app = TestAppContext::single();
+        let (root, cx) = window(&mut app, width, json!({}));
+        wheel_to(&root, cx, 0.);
+        settle(&root, cx);
+        let (message_box, conversation) =
+            root.read_with(cx, |root, _| (root.composer.entity_id(), root.conversation_shown()));
+        for (off, again) in [
+            (FOLLOW / 2., 0),
+            (FOLLOW - 2., 0),
+            (FOLLOW + 2., 1),
+            (2. * FOLLOW, 0),
+            (3. * FOLLOW, 0),
+            (FOLLOW + 2., 0),
+            (FOLLOW - 2., 1),
+            (0., 0),
+        ] {
+            let before = (drawn::times(message_box), drawn::times(conversation));
+            wheel_to(&root, cx, off);
+            assert_eq!(
+                drawn::times(message_box) - before.0,
+                again,
+                "{width}: {off}px off the end"
+            );
+            assert!(drawn::times(conversation) > before.1, "{width}: {off}px, scrolled");
         }
     }
 }

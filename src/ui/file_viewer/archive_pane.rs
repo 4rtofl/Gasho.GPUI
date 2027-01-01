@@ -159,7 +159,12 @@ impl ArchivePane {
     }
 
     fn rows(&self, rows: Range<usize>, wide: bool, detail: &Detail, cx: &Context<Root>) -> Vec<AnyElement> {
-        let archive = detail.file_viewing.open.as_ref().map_or("", |viewer| &viewer.path);
+        let archive = detail
+            .file_viewing
+            .open
+            .as_ref()
+            .and_then(|viewer| viewer.path.as_deref())
+            .unwrap_or_default();
         // One file is saved at a time.
         let saving = (detail.saving_file.as_ref())
             .map(|(_, path)| path.strip_prefix(archive).and_then(|path| path.strip_prefix('/')));
@@ -348,7 +353,7 @@ impl Root {
 
     /// The file at the row `at` of the archive in the Viewer: what takes it out, where it is, its name and its size.
     fn archived_file(&mut self, at: usize) -> Option<(InnerFile, String, String, u64)> {
-        let archive = self.detail_ref()?.file_viewing.open.as_ref()?.path.clone();
+        let archive = self.detail_ref()?.file_viewing.open.as_ref()?.path.clone()?;
         let pane = self.viewed_archive()?;
         let row = pane.listing.rows.get(at)?;
         let file = row.file?;

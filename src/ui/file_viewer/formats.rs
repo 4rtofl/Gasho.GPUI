@@ -17,7 +17,9 @@ use super::mail::{self, Mail};
 use super::model::{self, Model, read_glb, read_obj, read_stl};
 use super::sqlite::DatabaseTable;
 use super::table::Table;
-use super::{MAX_BYTES, NOT_SHOWN, TOO_LARGE, audio, csv, epub, excel, json, notebook, powerpoint, sqlite, word};
+use super::{
+    MAX_BYTES, NOT_SHOWN, TOO_LARGE, audio, csv, epub, excel, json, mermaid, notebook, powerpoint, sqlite, word,
+};
 
 /// The largest text shown as one, as gasho-daemon reads one for the file panel.
 pub(super) const MAX_TEXT: usize = 1024 * 1024;
@@ -36,6 +38,8 @@ pub(super) enum Contents {
     },
     /// A JSON, or a JSON on each line, to be drawn as a tree.
     Json(json::Document),
+    /// A Mermaid's text that says a diagram.
+    Mermaid(mermaid::Diagram),
     /// A Jupyter Notebook, to be drawn as its cells.
     Notebook(notebook::Notebook),
     /// A sound: its frames a second, all of them, and how loud it is all along, of 255 (`audio.rs`).
@@ -76,27 +80,60 @@ pub(super) enum Contents {
     Unknown,
 }
 
-/// Why a JSON is not shown as a tree, or a Jupyter Notebook as its cells. The window puts it in words: the process that
-/// reads the file does not know the language picked in the settings.
+/// Why a JSON is not shown as a tree, a Mermaid as a diagram, or a Jupyter Notebook as its cells. The window puts it in
+/// words: the process that reads the file does not know the language picked in the settings.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub(super) enum Why {
     /// It breaks the grammar of JSON at this line, and is shown as a text.
-    BrokenJson { line: usize },
+    BrokenJson {
+        line: usize,
+    },
     /// As [`Why::BrokenJson`], and too large to be shown as a text.
-    BrokenLargeJson { line: usize },
+    BrokenLargeJson {
+        line: usize,
+    },
+    /// A Mermaid that does not say what kind of diagram it is.
+    NoDiagramKind,
+    /// A Mermaid of a kind that is not drawn, as it names it.
+    OtherDiagram {
+        kind: String,
+    },
+    /// A Mermaid with something that is not drawn yet.
+    DiagramNotYet,
+    /// It breaks the grammar of Mermaid, at this line where that is known.
+    BrokenMermaid {
+        line: Option<usize>,
+    },
+    DiagramTooLarge,
+    DiagramTooLong,
+    DiagramFailed,
     /// It is no Jupyter Notebook, and is shown as a text unless it is too `large` to be.
-    NoNotebook { large: bool },
+    NoNotebook {
+        large: bool,
+    },
     /// As [`Why::NoNotebook`], of a notebook from before nbformat 4.
-    OldNotebook { large: bool },
+    OldNotebook {
+        large: bool,
+    },
 }
 
 impl Why {
     pub(super) fn said(&self) -> String {
-        let at = |id: &str, line: &usize| i18n::text_with(id, [("line", i18n::plain(*line))]);
+        let at = |id: &str, line: usize| i18n::text_with(id, [("line", i18n::plain(line))]);
         match self {
-            Why::BrokenJson { line } => at("viewer-json-broken", line),
-            Why::BrokenLargeJson { line } => at("viewer-json-broken-large", line),
+            Why::BrokenJson { line } => at("viewer-json-broken", *line),
+            Why::BrokenLargeJson { line } => at("viewer-json-broken-large", *line),
+            Why::NoDiagramKind => i18n::text("viewer-mermaid-no-kind").into_owned(),
+            Why::OtherDiagram { kind } => {
+                i18n::text_with("viewer-mermaid-other-kind", [("kind", kind.as_str().into())])
+            }
+            Why::DiagramNotYet => i18n::text("viewer-mermaid-not-yet").into_owned(),
+            Why::BrokenMermaid { line: Some(line) } => at("viewer-mermaid-broken-at", *line),
+            Why::BrokenMermaid { line: None } => i18n::text("viewer-mermaid-broken").into_owned(),
+            Why::DiagramTooLarge => i18n::text("viewer-diagram-too-large").into_owned(),
+            Why::DiagramTooLong => i18n::text("viewer-diagram-too-long").into_owned(),
+            Why::DiagramFailed => i18n::text("viewer-diagram-failed").into_owned(),
             Why::NoNotebook { large: false } => i18n::text("viewer-notebook-not-one").into_owned(),
             Why::NoNotebook { large: true } => i18n::text("viewer-notebook-not-one-large").into_owned(),
             Why::OldNotebook { large: false } => i18n::text("viewer-notebook-old").into_owned(),
@@ -286,6 +323,13 @@ static FORMATS: &[Format] = &[
         max_bytes: MAX_BYTES,
         too_large: TOO_LARGE,
         reads: Reads::Whole(|bytes, _| notebook::read(bytes)),
+    },
+    Format {
+        id: mermaid::FORMAT,
+        takes: |name| has_extension(name, &["mmd", "mermaid"]),
+        max_bytes: MAX_TEXT as u64,
+        too_large: "viewer-mermaid-too-large",
+        reads: Reads::Whole(|bytes, _| mermaid::read(bytes)),
     },
     Format {
         id: "text",

@@ -47,7 +47,7 @@ pub enum Block {
         lang: String,
         code: String,
         /// Whether its closing fence is not there (yet), as a card's parser reads it (gasho-web's `MarkdownBlocks`);
-        /// none where the parser does not say (`MarkdownText`).
+        /// none where the parser does not say (`MarkdownText`), but for a Mermaid's fence not closed.
         open: Option<bool>,
     },
     List(List),
@@ -496,11 +496,16 @@ impl Reader<'_> {
                 level: heading.depth,
                 spans: self.text_block(heading.children),
             },
-            mdast::Node::Code(code) => Block::CodeBlock {
-                lang: code_language(code.lang.as_deref()),
-                code: code.value,
-                open: None,
-            },
+            mdast::Node::Code(code) => {
+                let lang = code_language(code.lang.as_deref());
+                let written = code.position.as_ref();
+                let written = written.and_then(|at| self.source.get(at.start.offset..at.end.offset));
+                Block::CodeBlock {
+                    open: (is_mermaid(&lang) && written.is_some_and(fence_is_open)).then_some(true),
+                    lang,
+                    code: code.value,
+                }
+            }
             mdast::Node::List(list) => {
                 let loose = list.spread
                     || list
@@ -669,6 +674,26 @@ fn code_language(lang: Option<&str>) -> String {
     } else {
         lang[..end].to_owned()
     }
+}
+
+/// Whether a block of code in `lang` is a Mermaid's text, which says a diagram.
+pub fn is_mermaid(lang: &str) -> bool {
+    lang.eq_ignore_ascii_case("mermaid")
+}
+
+/// Whether the fenced block of code `written`, from its first fence on, has no fence that closes it.
+fn fence_is_open(written: &str) -> bool {
+    let written = written.trim();
+    let Some(mark @ ('`' | '~')) = written.chars().next() else {
+        return false;
+    };
+    let fence = written.chars().take_while(|&c| c == mark).count();
+    let Some((_, last)) = written.rsplit_once('\n') else {
+        return true;
+    };
+    // In a quote, its mark is before the fence.
+    let last = last.trim_start_matches([' ', '\t', '>']);
+    last.len() < fence || last.chars().any(|c| c != mark)
 }
 
 /// `text` with each newline a line break, as remark-breaks turns them: the spaces and tabs before it go with it, and
