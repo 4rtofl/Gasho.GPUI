@@ -808,3 +808,31 @@ fn a_folded_heading_counts_its_worktrees_that_wait_and_its_icon_tells_it_with_it
         ]
     );
 }
+
+#[test]
+fn the_failure_tip_has_three_single_line_names_and_short_reasons() {
+    use gasho_gpui_core::sidebar_ui_state::failed_badge_tip;
+    use gasho_gpui_core::state::SidebarFailure;
+    let item = |name: &str, reason: Option<String>| SidebarFailure {
+        machine_id: "m".into(),
+        session_id: name.into(),
+        name: name.into(),
+        reason,
+        at: 0.,
+    };
+    let failures = [
+        item("  first\n one ", Some(" disk\n  full ".into())),
+        item("second", None),
+        item("third", Some("長".repeat(121))),
+        item("fourth", None),
+    ];
+    assert_eq!(failed_badge_tip(&[]), None);
+    assert_eq!(failed_badge_tip(&failures[1..2]).as_deref(), Some("second"));
+    assert_eq!(
+        failed_badge_tip(&failures[..2]).as_deref(),
+        Some("first one：disk full\nsecond")
+    );
+    let three = format!("first one：disk full\nsecond\nthird：{}…", "長".repeat(120));
+    assert_eq!(failed_badge_tip(&failures[..3]).unwrap(), three);
+    assert_eq!(failed_badge_tip(&failures).unwrap(), format!("{three}\nほか 1 件"));
+}

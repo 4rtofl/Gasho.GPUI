@@ -19,6 +19,7 @@ composer-model-api-note = lawa sona API (sina ken ala ante e ona)
 
 composer-model-others = lawa sona ante
 composer-switches-on-send = sina pana la mi ante
+composer-switches-on-send-simplify = sina pana la mi ante (toki lili pi jan ilo: open)
 # { $names }: the model and the effort level picked, or one of them.
 composer-switches-on-send-to = sina pana la mi ante tawa { $names }
 composer-effort-low = tenpo lili li pona
@@ -29,8 +30,9 @@ composer-effort-max = o sona pi suli ale
 composer-effort-and-ultracode = Effort en Ultracode
 composer-tools-heading = ilo luka
 composer-tools-both = Ultracode en Fast
+composer-tools-simplify = toki lili pi jan ilo
+composer-tools-simplify-on = toki lili pi jan ilo (open)
 composer-tools-goal = pini wile
-composer-tools-goal-about = toki kama sina li kama pini wile
 
 ## The message box
 

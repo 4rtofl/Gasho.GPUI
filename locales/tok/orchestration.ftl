@@ -141,8 +141,7 @@ orchestration-effort-range-about = tenpo mute la { $usual }. pali pi wawa mute l
 
 orchestration-models = pona pi lawa sona
 orchestration-models-about = jan ilo lawa li wile e lawa sona tawa pali la ona li lukin e ni. nasin ni li sama lon ilo ale.
-orchestration-models-fold = o len e lawa sona pi ken ala
-orchestration-models-show-all = o lukin e lawa sona { $count } pi ken ala
+orchestration-models-others = lawa sona ante ({ $count })
 orchestration-models-none = sitelen li lon ala
 orchestration-tags = pali pona (o tu kepeken “,”)
 orchestration-tags-example = sama ni: tenpo lili, alasa sona

@@ -304,7 +304,7 @@ impl Root {
                     return;
                 };
                 let key = worktree::key(machine, path);
-                self.replacing(cx, |this, cx| this.open_worktree(&key, cx));
+                self.replacing(cx, |this, cx| this.visit_worktree(&key, true, cx));
             }
         }
     }

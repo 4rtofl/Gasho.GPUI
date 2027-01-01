@@ -32,7 +32,6 @@ composer-tools-both = Ultracode ও Fast
 composer-tools-simplify = জবাব সহজ করুন
 composer-tools-simplify-on = জবাব সহজ করুন (চালু)
 composer-tools-goal = লক্ষ্য
-composer-tools-goal-about = পরের মেসেজটি লক্ষ্য হবে
 
 ## The message box
 

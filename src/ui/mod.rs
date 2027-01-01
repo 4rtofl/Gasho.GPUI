@@ -2343,6 +2343,20 @@ impl Root {
     }
 
     fn show_session(&mut self, machine: &str, session_id: &str, route: Route, cx: &mut Context<Self>) {
+        self.see_failure(machine, session_id, cx);
+        self.display_session(machine, session_id, route, cx);
+    }
+
+    fn see_failure(&mut self, machine: &str, session_id: &str, cx: &mut Context<Self>) {
+        if let Screen::Connected(live) = &mut self.screen
+            && live.machines.mark_failure_seen(machine, session_id)
+        {
+            self.sidebar_shows(cx);
+            cx.notify();
+        }
+    }
+
+    fn display_session(&mut self, machine: &str, session_id: &str, route: Route, cx: &mut Context<Self>) {
         let ordinary = matches!(route, Route::Session { .. });
         if ordinary {
             self.reactions.show_run = None;

@@ -40,7 +40,7 @@ impl BarShape {
         ..Self::ROUND
     };
 
-    /// Over the languages in 設定 › 表示: with the corners of their rows.
+    /// Over the languages in 設定 › 言語: with the corners of their rows.
     #[cfg(feature = "canary")]
     pub(super) const LANGUAGES: Self = Self {
         radius: Some(RADIUS_LG),

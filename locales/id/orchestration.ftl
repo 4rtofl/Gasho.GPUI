@@ -119,8 +119,7 @@ orchestration-effort-range-about = Biasanya { $usual }, dan { $hard } untuk peke
 
 orchestration-models = Keunggulan model
 orchestration-models-about = Orkestrator membacanya saat memilih model untuk pekerjaan. Sama di semua perangkat.
-orchestration-models-fold = Sembunyikan model yang saat ini tidak dapat digunakan
-orchestration-models-show-all = Tampilkan { $count } model yang saat ini tidak dapat digunakan
+orchestration-models-others = Model lain ({ $count })
 orchestration-models-none = Belum ada yang ditulis
 orchestration-tags = Keunggulan (pisahkan dengan koma)
 orchestration-tags-example = Contoh: cepat, riset

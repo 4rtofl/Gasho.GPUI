@@ -326,6 +326,9 @@ impl Root {
 
     /// Opens the conversation of the subtask `session` in the panel beside its orchestrator's.
     fn open_subtask(&mut self, session: &str, cx: &mut Context<Self>) {
+        if let Some(machine) = self.panel_session().map(|(machine, _)| machine.to_owned()) {
+            self.see_failure(&machine, session, cx);
+        }
         let session_id = session.to_owned();
         self.open_panel(SidePanel::Subtask { session_id }, cx);
     }

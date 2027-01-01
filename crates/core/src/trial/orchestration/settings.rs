@@ -11,7 +11,7 @@ use std::collections::HashSet;
 pub use gasho_gpui_protocol::orchestration::settings::*;
 
 use crate::i18n;
-use crate::model::MODELS;
+use crate::model::{MODELS, arrange};
 use crate::plugin::compare_versions;
 use crate::state::{CLAUDE, MachineAgents as _, MachineInfo, OTHER_AGENTS, agent_name};
 
@@ -154,6 +154,24 @@ pub fn known(machines: &[MachineInfo]) -> Vec<Known> {
         .chain(OTHER_AGENTS.into_iter().flat_map(|agent| of_agent(machines, agent)))
         .filter(|known| seen.insert(known.of.clone()))
         .collect()
+}
+
+/// Claude Code's models that are in 「その他のモデル」 ([`arrange`]) on every working server that lists them.
+pub fn others(machines: &[MachineInfo]) -> HashSet<ModelRef> {
+    let (mut main, mut others) = (HashSet::new(), HashSet::new());
+    for machine in orchestrating(machines).filter(|m| status(m, CLAUDE) == Some("available")) {
+        let (_, more) = arrange(machine.model_catalog.as_deref().unwrap_or_default());
+        for Known { of, .. } in listed(machine, CLAUDE) {
+            let among = if more.iter().any(|m| m.value == of.model) {
+                &mut others
+            } else {
+                &mut main
+            };
+            among.insert(of);
+        }
+    }
+    others.retain(|of| !main.contains(of));
+    others
 }
 
 /// What `of` is called: as it is listed, else Claude Code's name of its alias, else its id.

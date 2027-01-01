@@ -12,7 +12,7 @@ use std::collections::{BTreeMap, HashSet};
 use std::sync::Arc;
 
 use crate::i18n;
-use crate::state::WorktreeHeading;
+use crate::state::{SidebarFailure, WorktreeHeading};
 use crate::worktree::grouping::{self, Group, Grouping};
 use crate::worktree::{self, RepoChoice, Row, WorktreeEntry, WorktreeStatus};
 
@@ -325,6 +325,36 @@ pub fn row_mark(entry: &WorktreeEntry, unread: bool, failed: bool) -> RowMark {
         WorktreeStatus::Idle if failed => RowMark::Failed,
         status => RowMark::Status(status),
     }
+}
+
+pub fn failed_badge_tip(failures: &[SidebarFailure]) -> Option<String> {
+    if failures.is_empty() {
+        return None;
+    }
+    let line = |s: &str| s.split_whitespace().collect::<Vec<_>>().join(" ");
+    let mut lines = Vec::new();
+    for failure in failures.iter().take(3) {
+        let name = line(&failure.name);
+        let Some(mut reason) = failure.reason.as_deref().map(line).filter(|s| !s.is_empty()) else {
+            lines.push(name);
+            continue;
+        };
+        if let Some((end, _)) = reason.char_indices().nth(120) {
+            reason.truncate(end);
+            reason.push('…');
+        }
+        lines.push(i18n::text_with(
+            "sidebar-failed-tip-reason",
+            [("name", name.into()), ("reason", reason.into())],
+        ));
+    }
+    if failures.len() > 3 {
+        lines.push(i18n::text_with(
+            "sidebar-failed-tip-more",
+            [("count", (failures.len() - 3).into())],
+        ));
+    }
+    Some(lines.join("\n"))
 }
 
 /// The badge of what an error stopped, by its text's id.

@@ -119,8 +119,7 @@ orchestration-effort-range-about = 通常为 { $usual }，难度高的工作为 
 
 orchestration-models = 模型的特点
 orchestration-models-about = 编排者为工作选择模型时，会参考这些内容。此设置在所有设备上都相同。
-orchestration-models-fold = 收起目前不可用的模型
-orchestration-models-show-all = 同时显示目前不可用的 { $count } 个模型
+orchestration-models-others = 其他模型（{ $count }）
 orchestration-models-none = 尚未填写特点
 orchestration-tags = 擅长（用“、”分隔）
 orchestration-tags-example = 例如：高速、调研

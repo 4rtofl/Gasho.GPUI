@@ -95,8 +95,8 @@ pub(in crate::ui) struct Orchestration {
     editing: Option<Editing>,
     /// 「初期設定に戻す」 was pressed, and asks.
     asking: bool,
-    /// The models no working server can use show too.
-    all_models: bool,
+    /// 「その他のモデル」 is open.
+    other_models: bool,
     /// The control the keys are on.
     focused: Option<SharedString>,
 }
@@ -113,7 +113,7 @@ impl Default for Orchestration {
             new_role: None,
             editing: None,
             asking: false,
-            all_models: false,
+            other_models: false,
             focused: None,
         }
     }
@@ -491,8 +491,8 @@ impl Root {
         true
     }
 
-    fn show_all_models(&mut self, on: bool, cx: &mut Context<Self>) {
-        self.update_orchestration(cx, |state| state.all_models = on);
+    fn toggle_other_models(&mut self, cx: &mut Context<Self>) {
+        self.update_orchestration(cx, |state| state.other_models = !state.other_models);
     }
 
     /// The pointer moved to `at`, the button held: the candidate dragged follows it.
@@ -1638,41 +1638,31 @@ fn new_role(drawn: &Drawn) -> Div {
         .children(super::error(new.error.as_ref()))
 }
 
+/// What each model is good at: of the main models, of those written of and of those usable that take a role; the rest are
+/// folded in 「その他のモデル」.
 fn models_card(drawn: &Drawn) -> Div {
-    let cx = drawn.cx;
-    // Those that can be used, then those that cannot: folded, but what is set of them.
-    let known = drawn.known.iter().map(|k| &k.of);
-    let others: Vec<&ModelRef> = (drawn.set.models.iter().chain(&drawn.defaults.models))
+    let state = &drawn.settings.orchestration;
+    // Those that can be used, then those that cannot.
+    let unlisted = (drawn.set.models.iter().chain(&drawn.defaults.models))
         .map(|p| &p.of)
-        .filter(|of| drawn.known.iter().all(|k| k.of != **of))
-        .collect();
-    let set = |of: &ModelRef| drawn.set.models.iter().any(|p| p.of == *of);
-    let folds = |of: &ModelRef| !set(of) && drawn.why(of).is_some();
-    let all = drawn.settings.orchestration.all_models;
-    let mut shown: Vec<&ModelRef> = Vec::new();
-    for of in known.chain(others.iter().copied().filter(|of| all || !folds(of))) {
-        if !shown.contains(&of) {
-            shown.push(of);
+        .filter(|of| drawn.known.iter().all(|k| k.of != **of));
+    let mut models: Vec<&ModelRef> = Vec::new();
+    for of in drawn.known.iter().map(|k| &k.of).chain(unlisted) {
+        if !models.contains(&of) {
+            models.push(of);
         }
     }
-    let folded = others.iter().filter(|of| folds(of)).count();
-    let more = (folded > 0).then(|| {
-        let label = if all {
-            i18n::text("orchestration-models-fold").into()
-        } else {
-            i18n::text_with("orchestration-models-show-all", [("count", plain(folded))])
-        };
-        let id = "orchestration-all-models";
-        div().flex().child(
-            drawn.focusable(
-                id,
-                small_button(id, label, None, true)
-                    .debug_selector(move || id.into())
-                    .on_click(cx.listener(move |this, _, _, cx| this.show_all_models(!all, cx))),
-            ),
-        )
-    });
-    let last = more.is_none();
+    let set = |of: &ModelRef| drawn.set.models.iter().any(|p| p.of == *of);
+    let others = kept::others(drawn.machines);
+    let roles = drawn.set.roles_over(drawn.defaults);
+    let takes_role = |of: &ModelRef| roles.iter().flat_map(|role| &role.candidates).any(|c| c.of == *of);
+    let (folded, main): (Vec<&ModelRef>, Vec<&ModelRef>) = (models.into_iter())
+        .partition(|of| !set(of) && (drawn.why(of).is_some() || others.contains(*of) && !takes_role(of)));
+    let head = (!folded.is_empty()).then(|| other_models_row(folded.len(), drawn));
+    // What is being written of one stays in sight, whatever folds it meanwhile.
+    let editing = state.editing.as_ref().map(|editing| &editing.of);
+    let shown = (folded.into_iter()).filter(|of| state.other_models || Some(*of) == editing);
+    let row = |of: &ModelRef| model_row(of, set(of), drawn);
     let notes = notes(drawn.unkept_at(&Place::Models));
     drawn
         .section(
@@ -1682,8 +1672,38 @@ fn models_card(drawn: &Drawn) -> Div {
             None,
             notes,
         )
-        .child(rows(shown.into_iter().map(|of| model_row(of, set(of), drawn))).when(last, |b| b.pb_2()))
-        .children(more.map(foot))
+        .child(rows(main.into_iter().map(row).chain(head).chain(shown.map(row))).pb_2())
+}
+
+/// 「その他のモデル」, pressed to show the `count` models it has under it.
+fn other_models_row(count: usize, drawn: &Drawn) -> Div {
+    let id = "orchestration-other-models";
+    let label = div()
+        .debug_selector(move || format!("{id}-{count}"))
+        .flex_1()
+        .min_w_0()
+        .truncate()
+        .tw_text_sm()
+        .text_color(MUTED_FG())
+        .child(i18n::text_with(
+            "orchestration-models-others",
+            [("count", plain(count))],
+        ));
+    let row = div().flex().items_center().gap_2().px_2().child(label).child(
+        div()
+            .flex_none()
+            .w(px(END))
+            .flex()
+            .justify_center()
+            .child(chevron(drawn.settings.orchestration.other_models)),
+    );
+    let stop = drawn.stop(id);
+    let toggle = act(drawn.cx, |this, _, cx| this.toggle_other_models(cx));
+    let row = stop.drawn(opens(row, id.to_owned()));
+    div()
+        .flex()
+        .flex_col()
+        .child(pressable(row, &stop.focus, BUTTON_KEYS, Some(toggle)))
 }
 
 /// A model with what it is good at in a line; open, its fields. `set`: it is not as it is built in.
@@ -1718,7 +1738,14 @@ fn model_row(of: &ModelRef, set: bool, drawn: &Drawn) -> Div {
                 .text_color(if usable { FOREGROUND() } else { MUTED_FG() })
                 .child(drawn.name(of)),
         );
-    let line = div().min_w_0().truncate().tw_text_xs().text_color(color).child(line);
+    let why_id = format!("orchestration-model-why-{key}");
+    let line = div()
+        .when(!usable, |b| b.debug_selector(move || why_id))
+        .min_w_0()
+        .truncate()
+        .tw_text_xs()
+        .text_color(color)
+        .child(line);
     let wide = drawn.wide;
     let first = div()
         .flex_1()

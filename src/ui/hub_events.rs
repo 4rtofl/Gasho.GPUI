@@ -96,7 +96,7 @@ impl Root {
         self.chat_sync(cx);
         // Before the open session's, which may be such a subtask: each is sent once.
         if after.sync_notification_reads {
-            self.mark_read_for_orchestrators(cx);
+            self.mark_read_what_needs_no_person(cx);
         }
         if after.restore {
             self.restore_selected(cx);
@@ -116,7 +116,7 @@ impl Root {
                 .iter()
                 .any(|e| e.key == key && !e.sessions.is_empty())
             {
-                self.replacing(cx, |this, cx| this.open_worktree(&key, cx));
+                self.replacing(cx, |this, cx| this.visit_worktree(&key, true, cx));
             }
         }
         self.leave_closed_session(cx);
@@ -426,7 +426,7 @@ impl Root {
                 let open_next = live.detail.as_mut().and_then(|d| d.open_next.take());
                 if let Some(route) = leave_to {
                     live.hand_tab_launch(&route);
-                    self.replacing(cx, |this, cx| this.go(route, cx));
+                    self.replacing(cx, |this, cx| this.restore_route(route, cx));
                 }
                 if after.machines_changed {
                     self.follow_cleared(cx);

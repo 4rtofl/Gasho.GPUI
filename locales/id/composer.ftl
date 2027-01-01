@@ -32,7 +32,6 @@ composer-tools-both = Ultracode dan Fast
 composer-tools-simplify = Sederhanakan balasan
 composer-tools-simplify-on = Sederhanakan balasan (aktif)
 composer-tools-goal = Tujuan
-composer-tools-goal-about = Menjadikan pesan berikutnya sebagai tujuan
 
 ## The message box
 

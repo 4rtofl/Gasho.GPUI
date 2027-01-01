@@ -141,8 +141,7 @@ orchestration-effort-range-about = 普段は { $usual }、難しい作業は { $
 
 orchestration-models = モデルの特徴
 orchestration-models-about = 司令塔が、作業を任せるモデルを選ぶときに読みます。どの端末でも同じです。
-orchestration-models-fold = いま使えないモデルをたたむ
-orchestration-models-show-all = いま使えないモデル { $count } 個も出す
+orchestration-models-others = その他のモデル（{ $count } 個）
 orchestration-models-none = 特徴はまだ書かれていません
 orchestration-tags = 得意なこと（、で区切ります）
 orchestration-tags-example = 例：高速、調査

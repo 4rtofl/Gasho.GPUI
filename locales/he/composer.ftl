@@ -33,7 +33,6 @@ composer-tools-both = { "\u200F" }Ultracode ו-Fast
 composer-tools-simplify = פישוט התשובות
 composer-tools-simplify-on = פישוט התשובות (פועל)
 composer-tools-goal = יעד
-composer-tools-goal-about = ההודעה הבאה תהיה היעד
 
 ## The message box
 

@@ -32,7 +32,6 @@ composer-tools-both = Ultracode ve Fast
 composer-tools-simplify = Yanıtları sadeleştir
 composer-tools-simplify-on = Yanıtları sadeleştir (açık)
 composer-tools-goal = Hedef
-composer-tools-goal-about = Sonraki mesajı hedef yapar
 
 ## The message box
 

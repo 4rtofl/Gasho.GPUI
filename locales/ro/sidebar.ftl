@@ -99,6 +99,8 @@ sidebar-launch-failed = Nu s-a putut porni sesiunea.
 sidebar-state-resuming = Se reia
 sidebar-state-waiting = Vă așteaptă
 sidebar-state-failed = Eroare
+sidebar-failed-tip-reason = { $name }: { $reason }
+sidebar-failed-tip-more = Încă { $count }
 
 ## Why a worktree cannot be named so, or deleted, or a repository removed (src/worktree.rs)
 
