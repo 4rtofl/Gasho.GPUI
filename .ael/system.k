@@ -351,6 +351,8 @@ impl.Bind(ref.component("pure_logic")) {
         impl.glob("crates/core/src/reply_visual.rs")
         impl.glob("crates/core/src/reply_visual/**")
         impl.glob("crates/core/src/selectable_list.rs")
+        impl.glob("crates/core/src/triangles.rs")
+        impl.glob("crates/core/src/triangles/**")
         impl.glob("crates/core/src/version.rs")
     ]
 }

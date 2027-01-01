@@ -10,7 +10,6 @@ use gasho_gpui::i18n;
 use gpui::{AnyElement, div, prelude::*, px};
 
 use super::parts::Ui;
-use super::says::unplayed;
 use super::{controls, player};
 
 pub(super) fn sound(ui: &Ui, sound: &Sound) -> AnyElement {
@@ -23,7 +22,7 @@ pub(super) fn sound(ui: &Ui, sound: &Sound) -> AnyElement {
     let unheard = (ui.card.unheard())
         .filter(|(name, _)| **name == *sound.name)
         .map(|(_, why)| {
-            let why = i18n::text_with("g2rusl-unheard", [("why", unplayed(&why).into())]);
+            let why = i18n::text_with("g2rusl-unheard", [("why", why.text().into())]);
             ui.mark(ui.text(&why, 12., ui.colors.tone(Tone::Danger)), "g2-unheard")
         });
     let omitted = controls::omitted(ui, sound.omitted);

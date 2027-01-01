@@ -185,7 +185,7 @@ wasm-bindgen = "0.2"
 # versions.
 [target.'cfg(target_os = "linux")'.dependencies]
 ashpd = { version = "0.13", default-features = false, features = ["async-io"] }
-# To load ALSA's library as Gasho Canary plays a sound (src/ui/file_viewer/output/alsa.rs, src/ui/sound_output/alsa.rs).
+# To load ALSA's library as Gasho Canary plays a sound (src/ui/sound_output/alsa.rs).
 libc = { version = "0.2", optional = true }
 # The window brought to the front by the token of a notification's press (src/ui/desktop_notices/xdg_activation.rs), by the
 # crates gpui 0.3.0 already talks to Wayland with, at its versions.
@@ -222,9 +222,9 @@ windows = { version = "0.61", features = [
     "Win32_UI_WindowsAndMessaging",
 ] }
 
-# What plays those sounds (src/ui/file_viewer/output), and the ones of Gasho Canary's cards (src/ui/sound_output). On Linux
-# cpal links ALSA's library, which a computer may not have: Gasho Canary loads it itself as it plays one. The apps of the
-# web and of Android have no Viewer, and play no card's sound.
+# What plays those sounds, and the ones of Gasho Canary's cards (src/ui/sound_output/system.rs). On Linux cpal links ALSA's
+# library, which a computer may not have: Gasho Canary loads it itself as it plays one. The apps of the web and of Android
+# have no Viewer, and play no card's sound.
 [target.'cfg(not(any(target_os = "linux", target_os = "android", target_family = "wasm")))'.dependencies]
 cpal = { version = "0.18.2", optional = true }
 

@@ -5,7 +5,7 @@
 //! The bands of a picture where there is one thread alone, as on the web, which can start no other (docs/web-host.md).
 //! That their picture is the one several threads draw is tried in `tests/suite/reply_visual_scene.rs`.
 
-use std::sync::atomic::AtomicUsize;
+use std::sync::atomic::{AtomicUsize, Ordering};
 use std::thread;
 
 use super::*;

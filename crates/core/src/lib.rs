@@ -101,6 +101,9 @@ pub mod terminal;
 pub mod terminal_controller;
 pub mod transcript_group;
 pub mod trial;
+// What the solids of a reply's card and the 3D models of the Viewer are drawn by: Gasho Canary's alone, as they are.
+#[cfg(feature = "canary")]
+pub mod triangles;
 pub mod turns;
 // The diffs plugins' views show (the trial feature wasm-plugins).
 #[cfg(feature = "canary")]
