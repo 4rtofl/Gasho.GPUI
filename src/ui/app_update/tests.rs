@@ -342,7 +342,7 @@ fn the_update_is_asked_in_two_sentences_with_its_changes() {
     found(&root, cx, offer(None));
     if trial::DEVICES_IN_SETTINGS {
         // Gasho Canary has them over the machines, beside 「すべて更新」.
-        root.update(cx, |root, cx| trial::open_devices(root, cx));
+        root.update(cx, trial::open_devices);
         settle(&root, cx);
         click(&root, cx, "machines-changes");
     } else {
