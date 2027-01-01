@@ -112,6 +112,7 @@ setup-installing-on = Встановлення на: { $machines }
 setup-core-installing = Встановлення сервера-ретранслятора та Daemon…
 setup-not-installed = Не вдалося встановити на { $machine }: { $product }
 setup-relay-unreachable = Не вдається підключитися до { $host }. Перевірте адресу та чи працює сервер-ретранслятор.
+setup-relay-shut-out = Сервер-ретранслятор на { $host } не приймає підключення з Tailscale. Додайте GASHO_ALLOW_NETS=lan,tailscale до ~/.config/gasho/hub.env на тій машині та перезапустіть gasho-hub.
 setup-relay-another = { $server } — не вибраний сервер-ретранслятор. Перевірте адресу.
 setup-daemon-left = Не вдалося скасувати реєстрацію Daemon на { $machine }. Зупиніть Daemon там у терміналі.
 setup-open = Відкрити Gasho

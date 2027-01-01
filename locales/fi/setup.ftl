@@ -110,6 +110,7 @@ setup-installing-on = Asennetaan koneille: { $machines }
 setup-core-installing = Asennetaan relepalvelinta ja Daemonia
 setup-not-installed = Asennus koneelle { $machine } ei onnistunut: { $product }
 setup-relay-unreachable = Yhteys osoitteeseen { $host } ei onnistu. Tarkista osoite ja se, että relepalvelin on käynnissä.
+setup-relay-shut-out = Relepalvelin osoitteessa { $host } ei hyväksy yhteyksiä Tailscalesta. Lisää GASHO_ALLOW_NETS=lan,tailscale kyseisen koneen tiedostoon ~/.config/gasho/hub.env ja käynnistä gasho-hub uudelleen.
 setup-relay-another = { $server } ei ole valittu relepalvelin. Tarkista osoite.
 setup-daemon-left = Daemonin rekisteröintiä koneella { $machine } ei voitu poistaa. Pysäytä Daemon siellä päätteessä.
 setup-open = Avaa Gasho

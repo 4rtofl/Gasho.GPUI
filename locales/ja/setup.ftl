@@ -122,6 +122,8 @@ setup-core-installing = 中継サーバーと Daemon をインストール中
 # What was not: 「中継サーバー」, "Daemon", or a product.
 setup-not-installed = { $product } を { $machine } にインストールできませんでした。
 setup-relay-unreachable = { $host } に接続できません。アドレスと、中継サーバーが動いているかを確かめてください。
+# What the relay server was set to before the setup lets nothing in from Tailscale, and is left as it is.
+setup-relay-shut-out = { $host } の中継サーバーは、Tailscale からの接続を受け付けていません。そのマシンの ~/.config/gasho/hub.env に GASHO_ALLOW_NETS=lan,tailscale を書き、gasho-hub を起動し直してください。
 # Another server answers at the address of the relay server: what was registered there was taken back.
 setup-relay-another = { $server } は、選んだ中継サーバーではありません。アドレスを確かめてください。
 # Under the one before, where it was not.

@@ -107,6 +107,7 @@ setup-installing-on = Telepítés ide: { $machines }
 setup-core-installing = A közvetítőszerver és a Daemon telepítése…
 setup-not-installed = Nem sikerült a telepítés ({ $machine }): { $product }
 setup-relay-unreachable = Nem lehet csatlakozni ehhez: { $host }. Ellenőrizze a címet, és hogy fut-e a közvetítőszerver.
+setup-relay-shut-out = A közvetítőszerver itt: { $host } nem fogad csatlakozást a Tailscale felől. Írja be ezt azon a gépen a ~/.config/gasho/hub.env fájlba: GASHO_ALLOW_NETS=lan,tailscale, majd indítsa újra a gasho-hubot.
 setup-relay-another = { $server } nem a kiválasztott közvetítőszerver. Ellenőrizze a címet.
 setup-daemon-left = Nem sikerült visszavonni a Daemon regisztrációját ezen a gépen: { $machine }. Állítsa le ott a Daemont egy terminálban.
 setup-open = A Gasho megnyitása

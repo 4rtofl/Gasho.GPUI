@@ -107,6 +107,7 @@ setup-installing-on = mi kama jo lon { $machines }…
 setup-core-installing = mi kama jo e ilo lawa e ilo Daemon…
 setup-not-installed = mi ken ala kama jo e { $product } lon { $machine }.
 setup-relay-unreachable = mi ken ala linja tawa { $host }. o lukin e nimi ma ona. ilo lawa li pali ala pali?
+setup-relay-shut-out = ilo lawa lon { $host } li ken ala e linja tan ilo Tailscale. o pana e GASHO_ALLOW_NETS=lan,tailscale lon lipu ~/.config/gasho/hub.env pi ilo ni. o open sin e ilo gasho-hub.
 setup-relay-another = { $server } li ilo lawa ante. sina wile ala e ona. o lukin e nimi ma ona.
 setup-daemon-left = mi ken ala weka e nimi pi ilo Daemon lon { $machine }. o pini e pali pi ilo Daemon lon ilo sitelen ona.
 setup-open = o open e ilo Gasho
