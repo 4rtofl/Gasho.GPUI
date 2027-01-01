@@ -914,6 +914,7 @@ impl Shell {
                 let settings = AnyView::from(root.settings.clone());
                 b.child(settings.cached(StyleRefinement::default().absolute().inset_0()))
             })
+            .children(super::trial::monitor_layer(root, cx))
             .child(parts.over_overlays.clone())
             // Deferred after the tabs' popover, of the same priority: gpui draws them in the order they were deferred.
             .child(deferred(parts.over_tabs_popover.clone()).with_priority(1))
@@ -1154,6 +1155,7 @@ impl Root {
         if super::trial::settings_modal_open(self) {
             App::notify(cx, self.settings.entity_id());
         }
+        super::trial::monitor_changed(self, cx);
     }
 
     /// The view of the conversation shown: of its turns a page at a time where it has them, or of the whole of it.

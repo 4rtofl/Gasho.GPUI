@@ -138,6 +138,8 @@ fn c1_the_values_of_the_machine_picked_come_and_go_on_changing() {
         "45%",
         "3.0 / 12.0 GB",
         "412 / 512 GB",
+        "最大 1.5 KB/秒",
+        "最大 2.0 KB/秒",
         "読み込み 1.5 KB/秒",
         "書き込み 820 B/秒",
         "受信 2.0 KB/秒",
@@ -319,7 +321,7 @@ fn c5_a_gpu_that_cannot_be_read_says_so_and_the_rest_is_shown() {
         (json!([]), "GPU はありません"),
         (
             gpu(json!({"unreadable": "driver"})),
-            "ドライバーの道具が無いため、使用率を読めません",
+            "nvidia-smi を使えないため、使用率を読めません",
         ),
         (
             gpu(json!({"unreadable": "permission", "clockMhz": 300, "clockMaxMhz": 1450})),
@@ -365,9 +367,14 @@ fn c7_an_older_gasho_daemon_is_not_watched_and_it_says_to_update_it() {
     let mut app = written_window(&written);
     let mut old = machine("m1", "box");
     old.as_object_mut().expect("fields").remove("canMonitor");
-    let (root, cx) = window(&mut app, json!([old, machine("m2", "mac")]));
+    let (root, cx) = window(&mut app, json!([old]));
     let sent = hub(&root, cx, WATCH);
     open(&root, cx);
+    assert!(written.drew("gasho-daemon と Gasho サーバーを更新すると見られます。"));
+    // Another that can be watched does not take its place by itself.
+    root.update(cx, |root, _| set_machines(root, json!([old, machine("m2", "mac")])));
+    written.clear();
+    settle(&root, cx);
     assert!(written.drew("gasho-daemon と Gasho サーバーを更新すると見られます。"));
     press(&root, cx, "monitor-machine-field");
     press(&root, cx, "monitor-machine-option-1");
@@ -476,9 +483,9 @@ fn c9_the_values_and_the_lines_lie_apart_in_a_wide_and_a_narrow_window(app: &mut
             ("cpu", &["title", "value", "note", "graph"][..]),
             ("memory", &["title", "value", "note", "graph"]),
             ("gpu-0", &["title", "value", "note", "graph"]),
-            ("gpu-1", &["title", "note"]),
-            ("disk", &["title", "0", "1", "speeds", "graph"]),
-            ("network", &["title", "speeds", "graph"]),
+            ("gpu-1", &["title", "note", "why"]),
+            ("disk", &["title", "value", "0", "1", "speeds", "graph"]),
+            ("network", &["title", "value", "speeds", "graph"]),
         ] {
             let frame = at(cx, &format!("monitor-{tile}"));
             let parts: Vec<_> = (parts.iter())

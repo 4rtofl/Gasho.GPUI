@@ -192,6 +192,30 @@ settings-versions-update = { $version } 버전으로 업데이트
 settings-versions-newer = { $version } 버전이 나왔습니다
 settings-versions-open-updates = ‘기기’ 화면의 업데이트 항목 열기
 
+## モニタ
+
+settings-monitor = 모니터
+settings-monitor-words = 하드웨어 모니터 CPU GPU 메모리 디스크 네트워크 부하 사용률
+settings-monitor-every = 2초마다 업데이트
+settings-monitor-outdated = gasho-daemon과 Gasho 서버를 업데이트하면 볼 수 있습니다.
+settings-monitor-behind = 창이 뒤에 있는 동안에는 업데이트를 멈춥니다.
+settings-monitor-stopped = 업데이트가 멈췄습니다.
+settings-monitor-cores = { $count }코어
+settings-monitor-load = 부하 { $load }
+settings-monitor-disk = 디스크
+settings-monitor-network = 네트워크
+settings-monitor-read = 읽기 { $speed }
+settings-monitor-written = 쓰기 { $speed }
+settings-monitor-received = 수신 { $speed }
+settings-monitor-sent = 송신 { $speed }
+settings-monitor-speed = { $amount }/초
+settings-monitor-highest = 최대 { $speed }
+settings-monitor-gpus-unreadable = GPU 값을 읽을 수 없습니다
+settings-monitor-no-gpu = GPU가 없습니다
+settings-monitor-gpu-driver = nvidia-smi를 사용할 수 없어 사용률을 읽을 수 없습니다
+settings-monitor-gpu-permission = 권한이 없어 사용률을 읽을 수 없습니다
+settings-monitor-gpu-unsupported = 이 GPU의 사용률은 읽을 수 없습니다
+
 ## Errors
 
 settings-file-missing = 설정 파일을 찾을 수 없습니다.

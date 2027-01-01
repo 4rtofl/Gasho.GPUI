@@ -171,7 +171,9 @@ impl Root {
             self.show_link();
         }
         if let ws::Event::Message(message) = &event
-            && (trial::plugin_talk_message(self, message, cx) || trial::subtask_message(self, message, cx))
+            && (trial::plugin_talk_message(self, message, cx)
+                || trial::subtask_message(self, message, cx)
+                || trial::monitor_message(self, message, cx))
         {
             return;
         }
@@ -201,6 +203,7 @@ impl Root {
                 self.clear_inflight_inputs(cx);
                 self.resends_lost(cx);
                 trial::plugin_views_connected(self, cx);
+                trial::monitor_connection(self, cx);
                 self.read_failed_media_again(cx);
                 // gasho-web's `SessionHistory`: the past conversations open are read again as the connection comes back.
                 if self.popover == Some(Popover::History) {
@@ -217,6 +220,7 @@ impl Root {
                 self.clear_inflight_inputs(cx);
                 self.resends_lost(cx);
                 trial::plugin_views_lost(self, cx);
+                trial::monitor_connection(self, cx);
                 self.panel_connection_lost(cx);
                 self.devices.update(cx, |devices, _| devices.page.connection_lost());
                 self.together.connection_lost();

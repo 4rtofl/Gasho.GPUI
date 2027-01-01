@@ -29,6 +29,14 @@ pub enum ClientToHub {
     /// only (gasho-hub 1.12.0 and later; an older one ignores it and sends all).
     #[serde(rename = "transcript.watch")]
     TranscriptWatch { sessions: Vec<WatchedSession> },
+    /// The working server whose hardware is shown now, in place of the one said before; without one, none is
+    /// ([`MachineInfo::can_monitor`]). Not answered: gasho-hub sends [`HubToClient::MachineMonitor`] while it is shown.
+    #[cfg(feature = "canary")]
+    #[serde(rename = "monitor.watch")]
+    MonitorWatch {
+        #[serde(skip_serializing_if = "Option::is_none")]
+        machine: Option<String>,
+    },
     #[serde(rename = "transcript.get", rename_all = "camelCase")]
     TranscriptGet {
         machine: String,
@@ -1118,6 +1126,15 @@ pub enum HubToClient {
     /// A run of an automation, as it was added or as its summary came (where [`MachineInfo::can_reactions`]).
     #[serde(rename = "automationRun")]
     AutomationRun { machine: String, run: Box<AutomationRun> },
+    /// What gasho-daemon read of the hardware of the working server watched ([`ClientToHub::MonitorWatch`]). Without
+    /// `sample`, none comes any more.
+    #[cfg(feature = "canary")]
+    #[serde(rename = "machine.monitor")]
+    MachineMonitor {
+        machine: String,
+        #[serde(default, deserialize_with = "readable_option")]
+        sample: Option<Box<crate::monitor::MonitorSample>>,
+    },
     #[serde(other)]
     Unrecognized,
 }
@@ -1285,6 +1302,11 @@ pub struct MachineInfo {
     #[cfg(feature = "canary")]
     #[serde(default)]
     pub orchestration_defaults: Option<crate::orchestration::settings::Defaults>,
+    /// Whether its hardware can be watched ([`ClientToHub::MonitorWatch`]; 4rtofl/Gasho.Daemon#639). Absent from an older
+    /// gasho-daemon, and from an older gasho-hub.
+    #[cfg(feature = "canary")]
+    #[serde(default, deserialize_with = "null_as_default")]
+    pub can_monitor: bool,
     /// The messages to be sent at a time and those that could not be sent, the earliest made first.
     #[serde(default, deserialize_with = "null_as_default")]
     pub scheduled_messages: Vec<ScheduledMessage>,
@@ -2585,7 +2607,7 @@ where
 }
 
 /// A value this app cannot read, read as none.
-fn readable_option<'de, D, T>(deserializer: D) -> Result<Option<T>, D::Error>
+pub(crate) fn readable_option<'de, D, T>(deserializer: D) -> Result<Option<T>, D::Error>
 where
     D: Deserializer<'de>,
     T: DeserializeOwned,

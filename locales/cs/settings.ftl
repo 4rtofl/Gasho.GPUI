@@ -212,6 +212,34 @@ settings-versions-update = Lze aktualizovat na { $version }
 settings-versions-newer = Vyšla verze { $version }
 settings-versions-open-updates = Otevřít aktualizace na obrazovce Zařízení
 
+## モニタ
+
+settings-monitor = Monitor
+settings-monitor-words = hardware monitor CPU GPU paměť disk síť zátěž využití
+settings-monitor-every = Aktualizace každé 2 sekundy
+settings-monitor-outdated = Hodnoty se zobrazí po aktualizaci gasho-daemon a serveru Gasho.
+settings-monitor-behind = Když je okno za jiným oknem, aktualizace je pozastavená.
+settings-monitor-stopped = Aktualizace se zastavila.
+settings-monitor-cores = { $count ->
+    [one] { $count } jádro
+    [few] { $count } jádra
+   *[other] { $count } jader
+}
+settings-monitor-load = Zátěž { $load }
+settings-monitor-disk = Disk
+settings-monitor-network = Síť
+settings-monitor-read = Čtení { $speed }
+settings-monitor-written = Zápis { $speed }
+settings-monitor-received = Příjem { $speed }
+settings-monitor-sent = Odesílání { $speed }
+settings-monitor-speed = { $amount }/s
+settings-monitor-highest = Maximum { $speed }
+settings-monitor-gpus-unreadable = Hodnoty GPU nelze načíst
+settings-monitor-no-gpu = Žádné GPU
+settings-monitor-gpu-driver = Využití nelze načíst, protože nvidia-smi není k dispozici
+settings-monitor-gpu-permission = Využití nelze bez oprávnění načíst
+settings-monitor-gpu-unsupported = Využití tohoto GPU nelze načíst
+
 ## Errors
 
 settings-file-missing = Soubor nastavení nebyl nalezen.

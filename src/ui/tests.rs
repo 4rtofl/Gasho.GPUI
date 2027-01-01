@@ -467,6 +467,8 @@ pub(super) fn root_for_test(open_machine: &str, open_session: &str, cx: &mut Con
         },
         #[cfg(feature = "canary")]
         settings_modal: settings::modal::Modal::default(),
+        #[cfg(feature = "canary")]
+        monitor: settings::monitor::view(cx),
         accounts: {
             let root = cx.weak_entity();
             cx.new(|cx| accounts::AccountsView::new(root, cx))

@@ -192,6 +192,30 @@ settings-versions-update = อัปเดตเป็น { $version }
 settings-versions-newer = มี { $version } แล้ว
 settings-versions-open-updates = เปิดส่วนการอัปเดตในหน้าอุปกรณ์
 
+## モニタ
+
+settings-monitor = มอนิเตอร์
+settings-monitor-words = ฮาร์ดแวร์ มอนิเตอร์ CPU GPU หน่วยความจำ ดิสก์ เครือข่าย โหลด การใช้งาน
+settings-monitor-every = อัปเดตทุก 2 วินาที
+settings-monitor-outdated = อัปเดต gasho-daemon และเซิร์ฟเวอร์ Gasho แล้วจะดูได้
+settings-monitor-behind = หยุดอัปเดตขณะที่หน้าต่างอยู่ด้านหลัง
+settings-monitor-stopped = การอัปเดตหยุดลงแล้ว
+settings-monitor-cores = { $count } คอร์
+settings-monitor-load = โหลด { $load }
+settings-monitor-disk = ดิสก์
+settings-monitor-network = เครือข่าย
+settings-monitor-read = อ่าน { $speed }
+settings-monitor-written = เขียน { $speed }
+settings-monitor-received = รับ { $speed }
+settings-monitor-sent = ส่ง { $speed }
+settings-monitor-speed = { $amount }/วินาที
+settings-monitor-highest = สูงสุด { $speed }
+settings-monitor-gpus-unreadable = อ่านค่าของ GPU ไม่ได้
+settings-monitor-no-gpu = ไม่มี GPU
+settings-monitor-gpu-driver = ใช้ nvidia-smi ไม่ได้ จึงอ่านการใช้งานไม่ได้
+settings-monitor-gpu-permission = ไม่มีสิทธิ์ จึงอ่านการใช้งานไม่ได้
+settings-monitor-gpu-unsupported = อ่านการใช้งานของ GPU นี้ไม่ได้
+
 ## Errors
 
 settings-file-missing = ไม่พบไฟล์การตั้งค่า

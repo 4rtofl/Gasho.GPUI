@@ -70,7 +70,7 @@ fn divider() -> gpui::Rgba {
     alpha(border(), 0xb3)
 }
 
-fn tone_text(tone: Tone) -> gpui::Rgba {
+pub(super) fn tone_text(tone: Tone) -> gpui::Rgba {
     match tone {
         Tone::Normal => FOREGROUND(),
         Tone::Warn => rgb(AMBER_400),
@@ -87,7 +87,7 @@ fn tone_bar(tone: Tone) -> gpui::Rgba {
 }
 
 /// The bar of the memory in use, in the colors gasho-web writes for it (`MEMORY_LEVELS`, `memory-meters.tsx`).
-fn memory_bar(tone: Tone) -> gpui::Rgba {
+pub(super) fn memory_bar(tone: Tone) -> gpui::Rgba {
     match tone {
         Tone::Normal => rgb(CHART_BLUE),
         Tone::Warn => rgb(CHART_AMBER),
@@ -478,7 +478,7 @@ fn heading(label: String, percent: Option<u32>, color: gpui::Rgba) -> impl IntoE
         .children(percent.map(|p| div().flex_none().text_color(color).child(format!("{p}%"))))
 }
 
-fn meter(percent: u32, color: gpui::Rgba) -> gpui::Div {
+pub(super) fn meter(percent: u32, color: gpui::Rgba) -> gpui::Div {
     div()
         .w_full()
         .h(px(6.))

@@ -204,6 +204,33 @@ settings-versions-update = Uppdatera till { $version }
 settings-versions-newer = { $version } har släppts
 settings-versions-open-updates = Öppna uppdateringarna på sidan Enheter
 
+## モニタ
+
+settings-monitor = Övervakning
+settings-monitor-words = maskinvara övervakning monitor CPU GPU minne disk nätverk belastning användning
+settings-monitor-every = Uppdateras varannan sekund
+settings-monitor-outdated = Uppdatera gasho-daemon och Gasho-servern för att se värdena.
+settings-monitor-behind = Uppdateringen är pausad medan fönstret ligger bakom ett annat.
+settings-monitor-stopped = Uppdateringen har stannat.
+settings-monitor-cores = { $count ->
+    [one] { $count } kärna
+   *[other] { $count } kärnor
+}
+settings-monitor-load = Belastning { $load }
+settings-monitor-disk = Disk
+settings-monitor-network = Nätverk
+settings-monitor-read = Läsning { $speed }
+settings-monitor-written = Skrivning { $speed }
+settings-monitor-received = Mottaget { $speed }
+settings-monitor-sent = Skickat { $speed }
+settings-monitor-speed = { $amount }/s
+settings-monitor-highest = Högsta { $speed }
+settings-monitor-gpus-unreadable = GPU:ns värden kan inte läsas
+settings-monitor-no-gpu = Ingen GPU
+settings-monitor-gpu-driver = Användningen kan inte läsas eftersom nvidia-smi inte är tillgängligt
+settings-monitor-gpu-permission = Användningen kan inte läsas utan behörighet
+settings-monitor-gpu-unsupported = Den här GPU:ns användning kan inte läsas
+
 ## Errors
 
 settings-file-missing = Inställningsfilen hittades inte.

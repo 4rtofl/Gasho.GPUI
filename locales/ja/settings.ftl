@@ -245,6 +245,38 @@ settings-versions-newer = { $version } が公開されています
 # Their tooltip.
 settings-versions-open-updates = 端末の画面の、更新の欄を開きます
 
+## モニタ (src/ui/settings/monitor.rs)
+
+settings-monitor = モニタ
+# What 「設定を探す」 finds 「モニタ」 by, never shown.
+settings-monitor-words = ハードウェア モニター CPU GPU メモリ ディスク ネットワーク 負荷 使用率
+# Under 「モニタ」: one of these says how the values are, where they come, and why they do not.
+settings-monitor-every = 2 秒ごとに更新
+settings-monitor-outdated = gasho-daemon と Gasho サーバーを更新すると見られます。
+settings-monitor-behind = ウィンドウが後ろにあるあいだは、更新を止めています。
+settings-monitor-stopped = 更新が止まっています。
+# Under the share of the CPU in use, side by side: its cores, and its load over the last minute, such as 2.31.
+settings-monitor-cores = { $count } コア
+settings-monitor-load = 負荷 { $load }
+settings-monitor-disk = ディスク
+settings-monitor-network = ネットワーク
+# What the disks and the network do now. { $speed } is settings-monitor-speed.
+settings-monitor-read = 読み込み { $speed }
+settings-monitor-written = 書き込み { $speed }
+settings-monitor-received = 受信 { $speed }
+settings-monitor-sent = 送信 { $speed }
+# So much a second, such as 1.5 MB/s. { $amount } is such as 1.5 MB.
+settings-monitor-speed = { $amount }/秒
+# Beside 「ディスク」 and 「ネットワーク」: the speed at the top of their graph.
+settings-monitor-highest = 最大 { $speed }
+# In the place of the GPUs.
+settings-monitor-gpus-unreadable = GPU の値を読めません
+settings-monitor-no-gpu = GPU はありません
+# Under the name of a GPU, in place of the share of it in use.
+settings-monitor-gpu-driver = nvidia-smi を使えないため、使用率を読めません
+settings-monitor-gpu-permission = 権限が無いため、使用率を読めません
+settings-monitor-gpu-unsupported = この GPU の使用率は読めません
+
 ## Errors
 
 settings-file-missing = 設定ファイルが見つかりません。

@@ -192,6 +192,30 @@ settings-versions-update = 可更新到 { $version }
 settings-versions-newer = 已推出 { $version }
 settings-versions-open-updates = 開啟「裝置」畫面中的更新
 
+## モニタ
+
+settings-monitor = 監視器
+settings-monitor-words = 硬體 監視器 CPU GPU 記憶體 磁碟 網路 負載 使用率
+settings-monitor-every = 每 2 秒更新一次
+settings-monitor-outdated = 更新 gasho-daemon 和 Gasho 伺服器後即可查看。
+settings-monitor-behind = 視窗在後方時，會暫停更新。
+settings-monitor-stopped = 更新已停止。
+settings-monitor-cores = { $count } 核心
+settings-monitor-load = 負載 { $load }
+settings-monitor-disk = 磁碟
+settings-monitor-network = 網路
+settings-monitor-read = 讀取 { $speed }
+settings-monitor-written = 寫入 { $speed }
+settings-monitor-received = 接收 { $speed }
+settings-monitor-sent = 傳送 { $speed }
+settings-monitor-speed = { $amount }/秒
+settings-monitor-highest = 最高 { $speed }
+settings-monitor-gpus-unreadable = 無法讀取 GPU 的數值
+settings-monitor-no-gpu = 沒有 GPU
+settings-monitor-gpu-driver = 無法使用 nvidia-smi，因此讀不到使用率
+settings-monitor-gpu-permission = 沒有權限，因此讀不到使用率
+settings-monitor-gpu-unsupported = 無法讀取這個 GPU 的使用率
+
 ## Errors
 
 settings-file-missing = 找不到設定檔。

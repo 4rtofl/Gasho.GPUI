@@ -192,6 +192,30 @@ settings-versions-update = Perbarui ke { $version }
 settings-versions-newer = { $version } sudah dirilis
 settings-versions-open-updates = Buka pembaruan di halaman Perangkat
 
+## モニタ
+
+settings-monitor = Monitor
+settings-monitor-words = perangkat keras monitor CPU GPU memori disk jaringan beban penggunaan
+settings-monitor-every = Diperbarui setiap 2 detik
+settings-monitor-outdated = Perbarui gasho-daemon dan server Gasho untuk melihatnya.
+settings-monitor-behind = Pembaruan dijeda selama jendela berada di belakang jendela lain.
+settings-monitor-stopped = Pembaruan terhenti.
+settings-monitor-cores = { $count } core
+settings-monitor-load = Beban { $load }
+settings-monitor-disk = Disk
+settings-monitor-network = Jaringan
+settings-monitor-read = Baca { $speed }
+settings-monitor-written = Tulis { $speed }
+settings-monitor-received = Diterima { $speed }
+settings-monitor-sent = Dikirim { $speed }
+settings-monitor-speed = { $amount }/dtk
+settings-monitor-highest = Maksimum { $speed }
+settings-monitor-gpus-unreadable = Nilai GPU tidak dapat dibaca
+settings-monitor-no-gpu = Tidak ada GPU
+settings-monitor-gpu-driver = Penggunaan tidak dapat dibaca karena nvidia-smi tidak tersedia
+settings-monitor-gpu-permission = Penggunaan tidak dapat dibaca tanpa izin
+settings-monitor-gpu-unsupported = Penggunaan GPU ini tidak dapat dibaca
+
 ## Errors
 
 settings-file-missing = File pengaturan tidak ditemukan.

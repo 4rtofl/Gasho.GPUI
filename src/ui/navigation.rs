@@ -23,6 +23,7 @@ impl Root {
             trial::plugin_keys_let_go(self, cx);
             trial::release_candidate(self, cx);
         }
+        trial::sync_monitor(self, cx);
         self.mark_open_session_read(cx);
     }
 

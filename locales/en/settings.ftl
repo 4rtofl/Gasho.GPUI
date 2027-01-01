@@ -260,6 +260,41 @@ settings-versions-newer = { $version } is out
 # Their tooltip.
 settings-versions-open-updates = Open the updates on the Devices screen
 
+## モニタ (src/ui/settings/monitor.rs)
+
+settings-monitor = Monitor
+# What 「設定を探す」 finds 「モニタ」 by, never shown.
+settings-monitor-words = hardware monitor CPU GPU memory disk network load usage
+# Under 「モニタ」: one of these says how the values are, where they come, and why they do not.
+settings-monitor-every = Updated every 2 seconds
+settings-monitor-outdated = Update gasho-daemon and the Gasho server to see this.
+settings-monitor-behind = Updates are paused while this window is behind another.
+settings-monitor-stopped = Updates have stopped.
+# Under the share of the CPU in use, side by side: its cores, and its load over the last minute, such as 2.31.
+settings-monitor-cores = { $count ->
+    [one] { $count } core
+   *[other] { $count } cores
+}
+settings-monitor-load = Load { $load }
+settings-monitor-disk = Disk
+settings-monitor-network = Network
+# What the disks and the network do now. { $speed } is settings-monitor-speed.
+settings-monitor-read = Read { $speed }
+settings-monitor-written = Write { $speed }
+settings-monitor-received = Received { $speed }
+settings-monitor-sent = Sent { $speed }
+# So much a second, such as 1.5 MB/s. { $amount } is such as 1.5 MB.
+settings-monitor-speed = { $amount }/s
+# Beside 「ディスク」 and 「ネットワーク」: the speed at the top of their graph.
+settings-monitor-highest = Peak { $speed }
+# In the place of the GPUs.
+settings-monitor-gpus-unreadable = Can’t read the GPU
+settings-monitor-no-gpu = No GPU
+# Under the name of a GPU, in place of the share of it in use.
+settings-monitor-gpu-driver = Can’t read the usage because nvidia-smi isn’t available
+settings-monitor-gpu-permission = Can’t read the usage without permission
+settings-monitor-gpu-unsupported = Can’t read the usage of this GPU
+
 ## Errors
 
 settings-file-missing = The settings file wasn’t found.

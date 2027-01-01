@@ -217,6 +217,35 @@ settings-versions-update = Оновити до { $version }
 settings-versions-newer = Вийшла версія { $version }
 settings-versions-open-updates = Відкрити оновлення на екрані «Пристрої»
 
+## モニタ
+
+settings-monitor = Монітор
+settings-monitor-words = обладнання монітор CPU GPU процесор пам’ять диск мережа навантаження використання
+settings-monitor-every = Оновлюється кожні 2 секунди
+settings-monitor-outdated = Оновіть gasho-daemon і сервер Gasho, щоб побачити значення.
+settings-monitor-behind = Поки вікно позаду іншого, оновлення призупинено.
+settings-monitor-stopped = Оновлення зупинилося.
+settings-monitor-cores = { $count ->
+    [one] { $count } ядро
+    [few] { $count } ядра
+    [many] { $count } ядер
+   *[other] { $count } ядер
+}
+settings-monitor-load = Навантаження { $load }
+settings-monitor-disk = Диск
+settings-monitor-network = Мережа
+settings-monitor-read = Читання { $speed }
+settings-monitor-written = Запис { $speed }
+settings-monitor-received = Отримано { $speed }
+settings-monitor-sent = Надіслано { $speed }
+settings-monitor-speed = { $amount }/с
+settings-monitor-highest = Максимум { $speed }
+settings-monitor-gpus-unreadable = Не вдається прочитати значення GPU
+settings-monitor-no-gpu = Немає GPU
+settings-monitor-gpu-driver = Не вдається прочитати використання: nvidia-smi недоступний
+settings-monitor-gpu-permission = Не вдається прочитати використання: немає прав
+settings-monitor-gpu-unsupported = Використання цього GPU прочитати не можна
+
 ## Errors
 
 settings-file-missing = Файл налаштувань не знайдено.

@@ -212,6 +212,34 @@ settings-versions-update = Actualizează la { $version }
 settings-versions-newer = A apărut { $version }
 settings-versions-open-updates = Deschide actualizările din ecranul Dispozitive
 
+## モニタ
+
+settings-monitor = Monitor
+settings-monitor-words = hardware monitor CPU GPU memorie disc rețea încărcare utilizare
+settings-monitor-every = Actualizat la fiecare 2 secunde
+settings-monitor-outdated = Actualizați gasho-daemon și serverul Gasho pentru a vedea valorile.
+settings-monitor-behind = Actualizarea este în pauză cât timp fereastra este în spatele alteia.
+settings-monitor-stopped = Actualizarea s-a oprit.
+settings-monitor-cores = { $count ->
+    [one] { $count } nucleu
+    [few] { $count } nuclee
+   *[other] { $count } de nuclee
+}
+settings-monitor-load = Încărcare { $load }
+settings-monitor-disk = Disc
+settings-monitor-network = Rețea
+settings-monitor-read = Citire { $speed }
+settings-monitor-written = Scriere { $speed }
+settings-monitor-received = Primit { $speed }
+settings-monitor-sent = Trimis { $speed }
+settings-monitor-speed = { $amount }/s
+settings-monitor-highest = Maxim { $speed }
+settings-monitor-gpus-unreadable = Valorile GPU nu pot fi citite
+settings-monitor-no-gpu = Niciun GPU
+settings-monitor-gpu-driver = Utilizarea nu poate fi citită, deoarece nvidia-smi nu este disponibil
+settings-monitor-gpu-permission = Utilizarea nu poate fi citită fără permisiune
+settings-monitor-gpu-unsupported = Utilizarea acestui GPU nu poate fi citită
+
 ## Errors
 
 settings-file-missing = Fișierul de setări nu a fost găsit.

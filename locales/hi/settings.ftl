@@ -195,6 +195,30 @@ settings-versions-update = { $version } पर अपडेट करें
 settings-versions-newer = { $version } आ गया है
 settings-versions-open-updates = “डिवाइस” स्क्रीन पर अपडेट खोलें
 
+## モニタ
+
+settings-monitor = मॉनिटर
+settings-monitor-words = हार्डवेयर मॉनिटर CPU GPU मेमोरी डिस्क नेटवर्क लोड इस्तेमाल
+settings-monitor-every = हर 2 सेकंड में अपडेट
+settings-monitor-outdated = इसे देखने के लिए gasho-daemon और Gasho सर्वर अपडेट करें।
+settings-monitor-behind = विंडो के पीछे रहने तक अपडेट रुका रहता है।
+settings-monitor-stopped = अपडेट रुक गया है।
+settings-monitor-cores = { $count } कोर
+settings-monitor-load = लोड { $load }
+settings-monitor-disk = डिस्क
+settings-monitor-network = नेटवर्क
+settings-monitor-read = रीड { $speed }
+settings-monitor-written = राइट { $speed }
+settings-monitor-received = प्राप्त { $speed }
+settings-monitor-sent = भेजा { $speed }
+settings-monitor-speed = { $amount }/से॰
+settings-monitor-highest = अधिकतम { $speed }
+settings-monitor-gpus-unreadable = GPU की वैल्यू नहीं पढ़ी जा सकतीं
+settings-monitor-no-gpu = कोई GPU नहीं है
+settings-monitor-gpu-driver = nvidia-smi उपलब्ध नहीं है, इसलिए इस्तेमाल नहीं पढ़ा जा सकता
+settings-monitor-gpu-permission = अनुमति नहीं है, इसलिए इस्तेमाल नहीं पढ़ा जा सकता
+settings-monitor-gpu-unsupported = इस GPU का इस्तेमाल नहीं पढ़ा जा सकता
+
 ## Errors
 
 settings-file-missing = सेटिंग फ़ाइल नहीं मिली।

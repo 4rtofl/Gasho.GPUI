@@ -210,6 +210,33 @@ settings-versions-update = Atualizar para { $version }
 settings-versions-newer = { $version } já foi lançada
 settings-versions-open-updates = Abrir as atualizações na tela Dispositivos
 
+## モニタ
+
+settings-monitor = Monitor
+settings-monitor-words = hardware monitor CPU GPU memória disco rede carga uso
+settings-monitor-every = Atualizado a cada 2 segundos
+settings-monitor-outdated = Atualize o gasho-daemon e o servidor Gasho para ver os valores.
+settings-monitor-behind = A atualização fica pausada enquanto a janela está atrás de outra.
+settings-monitor-stopped = A atualização parou.
+settings-monitor-cores = { $count ->
+    [one] { $count } núcleo
+   *[other] { $count } núcleos
+}
+settings-monitor-load = Carga { $load }
+settings-monitor-disk = Disco
+settings-monitor-network = Rede
+settings-monitor-read = Leitura { $speed }
+settings-monitor-written = Gravação { $speed }
+settings-monitor-received = Recebido { $speed }
+settings-monitor-sent = Enviado { $speed }
+settings-monitor-speed = { $amount }/s
+settings-monitor-highest = Máximo { $speed }
+settings-monitor-gpus-unreadable = Não é possível ler os valores da GPU
+settings-monitor-no-gpu = Nenhuma GPU
+settings-monitor-gpu-driver = Não é possível ler o uso porque o nvidia-smi não está disponível
+settings-monitor-gpu-permission = Não é possível ler o uso sem permissão
+settings-monitor-gpu-unsupported = Não é possível ler o uso desta GPU
+
 ## Errors
 
 settings-file-missing = O arquivo de configurações não foi encontrado.
