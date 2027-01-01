@@ -8,7 +8,6 @@
 //! how this app connects to a machine it added, is the setup's ([`crate::ui::trial::setup_over`]).
 
 use gasho_gpui::devices_cards::{self, AgentState, CardNote, SummaryMark};
-use gasho_gpui::direct;
 use gasho_gpui::hub::DeviceInfo;
 use gasho_gpui::i18n;
 use gasho_gpui::senju::{self, POLICIES, SenjuState};
@@ -53,9 +52,12 @@ pub(in crate::ui) struct MachineMenu {
     hub: bool,
     /// This app knows how to connect to it.
     placed: bool,
+    /// There is no Gasho server, which has its registration.
+    direct: bool,
 }
 
-/// What a machine's 「…」 offers: the version it came from, its name or how it is connected to, and revoking it.
+/// What a machine's 「…」 offers: the version it came from, its name or how it is connected to, and revoking it. On the
+/// direct way, the version alone.
 pub(in crate::ui) fn menu_items(live: &super::Live, menu: &MachineMenu) -> Vec<CardItem> {
     let id = match &menu.part {
         Part::Daemon(id) | Part::Senju(id) => Some(id.as_str()),
@@ -65,12 +67,13 @@ pub(in crate::ui) fn menu_items(live: &super::Live, menu: &MachineMenu) -> Vec<C
         .filter(|item| match &item.action {
             // Its update has a button of its own.
             Some(MenuAction::DeviceUpdate(target)) => target.back,
+            _ if menu.direct => false,
             Some(MenuAction::DeviceRename(_)) => !menu.placed,
             Some(MenuAction::DeviceRevoke(_)) => !menu.hub,
             _ => true,
         })
         .collect();
-    if let (true, Some(id)) = (menu.placed, id) {
+    if let (true, Some(id)) = (menu.placed && !menu.direct, id) {
         let edit = CardItem {
             label: i18n::text("setup-edit").into(),
             action: Some(MenuAction::MachineEdit(id.to_owned())),
@@ -128,7 +131,7 @@ impl Root {
         let Screen::Connected(live) = &self.screen else {
             return vec![];
         };
-        rows_of(self, live, &self.devices.read(cx).page)
+        rows_of(live, &self.devices.read(cx).page)
     }
 
     /// What else is registered from the machine of `id`: its gasho-senju, whose registration goes with its gasho-daemon's.
@@ -141,23 +144,14 @@ impl Root {
     }
 }
 
-/// Whether the app is connected to the gasho-daemon of this machine, and to no Gasho server (4rtofl/Gasho.Epic#2164).
-fn is_direct(root: &Root) -> bool {
-    (root.connection.connected()).is_some_and(|connected| direct::is_direct(&connected.server))
-}
-
 /// The machines `live` tells of, with those registered that never connected.
-fn rows_of(root: &Root, live: &super::Live, devices: &Devices) -> Vec<Machine> {
+fn rows_of(live: &super::Live, devices: &Devices) -> Vec<Machine> {
     let never: Vec<(String, String)> = (devices.rows.iter().flatten())
         .filter(|d| d.kind == "machine" && !live.machines.list.iter().any(|m| m.id == d.id))
         .map(|d| (d.id.clone(), d.name.clone()))
         .collect();
     let rows = machines::rows(&live.machines, &never, matches!(live.link, Link::Online));
-    if is_direct(root) {
-        machines::without_hub(rows)
-    } else {
-        rows
-    }
+    if live.direct { machines::without_hub(rows) } else { rows }
 }
 
 /// How a button looks.
@@ -188,9 +182,9 @@ pub(in crate::ui) fn sections(page: &Page, cx: &Context<Root>) -> Vec<Div> {
         page,
         devices,
         setup: setup_over(page.root).map(|setup| setup.read(cx)),
-        rows: rows_of(page.root, page.live, devices),
+        rows: rows_of(page.live, devices),
         online: matches!(page.live.link, Link::Online),
-        direct: is_direct(page.root),
+        direct: page.live.direct,
         clock: Clock::new(now_ms()),
         cx,
     };
@@ -217,7 +211,7 @@ pub(in crate::ui) fn sections(page: &Page, cx: &Context<Root>) -> Vec<Div> {
 /// 「‹ 端末」 over a machine's page, which goes back to the list.
 pub(super) fn back(page: &Page, cx: &Context<Root>) -> Option<AnyElement> {
     let at = page.settings.machine.as_ref()?;
-    rows_of(page.root, page.live, &page.root.devices.read(cx).page)
+    rows_of(page.live, &page.root.devices.read(cx).page)
         .iter()
         .any(|row| row.has(at))
         .then(|| {
@@ -501,8 +495,8 @@ impl Drawn<'_, '_> {
                     .debug_selector(|| "machines-app-version".into())
                     .mt(px(3.)),
             )
-            // A Gasho server is what looks for the versions.
-            .when(!self.direct, |b| {
+            // On the direct way, gasho-daemon is what looks for the versions, where it does: nothing is known without it.
+            .when(!self.direct || (self.online && latest.is_some()), |b| {
                 b.child(
                     div()
                         .mt(px(2.))
@@ -1114,8 +1108,9 @@ impl Drawn<'_, '_> {
             part: machine.part(),
             hub: machine.hub,
             placed: self.placed(machine),
+            direct: self.direct,
         };
-        let menu = (!self.direct && !menu_items(self.page.live, &menu).is_empty())
+        let menu = (!menu_items(self.page.live, &menu).is_empty())
             .then(|| self.menu(key, move || Menu::Machine(menu.clone())));
         let update = (!targets.is_empty()).then(|| {
             let to = i18n::text_with("devices-menu-update", [("version", highest_to(targets).into())]);

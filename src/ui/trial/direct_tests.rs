@@ -3,7 +3,7 @@
 // SPDX-License-Identifier: MPL-2.0
 
 //! The app on gasho-daemon's direct way (4rtofl/Gasho.Epic#2164): the numbers are of 4rtofl/Gasho.GPUI#1231's completion
-//! conditions. Its session's commands and its connecting again are in `crates/core/tests/suite/direct.rs`.
+//! conditions, and with "#1261" of 4rtofl/Gasho.GPUI#1261's. Its session's commands and its connecting again are in `crates/core/tests/suite/direct.rs`.
 
 use std::os::unix::net::UnixListener;
 use std::path::{Path, PathBuf};
@@ -12,10 +12,14 @@ use std::time::Duration;
 
 use gasho_gpui::direct::is_direct;
 use gasho_gpui::i18n;
+use gasho_gpui::terminal::Status;
+use gasho_gpui::trial::update_together::Stand;
 use gpui::{Entity, Modifiers, SharedString, TestAppContext, VisualTestContext, px, size};
 use serde_json::{Value, json};
 
+use super::super::anim::set_motion_reduced;
 use super::super::connection_tests::{online, register, saved, to_register};
+use super::super::dialogs::{MenuAction, menu_actions};
 use super::super::parts::{run_until, window_for_test};
 use super::super::reconnect::tests::{end, started, tried};
 use super::super::test_hub::{DirectWay, HubSocket, Reply, Request, Server, health, not_found, temp_dir};
@@ -55,28 +59,39 @@ struct Machine {
     dir: PathBuf,
     server: Server,
     sockets: Receiver<HubSocket>,
-    _way: DirectWay,
+    way: Option<DirectWay>,
 }
 
 impl Machine {
     fn new() -> Self {
         let dir = temp_dir("direct");
         let (server, sockets) = Server::start_hub(daemon);
-        let _way = DirectWay::open(&dir.join("direct.sock"), &server.url);
+        let way = Some(DirectWay::open(&dir.join("direct.sock"), &server.url));
         Self {
             dir,
             server,
             sockets,
-            _way,
+            way,
         }
     }
 
     /// The connection the app has just opened, which tells it of this machine's session.
     fn accept(&self, root: &Entity<Root>, cx: &mut VisualTestContext) -> HubSocket {
+        self.accept_as(&snapshot("old-id"), root, cx)
+    }
+
+    fn accept_as(&self, snapshot: &Value, root: &Entity<Root>, cx: &mut VisualTestContext) -> HubSocket {
         let mut socket = self.sockets.recv_timeout(WAIT).expect("the app connects");
-        socket.tell(&snapshot("old-id"));
+        socket.tell(snapshot);
         run_until(cx, |cx| online(root, cx) && !sessions(root, cx).is_empty());
         socket
+    }
+
+    /// gasho-daemon ends and starts again, as the app sees it: its way is gone, then there again.
+    fn restarts(&mut self, root: &Entity<Root>, cx: &mut VisualTestContext) {
+        self.way = None;
+        run_until(cx, |cx| !online(root, cx));
+        self.way = Some(DirectWay::open(&self.dir.join("direct.sock"), &self.server.url));
     }
 }
 
@@ -86,10 +101,89 @@ fn snapshot(id: &str) -> Value {
         "type": "snapshot", "heartbeat": true,
         "machines": [{
             "id": id, "name": "desk", "connected": true, "daemonVersion": "1.90.0",
-            "update": {"canUpdate": false}, "sessions": [{"sessionId": "s1", "cwd": "/w/a", "status": "idle"}],
+            "update": {"canUpdate": false}, "sessions": [
+                {"sessionId": "s1", "cwd": "/w/a", "managed": true, "status": "idle"}],
         }],
         "server": {"version": "1.90.0", "update": {"canUpdate": false}},
     })
+}
+
+/// The same of a gasho-daemon `version` that opens terminals and updates itself on its direct way, with 1.91.0 out.
+fn newer_snapshot(version: &str) -> Value {
+    let mut told = snapshot("old-id");
+    let machine = &mut told["machines"][0];
+    machine["daemonVersion"] = version.into();
+    machine["canTerminal"] = true.into();
+    machine["update"] = json!({"canUpdate": true});
+    told["server"]["version"] = version.into();
+    told["latest"] = json!({"daemon": "1.91.0", "checkedAt": 1});
+    told
+}
+
+/// What the app sent on `socket` since it was last read.
+fn sent(root: &Entity<Root>, socket: &mut HubSocket, cx: &mut VisualTestContext) -> Vec<Value> {
+    cx.run_until_parked();
+    let marked = root.read_with(cx, |root, _| {
+        let Screen::Connected(live) = &root.screen else {
+            unreachable!("the app is connected");
+        };
+        let (client, _) = live.ws.as_ref().expect("its connection is open");
+        client.marker()(r#"{"type":"end"}"#)
+    });
+    assert!(marked, "the connection is open");
+    socket.sent_before("end")
+}
+
+/// The last message of the type `kind` among those.
+#[track_caller]
+fn last(sent: &[Value], kind: &str) -> Value {
+    let found = sent.iter().rfind(|m| m["type"] == kind);
+    found.unwrap_or_else(|| panic!("{kind} in {sent:?}")).clone()
+}
+
+/// What was typed into `terminal` by those messages.
+fn typed(sent: &[Value], terminal: &str) -> String {
+    (sent
+        .iter()
+        .filter(|m| m["type"] == "terminal.input" && m["terminal"] == terminal))
+    .map(|m| m["data"].as_str().expect("a text"))
+    .collect()
+}
+
+/// Of the terminal beside the conversation: gasho-daemon's ID of it while it is open, and what it shows.
+fn terminal(root: &Entity<Root>, cx: &mut VisualTestContext) -> (Option<String>, String) {
+    root.read_with(cx, |root, cx| {
+        let panel = root.dock.read(cx).terminal.as_ref().expect("a terminal").read(cx);
+        let terminal = panel.own.get(cx).expect("it is on the screen");
+        (terminal.id().map(str::to_owned), terminal.screen().contents())
+    })
+}
+
+/// Answers that the terminal asked for last opened as `id`, showing `text`.
+fn opens_as(id: &str, text: &str, root: &Entity<Root>, socket: &mut HubSocket, cx: &mut VisualTestContext) -> Value {
+    run_until(cx, |cx| {
+        root.read_with(cx, |root, cx| {
+            let panel = root.dock.read(cx).terminal.as_ref().expect("a terminal").read(cx);
+            (panel.own.get(cx)).is_some_and(|terminal| matches!(terminal.status, Status::Opening { .. }))
+        })
+    });
+    let open = last(&sent(root, socket, cx), "terminal.open");
+    socket.tell(&json!({
+        "type": "terminal.opened", "requestId": open["requestId"], "machine": open["machine"], "terminal": id,
+    }));
+    socket.tell(&json!({"type": "terminal.output", "terminal": id, "data": text, "reset": true}));
+    run_until(cx, |cx| {
+        let (open, shown) = terminal(root, cx);
+        open.as_deref() == Some(id) && shown.contains(text)
+    });
+    open
+}
+
+fn of_the_session() -> Route {
+    Route::Session {
+        machine: "old-id".into(),
+        session_id: "s1".into(),
+    }
 }
 
 /// The app as it starts with the settings in `dir`.
@@ -276,10 +370,7 @@ fn every_screen_opens_without_plugins_nor_senju(app: &mut TestAppContext) {
         Route::JustChat,
         Route::Settings,
         Route::Accounts,
-        Route::Session {
-            machine: "old-id".into(),
-            session_id: "s1".into(),
-        },
+        of_the_session(),
         Route::Home,
     ] {
         go(&root, route, cx);
@@ -372,4 +463,168 @@ fn a_registered_app_has_its_gasho_server_s_screens(app: &mut TestAppContext) {
     }
     run_until(cx, |_| hub.routes().contains(&"GET /api/devices".to_owned()));
     end(&root, cx, dir);
+}
+
+// #1261, 1 and 2
+#[gpui::test]
+fn a_terminal_takes_keys_and_its_size_and_is_opened_again_once_gasho_daemon_is_back(app: &mut TestAppContext) {
+    let mut machine = Machine::new();
+    let (root, cx) = open(app, &machine.dir);
+    cx.update(|window, _| window.activate_window());
+    let mut socket = machine.accept_as(&newer_snapshot("1.90.0"), &root, cx);
+    go(&root, of_the_session(), cx);
+    click(&root, "header-terminal-test", cx);
+    let open = opens_as("t1", "$ first", &root, &mut socket, cx);
+    assert_eq!((&open["machine"], &open["sessionId"]), (&json!("old-id"), &json!("s1")));
+
+    cx.simulate_input("ls");
+    assert_eq!(typed(&sent(&root, &mut socket, cx), "t1"), "ls");
+    cx.simulate_resize(size(px(1200.), px(700.)));
+    for _ in 0..3 {
+        root.update(cx, |_, cx| cx.notify());
+        cx.run_until_parked();
+    }
+    let resized = last(&sent(&root, &mut socket, cx), "terminal.resize");
+    assert!(
+        resized["rows"].as_u64() < open["rows"].as_u64(),
+        "{resized} after {open}"
+    );
+
+    machine.restarts(&root, cx);
+    let mut socket = machine.accept_as(&newer_snapshot("1.90.0"), &root, cx);
+    let open = opens_as("t2", "$ first and more", &root, &mut socket, cx);
+    assert_eq!(open["sessionId"], "s1");
+    cx.simulate_input("pwd");
+    assert_eq!(typed(&sent(&root, &mut socket, cx), "t2"), "pwd");
+    end(&root, cx, machine.dir.clone());
+}
+
+/// What is of a Gasho server alone in 設定 › 端末.
+const OF_A_GASHO_SERVER: [&str; 4] = [
+    "machine-row-hub",
+    "machines-add",
+    "machines-devices",
+    "machines-add-device",
+];
+
+/// What of updates is drawn in the list of the machines.
+const OF_UPDATES: [&str; 4] = [
+    "machines-checked",
+    "machines-updates",
+    "machine-update-old-id",
+    "settings-update-badge",
+];
+
+// #1261, 3
+#[gpui::test]
+fn a_newer_gasho_daemon_is_offered_followed_as_it_updates_and_connected_to_again(app: &mut TestAppContext) {
+    app.update(|cx| set_motion_reduced(cx, true));
+    let mut machine = Machine::new();
+    let (root, cx) = open(app, &machine.dir);
+    let mut socket = machine.accept_as(&newer_snapshot("1.90.0"), &root, cx);
+    to_devices(&root, cx);
+    for shown in OF_UPDATES.into_iter().chain(["devices-card-direct", "machines-check"]) {
+        assert!(drawn(cx, shown), "{shown}");
+    }
+    for of_a_gasho_server in OF_A_GASHO_SERVER {
+        assert!(!drawn(cx, of_a_gasho_server), "{of_a_gasho_server}");
+    }
+
+    click(&root, "machine-row-old-id", cx);
+    assert!(drawn(cx, "machine-page") && drawn(cx, "machine-version-daemon"));
+    // It is registered nowhere, to be renamed or taken away, and has no version to go back to.
+    assert!(!drawn(cx, "machine-version-hub") && !drawn(cx, "machine-menu-old-id"));
+    click(&root, "machine-update", cx);
+    click(&root, "confirm-run", cx);
+    let update = last(&sent(&root, &mut socket, cx), "daemon.update");
+    assert_eq!(
+        (&update["machine"], &update["version"]),
+        (&json!("old-id"), &json!("1.91.0"))
+    );
+    socket.tell(&json!({
+        "type": "command.result", "requestId": update["requestId"], "machine": "old-id", "result": {"ok": true},
+    }));
+
+    // How far it is, over the window.
+    let mut told = newer_snapshot("1.90.0")["machines"][0].clone();
+    told["update"]["progress"] = json!({"version": "1.91.0", "step": "install", "at": 1});
+    socket.tell(&json!({"type": "machine", "machine": told}));
+    let stand = |root: &Entity<Root>, cx: &mut VisualTestContext| {
+        root.read_with(cx, |root, _| {
+            root.update_lock_for_test()
+                .map(|(phase, rows)| (phase, rows[0].1.clone()))
+        })
+    };
+    let installs = i18n::text("devices-step-install");
+    run_until(
+        cx,
+        |cx| matches!(stand(&root, cx), Some(("running", Stand::Running { label, .. })) if label == installs),
+    );
+    assert!(drawn(cx, "update-lock-panel"));
+
+    machine.restarts(&root, cx);
+    let _socket = machine.accept_as(&newer_snapshot("1.91.0"), &root, cx);
+    run_until(cx, |cx| matches!(stand(&root, cx), Some(("done", Stand::Done))));
+    // It is the newest.
+    run_until(cx, |cx| !drawn(cx, "machine-update"));
+    assert!(drawn(cx, "machine-page") && !drawn(cx, "settings-update-badge"));
+    end(&root, cx, machine.dir.clone());
+}
+
+// #1261, 3: what there is to do once it is updated, and while it is not there.
+#[gpui::test]
+fn an_updated_gasho_daemon_can_be_put_back_and_says_no_more_than_it_knows_while_it_is_gone(app: &mut TestAppContext) {
+    app.update(|cx| set_motion_reduced(cx, true));
+    let mut machine = Machine::new();
+    let (root, cx) = open(app, &machine.dir);
+    let mut updated = newer_snapshot("1.91.0");
+    updated["machines"][0]["update"]["previous"] = "1.90.0".into();
+    let _socket = machine.accept_as(&updated, &root, cx);
+    to_devices(&root, cx);
+    assert!(drawn(cx, "machines-checked") && !drawn(cx, "machines-updates"));
+
+    click(&root, "machine-row-old-id", cx);
+    click(&root, "machine-menu-old-id", cx);
+    let offered = root.read_with(cx, |root, _| {
+        let Screen::Connected(live) = &root.screen else {
+            unreachable!("the app is connected");
+        };
+        menu_actions(live, &root.menu.as_ref().expect("its menu is open").menu)
+    });
+    assert!(
+        matches!(offered.as_slice(), [Some(MenuAction::DeviceUpdate(to))] if to.back && to.version == "1.90.0"),
+        "{offered:?}"
+    );
+    cx.simulate_keystrokes("escape");
+    cx.run_until_parked();
+
+    to_devices(&root, cx);
+    assert!(drawn(cx, "machines-checked"));
+    // What looks for the versions is gone with it: there is no Gasho server to name.
+    machine.way = None;
+    run_until(cx, |cx| !online(&root, cx) && !drawn(cx, "machines-checked"));
+    assert!(drawn(cx, "devices-card-direct"));
+    end(&root, cx, machine.dir.clone());
+}
+
+// #1261, 4: what else can be done there is above, and in `crates/core/tests/suite/direct.rs`.
+#[gpui::test]
+fn a_gasho_daemon_that_has_neither_on_its_direct_way_is_offered_neither(app: &mut TestAppContext) {
+    let machine = Machine::new();
+    let (root, cx) = open(app, &machine.dir);
+    // As 1.184 tells of itself: no `canTerminal`, no `update` and no `latest`.
+    let mut before = snapshot("old-id");
+    before["machines"][0].as_object_mut().unwrap().remove("update");
+    let _socket = machine.accept_as(&before, &root, cx);
+    go(&root, of_the_session(), cx);
+    assert!(drawn(cx, "session-header") && drawn(cx, "meta-files"));
+    assert!(!drawn(cx, "header-terminal-test"));
+    to_devices(&root, cx);
+    for of_updates in OF_UPDATES {
+        assert!(!drawn(cx, of_updates), "{of_updates}");
+    }
+    click(&root, "machine-row-old-id", cx);
+    assert!(drawn(cx, "machine-version-daemon"));
+    assert!(!drawn(cx, "machine-update") && !drawn(cx, "machine-menu-old-id"));
+    end(&root, cx, machine.dir.clone());
 }
