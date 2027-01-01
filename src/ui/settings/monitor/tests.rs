@@ -133,6 +133,53 @@ fn watching_none() -> Value {
     json!({"type": "monitor.watch"})
 }
 
+/// The window left to itself for `seconds`: nothing else has it drawn.
+fn wait(cx: &mut VisualTestContext, seconds: u64) {
+    cx.executor().advance_clock(Duration::from_secs(seconds));
+    cx.run_until_parked();
+}
+
+/// Does `act` while nothing can be sent, as where too much waits to be, which ends three seconds after it.
+fn unsent(root: &Entity<Root>, cx: &mut VisualTestContext, act: impl FnOnce(&Entity<Root>, &mut VisualTestContext)) {
+    fn client(root: &mut Root) -> &mut Option<(ws::Client, gpui::Task<()>)> {
+        let Screen::Connected(live) = &mut root.screen else {
+            unreachable!("the tests' window is connected")
+        };
+        &mut live.ws
+    }
+    let held = root.update(cx, |root, _| client(root).take());
+    act(root, cx);
+    wait(cx, 3);
+    root.update(cx, |root, _| *client(root) = held);
+}
+
+/// What a screen reader is told of what is drawn: the role and the name of each.
+fn read_aloud(cx: &mut VisualTestContext) -> Vec<(String, String)> {
+    let tree = cx.update(|window, _| window.debug_a11y_tree_json());
+    let tree: Value = serde_json::from_str(&tree.expect("a tree")).expect("JSON");
+    let text = |of: &Value| of.as_str().unwrap_or_default().to_owned();
+    (tree["nodes"].as_object().expect("nodes").values())
+        .map(|node| (text(&node["aria"]["role"]), text(&node["aria"]["label"])))
+        .collect()
+}
+
+/// The parts `parts` of the tile `tile` are inside it, and none is over another.
+fn lie_apart(cx: &mut VisualTestContext, tile: &str, parts: &[&str], about: &str) {
+    let frame = at(cx, &format!("monitor-{tile}"));
+    let parts: Vec<_> = (parts.iter())
+        .map(|part| (part, at(cx, &format!("monitor-{tile}-{part}"))))
+        .collect();
+    for (i, (part, bounds)) in parts.iter().enumerate() {
+        assert!(
+            bounds.left() >= frame.left() && bounds.right() <= frame.right(),
+            "{about}: {part} {bounds:?} in the tile {tile} {frame:?}"
+        );
+        for (other, others) in &parts[i + 1..] {
+            assert!(!bounds.intersects(others), "{about}: {part} and {other} of {tile}");
+        }
+    }
+}
+
 #[test]
 fn c1_the_values_of_the_machine_picked_come_and_go_on_changing() {
     let written = Arc::new(Written::default());
@@ -199,6 +246,60 @@ fn c1_where_no_value_comes_any_more_it_says_so() {
     tell(&root, cx, "m1", &Value::Null);
     write_down(&written, &root, cx);
     assert!(written.drew("更新が止まっています。") && !written.drew("2 秒ごとに更新"));
+}
+
+#[test]
+fn c1_where_no_value_comes_at_all_it_says_so() {
+    const LOADING: &str = "読み込み中…";
+    const STOPPED: &str = "更新が止まっています。";
+    let written = Arc::new(Written::default());
+    let mut app = written_window(&written);
+    let (root, cx) = window(&mut app, json!([machine("m1", "box"), machine("m2", "mac")]));
+    let _sent = hub(&root, cx, WATCH);
+    open(&root, cx);
+    write_down(&written, &root, cx);
+    assert!(written.drew(LOADING) && !written.drew(STOPPED));
+    written.clear();
+    wait(cx, 11);
+    assert!(written.drew(STOPPED), "with nothing to draw it again");
+
+    // Connected again, it is waited for anew.
+    root.update(cx, |root, cx| {
+        root.ws_event(ws::Event::Reconnecting { error: String::new() }, cx);
+    });
+    wait(cx, 11);
+    write_down(&written, &root, cx);
+    assert!(!written.drew(STOPPED), "while there is no connection");
+    root.update(cx, |root, cx| root.ws_event(ws::Event::Connected, cx));
+    write_down(&written, &root, cx);
+    assert!(written.drew(LOADING));
+    written.clear();
+    wait(cx, 11);
+    assert!(written.drew(STOPPED));
+
+    // And so it is from where another is picked on, and not from the last value of the one before.
+    tell(&root, cx, "m1", &sample(0., json!({})));
+    wait(cx, 4);
+    press(&root, cx, "monitor-machine-field");
+    press(&root, cx, "monitor-machine-option-1");
+    wait(cx, 6);
+    write_down(&written, &root, cx);
+    assert!(written.drew(LOADING) && !written.drew(STOPPED));
+    written.clear();
+    wait(cx, 5);
+    assert!(written.drew(STOPPED));
+
+    // What comes ends the wait.
+    tell(&root, cx, "m2", &sample(0., json!({})));
+    write_down(&written, &root, cx);
+    assert!(written.drew("2 秒ごとに更新") && !written.drew(STOPPED));
+
+    // While nothing is watched, nothing is waited for.
+    root.update(cx, |root, cx| root.window_activation_changed(false, cx));
+    wait(cx, 11);
+    root.update(cx, |root, cx| root.window_activation_changed(true, cx));
+    write_down(&written, &root, cx);
+    assert!(written.drew(LOADING) && !written.drew(STOPPED));
 }
 
 #[gpui::test]
@@ -277,6 +378,82 @@ fn c3_left_closed_or_not_seen_it_says_that_nothing_is_watched(app: &mut TestAppC
     }
 }
 
+/// Nothing draws the window after any of these, which would have it told.
+#[gpui::test]
+fn c3_what_could_not_be_told_is_told_once_it_can_be(app: &mut TestAppContext) {
+    let (root, cx) = window(app, json!([machine("m1", "box"), machine("m2", "mac")]));
+    let sent = hub(&root, cx, WATCH);
+    open(&root, cx);
+    assert_eq!(sent(), watching("m1"));
+
+    unsent(&root, cx, |_, cx| {
+        cx.simulate_visibility_change(WindowVisibility::Hidden);
+    });
+    wait(cx, 3);
+    assert_eq!(sent(), watching_none());
+    unsent(&root, cx, |_, cx| {
+        cx.simulate_visibility_change(WindowVisibility::Visible);
+    });
+    wait(cx, 3);
+    assert_eq!(sent(), watching("m1"), "once alone");
+    unsent(&root, cx, |root, cx| {
+        root.update(cx, |root, cx| root.pick_monitored("m2".into(), cx));
+    });
+    wait(cx, 3);
+    assert_eq!(sent(), watching("m2"));
+
+    // What is told is what is to be watched by then: nothing, where that is as it was.
+    unsent(&root, cx, |root, cx| {
+        root.update(cx, |root, cx| {
+            root.window_activation_changed(false, cx);
+            root.pick_monitored("m1".into(), cx);
+        });
+        wait(cx, 1);
+        root.update(cx, |root, cx| {
+            root.pick_monitored("m2".into(), cx);
+            root.window_activation_changed(true, cx);
+        });
+    });
+    wait(cx, 3);
+    unsent(&root, cx, |root, cx| {
+        root.update(cx, |root, cx| root.close_settings(cx));
+    });
+    wait(cx, 3);
+    assert_eq!(sent(), watching_none());
+
+    // On a new connection nothing is left to tell.
+    open(&root, cx);
+    assert_eq!(sent(), watching("m2"));
+    unsent(&root, cx, |root, cx| {
+        root.update(cx, |root, cx| root.close_settings(cx));
+        root.update(cx, |root, cx| {
+            root.ws_event(ws::Event::Reconnecting { error: String::new() }, cx);
+        });
+    });
+    root.update(cx, |root, cx| root.ws_event(ws::Event::Connected, cx));
+    wait(cx, 3);
+    open(&root, cx);
+    assert_eq!(sent(), watching("m2"));
+}
+
+/// The values still come of the one watched before.
+#[test]
+fn c3_until_it_can_be_told_the_one_picked_has_no_values_of_now() {
+    let written = Arc::new(Written::default());
+    let mut app = written_window(&written);
+    let (root, cx) = window(&mut app, json!([machine("m1", "box"), machine("m2", "mac")]));
+    let _sent = hub(&root, cx, WATCH);
+    open(&root, cx);
+    tell(&root, cx, "m1", &sample(0., json!({})));
+    unsent(&root, cx, |root, cx| {
+        root.update(cx, |root, cx| root.pick_monitored("m2".into(), cx));
+        tell(root, cx, "m1", &sample(2., json!({})));
+        write_down(&written, root, cx);
+        assert!(written.drew("読み込み中…"));
+        assert!(!written.drew("2 秒ごとに更新") && !written.drew("12%"));
+    });
+}
+
 #[test]
 fn c3_behind_another_window_the_last_values_stay_and_it_says_they_stopped() {
     let written = Arc::new(Written::default());
@@ -350,6 +527,8 @@ fn c5_a_gpu_that_cannot_be_read_says_so_and_the_rest_is_shown() {
             gpu(json!({"unreadable": "unsupported"})),
             "この GPU の使用率は読めません",
         ),
+        // It says not why.
+        (gpu(json!({"clockMhz": 300})), "読めません"),
     ]
     .into_iter()
     .enumerate()
@@ -361,7 +540,88 @@ fn c5_a_gpu_that_cannot_be_read_says_so_and_the_rest_is_shown() {
             assert!(written.drew(shown), "{said}: {shown}");
         }
         assert_eq!(written.drew("300 / 1,450 MHz"), said.starts_with("権限"), "{said}");
+        assert!(drawn(cx, "monitor-gpu-0-graph").is_none(), "{said}: no line to draw");
     }
+}
+
+#[test]
+fn c5_what_cannot_be_read_says_so_and_the_rest_is_shown() {
+    const SHOWN: [&str; 5] = ["12%", "53%", "45%", "412 / 512 GB", "受信 2.0 KB/秒"];
+    let written = Arc::new(Written::default());
+    let mut app = written_window(&written);
+    let (root, cx) = window(&mut app, json!([machine("m1", "box")]));
+    let _sent = hub(&root, cx, WATCH);
+    open(&root, cx);
+    // Each left out from the first on, and after it came.
+    for (i, (left_out, why, said, gone)) in [
+        ("cpu", "cpu", "読めません", "12%"),
+        ("memory", "memory", "読めません", "53%"),
+        ("net", "network", "読めません", "受信 2.0 KB/秒"),
+        ("disks", "disk-space", "使用量を読めません", "412 / 512 GB"),
+        (
+            "diskIo",
+            "disk-speed",
+            "読み書きの速さを読めません",
+            "読み込み 1.5 KB/秒",
+        ),
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        for (after, came) in [(0., false), (2., true), (4., false)] {
+            let seconds = i as f64 * 1000. + after;
+            let more = if came { json!({}) } else { json!({left_out: null}) };
+            tell(&root, cx, "m1", &sample(seconds, more));
+            write_down(&written, &root, cx);
+            let why = format!("monitor-{why}-why");
+            assert_eq!(drawn(cx, &why).is_some(), !came, "{left_out} after {after}");
+            assert_eq!(written.drew(said), !came, "{left_out} after {after}");
+            assert_eq!(written.drew(gone), came, "{left_out} after {after}");
+            for shown in SHOWN {
+                assert!(shown == gone || written.drew(shown), "{left_out}: {shown}");
+            }
+        }
+    }
+
+    // gasho-daemon could read nothing of it: each tile is there, and says so. What came before is as a line still.
+    // The second is past the five minutes of a line.
+    for (width, at, graphs) in [(1280., 4_006_000, true), (320., 9_000_000, false)] {
+        root.update(cx, |root, cx| root.close_settings(cx));
+        settle(&root, cx);
+        cx.simulate_resize(size(px(width), px(900.)));
+        settle(&root, cx);
+        open(&root, cx);
+        tell(&root, cx, "m1", &json!({"at": at}));
+        let about = format!("{width}");
+        for tile in ["cpu", "memory", "network"] {
+            let parts: &[_] = if graphs {
+                &["title", "why", "graph"]
+            } else {
+                &["title", "why"]
+            };
+            lie_apart(cx, tile, parts, &about);
+            assert_eq!(drawn(cx, &format!("monitor-{tile}-graph")).is_some(), graphs, "{tile}");
+        }
+        lie_apart(cx, "gpu", &["title", "why"], &about);
+        lie_apart(cx, "disk", &["title", "space-why", "speed-why"], &about);
+    }
+}
+
+/// gasho-daemon tells an empty list of what a machine has none of.
+#[test]
+fn c5_what_a_machine_has_not_is_not_said_to_be_unreadable() {
+    let written = Arc::new(Written::default());
+    let mut app = written_window(&written);
+    let (root, cx) = window(&mut app, json!([machine("m1", "box")]));
+    let _sent = hub(&root, cx, WATCH);
+    open(&root, cx);
+    tell(&root, cx, "m1", &sample(0., json!({"gpus": [], "disks": []})));
+    write_down(&written, &root, cx);
+    assert!(written.drew("GPU はありません"));
+    for not_said in ["読めません", "GPU の値を読めません", "使用量を読めません"] {
+        assert!(!written.drew(not_said), "{not_said}");
+    }
+    assert!(written.drew("読み込み 1.5 KB/秒"), "the disks' speeds");
 }
 
 #[test]
@@ -509,6 +769,30 @@ fn c8_a_value_draws_neither_the_window_s_state_nor_the_settings_nor_the_conversa
 }
 
 #[gpui::test]
+fn c8_a_value_of_another_working_server_draws_nothing(app: &mut TestAppContext) {
+    let (root, cx) = window(app, json!([machine("m1", "box"), machine("m2", "mac")]));
+    let _sent = hub(&root, cx, WATCH);
+    open(&root, cx);
+    tell(&root, cx, "m1", &sample(0., json!({})));
+    root.update(cx, |root, cx| root.pick_monitored("m2".into(), cx));
+    settle(&root, cx);
+    tell(&root, cx, "m2", &sample(0., json!({})));
+    let monitor = root.read_with(cx, |root, _| root.monitor.entity_id());
+    let before = drawings::times(monitor);
+    tell(&root, cx, "m1", &sample(2., json!({})));
+    tell(&root, cx, "m1", &Value::Null);
+    assert_eq!(drawings::times(monitor), before, "what came late of the one before");
+    tell(&root, cx, "m2", &sample(2., json!({})));
+    assert_eq!(drawings::times(monitor), before + 1);
+
+    // It is kept all the same, for when that is picked again.
+    let points = root.read_with(cx, |root, cx| {
+        root.monitor.read(cx).histories["m1"].line(Series::Cpu)[0].len()
+    });
+    assert_eq!(points, 2);
+}
+
+#[gpui::test]
 fn c9_the_values_and_the_lines_lie_apart_in_a_wide_and_a_narrow_window(app: &mut TestAppContext) {
     let long = "A GPU with a name far longer than there is room for in a window 320 wide";
     let gpus = json!([
@@ -555,19 +839,7 @@ fn c9_the_values_and_the_lines_lie_apart_in_a_wide_and_a_narrow_window(app: &mut
             ("disk", &["title", "value", "0", "1", "speeds", "graph"]),
             ("network", &["title", "value", "speeds", "graph"]),
         ] {
-            let frame = at(cx, &format!("monitor-{tile}"));
-            let parts: Vec<_> = (parts.iter())
-                .map(|part| (part, at(cx, &format!("monitor-{tile}-{part}"))))
-                .collect();
-            for (i, (part, bounds)) in parts.iter().enumerate() {
-                assert!(
-                    bounds.left() >= frame.left() && bounds.right() <= frame.right(),
-                    "{width}: {part} {bounds:?} in the tile {tile} {frame:?}"
-                );
-                for (other, others) in &parts[i + 1..] {
-                    assert!(!bounds.intersects(others), "{width}: {part} and {other} of {tile}");
-                }
-            }
+            lie_apart(cx, tile, parts, &format!("{width}"));
         }
         root.update(cx, |root, cx| root.close_settings(cx));
         settle(&root, cx);
@@ -594,4 +866,62 @@ fn the_page_scrolls_by_itself_and_starts_at_its_top(app: &mut TestAppContext) {
     press(&root, cx, "settings-category:通知");
     press(&root, cx, "settings-category:モニタ");
     assert_eq!(at(cx, "monitor-cpu").top(), top);
+}
+
+#[gpui::test]
+fn tab_brings_the_field_of_the_working_server_back_into_a_narrow_window(app: &mut TestAppContext) {
+    let (root, cx) = window(app, json!([machine("m1", "box"), machine("m2", "mac")]));
+    let _sent = hub(&root, cx, WATCH);
+    cx.simulate_resize(size(px(320.), px(700.)));
+    settle(&root, cx);
+    open(&root, cx);
+    let gpus: Vec<_> = (0..8).map(|i| json!({"id": i.to_string(), "usage": i})).collect();
+    tell(&root, cx, "m1", &sample(0., json!({"gpus": gpus})));
+    let page = at(cx, "settings-modal-page");
+    cx.simulate_event(gpui::ScrollEvent {
+        position: page.center(),
+        delta: gpui::ScrollDelta::Pixels(gpui::point(px(0.), px(-4000.))),
+        ..Default::default()
+    });
+    cx.run_until_parked();
+    let field = |cx: &mut VisualTestContext| at(cx, "monitor-machine-field");
+    assert!(field(cx).bottom() <= page.top(), "{:?} in {page:?}", field(cx));
+    session_tests::tab_to(&root, cx, "settings:monitor-machine");
+    let shown = field(cx);
+    assert!(
+        shown.top() >= page.top() && shown.bottom() <= page.bottom(),
+        "{shown:?} in {page:?}"
+    );
+}
+
+/// As the other pages of the settings have what they hold read aloud: by a role and a name. A text has neither.
+#[gpui::test]
+fn a_screen_reader_is_told_the_values_and_the_lines(app: &mut TestAppContext) {
+    let (root, cx) = window(app, json!([machine("m1", "box")]));
+    let _sent = hub(&root, cx, WATCH);
+    cx.simulate_accessibility_activation();
+    open(&root, cx);
+    tell(&root, cx, "m1", &sample(0., json!({"cpu": {"usage": 34}})));
+    let gpu = json!([{"id": "a", "name": "Arc", "unreadable": "permission"}]);
+    tell(&root, cx, "m1", &sample(2., json!({"gpus": gpu, "net": null})));
+    let told = read_aloud(cx);
+    for (role, name) in [
+        ("Status", "2 秒ごとに更新"),
+        ("Group", "CPU、12%、4 コア・負荷 2.31"),
+        ("Image", "CPU、過去 5 分間の推移：12% から 34%"),
+        ("Group", "メモリ、53%、17.0 / 32.0 GB"),
+        ("Group", "Arc、権限が無いため、使用率を読めません"),
+        ("Group", "ディスク、読み込み 1.5 KB/秒、書き込み 820 B/秒"),
+        ("Meter", "/、412 / 512 GB"),
+        (
+            "Image",
+            "ディスク、過去 5 分間の推移：読み込み 1.5 KB/秒、書き込み 820 B/秒",
+        ),
+        ("Group", "ネットワーク、読めません"),
+    ] {
+        assert!(
+            told.iter().any(|(is, called)| is == role && called == name),
+            "{role} {name}: {told:?}"
+        );
+    }
 }

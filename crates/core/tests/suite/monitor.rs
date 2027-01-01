@@ -10,7 +10,7 @@
 use gasho_gpui_core::state::{ClientToHub, HubToClient, MachineInfo};
 use gasho_gpui_core::trial::monitor::{
     GpuUnreadable, GpuVendor, History, MOST, MonitorDisk, MonitorGpu, MonitorSample, Series, Watch, amount,
-    disk_amount, gpu_name,
+    disk_amount, ends, gpu_name,
 };
 use serde_json::{Value, json};
 
@@ -161,6 +161,16 @@ fn c2_each_line_has_its_own_values() {
     assert!(values(&history, Series::Gpu("c")).is_empty());
 }
 
+#[test]
+fn c2_a_line_says_from_what_to_what_it_goes() {
+    let mut history = History::default();
+    assert_eq!(ends(&history.line(Series::Cpu)), None);
+    for (at, usage) in [(0., 20.), (2., 5.), (20., 40.), (22., 30.)] {
+        history.push(cpu(at, usage));
+    }
+    assert_eq!(ends(&history.line(Series::Cpu)), Some((5., 40.)), "over its pieces");
+}
+
 fn watched(machine: Option<&str>) -> Value {
     serde_json::to_value(ClientToHub::MonitorWatch {
         machine: machine.map(str::to_owned),
@@ -197,9 +207,12 @@ fn c3_what_is_watched_is_told_once_and_that_nothing_is() {
 #[test]
 fn c4_what_could_not_be_told_and_what_was_told_on_another_connection_are_told_again() {
     let mut watch = Watch::default();
+    assert!(watch.knows(None), "of a new connection");
     assert!(!watch.tell(Some("m1"), |_| false));
     assert!(!watch.watches("m1"), "not told, it is not watched");
+    assert!(!watch.knows(Some("m1")), "it is to be told again");
     assert!(watch.tell(Some("m1"), |_| true));
+    assert!(watch.knows(Some("m1")) && !watch.knows(Some("m2")) && !watch.knows(None));
     assert!(!watch.tell(Some("m1"), |_| true), "told already");
 
     watch.forget();
