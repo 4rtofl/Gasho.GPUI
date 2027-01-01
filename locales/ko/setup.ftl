@@ -107,6 +107,7 @@ setup-installing-on = { $machines }에 설치 중
 setup-core-installing = 중계 서버와 Daemon 설치 중
 setup-not-installed = { $machine }에 { $product }을(를) 설치하지 못했습니다.
 setup-relay-unreachable = { $host }에 연결할 수 없습니다. 주소와 중계 서버가 실행 중인지 확인하세요.
+setup-relay-shut-out = { $host }의 중계 서버가 Tailscale에서 들어오는 연결을 받지 않습니다. 해당 머신의 ~/.config/gasho/hub.env에 GASHO_ALLOW_NETS=lan,tailscale을(를) 추가하고 gasho-hub를 다시 시작하세요.
 setup-relay-another = { $server }은(는) 선택한 중계 서버가 아닙니다. 주소를 확인하세요.
 setup-daemon-left = { $machine }의 Daemon 등록을 해제하지 못했습니다. 해당 머신의 터미널에서 Daemon을 중지하세요.
 setup-open = Gasho 열기

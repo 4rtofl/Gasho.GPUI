@@ -110,6 +110,7 @@ setup-installing-on = Instalando en { $machines }
 setup-core-installing = Instalando el servidor de retransmisión y Daemon
 setup-not-installed = No se pudo instalar en { $machine }: { $product }
 setup-relay-unreachable = No se puede conectar con { $host }. Comprueba la dirección y que el servidor de retransmisión esté en ejecución.
+setup-relay-shut-out = El servidor de retransmisión en { $host } no acepta conexiones desde Tailscale. Añade GASHO_ALLOW_NETS=lan,tailscale a ~/.config/gasho/hub.env en esa máquina y reinicia gasho-hub.
 setup-relay-another = { $server } no es el servidor de retransmisión elegido. Comprueba la dirección.
 setup-daemon-left = No se pudo anular el registro de Daemon en { $machine }. Detén Daemon allí desde una terminal.
 setup-open = Abrir Gasho

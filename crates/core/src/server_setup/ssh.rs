@@ -9,6 +9,7 @@ use std::collections::{HashMap, HashSet};
 use std::ffi::OsStr;
 use std::fmt;
 use std::io::{self, Read, Write};
+use std::net::{IpAddr, ToSocketAddrs};
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -169,6 +170,8 @@ pub struct Ssh {
     pub config: Option<PathBuf>,
     /// What ssh asks with: this app.
     pub askpass: PathBuf,
+    /// The addresses a host is connected to at from here, without ssh: what connects to gasho-hub there.
+    pub addresses: fn(&str) -> Vec<IpAddr>,
     met: Arc<Mutex<Met>>,
     /// The person gave up on what it runs.
     stopped: Arc<AtomicBool>,
@@ -235,6 +238,7 @@ impl Ssh {
             keygen: "ssh-keygen".into(),
             config: None,
             askpass,
+            addresses,
             met: Arc::default(),
             stopped: Arc::default(),
         }
@@ -471,6 +475,12 @@ impl Ssh {
             Prompt::Other => Ok(None),
         }
     }
+}
+
+/// The addresses `host` has, or is: none where it has none. It waits for the network.
+fn addresses(host: &str) -> Vec<IpAddr> {
+    let found = (host, 0).to_socket_addrs().ok();
+    found.into_iter().flatten().map(|address| address.ip()).collect()
 }
 
 /// The person does not go on.

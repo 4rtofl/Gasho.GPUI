@@ -125,6 +125,8 @@ setup-core-installing = Installing the relay server and Daemon
 # What was not: “Relay server”, "Daemon", or a product.
 setup-not-installed = Couldn’t install on { $machine }: { $product }
 setup-relay-unreachable = Can’t connect to { $host }. Check the address and that the relay server is running.
+# What the relay server was set to before the setup lets nothing in from Tailscale, and is left as it is.
+setup-relay-shut-out = The relay server at { $host } doesn’t accept connections from Tailscale. Add GASHO_ALLOW_NETS=lan,tailscale to ~/.config/gasho/hub.env on that machine, then restart gasho-hub.
 # Another server answers at the address of the relay server: what was registered there was taken back.
 setup-relay-another = { $server } isn’t the relay server you chose. Check the address.
 # Under the one before, where it was not.

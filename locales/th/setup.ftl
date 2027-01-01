@@ -107,6 +107,7 @@ setup-installing-on = กำลังติดตั้งใน { $machines }
 setup-core-installing = กำลังติดตั้งเซิร์ฟเวอร์รีเลย์และ Daemon
 setup-not-installed = ติดตั้ง { $product } ใน { $machine } ไม่ได้
 setup-relay-unreachable = เชื่อมต่อกับ { $host } ไม่ได้ โปรดตรวจสอบที่อยู่ และดูว่าเซิร์ฟเวอร์รีเลย์ทำงานอยู่หรือไม่
+setup-relay-shut-out = เซิร์ฟเวอร์รีเลย์ที่ { $host } ไม่รับการเชื่อมต่อจาก Tailscale โปรดเพิ่ม GASHO_ALLOW_NETS=lan,tailscale ใน ~/.config/gasho/hub.env ของเครื่องนั้น แล้วเริ่ม gasho-hub ใหม่
 setup-relay-another = { $server } ไม่ใช่เซิร์ฟเวอร์รีเลย์ที่เลือกไว้ โปรดตรวจสอบที่อยู่
 setup-daemon-left = ยกเลิกการลงทะเบียน Daemon ใน { $machine } ไม่ได้ โปรดหยุด Daemon ในเทอร์มินัลของเครื่องนั้น
 setup-open = เปิด Gasho

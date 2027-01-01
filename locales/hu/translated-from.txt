@@ -2154,6 +2154,7 @@ setup-relay-best b3cd0ed8 b238072a
 setup-relay-find 23d7a5e7 8696af3f
 setup-relay-none 7d4261b4 82cc7494
 setup-relay-note bd6ff9fd 8fd70253
+setup-relay-shut-out 0c76bc80 7444ce3f
 setup-relay-unreachable fa897546 b504c436
 setup-relay-windows 9e93d32e 3a074d49
 setup-servers 2d55f5e7 2ba9c724

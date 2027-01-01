@@ -110,6 +110,7 @@ setup-installing-on = Installerar på { $machines }
 setup-core-installing = Installerar reläservern och Daemon
 setup-not-installed = Kunde inte installera på { $machine }: { $product }
 setup-relay-unreachable = Kan inte ansluta till { $host }. Kontrollera adressen och att reläservern är igång.
+setup-relay-shut-out = Reläservern på { $host } tar inte emot anslutningar från Tailscale. Lägg till GASHO_ALLOW_NETS=lan,tailscale i ~/.config/gasho/hub.env på den maskinen och starta om gasho-hub.
 setup-relay-another = { $server } är inte den valda reläservern. Kontrollera adressen.
 setup-daemon-left = Det gick inte att avregistrera Daemon på { $machine }. Stoppa Daemon i en terminal där.
 setup-open = Öppna Gasho
