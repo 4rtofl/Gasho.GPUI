@@ -34,6 +34,37 @@ test("Linux's clippy and test check Gasho and Gasho Canary, under the names the 
   assert.match(linux, /cargo test --workspace --locked --features canary/);
 });
 
+// 4rtofl/Gasho.GPUI#1077: side by side, a pull request waits for the longer of the two, not for their sum.
+test("Each app's tests are in a job of their own, with a cache of its own", () => {
+  const linux = job("linux");
+  assert.match(linux, /\n {8}command: \[clippy, test-gasho, test-canary\]\n/);
+  assert.match(linux, /\n {10}- command: test-gasho\n {12}run: cargo test --workspace --locked\n/);
+  assert.match(linux, /\n {10}- command: test-canary\n {12}run: cargo test --workspace --locked --features canary\n/);
+  assert.match(linux, /\n {10}key: \$\{\{ matrix\.command \}\}-ubuntu-22\.04\n/);
+  const windows = job("other");
+  assert.match(windows, /\n {4}name: windows-x64 \(\$\{\{ matrix\.app \}\}\)\n/);
+  assert.match(windows, /\n {8}app: \[gasho, canary\]\n/);
+  assert.match(windows, /\n {10}- app: gasho\n {12}clippy: cargo clippy --workspace --all-targets --locked -- -D warnings\n {12}test: cargo test --workspace --locked\n/);
+  assert.match(
+    windows,
+    /\n {10}- app: canary\n {12}clippy: cargo clippy --workspace --all-targets --locked --features canary -- -D warnings\n {12}test: cargo test --workspace --locked --features canary\n/,
+  );
+  assert.match(windows, /\n {10}key: \$\{\{ matrix\.app \}\}\n/);
+  // Each command of the matrix is run, and no other clippy or test beside it.
+  for (const run of ["clippy", "test"]) assert.ok(windows.includes(`\n      - name: ${run}\n        run: \${{ matrix.${run} }}\n`), run);
+  assert.equal(windows.match(/cargo (?:clippy|test)/g)?.length, 4);
+});
+
+test("Linux's archive, which the job launch starts, is built after Gasho Canary's tests alone", () => {
+  const steps = job("linux").split(/\n(?= {6}- )/);
+  for (const run of ["cargo clean --locked -p gasho-gpui", "node scripts/native.ts", "node scripts/pack.ts", "name: launch-linux-x64"]) {
+    const step = steps.find((s) => s.includes(run)) ?? "";
+    assert.match(step, /^ {6}- if: matrix\.command == 'test-canary'\n/, run);
+  }
+  // Both apps' tests run the app parts.
+  assert.match(steps.find((s) => s.includes("node scripts/wasm-probe.ts")) ?? "", /^ {6}- if: matrix\.command != 'clippy'\n/);
+});
+
 // 4rtofl/Gasho.GPUI#915: the test profile inherits dev's, so that dev's variable is the tests' too.
 const LESS_DEBUG = "\n      CARGO_PROFILE_DEV_DEBUG: line-tables-only\n";
 
@@ -135,7 +166,7 @@ test("The checks the ruleset requires keep their names", () => {
 });
 
 test("macOS's and Windows's jobs check both apps too", () => {
-  assert.match(job("other"), /\n    name: windows-x64\n    runs-on: windows-latest\n/);
+  assert.match(job("other"), /\n    name: windows-x64 \(\$\{\{ matrix\.app \}\}\)\n    runs-on: windows-latest\n/);
   for (const [name, text] of [["windows-x64", job("other")], ["darwin-arm64", job("darwin", read("darwin-check.yml"))]]) {
     for (const run of [
       "cargo clippy --workspace --all-targets --locked -- -D warnings",
