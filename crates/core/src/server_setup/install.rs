@@ -323,7 +323,7 @@ impl Work {
             Part::Daemon => {
                 let server = self.server(ssh)?;
                 let code = self.code(ssh, "machine")?;
-                let (id, came) = install_daemon(ssh, &self.place, &server, &code)?;
+                let (id, came) = install_daemon(ssh, &self.place, &server, &code, |_| {})?;
                 match check_registered(ssh, &self.relay, &id, &server) {
                     Ok(()) => came.map(|()| Outcome::Registered(id)),
                     Err(why) => Err(take_back(ssh, &self.place, &id, why)),
@@ -363,13 +363,34 @@ impl Work {
 
 /// Installs a gasho-daemon on `place`, registered with the gasho-hub at `server` by `code`: the id it is known by there.
 /// It is registered from there on, even where the script failed at what comes after (its service, lingering), which is
-/// told beside it.
-fn install_daemon(ssh: &Ssh, place: &Place, server: &str, code: &str) -> Result<(String, Result<(), String>), String> {
+/// told beside it. `registered` is told the id as soon as it is known: one that was there before is waited for until the
+/// new version's trial ends, a minute after it connected.
+fn install_daemon(
+    ssh: &Ssh,
+    place: &Place,
+    server: &str,
+    code: &str,
+    registered: impl FnOnce(&str),
+) -> Result<(String, Result<(), String>), String> {
     let env = format!("GASHO_CODE={}", quote(code));
     let args = format!("--server {} --name {}", quote(server), quote(place.shown()));
-    let (said, came) = ssh.run_heard(&place.target(), &fetch_and_run("daemon", &env, &args, ""));
+    let mut registered = Some(registered);
+    let mut hears = |said: &str| {
+        // The last line may be half of one.
+        let lines = said.rfind('\n').map_or("", |end| &said[..end]);
+        if registered.is_some()
+            && let Some(id) = registered_id(lines)
+            && let Some(registered) = registered.take()
+        {
+            registered(&id);
+        }
+    };
+    let (said, came) = ssh.run_heard(&place.target(), &fetch_and_run("daemon", &env, &args, ""), &mut hears);
     match registered_id(&said) {
-        Some(id) => Ok((id, came)),
+        Some(id) => {
+            hears(&said);
+            Ok((id, came))
+        }
         None => Err(came.err().unwrap_or_else(|| last_of(&said))),
     }
 }
@@ -399,10 +420,16 @@ pub struct TakenIn {
 
 /// Installs a gasho-daemon on `place`, one more machine of the gasho-hub this app is registered with at `server`, by a
 /// `code` of that gasho-hub. That this gasho-hub knows its id is the caller's to check, however the rest came, and
-/// [`take_back`] where it does not.
-pub fn take_in(ssh: &Ssh, place: &Place, server: &str, code: &str) -> Result<TakenIn, String> {
+/// [`take_back`] where it does not. `registered` is told that id before the rest is waited for.
+pub fn take_in(
+    ssh: &Ssh,
+    place: &Place,
+    server: &str,
+    code: &str,
+    registered: impl FnOnce(&str),
+) -> Result<TakenIn, String> {
     let server = reached_from(ssh, place, server)?;
-    let (id, came) = install_daemon(ssh, place, &server, code)?;
+    let (id, came) = install_daemon(ssh, place, &server, code, registered)?;
     Ok(TakenIn { id, server, came })
 }
 

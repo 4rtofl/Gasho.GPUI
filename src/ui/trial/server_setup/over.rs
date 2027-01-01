@@ -37,10 +37,20 @@ pub(super) struct Over {
 
 struct Coming {
     machine: u64,
-    /// What the Gasho server knows it as, once it is registered.
+    /// What the Gasho server knows it as, once it is registered: its install may still go on.
     device: Option<String>,
+    /// Its install ended, and the Gasho server knows it.
+    came: bool,
     failed: Option<String>,
     _works: Option<Task<()>>,
+    _registers: Option<Task<()>>,
+}
+
+impl Coming {
+    /// Whether the row of the machine itself is there, among those `told`.
+    fn is_told(&self, told: &[MachineInfo]) -> bool {
+        (self.device.as_ref()).is_some_and(|device| told.iter().any(|machine| machine.id == *device))
+    }
 }
 
 struct Restart {
@@ -128,11 +138,7 @@ impl Setup {
                 over.restarts.remove(&machine.id);
             }
         }
-        (over.coming).retain(|coming| {
-            !machines
-                .iter()
-                .any(|machine| Some(&machine.id) == coming.device.as_ref())
-        });
+        (over.coming).retain(|coming| !(coming.came && coming.is_told(&machines)));
         let install = Install::of_registered(workers);
         self.software.follow(install.workers());
         self.install = Some(install);
@@ -179,9 +185,11 @@ impl Setup {
         self.machines.of_device(device).map(|machine| &machine.place)
     }
 
+    /// The machines a gasho-daemon goes on that have no row of their own yet, and those it did not go on whole.
     pub(in crate::ui) fn coming(&self) -> Vec<ComingRow> {
         let coming = self.over.iter().flat_map(|over| &over.coming);
         coming
+            .filter(|coming| coming.failed.is_some() || !coming.is_told(&self.told))
             .filter_map(|coming| {
                 let place = &self.machines.get(coming.machine)?.place;
                 Some(ComingRow {
@@ -290,10 +298,26 @@ impl Setup {
             return;
         };
         let windows = System::of(&place.os) == System::Windows;
+        let (tells, told) = async_channel::bounded(1);
+        let registers = (!windows).then(|| {
+            cx.spawn(async move |this, cx| {
+                let Ok(device) = told.recv().await else {
+                    return;
+                };
+                this.update(cx, |this, cx| {
+                    this.change_coming(machine, |coming| coming.device = Some(device));
+                    cx.notify();
+                })
+                .ok();
+            })
+        });
         let works = (!windows).then(|| {
             let (root, ssh) = (self.root.clone(), self.ssh.clone());
             cx.spawn(async move |this, cx| {
-                let came = Self::taken_in(&root, ssh, place, cx).await;
+                let registered = move |id: &str| {
+                    tells.try_send(id.to_owned()).ok();
+                };
+                let came = Self::taken_in(&root, ssh, place, registered, cx).await;
                 this.update(cx, |this, cx| this.came_in(machine, came, cx)).ok();
             })
         });
@@ -304,17 +328,21 @@ impl Setup {
         over.coming.push(Coming {
             machine,
             device: None,
+            came: false,
             failed: windows.then(|| i18n::text("setup-confirm-windows").into_owned()),
             _works: works,
+            _registers: registers,
         });
         cx.notify();
     }
 
-    /// The id of the gasho-daemon that was put on `place`, which the Gasho server itself says it knows.
+    /// The id of the gasho-daemon that was put on `place`, which the Gasho server itself says it knows. `registered` is told
+    /// it as soon as it says so itself.
     async fn taken_in(
         root: &WeakEntity<Root>,
         ssh: Ssh,
         place: Place,
+        registered: impl FnOnce(&str) + Send + 'static,
         cx: &mut gpui::AsyncApp,
     ) -> Result<String, String> {
         let offline = || i18n::text("common-not-connected").into_owned();
@@ -332,7 +360,7 @@ impl Setup {
         };
         let TakenIn { id, server: at, came } = {
             let (ssh, place, server) = (ssh.clone(), place.clone(), server.clone());
-            let installs = on_thread(move || install::take_in(&ssh, &place, &server, &code));
+            let installs = on_thread(move || install::take_in(&ssh, &place, &server, &code, registered));
             installs.await.ok_or_else(offline)??
         };
         let listed = cx
@@ -356,7 +384,10 @@ impl Setup {
                 if let Some(over) = self.over.as_mut().filter(|_| told) {
                     over.coming.retain(|coming| coming.machine != machine);
                 }
-                self.change_coming(machine, |coming| coming.device = Some(device));
+                self.change_coming(machine, |coming| {
+                    coming.device = Some(device);
+                    coming.came = true;
+                });
                 let root = self.root.clone();
                 cx.defer(move |cx| {
                     root.update(cx, |root, cx| root.devices_reload(cx)).ok();
