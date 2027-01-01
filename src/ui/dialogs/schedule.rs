@@ -15,9 +15,10 @@ use gasho_gpui::state::{ClientToHub, CommandResult};
 use gasho_gpui::usage::now_ms;
 use gpui::{App, Context, FontWeight, SharedString, Window, div, prelude::*, px};
 
+use super::super::ScrollFocus;
 use super::super::anim::HoverColorsExt;
 use super::super::icons::icon;
-use super::super::select::{OnPick, Select, SelectOption};
+use super::super::select::{OnPick, SelectOption, select_in_dialog};
 use super::super::theme::*;
 use super::{
     Control, Dialog, DialogFocus, Root, Screen, error_text, lost, pressable_button, primary, secondary, title,
@@ -202,9 +203,8 @@ pub(super) fn render(d: &SchedulePick, focus: &DialogFocus, cx: &Context<Root>) 
         });
         Rc::new(move |i, window: &mut Window, cx: &mut App| listener(&i, window, cx)) as OnPick
     });
-    let time_focus = focus
-        .get(&Control::ScheduleTime)
-        .map_or_else(|| cx.focus_handle(), |f| f.handle.clone());
+    let time_focus =
+        (focus.get(&Control::ScheduleTime).cloned()).unwrap_or_else(|| ScrollFocus::new(cx.focus_handle()));
     let time = div()
         .mt_4()
         .flex()
@@ -220,7 +220,7 @@ pub(super) fn render(d: &SchedulePick, focus: &DialogFocus, cx: &Context<Root>) 
         .child(
             div()
                 .flex_1()
-                .child(Select::new("schedule-time", time_focus, options, selected, pick)),
+                .child(select_in_dialog("schedule-time", time_focus, options, selected, pick)),
         );
     let past = d.at < earliest;
     let said = if past {
@@ -235,7 +235,6 @@ pub(super) fn render(d: &SchedulePick, focus: &DialogFocus, cx: &Context<Root>) 
         "composer-schedule-confirm"
     });
     div()
-        .debug_selector(|| "schedule-dialog".into())
         .flex()
         .flex_col()
         .child(title(
@@ -294,11 +293,8 @@ fn says(at: i64, now: i64, clock: Clock) -> String {
 impl Root {
     /// Changes the open dialog picking a time.
     pub(in crate::ui) fn schedule_pick(&mut self, change: impl FnOnce(&mut SchedulePick), cx: &mut Context<Self>) {
-        if let Screen::Connected(live) = &mut self.screen
-            && let Some(Dialog::Schedule(d)) = &mut live.dialog
-        {
+        if let Some(Dialog::Schedule(d)) = &mut self.overlay.as_mut(cx).dialog {
             change(d);
-            cx.notify();
         }
     }
 
@@ -308,7 +304,7 @@ impl Root {
         let Screen::Connected(live) = &mut self.screen else {
             return;
         };
-        let Some(Dialog::Schedule(d)) = &mut live.dialog else {
+        let Some(Dialog::Schedule(d)) = live.dialog(cx) else {
             return;
         };
         if !d.ready() {
@@ -316,7 +312,7 @@ impl Root {
         }
         let Some(id) = d.editing.clone() else {
             let at = d.at;
-            live.dialog = None;
+            live.drop_dialog(cx);
             if let Some(detail) = &mut live.detail {
                 detail.send_at = Some(at);
             }
@@ -331,15 +327,14 @@ impl Root {
             send_at: d.at,
         };
         let sent = live.send(&edit);
-        let Some(Dialog::Schedule(d)) = &mut live.dialog else {
-            return;
-        };
-        match sent {
-            Ok(()) => {
-                d.busy = Some(request_id);
-                d.error = None;
+        if let Some(Dialog::Schedule(d)) = &mut live.overlay.as_mut(cx).dialog {
+            match sent {
+                Ok(()) => {
+                    d.busy = Some(request_id);
+                    d.error = None;
+                }
+                Err(e) => d.error = Some(e.to_string().into()),
             }
-            Err(e) => d.error = Some(e.to_string().into()),
         }
         cx.notify();
     }
@@ -408,13 +403,13 @@ mod tests {
         });
         cx.simulate_resize(gpui::size(px(1200.), px(900.)));
         cx.run_until_parked();
-        let dialog = cx.debug_bounds("schedule-dialog").expect("it is open");
+        let dialog = cx.debug_bounds("modal-panel").expect("it is open");
         let close = cx.debug_bounds("dialog-close").expect("a × in it");
         assert!(close.right() > dialog.right() - px(48.) && close.bottom() < dialog.top() + px(48.));
         cx.simulate_click(close.center(), gpui::Modifiers::none());
         cx.run_until_parked();
-        root.read_with(cx, |root, _| {
-            assert!(matches!(&root.screen, Screen::Connected(live) if live.dialog.is_none()));
+        root.read_with(cx, |root, cx| {
+            assert!(matches!(&root.screen, Screen::Connected(live) if live.dialog(cx).is_none()));
         });
     }
 

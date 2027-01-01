@@ -16,14 +16,16 @@ use gasho_gpui::launch::account_choices;
 use gasho_gpui::state::{AgentAccount, CODEX, ClientToHub, CommandResult, MachineInfo, SessionInfo};
 use gpui::{App, Context, FontWeight, SharedString, Window, div, prelude::*};
 
-use super::super::FORK_NAME;
 use super::super::accounts::account_choice_name;
 use super::super::fonts::mono_text;
 use super::super::input::TextInput;
-use super::super::select::{OnPick, SelectOption, select};
+use super::super::select::{OnPick, SelectOption, select_in_dialog};
 use super::super::theme::*;
 use super::super::tooltip;
-use super::{Control, Dialog, DialogFocus, Root, error_text, field_label, lost, pressable_button, primary, secondary};
+use super::super::{FORK_NAME, ScrollFocus};
+use super::{
+    Control, Dialog, DialogFocus, Root, error_text, field_label, lost, pressable_button, primary, secondary, sent_field,
+};
 
 /// The most a session's name takes, as gasho-daemon and the Gasho server check it (gasho-web's `MAX_SESSION_NAME`).
 pub const MAX_SESSION_NAME: usize = 60;
@@ -200,11 +202,9 @@ pub(super) fn render(
     });
     let account = (!d.accounts.is_empty()).then(|| {
         div().mt_3().child(
-            field_label(i18n::text("common-account")).child(select(
+            field_label(i18n::text("common-account")).child(select_in_dialog(
                 "session-fork-account",
-                focus
-                    .get(&Control::LaunchAccount)
-                    .map_or_else(|| cx.focus_handle(), |f| f.handle.clone()),
+                (focus.get(&Control::LaunchAccount).cloned()).unwrap_or_else(|| ScrollFocus::new(cx.focus_handle())),
                 d.accounts
                     .iter()
                     .map(|(_, label)| SelectOption::new(label.clone()))
@@ -235,17 +235,13 @@ pub(super) fn render(
                         .font_family(MONO)
                         .tw_text_xs()
                         .tooltip(tooltip::text(d.cwd.clone()))
-                        .child(mono_text(format!("{} · {}", d.machine_name, d.cwd))),
+                        .child(mono_text(i18n::in_a_row([&d.machine_name, &d.cwd]))),
                 ),
         )
         .child(
             div()
                 .mt_4()
-                // `disabled:opacity-60`, while the fork asked for waits.
-                .child(
-                    field_label(i18n::text(d.name_label))
-                        .child(div().when(busy, |b| b.opacity(0.6)).child(field.clone())),
-                ),
+                .child(field_label(i18n::text(d.name_label)).child(sent_field(field, busy))),
         )
         .children(account)
         .children(error_text(d.error.clone()).map(|e| div().mt_2().child(e)))
@@ -289,7 +285,7 @@ impl Root {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        let Some(live) = self.live_mut().filter(|live| !live.modal_busy()) else {
+        let Some(live) = self.live_mut().filter(|live| !live.modal_busy(cx)) else {
             return;
         };
         let Some((m, session)) = live.machines.session(machine, session_id) else {
@@ -298,7 +294,9 @@ impl Root {
         let name = fork_name(&gasho_gpui::dashboard::session_label(session));
         let dialog = SessionFork::new(m, session);
         self.set_value(FORK_NAME, &name, cx);
-        self.inputs[FORK_NAME].update(cx, |field, cx| field.select_all(cx));
+        self.field(FORK_NAME, cx)
+            .clone()
+            .update(cx, |field, cx| field.select_all(cx));
         let opener = self.dialog_opener_now(window, cx);
         self.open_dialog(Dialog::SessionFork(dialog), cx);
         self.dialog_opener = opener;
@@ -306,11 +304,10 @@ impl Root {
     }
 
     fn pick_fork_account(&mut self, account: &str, cx: &mut Context<Self>) {
-        if let Some(Dialog::SessionFork(d)) = self.live_mut().and_then(|l| l.dialog.as_mut())
+        if let Some(Dialog::SessionFork(d)) = &mut self.overlay.as_mut(cx).dialog
             && d.busy.is_none()
         {
             d.account = Some(account.to_owned());
-            cx.notify();
         }
     }
 
@@ -319,7 +316,8 @@ impl Root {
             return;
         }
         let name = self.value(FORK_NAME, cx);
-        let Some(Dialog::SessionFork(d)) = self.live_mut().and_then(|l| l.dialog.as_mut()) else {
+        let mut overlay = self.overlay.as_mut(cx);
+        let Some(Dialog::SessionFork(d)) = &mut overlay.dialog else {
             return;
         };
         if d.busy.is_some() || d.notice.is_some() {
@@ -327,10 +325,10 @@ impl Root {
         }
         if let Some(problem) = name_problem(&name) {
             d.error = Some(problem.into());
-            cx.notify();
             return;
         }
         let (machine, session_id, account) = (d.machine.clone(), d.session_id.clone(), d.account_field());
+        drop(overlay);
         let sent = self.send_command(|request_id| ClientToHub::SessionFork {
             request_id,
             machine,
@@ -338,7 +336,7 @@ impl Root {
             name: Some(name.trim().to_owned()),
             account,
         });
-        if let Some(Dialog::SessionFork(d)) = self.live_mut().and_then(|l| l.dialog.as_mut()) {
+        if let Some(Dialog::SessionFork(d)) = &mut self.overlay.as_mut(cx).dialog {
             match sent {
                 Ok(request_id) => {
                     d.busy = Some(request_id);
@@ -353,7 +351,7 @@ impl Root {
     /// The fork that started opens; the dialog closes unless it has something to tell.
     pub(super) fn forked(&mut self, machine: &str, opened: Option<String>, close: bool, cx: &mut Context<Self>) {
         if close && let Some(live) = self.live_mut() {
-            live.dialog = None;
+            live.drop_dialog(cx);
         }
         if let Some(session_id) = opened {
             self.open_session(machine, &session_id, cx);

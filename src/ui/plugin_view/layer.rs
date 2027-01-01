@@ -137,7 +137,7 @@ impl Layer {
         }
         let next = (turns.waiting.first()).and_then(|first| asks.iter().find(|(instance, ..)| instance == first));
         let detail = next.and_then(|(.., view)| view.read(cx).detail());
-        let covered = (self.root.upgrade()).is_some_and(|root| root.read(cx).is_over_plugin_view(detail));
+        let covered = (self.root.upgrade()).is_some_and(|root| root.read(cx).is_over_plugin_view(detail, cx));
         let same = match (&turns.showing, next) {
             (Some(showing), Some((instance, key, _))) => showing.instance == *instance && showing.key == *key,
             (None, None) => true,
@@ -342,7 +342,7 @@ fn follows_places(placed: Vec<Entity<PluginView>>, cx: &Context<Layer>) -> impl 
                 let root = layer.read(cx).root.upgrade()?;
                 match &root.read(cx).screen {
                     Screen::Connected(live) => {
-                        let detail = live.dialog.as_ref().and_then(detail_in);
+                        let detail = live.dialog(cx).and_then(detail_in);
                         Some((live.plugin_views.placed(detail, cx).cloned()).collect::<Vec<_>>())
                     }
                     _ => None,
@@ -374,7 +374,7 @@ impl Render for Layer {
             };
             let views = &live.plugin_views;
             // Under a question that a button of the settings asks, the detail is there too.
-            let detail = live.dialog.as_ref().and_then(detail_in);
+            let detail = live.dialog(cx).and_then(detail_in);
             (
                 views.all().cloned().collect::<Vec<_>>(),
                 views.placed(detail, cx).cloned().collect::<Vec<_>>(),
@@ -391,15 +391,13 @@ impl Render for Layer {
         let views = &live.plugin_views;
         let pages = pages::in_rooms(views, &root, cx);
         let bubble = views.bubble.render(views, &root, window, cx);
-        let toasts = views.toasts.render();
         let open = |instance: &str| views.get(instance).is_some();
         let narrow = root.read(cx).sidebar.narrow;
-        let notices = (views.notices).render(narrow, views.toasts.count(), open, &root, cx);
+        let notices = views.notices.render(narrow, open, &root);
         layer
             .children(rooms)
             .children(pages)
             .children(bubble)
-            .children(toasts)
             .children(notices)
             .children(dialog)
             .child(follows_places(placed, cx))

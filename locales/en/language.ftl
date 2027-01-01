@@ -4,7 +4,7 @@
 
 ### The language the screens are in (src/ui/settings/language.rs).
 
-## The card in 設定 › 表示
+## 設定 › 言語
 
 language = Language
 language-description = The language of Gasho’s screens. What is said in conversations stays as it is. This setting is for this device only.
@@ -27,5 +27,36 @@ language-sample-send = Send
 
 ## The languages' names, `language-name-` and the tag of each
 
+language-name-id = Indonesian
+language-name-ms = Malay
+language-name-cs = Czech
+language-name-da = Danish
+language-name-de = German
 language-name-en = English
+language-name-es = Spanish
+language-name-fr = French
+language-name-it = Italian
+language-name-hu = Hungarian
+language-name-nl = Dutch
+language-name-nb = Norwegian
+language-name-pl = Polish
+language-name-pt-BR = Portuguese (Brazil)
+language-name-pt-PT = Portuguese (Portugal)
+language-name-ro = Romanian
+language-name-fi = Finnish
+language-name-sv = Swedish
+language-name-vi = Vietnamese
+language-name-tok = Toki Pona
+language-name-tr = Turkish
+language-name-el = Greek
+language-name-ru = Russian
+language-name-uk = Ukrainian
+language-name-he = Hebrew
+language-name-ar = Arabic
+language-name-hi = Hindi
+language-name-bn = Bengali
+language-name-th = Thai
+language-name-ko = Korean
 language-name-ja = Japanese
+language-name-zh-Hans = Chinese (Simplified)
+language-name-zh-Hant = Chinese (Traditional)

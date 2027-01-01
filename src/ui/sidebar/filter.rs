@@ -13,6 +13,7 @@ use std::collections::HashSet;
 
 use gasho_gpui::i18n;
 use gasho_gpui::motion::{CubicBezier, Tween};
+use gasho_gpui::sidebar_ui_state::{grouping_name, groupings};
 use gasho_gpui::worktree::RepoChoice;
 use gasho_gpui::worktree::grouping::Grouping;
 use gpui::{
@@ -67,45 +68,24 @@ pub(in crate::ui) enum FilterItem {
     Manage,
 }
 
-/// The groupings offered, with the ids of their items and of their names' texts (gasho-web's `worktree-groupings.ts`).
-/// An older gasho-hub keeps no headings: 「手で決めた状態」 is not offered.
-fn groupings(manual_offered: bool) -> impl Iterator<Item = (Grouping, &'static str, &'static str)> {
-    [
-        (Grouping::Flat, "group-flat", "sidebar-filter-flat"),
-        (Grouping::Repo, "group-repo", "sidebar-filter-by-repo"),
-        (Grouping::Status, "group-status", "sidebar-filter-by-status"),
-        (Grouping::Manual, "group-manual", "sidebar-filter-by-hand"),
-    ]
-    .into_iter()
-    .filter(move |(grouping, ..)| *grouping != Grouping::Manual || manual_offered)
+/// The id of the item of `grouping`.
+fn grouping_id(grouping: Grouping) -> &'static str {
+    match grouping {
+        Grouping::Flat => "group-flat",
+        Grouping::Repo => "group-repo",
+        Grouping::Status => "group-status",
+        Grouping::Manual => "group-manual",
+    }
 }
 
 /// The menu's items, in the order they show, which the keys go through.
 pub(in crate::ui) fn items(choices: &[RepoChoice], manual_offered: bool) -> Vec<FilterItem> {
     std::iter::once(FilterItem::Repo(None))
         .chain(choices.iter().map(|c| FilterItem::Repo(Some(c.key.clone()))))
-        .chain(groupings(manual_offered).map(|(g, ..)| FilterItem::Grouping(g)))
+        .chain(groupings(manual_offered).map(FilterItem::Grouping))
         .chain([FilterItem::Nest])
         .chain(trial::registers_in_filter().then_some(FilterItem::Manage))
         .collect()
-}
-
-/// What the menu's button says of itself: what the list is narrowed to and how it is grouped, where it is.
-pub(super) fn label(choices: &[RepoChoice], narrowed: &HashSet<String>, grouping: Grouping) -> String {
-    let picked: Vec<&str> = choices
-        .iter()
-        .filter(|c| narrowed.contains(&c.key))
-        .map(|c| c.name.as_str())
-        .collect();
-    let picked = (!picked.is_empty())
-        .then(|| i18n::text_with("sidebar-filter-on-repos", [("repos", i18n::listed(picked).into())]));
-    let grouped = groupings(true)
-        .find(|(g, ..)| *g == grouping && *g != Grouping::Flat)
-        .map(|(.., name)| i18n::text_with("sidebar-filter-on-grouping", [("grouping", i18n::text(name).into())]));
-    match i18n::listed(picked.into_iter().chain(grouped)) {
-        states if states.is_empty() => i18n::text("sidebar-filter-button").into(),
-        states => i18n::text_with("sidebar-filter-button-on", [("states", states.into())]),
-    }
 }
 
 /// The menu's button, `on` while the list is narrowed or grouped, saying `label`, with the menu while `open`.
@@ -126,11 +106,13 @@ pub(super) fn button(
                 .when(open.is_none(), |b| b.tooltip(tooltip::text(label)))
                 // Pressed with the menu open, the press is not one outside it ([`menu`]): the menu closes as Radix's
                 // does, by its button.
-                .capture_any_mouse_down(cx.listener(|this, _, _, _| this.sidebar.filter_pressed = true))
+                .capture_any_mouse_down(
+                    cx.listener(|this, _, _, cx| this.update_sidebar(cx, |sidebar| sidebar.filter_pressed = true)),
+                )
                 .on_mouse_down(
                     MouseButton::Left,
                     cx.listener(|this, _, _, cx| {
-                        this.sidebar.filter_pressed = false;
+                        this.update_sidebar(cx, |sidebar| sidebar.filter_pressed = false);
                         this.toggle_filter(cx);
                     }),
                 )
@@ -139,7 +121,7 @@ pub(super) fn button(
                     act(cx, |this, _, cx| {
                         this.toggle_filter(cx);
                         // Opened by a key, its first item is highlighted, as Radix's menu.
-                        this.sidebar.filter_highlight = Some(0);
+                        this.sidebar_view.as_mut(cx).filter_highlight = Some(0);
                     }),
                 ),
         )
@@ -194,9 +176,8 @@ fn menu(filter: Filter, cx: &Context<Root>) -> impl IntoElement + use<> {
             .hover_now(|b| b.bg(HIGHLIGHT()))
             // The pointer over it highlights it, from where the keys go on (Radix's `onPointerMove`).
             .on_mouse_move(cx.listener(move |this, _, _, cx| {
-                if at.is_some() && this.sidebar.filter_highlight != at {
-                    this.sidebar.filter_highlight = at;
-                    cx.notify();
+                if at.is_some() && this.sidebar_view.read(cx).filter_highlight != at {
+                    this.sidebar_view.as_mut(cx).filter_highlight = at;
                 }
             }))
             .on_click(cx.listener(move |this, _, window, cx| this.run_filter_item(what.clone(), window, cx)))
@@ -225,7 +206,7 @@ fn menu(filter: Filter, cx: &Context<Root>) -> impl IntoElement + use<> {
                                 .debug_selector(move || selector)
                                 .tw_text_xs()
                                 .text_color(MUTED_ON_GRAY())
-                                .child(format!(" · {}", choice.machine_name)),
+                                .child(i18n::in_a_row(["", &choice.machine_name])),
                         )
                     })
                     .flex()
@@ -240,11 +221,12 @@ fn menu(filter: Filter, cx: &Context<Root>) -> impl IntoElement + use<> {
             }))
             .scrollbars()
     });
-    let groupings = groupings(filter.manual_offered).map(|(grouping, id, text)| {
+    let groupings = groupings(filter.manual_offered).map(|grouping| {
+        let id = grouping_id(grouping);
         item(
             id.into(),
             radio(SharedString::from(format!("{id}-mark")), filter.grouping == grouping).into_any_element(),
-            i18n::text(text).into_any_element(),
+            grouping_name(grouping).into_any_element(),
             FilterItem::Grouping(grouping),
         )
     });
@@ -263,14 +245,18 @@ fn menu(filter: Filter, cx: &Context<Root>) -> impl IntoElement + use<> {
         .tw_text_sm()
         .text_color(FOREGROUND())
         .on_mouse_down_out(cx.listener(|this, _, _, cx| {
-            if !std::mem::take(&mut this.sidebar.filter_pressed) {
+            if !this.update_sidebar(cx, |sidebar| std::mem::take(&mut sidebar.filter_pressed)) {
                 this.close_filter(cx);
             }
         }))
         // The pointer leaving the items leaves none highlighted (Radix's `onPointerLeave`).
         .on_hover(cx.listener(|this, hovered: &bool, _, cx| {
-            if !*hovered && this.sidebar.filter_highlight.take().is_some() {
-                cx.notify();
+            if !*hovered
+                && this
+                    .update_sidebar(cx, |sidebar| sidebar.filter_highlight.take())
+                    .is_some()
+            {
+                this.sidebar_shows(cx);
             }
         }))
         .child(label("sidebar-filter-repos"))
@@ -296,7 +282,8 @@ fn menu(filter: Filter, cx: &Context<Root>) -> impl IntoElement + use<> {
                 FilterItem::Manage,
             )))
         })
-        .scrollbars();
+        .scrollbars()
+        .inside_corners(RADIUS_XL, RADIUS_XL, 1.);
     let (corner, offset) = if filter.below {
         (Anchor::TopRight, point(px(0.), px(GAP)))
     } else {
@@ -355,13 +342,17 @@ impl Root {
         match key {
             "up" | "down" | "home" | "end" => {
                 let usable = vec![true; all.len()];
-                self.sidebar.filter_highlight =
-                    super::super::dialogs::menu_step(&usable, self.sidebar.filter_highlight, key);
-                cx.notify();
+                let mut sidebar = self.sidebar_view.as_mut(cx);
+                sidebar.filter_highlight = super::super::dialogs::menu_step(&usable, sidebar.filter_highlight, key);
                 true
             }
             "enter" | "space" => {
-                if let Some(item) = self.sidebar.filter_highlight.and_then(|i| all.get(i).cloned()) {
+                if let Some(item) = self
+                    .sidebar_view
+                    .read(cx)
+                    .filter_highlight
+                    .and_then(|i| all.get(i).cloned())
+                {
                     self.run_filter_item(item, window, cx);
                 }
                 true

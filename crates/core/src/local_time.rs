@@ -28,7 +28,8 @@ pub fn date_time(at: f64, offset: i64) -> String {
     let (day, of_day) = day_and_second(at, offset);
     let (year, month, day) = civil_from_days(day);
     format!(
-        "{year}/{month}/{day} {}:{:02}:{:02}",
+        "{} {}:{:02}:{:02}",
+        crate::i18n::dates::year_month_day_in_figures(year, month, day),
         of_day / 3600,
         of_day / 60 % 60,
         of_day % 60
@@ -139,7 +140,8 @@ mod tests {
                 (unsafe { EnumDynamicTimeZoneInformation(index, &mut zone) } == 0).then_some(zone)
             })
             .find(|zone| {
-                String::from_utf16_lossy(&zone.TimeZoneKeyName).trim_end_matches('\0') == "Eastern Standard Time"
+                // The name ends at its first NUL: what Windows leaves after it in the array is not always zeros.
+                String::from_utf16_lossy(&zone.TimeZoneKeyName).split('\0').next() == Some("Eastern Standard Time")
             })
             .expect("New York's zone");
         assert_eq!(offset_in(Some(&new_york), change - 1), Some(-5 * 3600));

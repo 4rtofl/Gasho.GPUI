@@ -10,6 +10,7 @@ use gpui::Context;
 
 use super::Root;
 use super::devices::AppUpdate;
+use super::tab_stops::Stops;
 
 /// No update was put in, and none did not go through.
 pub enum Back {}
@@ -33,7 +34,7 @@ impl Root {
     pub(super) fn watch_updates(&mut self, _: &mut Context<Self>) {}
 
     /// The card has this app's version only.
-    pub(super) fn app_update(&self, _: &Context<Self>) -> AppUpdate {
+    pub(super) fn app_update(&self, _: &Stops, _: &Context<Self>) -> AppUpdate {
         AppUpdate::default()
     }
 

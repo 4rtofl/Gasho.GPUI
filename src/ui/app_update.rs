@@ -21,8 +21,9 @@ use gpui::{AnyElement, App, Context, Task, Window, prelude::*, px};
 
 use super::devices::{AppUpdate, UpdateAsk, UpdateDialog};
 use super::dialogs::{Dialog, primary, secondary};
-use super::tab_stops::{KeyedExt, act};
-use super::{INPUT, Root, Screen};
+use super::tab_stops::{KeyedExt, Stops, act};
+use super::trial;
+use super::{Root, Screen};
 
 /// How long after a look the next one is: also after one that did not go (offline, no release yet).
 const EVERY: Duration = Duration::from_secs(60 * 60);
@@ -143,12 +144,19 @@ impl State {
                 None,
             ),
             Self::Failed(Offer { version, .. }, why) => {
-                // What the system said of it comes after a colon ([`self_update::Error`]): under the sentence.
-                let (why, detail) = match why.split_once(": ") {
-                    Some((why, detail)) => (why, Some(detail.to_owned())),
+                // What the system said of it comes after a colon ([`self_update::Error`]), Chinese's own or one with a
+                // space before it in French: under the sentence.
+                let colon = why.split_once(gasho_gpui::not_shown!('：'));
+                let (why, detail) = match colon.or_else(|| why.split_once(": ")) {
+                    // Without the marks around what is filled in, in a language read from right to left: it is alone here.
+                    Some((why, detail)) => (
+                        why.trim_end(),
+                        Some(detail.trim_matches(['\u{2068}', '\u{2069}']).to_owned()),
+                    ),
                     None => (why.as_str(), None),
                 };
-                let why = why.trim_end_matches(gasho_gpui::not_shown!(['。', '.']));
+                // The last is Hindi's and Bengali's full stop.
+                let why = why.trim_end_matches(gasho_gpui::not_shown!(['。', '.', '\u{0964}']));
                 let note = CardNote {
                     tone: Tone::Error,
                     text: i18n::text_with(
@@ -243,7 +251,7 @@ impl Root {
 
     fn update_found(&mut self, offer: Offer, cx: &mut Context<Self>) {
         // The person is asked about the version offered before: this one is found again at the next look.
-        if self.app_update_asked() {
+        if self.app_update_asked(cx) {
             return;
         }
         let updates = &mut self.updates;
@@ -259,18 +267,20 @@ impl Root {
         }
     }
 
-    /// Whether the dialog that asks whether to update this app is open.
-    fn app_update_asked(&self) -> bool {
+    /// Whether a dialog that asks whether to update this app is open.
+    fn app_update_asked(&self, cx: &App) -> bool {
         let Screen::Connected(live) = &self.screen else {
             return false;
         };
-        matches!(
-            &live.dialog,
-            Some(Dialog::DeviceUpdate(UpdateDialog {
-                ask: UpdateAsk::App(_),
-                ..
-            }))
-        )
+        match live.dialog(cx) {
+            Some(Dialog::DeviceUpdate(UpdateDialog { ask, .. })) => match ask {
+                UpdateAsk::App(_) => true,
+                // Gasho Canary's 「すべて更新」 asks of this app with the rest.
+                UpdateAsk::Together(ask) => trial::update_together_asks_app(ask),
+                UpdateAsk::One(_) | UpdateAsk::All(_) => false,
+            },
+            _ => false,
+        }
     }
 
     /// Downloads the version offered, or the one that failed again.
@@ -320,7 +330,8 @@ impl Root {
                 };
                 match done {
                     Err(why) => this.updates.state = State::Failed(offer, why.to_string()),
-                    Ok(ready) if this.something_written(cx) => {
+                    // Before the rest are updated too (Gasho Canary's update-together), it waits for them.
+                    Ok(ready) if trial::update_together_holds_app(this) || this.something_written(cx) => {
                         this.updates.state = State::Waiting(offer, Box::new(ready));
                     }
                     Ok(ready) => this.hand_over(offer, ready, cx),
@@ -369,32 +380,33 @@ impl Root {
         let on_the_screen = match &self.screen {
             Screen::Connected(live) => {
                 live.plugin_views.written(cx)
-                    || matches!(&live.dialog, Some(Dialog::AccountAdd(d)) if d.form_written(&self.inputs, cx))
+                    || matches!(live.dialog(cx), Some(Dialog::AccountAdd(d, fields)) if d.form_written(fields, cx))
                     || (live.detail.as_ref())
                         .is_some_and(|detail| !detail.attachments.is_empty() || detail.answer_written(cx))
             }
             _ => false,
         };
+        let composer = self.composer.read(cx);
         on_the_screen
-            || !self.inputs[INPUT].read(cx).text().trim().is_empty()
-            || !self.drafts.is_empty()
-            || !self.sending_inputs.is_empty()
-            || self.unsent.values().any(|list| !list.is_empty())
+            || !composer.input.read(cx).text().trim().is_empty()
+            || !composer.drafts.is_empty()
+            || !composer.sending_inputs.is_empty()
+            || composer.unsent.values().any(|list| !list.is_empty())
             || self.unsaved_files(cx)
     }
 
     /// What this app's card on the 端末 screen shows of its update.
-    pub(super) fn app_update(&self, cx: &Context<Self>) -> AppUpdate {
+    pub(super) fn app_update(&self, stops: &Stops, cx: &Context<Self>) -> AppUpdate {
         let Card { note, action, done } = self.updates.state.card(self.unsaved_files(cx));
         AppUpdate {
             part: self.updates.part(),
             note,
-            action: action.map(|action| self.app_update_button(action, cx)),
+            action: action.map(|action| self.app_update_button(action, stops, cx)),
             done,
         }
     }
 
-    fn app_update_button(&self, action: Action, cx: &Context<Self>) -> AnyElement {
+    fn app_update_button(&self, action: Action, stops: &Stops, cx: &Context<Self>) -> AnyElement {
         let label = action.label();
         let id = match action {
             Action::Update(_) => "app-update",
@@ -413,7 +425,7 @@ impl Root {
             .text_size(px(13.))
             .on_click(cx.listener(move |this, _, window, cx| this.press_app_update(action, window, cx)))
             .keyed(
-                &self.devices.stops.stop(id, cx),
+                &stops.stop(id, cx),
                 act(cx, move |this, window, cx| this.press_app_update(action, window, cx)),
             )
             .into_any_element()
@@ -469,6 +481,10 @@ fn by_hand_text(version: Version, why: ByHand) -> String {
 fn of_version(id: &str, version: Version) -> String {
     i18n::text_with(id, [("version", version.to_string().into())])
 }
+
+/// What Gasho Canary's update-together asks of this app's update.
+#[cfg(feature = "canary")]
+mod together;
 
 #[cfg(all(test, target_os = "linux"))]
 mod tests;

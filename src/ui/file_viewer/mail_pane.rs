@@ -196,7 +196,12 @@ impl MailPane {
     }
 
     fn rows(&self, rows: Range<usize>, detail: &Detail, cx: &Context<Root>) -> Vec<AnyElement> {
-        let mail = detail.file_viewing.open.as_ref().map_or("", |viewer| &viewer.path);
+        let mail = detail
+            .file_viewing
+            .open
+            .as_ref()
+            .and_then(|viewer| viewer.path.as_deref())
+            .unwrap_or_default();
         // One file is saved at a time.
         let saving = (detail.saving_file.as_ref())
             .map(|(_, path)| path.strip_prefix(mail).and_then(|path| path.strip_prefix('/')));
@@ -381,7 +386,7 @@ impl Root {
     /// The file `at` of those attached to the mail in the Viewer: what takes it out, where it is, its name and its size.
     fn attachment_of_mail(&self, at: usize) -> Option<(InnerFile, String, String, u64)> {
         let detail = self.detail_ref()?;
-        let mail = &detail.file_viewing.open.as_ref()?.path;
+        let mail = detail.file_viewing.open.as_ref()?.path.as_deref()?;
         let pane = mail_of(detail)?;
         let file = pane.mail.attachments.get(at)?;
         let inner = InnerFile {

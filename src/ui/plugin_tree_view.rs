@@ -201,7 +201,7 @@ fn tone_color(tone: Tone) -> Rgba {
 }
 
 /// The color of an icon of a tone: a neutral one is muted.
-fn icon_color(tone: Tone) -> Rgba {
+pub(super) fn icon_color(tone: Tone) -> Rgba {
     match tone {
         Tone::Neutral => MUTED_FG(),
         tone => tone_color(tone),

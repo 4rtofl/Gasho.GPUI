@@ -12,17 +12,12 @@ use std::{cell::RefCell, rc::Rc};
 
 use gpui::{
     App, Bounds, Element, ElementId, GlobalElementId, InspectorElementId, IntoElement, LayoutId, Pixels, Point,
-    ScrollHandle, SharedString, Styled, TextLayout, Window, fill, point, px, size,
+    ScrollHandle, SharedString, Styled, TextAlign, TextLayout, Window, fill, point, px, size,
 };
 
-use super::conversation_pick::{Unit, autoscrolled_to, boundary, word_in};
+use super::conversation_pick::{LINE_BREAK, Laid, PICKED, Unit, autoscrolled_to, boundary, word_in};
 use super::fonts::{MonoText, mono_text};
 use super::theme::overlay;
-
-/// The ground of what is picked, as the text fields draw it (white at 20%).
-pub(super) const PICKED: u8 = 0x33;
-/// How far a picked line break reaches past its line's end, as a browser marks it.
-pub(super) const LINE_BREAK: f32 = 6.;
 
 /// A place in the text: a byte of one piece.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, PartialOrd, Ord)]
@@ -236,9 +231,14 @@ impl Pick {
 
     /// The piece `piece`, `text`, with what is picked of it on its ground.
     pub(super) fn piece(&self, piece: usize, text: SharedString) -> PickText {
+        self.drawn_piece(piece, text.clone(), mono_text(text))
+    }
+
+    /// As [`Pick::piece`], `text` being drawn by `drawn`.
+    pub(super) fn drawn_piece<E: Laid>(&self, piece: usize, text: SharedString, drawn: E) -> PickText<E> {
         PickText {
             picked: self.in_piece(piece, text.len()),
-            drawn: mono_text(text.clone()),
+            drawn,
             text,
             piece,
             seen: self.seen.clone(),
@@ -256,10 +256,10 @@ fn distance(bounds: Bounds<Pixels>, y: Pixels) -> f32 {
     }
 }
 
-/// A piece of a text that is picked: [`mono_text`], with the ground of what is picked of it drawn under it.
-pub(super) struct PickText {
+/// A piece of a text that is picked, with the ground of what is picked of it drawn under it.
+pub(super) struct PickText<E = MonoText> {
     text: SharedString,
-    drawn: MonoText,
+    drawn: E,
     piece: usize,
     picked: Option<(usize, usize, bool)>,
     seen: Rc<RefCell<Seen>>,
@@ -276,12 +276,12 @@ impl PickText {
     }
 }
 
-impl Element for PickText {
-    type RequestLayoutState = ();
-    type PrepaintState = ();
+impl<E: Laid> Element for PickText<E> {
+    type RequestLayoutState = E::RequestLayoutState;
+    type PrepaintState = E::PrepaintState;
 
     fn id(&self) -> Option<ElementId> {
-        None
+        self.drawn.id()
     }
 
     fn source_location(&self) -> Option<&'static core::panic::Location<'static>> {
@@ -294,7 +294,7 @@ impl Element for PickText {
         inspector_id: Option<&InspectorElementId>,
         window: &mut Window,
         cx: &mut App,
-    ) -> (LayoutId, ()) {
+    ) -> (LayoutId, E::RequestLayoutState) {
         self.drawn.request_layout(id, inspector_id, window, cx)
     }
 
@@ -303,13 +303,14 @@ impl Element for PickText {
         id: Option<&GlobalElementId>,
         inspector_id: Option<&InspectorElementId>,
         bounds: Bounds<Pixels>,
-        state: &mut (),
+        state: &mut E::RequestLayoutState,
         window: &mut Window,
         cx: &mut App,
-    ) {
-        self.drawn.prepaint(id, inspector_id, bounds, state, window, cx);
-        let drawn = (self.piece, self.text.clone(), self.drawn.layout().clone());
+    ) -> E::PrepaintState {
+        let prepainted = self.drawn.prepaint(id, inspector_id, bounds, state, window, cx);
+        let drawn = (self.piece, self.text.clone(), self.drawn.laid().clone());
         self.seen.borrow_mut().drawn.push(drawn);
+        prepainted
     }
 
     fn paint(
@@ -317,13 +318,13 @@ impl Element for PickText {
         id: Option<&GlobalElementId>,
         inspector_id: Option<&InspectorElementId>,
         bounds: Bounds<Pixels>,
-        state: &mut (),
-        prepaint: &mut (),
+        state: &mut E::RequestLayoutState,
+        prepaint: &mut E::PrepaintState,
         window: &mut Window,
         cx: &mut App,
     ) {
         if let Some((from, to, line_break)) = self.picked {
-            let layout = self.drawn.layout();
+            let layout = self.drawn.laid();
             for quad in picked_quads(layout, bounds, from, to, line_break) {
                 window.paint_quad(fill(quad, overlay(PICKED)));
             }
@@ -344,6 +345,17 @@ fn picked_quads(
     let (Some(start), Some(end)) = (layout.position_for_index(from), layout.position_for_index(to)) else {
         return Vec::new();
     };
+    if !layout.is_left_to_right() {
+        let mut quads = layout.bounds_for_range(from..to, TextAlign::Left);
+        if line_break {
+            // After the last row, whichever way its words go.
+            let row = (layout.bounds_for_range(0..layout.len(), TextAlign::Left).into_iter())
+                .filter(|place| place.top() == end.y);
+            let right = row.map(|place| place.right()).fold(end.x, Pixels::max);
+            quads.push(Bounds::new(point(right, end.y), size(px(LINE_BREAK), height)));
+        }
+        return quads;
+    }
     let tail = if line_break { px(LINE_BREAK) } else { px(0.) };
     let mut quads = Vec::new();
     if start.y == end.y {

@@ -97,7 +97,7 @@ use serde_json::{Value, json};
 use super::dialogs::{Dialog, PluginButtonAsk};
 use super::input::TextInput;
 use super::tab_stops::round_until;
-use super::{INPUT, Link, Live, Root, Screen, focus_ring};
+use super::{Link, Live, Root, Screen, focus_ring};
 
 pub(super) use layer::Layer;
 // For the places of the views (4rtofl/Gasho.Epic#1678), which come after the bubble.
@@ -133,8 +133,10 @@ struct Held {
     _heads: Subscription,
 }
 
-/// The buttons and the tabs that open the views of their places, and what is drawn around them.
-pub(super) use panels::{buttons, heading, panel, tab_page, tabs};
+/// What the plugins put in the header over a session themselves.
+pub(super) use added::header;
+/// The tabs that open the views of their place, and what is drawn around the views.
+pub(super) use panels::{heading, panel, tab_page, tabs};
 
 /// The drafts of a view on their way with a form, each by its key.
 type Drafts = Vec<(String, String)>;
@@ -158,13 +160,14 @@ pub(super) struct Views {
     apps: app::Apps,
     bubble: bubble::Bubble,
     pages: pages::Pages,
-    toasts: screen::Toasts,
     notices: notices::Notices,
     origins: origin::Origins,
     told: told::Told,
     sent: deeds::Sent,
     /// Where the daemon parts ran last, for the views of a working server that is away.
-    ran: Ran,
+    pub(super) ran: Ran,
+    /// The buttons of the panels over a session.
+    pub(super) header: super::session_header::State,
     places: panels::Places,
     ends: ends::Ends,
     added: added::Added,
@@ -277,8 +280,8 @@ impl Views {
 }
 
 /// The plugin whose detail is over the screen, with the views of its settings in it.
-fn detail_shown(live: &Live) -> Option<&str> {
-    match &live.dialog {
+fn detail_shown<'a>(live: &Live, cx: &'a App) -> Option<&'a str> {
+    match live.dialog(cx) {
         Some(Dialog::PluginDetail(id)) => Some(id),
         _ => None,
     }
@@ -318,7 +321,7 @@ impl Root {
             gasho_gpui::usage::now_ms() as u64,
             live.plugin_views.opened
         );
-        let app = (self.agent.clone(), cx.weak_entity());
+        let app = (self.agent.clone(), cx.weak_entity(), self.terminal_controller.clone());
         let on_device = self.plugin_on_device();
         let writing = self.live_mut()?.plugin_views.writing.clone();
         let view = cx.new(|cx| {
@@ -737,13 +740,17 @@ impl Root {
                     .live_mut()
                     .is_some_and(|live| live.plugin_views.get(&instance).is_some())
                 {
-                    let over = self.over_plugin_detail();
+                    let over = self.over_plugin_detail(cx);
                     self.open_dialog(Dialog::PluginButton(PluginButtonAsk { over, ..asked.clone() }), cx);
                 }
             }
             Said::AskGone => self.plugin_question_gone(&instance, cx),
             Said::Keep => self.keep_plugin_views(cx),
             Said::Widths => self.plugin_widths_changed(&view, cx),
+            Said::Failed(why) => {
+                let plugin = view.read(cx).key.plugin.clone();
+                self.plugin_failed_once(&plugin, why, cx);
+            }
             Said::DraftsSent(sent) => {
                 let owner = view.read(cx).owner();
                 self.plugin_drafts_sent(&owner, &instance, sent, cx);
@@ -754,18 +761,18 @@ impl Root {
     /// What the view `instance` asked about is gone: so is the question, with no answer.
     fn plugin_question_gone(&mut self, instance: &str, cx: &mut Context<Self>) {
         if let Some(live) = self.live_mut()
-            && matches!(&live.dialog, Some(Dialog::PluginButton(asked)) if asked.instance == instance)
+            && matches!(live.dialog(cx), Some(Dialog::PluginButton(asked)) if asked.instance == instance)
             && !self.back_to_plugin_detail(cx)
             && let Some(live) = self.live_mut()
         {
-            live.dialog = None;
+            live.drop_dialog(cx);
             cx.notify();
         }
     }
 
     /// The person said yes to a `confirm`: the view does what it asked about, if it is still open.
     pub(in crate::ui) fn plugin_button_yes(&mut self, cx: &mut Context<Self>) {
-        let asked = match self.live_mut().and_then(|l| l.dialog.as_ref()) {
+        let asked = match self.live_mut().and_then(|live| live.dialog(cx)) {
             Some(Dialog::PluginButton(asked)) if !asked.is_shut(cx) => asked.clone(),
             _ => return,
         };
@@ -816,7 +823,7 @@ impl Root {
         };
         let instance = instance.as_str();
         let done = view.read(cx).events.done_as(n);
-        self.plugin_event_from_here(instance, n, done);
+        self.plugin_event_from_here(instance, n, done, cx);
         if source == Source::App {
             self.app_part_event(&plugin, instance, n, event, cx);
             return;
@@ -1109,11 +1116,11 @@ impl Root {
     /// which the app gives the keys when nothing else has them, is not typed in while it is empty.
     fn types(&self, window: &Window, cx: &App) -> bool {
         let waits = || {
-            let input = self.inputs[INPUT].read(cx);
+            let input = self.message_box(cx).read(cx);
             input.text().is_empty() && input.focus_handle(cx).is_focused(window)
         };
         let in_field = (window.context_stack().iter()).any(|context| context.contains("TextInput"));
-        (in_field && !waits()) || self.terminal_focused(window)
+        (in_field && !waits()) || self.terminal_focused(window, cx)
     }
 
     fn plugin_views(&self) -> Option<&Views> {
@@ -1125,13 +1132,13 @@ impl Root {
 
     /// Whether the keys belong to what is Gasho's own and open over a view: one in the detail of the plugin `detail`
     /// ([`PluginView::detail`]) is not under that.
-    pub(super) fn is_over_plugin_view(&self, detail: Option<&str>) -> bool {
+    pub(super) fn is_over_plugin_view(&self, detail: Option<&str>, cx: &App) -> bool {
         let within =
-            detail.is_some() && matches!(&self.screen, Screen::Connected(live) if detail_shown(live) == detail);
+            detail.is_some() && matches!(&self.screen, Screen::Connected(live) if detail_shown(live, cx) == detail);
         if within {
-            self.keys_over_dialogs()
+            self.keys_over_dialogs(cx)
         } else {
-            self.own_keys()
+            self.own_keys(cx)
         }
     }
 
@@ -1146,7 +1153,7 @@ impl Root {
         let Some((view, showing)) = self.plugin_views().and_then(Views::with_dialog) else {
             return false;
         };
-        if self.is_over_plugin_view(view.read(cx).detail()) {
+        if self.is_over_plugin_view(view.read(cx).detail(), cx) {
             return false;
         }
         let m = key.keystroke.modifiers;
@@ -1186,7 +1193,7 @@ impl Root {
             views.all().find_map(|view| {
                 let view = view.read(cx);
                 let around = view.window_in_focus(window, cx)?;
-                (!self.is_over_plugin_view(view.detail())).then_some(around)
+                (!self.is_over_plugin_view(view.detail(), cx)).then_some(around)
             })
         });
         let Some(around) = around else { return false };
@@ -1203,7 +1210,7 @@ impl Root {
         let mut within: Vec<_> = views.all().cloned().collect();
         within.retain(|view| {
             let detail = view.read(cx).detail();
-            detail.is_some() && !self.is_over_plugin_view(detail)
+            detail.is_some() && !self.is_over_plugin_view(detail, cx)
         });
         (within.iter()).any(|view| view.update(cx, |view, cx| view.close_inner(cx)))
     }
@@ -1221,7 +1228,7 @@ impl Root {
         keyed.is_some_and(|view| view.update(cx, |view, cx| view.close_inner(cx)))
             || self.close_bubble(cx)
             || self.escape_plugin_panel(window, cx)
-            || (!self.keys_owned() && self.close_page_panel(cx))
+            || (!self.keys_owned(cx) && self.close_page_panel(cx))
     }
 
     /// What had the keys in a view is no longer drawn (a button its new tree has not): the view around it takes them.

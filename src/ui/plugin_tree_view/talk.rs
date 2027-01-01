@@ -724,11 +724,11 @@ impl Drawing {
         let system = entry.role == TranscriptRole::System;
         let shown = parts.iter().map(|part| match part {
             Shown::Said(block) => match &entry.blocks[*block] {
-                TranscriptBlock::Text { text } if system => div().min_w_0().child(text.clone()).into_any_element(),
-                TranscriptBlock::Text { text } if entry.role == TranscriptRole::Assistant => {
+                TranscriptBlock::Text { text, .. } if system => div().min_w_0().child(text.clone()).into_any_element(),
+                TranscriptBlock::Text { text, .. } if entry.role == TranscriptRole::Assistant => {
                     self.said(id, &talk.key(at, block), text, cx)
                 }
-                TranscriptBlock::Text { text } => {
+                TranscriptBlock::Text { text, .. } => {
                     let parts = message_parts(text).into_iter().enumerate().map(|(i, part)| match part {
                         MessagePart::Text(text) => self.said(id, &talk.key(at, format!("{block}.{i}")), &text, cx),
                         MessagePart::Files(sent) => {
@@ -919,7 +919,7 @@ impl Drawing {
             return self.not_shown(why);
         }
         let pickers = (self.root.as_ref()).filter(|_| pickers).and_then(|root| {
-            let picks = root.read(cx).plugin_picks(of);
+            let picks = root.read(cx).plugin_picks(of, cx);
             pickers::pickers(
                 machine,
                 session,

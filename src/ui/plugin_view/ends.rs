@@ -174,7 +174,7 @@ fn wanted(live: &Live) -> Option<(Wanted, ViewFor)> {
     if reply.is_empty() && conversation.is_empty() {
         return None;
     }
-    let transcript = &detail.transcript;
+    let transcript = detail.transcript();
     let read = Read {
         detail: detail.id,
         revision: transcript.revision,
@@ -218,7 +218,7 @@ impl Root {
         if let (Some(wanted), Some(session)) = (&wanted, session) {
             let detail = live.detail.as_ref();
             let turn = (detail.filter(|_| !wanted.reply.is_empty())).and_then(|detail| {
-                let transcript = &detail.transcript;
+                let transcript = detail.transcript();
                 latest_reply(&transcript.entries, transcript.turns.as_deref())
             });
             if let Some(turn) = turn {
@@ -247,7 +247,7 @@ impl Root {
         if let Some(live) = self.live_mut() {
             live.plugin_views.ends = Ends { wanted, open };
         }
-        self.parts.conversation.update(cx, |_, cx| cx.notify());
+        self.redraw_conversation(cx);
     }
 
     /// The views of `items`, opened with `open`: those of `before` that are the same go on.
@@ -309,6 +309,6 @@ impl Root {
         if !paged && detail.near_end() {
             detail.scroll_to_bottom();
         }
-        self.parts.conversation.update(cx, |_, cx| cx.notify());
+        self.redraw_conversation(cx);
     }
 }

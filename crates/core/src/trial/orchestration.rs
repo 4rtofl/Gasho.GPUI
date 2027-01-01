@@ -9,7 +9,7 @@
 use crate::i18n;
 use crate::launch::{Orchestration, launch_account};
 use crate::model::{Choice, Listed, MODELS, catalog_choices, own_choices, session_choices};
-use crate::state::{CLAUDE, CatalogModel, MachineInfo, Machines, OTHER_AGENTS, QWEN};
+use crate::state::{CLAUDE, CatalogModel, MachineAgents as _, MachineInfo, Machines, OTHER_AGENTS, QWEN};
 
 pub mod handoff;
 pub mod settings;

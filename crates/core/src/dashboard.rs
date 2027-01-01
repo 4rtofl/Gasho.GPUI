@@ -11,9 +11,10 @@ use std::borrow::Cow;
 pub use crate::calendar::civil_from_days;
 
 use crate::calendar::iso_date;
-use crate::digits::grouped;
-use crate::i18n::{self, number_units, plain};
-use crate::state::{CODEX, MachineHookEvent, MachineInfo, MachineMemory, SessionInfo, SessionStatus, TokenUsage};
+use crate::i18n::{self, grouped, number_units, plain};
+use crate::state::{
+    CODEX, MachineAgents as _, MachineHookEvent, MachineInfo, MachineMemory, SessionInfo, SessionStatus, TokenUsage,
+};
 use crate::usage::{memory_amount, memory_percent};
 use crate::worktree::{basename, shown_status};
 
@@ -132,7 +133,7 @@ pub fn summary_of<'a>(rows: impl IntoIterator<Item = (&'a MachineInfo, &'a Sessi
     }
     for state in [&mut summary.busy, &mut summary.waiting, &mut summary.idle] {
         match state.count {
-            0 => state.names = i18n::text("common-none").into(),
+            0 => state.names = i18n::text("home-names-none").into(),
             1 | 2 => {}
             n => {
                 state.names = i18n::text_with(
@@ -319,11 +320,11 @@ pub fn compact(n: u64) -> String {
         tenths = (n as f64 / size(at) * 10.).round();
     }
     let whole = grouped((tenths / 10.).floor() as u64);
-    let unit = &units[at];
-    match tenths as u64 % 10 {
-        0 => format!("{whole}{unit}"),
-        fraction => format!("{whole}.{fraction}{unit}"),
-    }
+    let number = match tenths as u64 % 10 {
+        0 => whole,
+        fraction => whole + &i18n::decimal(&format!(".{fraction}")),
+    };
+    i18n::in_units(number, &units[at])
 }
 
 /// A share in percent with one decimal; one too small for that is not shown as 0.
@@ -340,7 +341,7 @@ pub fn share(part: u64, whole: u64) -> String {
     if rounded.fract() == 0. {
         format!("{rounded:.0}%")
     } else {
-        format!("{rounded:.1}%")
+        i18n::decimal(&format!("{rounded:.1}%"))
     }
 }
 
@@ -707,9 +708,20 @@ pub fn operation_text(e: &MachineHookEvent) -> String {
             let mut rest = summary;
             while let Some(open) = rest.find('[') {
                 let mark = &rest[open + 1..];
-                let kind = ["model: ", "effort: ", "ultracode: ", "fast: ", "file: ", "via: "]
-                    .iter()
-                    .find(|k| mark.starts_with(**k));
+                let kind = [
+                    "model: ",
+                    "effort: ",
+                    "ultracode: ",
+                    "fast: ",
+                    "plan: ",
+                    "goal: ",
+                    "orchestration: ",
+                    "simplify: ",
+                    "file: ",
+                    "via: ",
+                ]
+                .iter()
+                .find(|k| mark.starts_with(**k));
                 match (kind, mark.find(']')) {
                     (Some(kind), Some(close)) => {
                         files += usize::from(*kind == "file: ");

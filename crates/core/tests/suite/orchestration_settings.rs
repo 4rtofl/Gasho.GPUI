@@ -11,7 +11,7 @@ use std::slice::from_ref;
 
 use gasho_gpui_core::state::{CLAUDE, CODEX, ClientToHub, MachineInfo, Machines, ServerInfo};
 use gasho_gpui_core::trial::orchestration::settings::{
-    Candidate, Defaults, LimitOf, ModelRef, Settings, Standing, defaults, known, name, split_tags, standing,
+    Candidate, Defaults, LimitOf, ModelRef, Settings, Standing, defaults, known, name, others, split_tags, standing,
 };
 use gasho_gpui_core::trial::orchestration::{Picks, commander};
 use serde_json::{Value, json};
@@ -300,6 +300,51 @@ fn the_models_offered_are_those_the_working_servers_can_use_by_their_names() {
     assert_eq!(name(&known, &of(CODEX, "gpt-5")), "gpt-5");
 }
 
+// 完了の条件 1, 4 and 6 of 4rtofl/Gasho.GPUI#1219: as the lists of Claude Code's models have them, and so only where no
+// working server has one over 「その他のモデル」.
+#[test]
+fn the_other_models_are_those_that_no_working_server_has_over_them() {
+    let other = |id: &str, name: &str| json!({"value": id, "displayName": name, "overflow": true});
+    let opus = json!({"value": "opus", "displayName": "Opus 5.5"});
+    let old = json!({"value": "claude-opus-4-8", "displayName": "Opus 4.8"});
+    let listing = |models: Value| machine(json!({"modelCatalog": models}));
+    let of_others = |machines: &[MachineInfo]| -> Vec<String> {
+        let others = others(machines);
+        (known(machines).into_iter().map(|k| k.of))
+            .filter(|of| others.contains(of))
+            .map(|of| of.key())
+            .collect()
+    };
+
+    let folds = listing(json!([
+        opus,
+        other("claude-opus-4-8", "Opus 4.8"),
+        other("claude-mythos-5-1", "Mythos 5.1"),
+        other("claude-mythos-5-2", "Mythos 5.2"),
+    ]));
+    // Not the newest of a family that has none over them, nor what has no such mark: an API connection, Codex.
+    let both = ["claude//claude-opus-4-8", "claude//claude-mythos-5-1"];
+    assert_eq!(of_others(from_ref(&folds)), both);
+    assert!(others(&[machine(json!({}))]).is_empty());
+
+    for lists in [json!([opus, old]), json!([old])] {
+        assert_eq!(of_others(&[folds.clone(), listing(lists.clone())]), &both[1..]);
+        assert_eq!(of_others(&[listing(lists), folds.clone()]), &both[1..]);
+    }
+    // One that cannot use it, does not list it or did not read its list yet says nothing of it.
+    let logged_out = machine(json!({
+        "agents": {"claude": {"canLaunch": true, "status": "loginRequired"}}, "modelCatalog": [opus, old]
+    }));
+    let unread = machine(json!({
+        "modelCatalog": null,
+        "orchestrationDefaults": {"models": [{"agent": "claude", "model": "claude-opus-4-8"}], "roles": []}
+    }));
+    for says_nothing in [logged_out, listing(json!([opus])), unread] {
+        assert_eq!(of_others(&[folds.clone(), says_nothing.clone()]), both);
+        assert_eq!(of_others(&[says_nothing, folds.clone()]), both);
+    }
+}
+
 /// Codex on a working server, how it is and the models it lists.
 fn codex(status: &str, models: Value) -> Value {
     json!({"agents": {"codex": {"canLaunch": true, "status": status, "models": models}}})
@@ -461,5 +506,7 @@ fn the_tags_typed_are_split_and_each_kept_once() {
         split_tags(" 高速、 調査,高速 ，、\u{3000}計画"),
         ["高速", "調査", "計画"]
     );
+    // The Arabic comma, which the field is filled in with where that is the language.
+    assert_eq!(split_tags("بحث، مراجعة ،"), ["بحث", "مراجعة"]);
     assert!(split_tags(" 、").is_empty());
 }

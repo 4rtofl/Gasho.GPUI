@@ -6,7 +6,9 @@
 // the app, in the required check fmt (.github/workflows/ci.yml):
 //   - every text is in every folder of locales/, and fills in the same names there as in Japanese
 //   - no translation is of a Japanese text changed since (locales/<tag>/translated-from.txt)
-//   - every text is asked for in src/ or crates/core/src/, and every one asked for is there
+//   - a language whose glossary lists the words it has (locales/<tag>/glossary.md) is written in those alone
+//   - every text is asked for in src/, crates/core/src/, crates/primitives/src/, crates/protocol/src/ or crates/ui-kit/src/, and
+//     every one asked for is there
 //   - no Japanese is written in them, but in the tests and in what no screen shows (not_shown! of crates/core/src/i18n.rs)
 //
 //   node scripts/check-translations.ts [--still-fits <id>]...
@@ -27,7 +29,11 @@ const SOURCE = "ja";
 /** gasho-gpui-core's sources, and the file of them that builds the texts in. */
 const CORE = "crates/core/src/";
 const BUILT_IN = `${CORE}i18n.rs`;
+const PRIMITIVES = "crates/primitives/src/";
+const PROTOCOL = "crates/protocol/src/";
+const UI_KIT = "crates/ui-kit/src/";
 const RECORD = "translated-from.txt";
+const GLOSSARY = "glossary.md";
 const RUN = "node scripts/check-translations.ts";
 
 const RECORD_HEADER = `# SPDX-FileCopyrightText: 2026 4rtofl
@@ -179,8 +185,12 @@ function close(tokens: Token[], open: number): number {
 function withoutTests(file: string, tokens: Token[]): { app: Token[]; tests: string[] } {
   const app: Token[] = [];
   const tests: string[] = [];
+  /** The modules written out in `file` that `i` is in, whose own files are in folders of their names. */
+  const inline: { name: string; end: number }[] = [];
   const attribute = (i: number) => (is(tokens[i], "#") && is(tokens[i + 1], "[") ? close(tokens, i + 1) : null);
   for (let i = 0; i < tokens.length; i++) {
+    while (inline.length > 0 && inline.at(-1)!.end <= i) inline.pop();
+    if (tokens[i].value === "mod" && tokens[i].kind === "name" && is(tokens[i + 2], "{")) inline.push({ name: tokens[i + 1].value, end: close(tokens, i + 2) });
     let end = attribute(i);
     const said = end === null ? "" : tokens.slice(i + 2, end).map((token) => token.value).join(" ");
     if (end === null || !/^(?:test$|cfg \( (?:test \)|all \( test ,))/.test(said)) {
@@ -198,7 +208,7 @@ function withoutTests(file: string, tokens: Token[]): { app: Token[]; tests: str
     if (is(tokens[i], "{")) i = close(tokens, i);
     else if (tokens[i - 2]?.value === "mod" && is(tokens[i], ";")) {
       const inside = /(?:^|\/)(?:mod|lib|main)\.rs$/.test(file) ? path.posix.dirname(file) : file.slice(0, -".rs".length);
-      tests.push(at === undefined ? path.posix.join(inside, tokens[i - 1].value) : path.posix.join(path.posix.dirname(file), at));
+      tests.push(at === undefined ? path.posix.join(inside, ...inline.map((module) => module.name), tokens[i - 1].value) : path.posix.join(path.posix.dirname(file), at));
     }
   }
   return { app, tests };
@@ -229,8 +239,20 @@ const at = (text: Text): string => `${text.file}:${text.line}`;
 
 const quoted = (text: string): string => `"${text.replace(/\s+/g, " ")}"`;
 
+/** The words in `text`, and the names in Latin letters where it is Japanese. */
+const wordsIn = (text: string): string[] => text.match(/\p{Script=Latin}+|\p{L}+/gu) ?? [];
+
+/** The words and the names the glossary of the language `tag` lists, for one that is written in those alone. */
+function listed(root: string, tag: string): Set<string> | null {
+  const lists = read(root, `locales/${tag}/${GLOSSARY}`)
+    .split(/^## /m)
+    .filter((section) => /^(?:単語|名前)\n/.test(section));
+  if (lists.length === 0) return null;
+  return new Set(lists.flatMap((list) => [...list.matchAll(/`([^`]+)`/g)].flatMap(([, words]) => wordsIn(words))));
+}
+
 /** The texts of each folder of `locales/`, by their ids, and what is wrong with their files. */
-function textsOf(root: string): { languages: Map<string, Map<string, Text>>; problems: string[] } {
+export function textsOf(root: string): { languages: Map<string, Map<string, Text>>; problems: string[] } {
   const languages = new Map<string, Map<string, Text>>();
   const problems: string[] = [];
   for (const tag of fs.readdirSync(path.join(root, "locales")).sort()) {
@@ -252,11 +274,11 @@ function textsOf(root: string): { languages: Map<string, Map<string, Text>>; pro
   return { languages, problems };
 }
 
-/** What each file of `src/` and `crates/core/src/` puts in the app. */
+/** What each file of `src/`, `crates/core/src/`, `crates/primitives/src/`, `crates/protocol/src/` and `crates/ui-kit/src/` puts in the app. */
 function sourcesOf(root: string): Map<string, Token[]> {
   const sources = new Map<string, Token[]>();
   const modules: string[] = [];
-  for (const file of fs.globSync(["src/**/*.rs", `${CORE}**/*.rs`], { cwd: root }).map(slashes).sort()) {
+  for (const file of fs.globSync(["src/**/*.rs", `${CORE}**/*.rs`, `${PRIMITIVES}**/*.rs`, `${PROTOCOL}**/*.rs`, `${UI_KIT}**/*.rs`], { cwd: root }).map(slashes).sort()) {
     const { app, tests } = withoutTests(file, readRust(read(root, file)));
     sources.set(file, app);
     modules.push(...tests);
@@ -314,23 +336,34 @@ export function check(root: string, { locked = false, stillFits = [] }: Options 
     if (without.length > 0) {
       problems.push(`${id} is not in ${without.join(", ")}: add it there (${text ? `in ${at(text)} it is ${quoted(text.source)}` : `${asked.get(id)} asks for it`})`);
     }
-    if (text && !strings.has(id)) problems.push(`${id} is asked for nowhere in src/ or ${CORE}: delete it from every language (${at(text)})`);
+    if (text && !strings.has(id)) problems.push(`${id} is asked for nowhere in src/, ${CORE}, ${PRIMITIVES}, ${PROTOCOL} or ${UI_KIT}: delete it from every language (${at(text)})`);
   }
   const built = read(root, BUILT_IN);
   for (const name of new Set([...languages.values()].flatMap((own) => [...own.values()].map((text) => path.posix.basename(text.file))))) {
     if (!built.includes(`/${name}"`)) problems.push(`locales/*/${name} is not built into the app: add it to language! in ${BUILT_IN}`);
   }
 
-  // Each translation fills in the names the Japanese does, and is of the Japanese there is now.
+  // Each translation fills in the names the Japanese does, is of the Japanese there is now, and has only the words its
+  // language is to be written in.
   const old = new Map<string, Text[]>();
   for (const [tag, own] of languages) {
     if (tag === SOURCE) continue;
     const record = `locales/${tag}/${RECORD}`;
     const lines = new Map(listOf(read(root, record)).map((line) => [line.split(" ")[0], line]));
     const now: string[] = [];
+    const words = listed(root, tag);
     for (const [id, text] of own) {
       const from = source.get(id);
       if (!from) continue;
+      if (words) {
+        const names = new Set(wordsIn(from.source));
+        // Not the names it fills in, the forms by a number, nor what is quoted for Fluent's sake.
+        const said = text.source.replace(/\$[\w-]+|\*?\[[\w.-]+\]|\{\s*"[^"]*"\s*\}/g, " ");
+        const others = [...new Set(wordsIn(said))].filter((word) => !words.has(word) && !names.has(word));
+        if (others.length > 0) {
+          problems.push(`${id} says ${others.join(", ")} in ${at(text)}, which neither locales/${tag}/${GLOSSARY} lists nor the Japanese says: ${quoted(from.source)}`);
+        }
+      }
       const lost = [...from.named].filter((name) => !text.named.has(name) || (from.shown.has(name) && !text.shown.has(name)));
       if (lost.length > 0) problems.push(`${id} leaves out ${lost.join(", ")} in ${at(text)}, which the Japanese fills in: ${quoted(from.source)}`);
       const unknown = [...text.named].filter((name) => !from.named.has(name));
@@ -350,6 +383,19 @@ export function check(root: string, { locked = false, stillFits = [] }: Options 
       `${id} is now ${quoted(source.get(id)!.source)} in Japanese, and ${translations.map(at).join(", ")} was translated from what it was before: ` +
         `translate it again, or, if it fits the new text as it is, run \`${RUN} --still-fits ${id}\``,
     );
+  }
+
+  // A space between a currency sign `$` and a placeholder must be a no-break space (U+00A0).
+  const PLAIN_SPACE_BY_DOLLAR =
+    /\{\s*\$[a-zA-Z0-9_-]+\s*\}(?: +|\{\s*" +"\s*\})\$(?![0-9{])|\$(?: +|\{\s*" +"\s*\})\{\s*\$[a-zA-Z0-9_-]+\s*\}/;
+  for (const [, own] of languages) {
+    for (const [id, text] of own) {
+      if (PLAIN_SPACE_BY_DOLLAR.test(text.source)) {
+        problems.push(
+          `${id} has a plain space between a number placeholder and "$" in ${at(text)}: use a no-break space (U+00A0) instead`,
+        );
+      }
+    }
   }
 
   // No Japanese is in the source.

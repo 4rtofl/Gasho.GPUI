@@ -7,8 +7,8 @@
 
 use crate::i18n;
 use crate::state::{
-    AgentAccount, CLAUDE, ClientToHub, CommandResult, MachineInfo, Machines, OTHER_AGENTS, QWEN, agent_login_command,
-    agent_name,
+    AgentAccount, CLAUDE, ClientToHub, CommandResult, MachineAgents as _, MachineInfo, Machines, OTHER_AGENTS, QWEN,
+    agent_login_command, agent_name,
 };
 
 pub fn offers_agent_choice(machine: &MachineInfo) -> bool {
@@ -156,7 +156,7 @@ impl Launch {
     }
 
     /// The launch, `trust` only when the person agreed to trust the folder, on its working server of `machines` (whether
-    /// it asks for tables: [`crate::trial::asks_for_tables`]).
+    /// it asks for tables and cards: [`crate::trial::asks_for_tables`], [`crate::trial::asks_for_g2rusl`]).
     pub fn message(&self, request_id: &str, trust: bool, machines: &Machines) -> ClientToHub {
         let machine = machines.list.iter().find(|m| m.id == self.machine);
         ClientToHub::SessionLaunch {
@@ -171,6 +171,7 @@ impl Launch {
             profile: None,
             account: self.account.clone(),
             tables: crate::trial::asks_for_tables(machine),
+            g2rusl: crate::trial::asks_for_g2rusl(machine),
             orchestration: self.orchestration.is_some(),
         }
     }

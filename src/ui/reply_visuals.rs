@@ -30,7 +30,8 @@ use super::detail::place;
 use super::focus_ring::FocusRingExt;
 use super::fonts::{mono_text, sans};
 use super::icons::icon;
-use super::markdown_view::{Md, Reply, figure_table};
+use super::markdown_view::{Md, Reply, figure_data, figure_table};
+use super::reading;
 use super::tab_stops::{BUTTON_KEYS, act};
 use super::theme::*;
 
@@ -153,14 +154,18 @@ pub(super) fn figure(
                     .child(said(md, &path, Kind::Paragraph, format!("{key}-caption"), caption))
             }))
     });
+    // As the text of a reply, a figure with no words read from the right starts at the left on every screen. What Gasho
+    // says under it goes as the screens do.
+    let from_left = i18n::reads_right_to_left() && !reading::has_right_to_left(&visual.json);
     let body = match body::draw(key, spec, md, reply, &path) {
         // Its controls take the focus themselves: the keys stay on them, and Tab brings the figure into view.
         Some(body) => {
+            let body = if from_left { body } else { reading::keys_along(body) };
             let id = SharedString::from(format!("{key}-figure"));
             let figure = reply.detail.figures.stop(id.clone(), md.cx);
             (figure.around(div().id(id)).min_w_0().flex().flex_col().child(body)).into_any_element()
         }
-        None => figure_table(&format!("{key}-part"), &visual.table, md.picks, &path).into_any_element(),
+        None => figure_table(&format!("{key}-part"), &figure_data(&visual.table), md.picks, &path).into_any_element(),
     };
     let part = div().min_w_0().flex().flex_col().children(header).child(body);
     let part = if layout.surface {
@@ -172,6 +177,13 @@ pub(super) fn figure(
             .shadow(tile_shadow())
     } else {
         part
+    };
+    let as_its_words = |drawn: AnyElement| {
+        if from_left {
+            reading::left_to_right(drawn)
+        } else {
+            drawn
+        }
     };
     let open = reply.detail.toggled.contains(&table_key(key));
     let caption = div()
@@ -254,20 +266,21 @@ pub(super) fn figure(
         .min_w_0()
         .flex()
         .flex_col()
-        .child(part)
+        .child(as_its_words(part.into_any_element()))
         .child(caption)
         .when(open, |figure| {
-            figure.child(
-                figure_table(&format!("{key}-shown"), &visual.table, md.picks, &path)
+            figure.child(as_its_words(
+                figure_table(&format!("{key}-shown"), &figure_data(&visual.table), md.picks, &path)
                     .debug_selector(|| "figure-shown-table".to_owned())
-                    .mt(px(8.)),
-            )
+                    .mt(px(8.))
+                    .into_any_element(),
+            ))
         })
         .into_any_element()
 }
 
 /// `text`, a text of a figure in a box of its own, `key`, of `kind`, in `path`, to be picked from.
-fn said(md: &Md, path: &Path, kind: Kind, key: String, text: impl Into<SharedString>) -> AnyElement {
+pub(super) fn said(md: &Md, path: &Path, kind: Kind, key: String, text: impl Into<SharedString>) -> AnyElement {
     let (key, text) = (SharedString::from(key), text.into());
     let mark = Mark::new(key.clone(), text.clone(), path.inside(key, kind), Copied::Drawn);
     md.piece(StyledText::new(text), mark)
@@ -277,7 +290,7 @@ fn said(md: &Md, path: &Path, kind: Kind, key: String, text: impl Into<SharedStr
 /// says (`h-7 gap-1 rounded-md px-2 text-[11.5px]`), muted, lit under the pointer (`hover:bg-surface-hover
 /// hover:text-foreground`, `transition-colors`), ringed while the keys brought the focus to it (`focus-visible:ring-2
 /// focus-visible:ring-ring`); pressed with a click, Enter or Space.
-fn action<F>(
+pub(super) fn action<F>(
     (id, selector): (String, &'static str),
     (mark, mark_color): (&'static str, Option<Hsla>),
     label: SharedString,
@@ -443,9 +456,11 @@ pub(super) fn not_drawn(key: &str, read: &Read, code: &str, md: &Md, reply: &Rep
         .text_size(px(12.5))
         .child(heading)
         .child(reasons)
-        .children(
-            (read.loose.as_ref()).map(|table| figure_table(key, table, md.picks, &inside).mt(px(10.)).bg(BACKGROUND())),
-        )
+        .children((read.loose.as_ref()).map(|table| {
+            figure_table(key, &figure_data(table), md.picks, &inside)
+                .mt(px(10.))
+                .bg(BACKGROUND())
+        }))
         .child(source(key, code, md, reply, path))
         .into_any_element()
 }

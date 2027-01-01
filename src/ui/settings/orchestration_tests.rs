@@ -39,7 +39,7 @@ fn window(app: &mut TestAppContext, server: Value, defaults: bool) -> (Entity<Ro
         live.machines.server = Some(serde_json::from_value(server).unwrap());
         live.machines.list = serde_json::from_value(json!([machine])).unwrap();
         root.go(Route::Settings, cx);
-        root.settings.nav.show(Category::Orchestration);
+        root.change_settings(cx, |settings| settings.nav.show(Category::Orchestration));
         root
     });
     cx.update(|_, cx| set_motion_reduced(cx, true));
@@ -93,13 +93,20 @@ fn gasho_s_settings_have_no_orchestration() {
         let Screen::Connected(live) = &root.screen else {
             unreachable!()
         };
-        let rows = super::nav::categories(live, root.chat_text_size, &root.notify, root.ctrl_enter_send);
+        let rows = super::nav::categories(
+            live,
+            root.chat_text_size,
+            &root.notify,
+            root.ctrl_enter_send,
+            super::super::trial::language_summary_of(root),
+        );
         assert!(rows.iter().all(|row| row.id != Category::Orchestration));
     });
 }
 
 #[cfg(feature = "canary")]
 mod canary {
+    use gasho_gpui::state::MachineInfo;
     use gasho_gpui::trial::orchestration::settings::Settings;
     use gpui::{Bounds, EntityInputHandler as _, Focusable as _, Modifiers, MouseButton, Pixels, Point, point};
 
@@ -123,7 +130,7 @@ mod canary {
     /// What is in the category is pressed, scrolled to first: the settings are not as high as all it holds.
     fn press(root: &Entity<Root>, cx: &mut VisualTestContext, selector: &str) {
         let bounds = place(cx, selector);
-        root.update(cx, |root, _| reveal(bounds, [&root.settings.scroll]));
+        root.update(cx, |root, cx| reveal(bounds, [&root.settings_page(cx).scroll]));
         settle(root, cx);
         press_in_view(root, cx, selector);
     }
@@ -188,7 +195,7 @@ mod canary {
 
     fn type_in(root: &Entity<Root>, cx: &mut VisualTestContext, field: usize, text: &str) {
         root.update(cx, |root, cx| {
-            let field = (root.settings.orchestration.fields().nth(field)).expect("a field to type in");
+            let field = (root.settings_page(cx).orchestration.fields().nth(field)).expect("a field to type in");
             field.clone().update(cx, |field, cx| field.set_text(text, cx));
         });
         settle(root, cx);
@@ -481,8 +488,8 @@ mod canary {
         let sent = next();
         answer(&root, cx, &sent, json!({"ok": false, "error": "役割が多すぎます。"}));
         let error = |root: &Entity<Root>, cx: &mut VisualTestContext| {
-            root.read_with(cx, |root, _| {
-                root.settings
+            root.read_with(cx, |root, cx| {
+                root.settings_page(cx)
                     .orchestration
                     .error
                     .clone()
@@ -500,7 +507,7 @@ mod canary {
 
         // The connection goes before the answer, and what is changed without one is not sent.
         root.update(cx, |root, cx| {
-            root.settings.connection_lost();
+            root.change_settings(cx, |settings| settings.connection_lost());
             let Screen::Connected(live) = &mut root.screen else {
                 unreachable!()
             };
@@ -593,6 +600,215 @@ mod canary {
         // Folded, it still takes the role.
         press(&root, cx, ROLE);
         assert!(drawn(cx, "orchestration-takes-設計-codex//gpt-6.3-astra"));
+    }
+
+    const OTHERS: &str = "orchestration-other-models";
+
+    fn change_machine(root: &Entity<Root>, cx: &mut VisualTestContext, change: impl FnOnce(&mut MachineInfo)) {
+        root.update(cx, |root, _| {
+            let Screen::Connected(live) = &mut root.screen else {
+                unreachable!("the tests' window is connected")
+            };
+            change(&mut live.machines.list[0]);
+        });
+        settle(root, cx);
+    }
+
+    /// Claude Code lists `more` too, by their ids and names, among its other models.
+    fn with_others(root: &Entity<Root>, cx: &mut VisualTestContext, more: &[(&str, &str)]) {
+        let more = more.iter().map(|(id, name)| {
+            let model = json!({"value": id, "displayName": name, "overflow": true});
+            serde_json::from_value(model).unwrap()
+        });
+        change_machine(root, cx, |machine| {
+            machine.model_catalog.get_or_insert_default().extend(more);
+        });
+    }
+
+    /// Whether the model `id` of Claude Code is in the list of what the models are good at.
+    fn listed(cx: &mut VisualTestContext, id: &str) -> bool {
+        drawn(cx, format!("orchestration-model-claude//{id}").leak())
+    }
+
+    /// How many models 「その他のモデル」 says it has: none where it is not there.
+    fn others(cx: &mut VisualTestContext) -> Option<usize> {
+        (1..10).find(|count| drawn(cx, format!("{OTHERS}-{count}").leak()))
+    }
+
+    // 完了の条件 1 and 2 of 4rtofl/Gasho.GPUI#1219.
+    #[test]
+    fn the_other_models_are_folded_and_come_and_go_by_a_click_and_by_the_keys() {
+        let mut app = TestAppContext::single();
+        let (root, cx) = window(&mut app, json!({"orchestration": {}}), true);
+        let folded = ["claude-opus-5", "claude-opus-4-8", "fable"];
+        with_others(&root, cx, &[(folded[0], "Opus 5"), (folded[1], "Opus 4.8")]);
+        let open = |cx: &mut VisualTestContext| {
+            assert!(listed(cx, "opus") && listed(cx, "haiku"), "these always are");
+            assert_eq!(others(cx), Some(3), "Fable, which is not listed, among them");
+            let shown = folded.map(|id| listed(cx, id));
+            assert!(shown.iter().all(|one| *one == shown[0]), "all or none: {shown:?}");
+            shown[0]
+        };
+        assert!(!open(cx));
+        press(&root, cx, OTHERS);
+        assert!(open(cx));
+        assert!(
+            place(cx, OTHERS).bottom() <= place(cx, "orchestration-model-claude//claude-opus-5").top(),
+            "under it"
+        );
+        press(&root, cx, OTHERS);
+        assert!(!open(cx));
+
+        cx.update(|window, cx| {
+            let stops = &root.read(cx).settings_page(cx).stops;
+            let before = stops.get("orchestration-edit-codex//gpt-6.3-astra", cx);
+            window.focus(&before, cx);
+        });
+        tab_until(&root, cx, |at| at == format!("settings:{OTHERS}"));
+        for (key, opens) in [("enter", true), ("enter", false), ("space", true), ("space", false)] {
+            press_and_let_go(&root, cx, key);
+            settle(&root, cx);
+            assert_eq!(open(cx), opens, "{key}");
+            assert_eq!(at(&root, cx), format!("settings:{OTHERS}"), "the keys stay on it");
+        }
+    }
+
+    // 完了の条件 3 of 4rtofl/Gasho.GPUI#1219: the roles as they are now, what is set over what is built in.
+    #[test]
+    fn another_model_that_was_written_of_or_takes_a_role_is_not_folded() {
+        let one = |model: &str| json!({"agent": "claude", "model": model});
+        let set = json!({
+            "models": [{"agent": "claude", "model": "claude-opus-5", "tags": ["高速"], "note": ""}],
+            "roles": [{"name": "実装", "candidates": [one("claude-opus-4-8")]}]
+        });
+        let mut app = TestAppContext::single();
+        let (root, cx) = window(&mut app, json!({"orchestration": set}), true);
+        change_machine(&root, cx, |machine| {
+            let roles = &mut machine.orchestration_defaults.as_mut().unwrap().roles;
+            for (role, model) in roles.iter_mut().zip(["claude-opus-4-7", "claude-opus-4-6"]) {
+                role.candidates.push(serde_json::from_value(one(model)).unwrap());
+            }
+        });
+        let more = [
+            ("claude-opus-5", "Opus 5"),
+            ("claude-opus-4-8", "Opus 4.8"),
+            ("claude-opus-4-7", "Opus 4.7"),
+            ("claude-opus-4-6", "Opus 4.6"),
+        ];
+        with_others(&root, cx, &more);
+        assert!(listed(cx, "claude-opus-5"), "written of");
+        assert!(listed(cx, "claude-opus-4-8"), "set to take 実装");
+        assert!(listed(cx, "claude-opus-4-7"), "built in to take 設計");
+        assert!(!listed(cx, "claude-opus-4-6"), "no longer to take 実装");
+        assert_eq!(others(cx), Some(2), "with Fable");
+    }
+
+    // 完了の条件 4 of 4rtofl/Gasho.GPUI#1219.
+    #[test]
+    fn the_newest_of_a_family_of_other_models_alone_is_not_folded() {
+        let mut app = TestAppContext::single();
+        let (root, cx) = window(&mut app, json!({"orchestration": {}}), true);
+        let mythos = [("claude-mythos-5-1", "Mythos 5.1"), ("claude-mythos-5-2", "Mythos 5.2")];
+        with_others(&root, cx, &mythos);
+        assert!(listed(cx, "claude-mythos-5-2") && !listed(cx, "claude-mythos-5-1"));
+        assert_eq!(others(cx), Some(2), "with Fable");
+    }
+
+    // 完了の条件 5 of 4rtofl/Gasho.GPUI#1219.
+    #[test]
+    fn a_model_that_cannot_be_used_is_folded_with_the_others_unless_it_was_written_of() {
+        let set = json!({
+            "models": [{"agent": "claude", "model": "claude-opus-3", "tags": ["高速"], "note": ""}],
+            // Which does not keep one that cannot be used out of them.
+            "roles": [{"name": "実装", "candidates": [{"agent": "claude", "model": "fable"}]}]
+        });
+        let mut app = TestAppContext::single();
+        let (root, cx) = window(&mut app, json!({"orchestration": set}), true);
+        with_others(&root, cx, &[("claude-opus-5", "Opus 5")]);
+        let why =
+            |cx: &mut VisualTestContext, id: &str| drawn(cx, format!("orchestration-model-why-claude//{id}").leak());
+        assert!(listed(cx, "claude-opus-3") && why(cx, "claude-opus-3"));
+        assert!(!listed(cx, "fable") && !listed(cx, "claude-opus-5"));
+        assert_eq!(others(cx), Some(2), "both in the one fold");
+        press(&root, cx, OTHERS);
+        assert!(listed(cx, "fable") && why(cx, "fable"));
+        assert!(listed(cx, "claude-opus-5") && !why(cx, "claude-opus-5"));
+    }
+
+    // 完了の条件 6 of 4rtofl/Gasho.GPUI#1219.
+    #[test]
+    fn with_no_model_to_fold_there_is_no_row_of_the_others() {
+        let mut app = TestAppContext::single();
+        let (root, cx) = window(&mut app, json!({"orchestration": {}}), true);
+        assert_eq!(others(cx), Some(1), "Fable");
+        change_machine(&root, cx, |machine| {
+            let fable = json!({"value": "fable", "displayName": "Fable 5.2"});
+            let catalog = machine.model_catalog.as_mut().expect("Claude Code's models");
+            catalog.push(serde_json::from_value(fable).unwrap());
+            let older = json!({"id": "gpt-5", "name": "GPT-5", "efforts": []});
+            let codex = machine.agents.get_mut("codex").expect("Codex");
+            codex.models.push(serde_json::from_value(older).unwrap());
+        });
+        assert!(!drawn(cx, OTHERS) && others(cx).is_none());
+        assert!(["opus", "haiku", "fable"].into_iter().all(|id| listed(cx, id)));
+        assert!(drawn(cx, "orchestration-model-codex//gpt-6.3-astra"));
+        assert!(drawn(cx, "orchestration-model-codex//gpt-5"));
+    }
+
+    // 完了の条件 7 of 4rtofl/Gasho.GPUI#1219.
+    #[test]
+    fn what_a_folded_model_is_good_at_is_written_and_kept() {
+        let mut app = TestAppContext::single();
+        let (root, cx, next) = connected(&mut app, json!({}));
+        with_others(&root, cx, &[("claude-opus-4-8", "Opus 4.8")]);
+        press(&root, cx, OTHERS);
+        press(&root, cx, "orchestration-edit-claude//claude-opus-4-8");
+        type_in(&root, cx, 0, "高速");
+        type_in(&root, cx, 1, "下調べに");
+        press(&root, cx, "orchestration-model-save");
+        let sent = next();
+        let opus = json!({"agent": "claude", "model": "claude-opus-4-8", "tags": ["高速"], "note": "下調べに"});
+        assert_eq!(sent["settings"], json!({"models": [opus]}));
+        keep(&root, cx, &sent);
+        press(&root, cx, OTHERS);
+        assert!(!listed(cx, "fable"), "folded again");
+        assert!(listed(cx, "claude-opus-4-8"), "written of");
+    }
+
+    // What is being written of a model is not lost from sight as its row comes to be folded: no role is its any more, or
+    // the others are folded.
+    #[test]
+    fn the_fields_of_a_model_stay_while_it_comes_to_be_folded() {
+        let one = |model: &str| json!({"agent": "claude", "model": model});
+        let set = json!({"roles": [{"name": "実装", "candidates": [one("opus"), one("claude-opus-4-8")]}]});
+        let mut app = TestAppContext::single();
+        let (root, cx, next) = connected(&mut app, set);
+        with_others(
+            &root,
+            cx,
+            &[("claude-opus-4-8", "Opus 4.8"), ("claude-opus-5", "Opus 5")],
+        );
+        let edits = "orchestration-edit-claude//claude-opus-4-8";
+        let written = |root: &Entity<Root>, cx: &mut VisualTestContext| {
+            assert!(drawn(cx, "orchestration-model-save"));
+            root.read_with(cx, |root, cx| {
+                let tags = root.settings_page(cx).orchestration.fields().next();
+                tags.expect("its fields").read(cx).text().to_owned()
+            })
+        };
+        press(&root, cx, edits);
+        type_in(&root, cx, 0, "書きかけ");
+        press(&root, cx, "orchestration-role-実装");
+        press(&root, cx, "orchestration-remove-claude//claude-opus-4-8");
+        next();
+        assert_eq!(written(&root, cx), "書きかけ");
+        for shows_others in [true, false] {
+            press(&root, cx, OTHERS);
+            assert_eq!(listed(cx, "claude-opus-5"), shows_others);
+            assert_eq!(written(&root, cx), "書きかけ");
+        }
+        press(&root, cx, "orchestration-model-dismiss");
+        assert!(!listed(cx, "claude-opus-4-8"), "then it is folded");
     }
 
     const WORKER_LIMIT: &str = "orchestration-limit-worker";
@@ -733,14 +949,22 @@ mod canary {
             settle(&root, cx);
         };
         let focused = |cx: &mut VisualTestContext| {
-            cx.update(|window, cx| root.read(cx).settings.stops.focused_id(window).map(String::from))
+            cx.update(|window, cx| {
+                root.read(cx)
+                    .settings_page(cx)
+                    .stops
+                    .focused_id(window)
+                    .map(String::from)
+            })
         };
         for (opens, form) in [
             ("orchestration-new-role", "orchestration-new-role-add"),
             ("orchestration-edit-claude//opus", "orchestration-model-save"),
         ] {
             press(&root, cx, opens);
-            let field = root.read_with(cx, |root, _| root.settings.orchestration.fields().next().cloned());
+            let field = root.read_with(cx, |root, cx| {
+                root.settings_page(cx).orchestration.fields().next().cloned()
+            });
             let field = field.expect("a field");
             cx.update(|window, cx| {
                 field.update(cx, |field, cx| {
@@ -780,8 +1004,8 @@ mod canary {
         // From the role's name, not round to it: the search field on the way says its Tab as an event, which the tests'
         // window does not hear.
         cx.update(|window, cx| {
-            let name =
-                (root.read(cx).settings.orchestration.fields().next()).map(|name| name.read(cx).focus_handle(cx));
+            let name = (root.read(cx).settings_page(cx).orchestration.fields().next())
+                .map(|name| name.read(cx).focus_handle(cx));
             window.focus(&name.expect("the role's name"), cx);
         });
         redraw(&root, cx);
@@ -790,7 +1014,7 @@ mod canary {
                 cx.simulate_keystrokes("tab");
                 redraw(&root, cx);
                 cx.update(|window, cx| {
-                    let mut fields = root.read(cx).settings.orchestration.fields();
+                    let mut fields = root.read(cx).settings_page(cx).orchestration.fields();
                     fields.position(|field| field.read(cx).focus_handle(cx).is_focused(window))
                 })
             })
@@ -817,7 +1041,7 @@ mod canary {
         });
         root.update(cx, |root, cx| {
             root.go(Route::Settings, cx);
-            root.settings.nav.show(Category::Orchestration);
+            root.change_settings(cx, |settings| settings.nav.show(Category::Orchestration));
         });
         settle(&root, cx);
         press(&root, cx, "orchestration-new-role");
@@ -825,7 +1049,12 @@ mod canary {
         cx.simulate_input("翻訳");
         settle(&root, cx);
         let written = root.read_with(cx, |root, cx| {
-            let name = root.settings.orchestration.fields().next().expect("the role's name");
+            let name = root
+                .settings_page(cx)
+                .orchestration
+                .fields()
+                .next()
+                .expect("the role's name");
             name.read(cx).text().to_owned()
         });
         assert_eq!(written, "翻訳");
@@ -847,7 +1076,7 @@ mod canary {
             press(&root, cx, opens);
         }
         cx.update(|window, cx| {
-            let settings = &root.read(cx).settings;
+            let settings = root.read(cx).settings_page(cx);
             settings.scroll.set_offset(Point::default());
             let first = settings.stops.get("orchestration-commander", cx);
             window.focus(&first, cx);
@@ -865,7 +1094,7 @@ mod canary {
             redraw(&root, cx);
             redraw(&root, cx);
             let at = cx.update(|window, cx| {
-                let settings = &root.read(cx).settings;
+                let settings = root.read(cx).settings_page(cx);
                 let field = (settings.orchestration.fields())
                     .position(|field| field.read(cx).focus_handle(cx).is_focused(window));
                 (field.map(|i| fields[i].to_owned())).or_else(|| settings.stops.focused_id(window).map(String::from))
@@ -902,7 +1131,7 @@ mod canary {
             assert!(!drawn(cx, "settings-modal"), "after {after}");
             root.update(cx, |root, cx| {
                 root.go(Route::Settings, cx);
-                root.settings.nav.show(Category::Orchestration);
+                root.change_settings(cx, |settings| settings.nav.show(Category::Orchestration));
             });
             settle(&root, cx);
         };

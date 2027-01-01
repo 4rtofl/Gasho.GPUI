@@ -28,6 +28,7 @@ use super::anim::{self, HoverColors, HoverColorsExt, Hovered, Slots};
 use super::focus_ring::watch_pointer;
 use super::icons::icon;
 use super::input::{InputEvent, Placeholder, TextInput};
+use super::reading;
 use super::scrollbar::ScrollbarsExt;
 use super::tab_stops::{Stops, focusable};
 use super::theme::{
@@ -37,6 +38,11 @@ use super::theme::{
 use super::{Link, Live, Root, Route, Screen, sidebar, tooltip, window_controls};
 
 pub(super) mod unified;
+mod view;
+#[cfg(all(test, target_os = "linux"))]
+mod view_tests;
+
+pub(super) use view::AccountsView;
 
 /// The agents whose accounts the list shows without unified-accounts (whose usage is read), in its order.
 const AGENTS: [&str; 2] = [CLAUDE, CODEX];
@@ -47,6 +53,7 @@ pub(super) fn unified() -> bool {
     gasho_gpui::trial::UNIFIED_ACCOUNTS
 }
 
+/// What the accounts keep and show, on their screen ([`AccountsView`]) and beside the button.
 #[derive(Default)]
 pub(super) struct Accounts {
     /// Whether the list is open beside the sidebar's アカウント button.
@@ -107,12 +114,6 @@ enum Operation {
         name: String,
         provider: Option<unified::Provider>,
     },
-    /// Sets whether Claude Code's account is in the Cyber Verification Program (`account.cvp.set`).
-    Cvp {
-        account: String,
-        name: String,
-        enabled: bool,
-    },
 }
 
 impl Operation {
@@ -122,7 +123,7 @@ impl Operation {
             Self::Start(_) => 25,
             Self::Code(_) => 45,
             Self::Switch { .. } => 75,
-            Self::Logout { .. } | Self::Cancel(_) | Self::Cvp { .. } => 30,
+            Self::Logout { .. } | Self::Cancel(_) => 30,
         })
     }
 }
@@ -232,10 +233,6 @@ impl AgentUi {
             }
             Operation::Logout { name, api: true, .. } => named("accounts-removed", name),
             Operation::Logout { name, .. } => named("accounts-logged-out", name),
-            Operation::Cvp {
-                name, enabled: true, ..
-            } => named("accounts-cvp-on", name),
-            Operation::Cvp { name, .. } => named("accounts-cvp-off", name),
             Operation::Switch { name, provider, .. } => {
                 let name = ("name", name.into());
                 let provider = provider.map(|provider| ("provider", provider.name().into()));
@@ -302,6 +299,13 @@ impl Accounts {
             || self
                 .inputs()
                 .any(|field| field.read(cx).focus_handle(cx).is_focused(window))
+    }
+
+    /// What takes the keys as the button that has them goes with what it is asked in ([`asked_place`]).
+    pub(super) fn around_asked(&self, window: &Window, cx: &App) -> Option<FocusHandle> {
+        let id = self.stops.focused_id(window)?;
+        let row = id.strip_suffix("/dismiss").or_else(|| id.strip_suffix("/confirm"))?;
+        Some(self.stops.get(asked_id(row), cx))
     }
 
     /// Closes the list beside the button.
@@ -372,33 +376,100 @@ impl Accounts {
         }
     }
 
-    pub fn prepare_inputs(&mut self, cx: &mut Context<Root>) {
-        if !self.shown() {
-            return;
-        }
-        for (machine, agents) in &mut self.machines {
-            for (&agent, row) in agents {
-                if let Some(login) = &row.login
-                    && login.info.needs_code
-                    && row.code.is_none()
-                {
-                    let field = cx.new(|cx| {
-                        TextInput::new(false, "", Placeholder::Text("accounts-code"), cx)
-                            .small_code()
-                            .pass_tab()
-                    });
-                    let machine = machine.clone();
-                    let id = login.info.login_id.clone();
-                    let submit = cx.subscribe(&field, move |root, _, event, cx| {
-                        if matches!(event, InputEvent::Submit) {
-                            root.send_account(&machine, agent, Operation::Code(id.clone()), cx);
-                        }
-                    });
-                    cx.observe(&field, |_, _, cx| cx.notify()).detach();
-                    row.code = Some(CodeInput { field, _submit: submit });
-                }
+    /// Sends `operation` as the request `id`, unless one it waits behind is not answered yet: how long its answer is
+    /// waited for, once it is sent.
+    fn send(
+        &mut self,
+        live: &Live,
+        id: String,
+        machine: &str,
+        agent: &'static str,
+        operation: Operation,
+        cx: &App,
+    ) -> Option<Duration> {
+        let rows = self.machines.entry(machine.to_owned()).or_default();
+        if unified() {
+            if rows.values().any(|row| row.pending.is_some()) {
+                return None;
+            }
+            for row in rows.values_mut() {
+                row.notice = None;
             }
         }
+        let row = rows.entry(agent).or_default();
+        if row.pending.is_some() {
+            return None;
+        }
+
+        let request_id = id.clone();
+        let target = machine.to_owned();
+        let message = match &operation {
+            Operation::Start(_) => ClientToHub::AccountLoginStart {
+                request_id,
+                machine: target,
+                agent,
+            },
+            Operation::Code(login_id) => {
+                let field = row.code.as_ref()?;
+                let field = field.field.read(cx);
+                let code = field.text().trim();
+                if code.is_empty() || field.is_composing() {
+                    return None;
+                }
+                ClientToHub::AccountLoginCode {
+                    request_id,
+                    machine: target,
+                    login_id: login_id.clone(),
+                    code: code.to_owned(),
+                }
+            }
+            Operation::Cancel(login_id) => ClientToHub::AccountLoginCancel {
+                request_id,
+                machine: target,
+                login_id: login_id.clone(),
+            },
+            Operation::Logout { account, in_use, .. } => ClientToHub::AccountLogout {
+                request_id,
+                machine: target,
+                agent,
+                account: account.clone(),
+                force: (!in_use.is_empty()).then_some(true),
+            },
+            Operation::Switch { account, .. } => ClientToHub::AccountDefaultSet {
+                request_id,
+                machine: target,
+                agent,
+                account: account.clone(),
+            },
+        };
+        row.confirm = None;
+        row.notice = None;
+        row.code_error = None;
+        if let Err(error) = live.send(&message) {
+            row.notice = Some(Err(error.to_string()));
+            return None;
+        }
+        let wait = operation.timeout();
+        // The code stays in its field until it worked: a wrong one is put right and sent again.
+        row.pending = Some((id, operation));
+        Some(wait)
+    }
+
+    /// The logins shown that take a code and have no field for it yet: of which working server and agent, and their id.
+    fn codes_without_field(&self) -> Vec<(String, &'static str, String)> {
+        if !self.shown() {
+            return vec![];
+        }
+        let rows = self
+            .machines
+            .iter()
+            .flat_map(|(machine, agents)| agents.iter().map(move |(&agent, row)| (machine, agent, row)));
+        rows.filter(|(_, _, row)| row.code.is_none())
+            .filter_map(|(machine, agent, row)| {
+                let info = &row.login.as_ref()?.info;
+                info.needs_code.then(|| (machine.clone(), agent, info.login_id.clone()))
+            })
+            .collect()
     }
 }
 
@@ -503,7 +574,7 @@ pub(super) fn account_name(account: &AgentAccount) -> Cow<'_, str> {
 /// `accountChoiceName`).
 pub(super) fn account_choice_name(account: &AgentAccount) -> String {
     match &account.api {
-        Some(api) => format!("{} · {}", api.name, api.model),
+        Some(api) => i18n::in_a_row([&api.name, &api.model]),
         None => account_name(account).into_owned(),
     }
 }
@@ -521,75 +592,127 @@ fn codex_turns(machine: &MachineInfo, agent: &str) -> usize {
 }
 
 impl Root {
+    /// What the accounts keep.
+    pub(super) fn accounts_page<'a>(&self, cx: &'a App) -> &'a Accounts {
+        &self.accounts.read(cx).page
+    }
+
+    /// `change` of what the accounts keep, which by itself draws nothing again ([`Self::accounts_changed`]).
+    pub(super) fn change_accounts<T>(&self, cx: &mut App, change: impl FnOnce(&mut Accounts) -> T) -> T {
+        self.accounts.update(cx, |accounts, _| change(&mut accounts.page))
+    }
+
+    /// What the accounts keep changed, and is drawn again where it shows, if it does: on their screen, or beside the
+    /// button.
+    fn accounts_changed(&self, cx: &mut Context<Self>) {
+        let accounts = self.accounts_page(cx);
+        let (page, open) = (accounts.page, accounts.open);
+        if page {
+            self.accounts.update(cx, |_, cx| cx.notify());
+        }
+        if open {
+            self.parts.redraw_overlays(cx);
+        }
+    }
+
     pub(super) fn toggle_accounts(&mut self, cx: &mut Context<Self>) {
-        if self.accounts.open {
+        let accounts = self.accounts_page(cx);
+        if accounts.open {
             self.close_accounts(cx);
-        } else if !self.accounts.page {
-            self.accounts.open = true;
-            if let Screen::Connected(live) = &mut self.screen {
-                self.accounts.usage_read = None;
-                if self.accounts.usage_to_read(&live.machines) {
-                    live.read_account_usage(None);
-                }
-            }
+        } else if !accounts.page {
+            self.change_accounts(cx, |accounts| {
+                accounts.open = true;
+                accounts.usage_read = None;
+            });
+            self.read_accounts_usage(cx);
             cx.notify();
         }
     }
 
     pub(super) fn close_accounts(&mut self, cx: &mut Context<Self>) {
-        self.accounts.close();
+        self.change_accounts(cx, Accounts::close);
         cx.notify();
+    }
+
+    /// Asks for the usage of the accounts shown, unless it was asked for since they changed.
+    fn read_accounts_usage(&mut self, cx: &mut Context<Self>) {
+        if let Screen::Connected(live) = &mut self.screen
+            && self
+                .accounts
+                .update(cx, |accounts, _| accounts.page.usage_to_read(&live.machines))
+        {
+            live.read_account_usage(None);
+        }
+    }
+
+    /// Gives each login shown that takes a code its field, as the window is drawn.
+    pub(super) fn prepare_account_codes(&mut self, cx: &mut Context<Self>) {
+        for (machine, agent, login) in self.accounts_page(cx).codes_without_field() {
+            let field = cx.new(|cx| {
+                TextInput::new(false, "", Placeholder::Text("accounts-code"), cx)
+                    .small_code()
+                    .pass_tab()
+            });
+            let submit = cx.subscribe(&field, {
+                let machine = machine.clone();
+                move |root, _, event, cx| {
+                    if matches!(event, InputEvent::Submit) {
+                        root.send_account(&machine, agent, Operation::Code(login.clone()), cx);
+                    }
+                }
+            });
+            self.change_accounts(cx, |accounts| {
+                let row = accounts.machines.entry(machine).or_default().entry(agent).or_default();
+                row.code = Some(CodeInput { field, _submit: submit });
+            });
+        }
     }
 
     /// Follows whether the accounts' screen is shown, as the window is drawn: shown, the usage of the accounts is read,
     /// as it is as the list opens beside the button; left, what it said and asked goes.
-    pub(super) fn sync_accounts_page(&mut self) {
-        let live = match &mut self.screen {
-            Screen::Connected(live) => Some(live),
-            _ => None,
-        };
-        let page = live.as_ref().is_some_and(|live| live.route == Route::Accounts);
-        if self.accounts.page == page {
+    pub(super) fn sync_accounts_page(&mut self, cx: &mut Context<Self>) {
+        let page = matches!(&self.screen, Screen::Connected(live) if live.route == Route::Accounts);
+        if self.accounts_page(cx).page == page {
             return;
         }
-        self.accounts.page = page;
-        match live {
-            Some(live) if page => {
+        self.change_accounts(cx, |accounts| {
+            accounts.page = page;
+            if page {
                 // The list beside the button closes: the screen has it.
-                self.accounts.open = false;
-                if self.accounts.usage_to_read(&live.machines) {
-                    live.read_account_usage(None);
-                }
+                accounts.open = false;
+            } else {
+                accounts.leave();
             }
-            _ => self.accounts.leave(),
+        });
+        if page {
+            self.read_accounts_usage(cx);
         }
     }
 
     fn confirm_account(&mut self, machine: &str, agent: &'static str, operation: Operation, cx: &mut Context<Self>) {
-        let rows = self.accounts.machines.entry(machine.to_owned()).or_default();
-        // The one list asks one thing at a time, and says what was done in one place.
-        if unified() {
-            for row in rows.values_mut() {
-                row.confirm = None;
-                row.notice = None;
+        self.change_accounts(cx, |accounts| {
+            let rows = accounts.machines.entry(machine.to_owned()).or_default();
+            // The one list asks one thing at a time, and says what was done in one place.
+            if unified() {
+                for row in rows.values_mut() {
+                    row.confirm = None;
+                    row.notice = None;
+                }
             }
-        }
-        let row = rows.entry(agent).or_default();
-        row.confirm = Some(operation);
-        row.notice = None;
-        cx.notify();
+            let row = rows.entry(agent).or_default();
+            row.confirm = Some(operation);
+            row.notice = None;
+        });
+        self.accounts_changed(cx);
     }
 
     fn dismiss_account(&mut self, machine: &str, agent: &'static str, cx: &mut Context<Self>) {
-        if let Some(row) = self
-            .accounts
-            .machines
-            .get_mut(machine)
-            .and_then(|rows| rows.get_mut(agent))
-        {
-            row.confirm = None;
-        }
-        cx.notify();
+        self.change_accounts(cx, |accounts| {
+            if let Some(row) = accounts.machines.get_mut(machine).and_then(|rows| rows.get_mut(agent)) {
+                row.confirm = None;
+            }
+        });
+        self.accounts_changed(cx);
     }
 
     fn send_account(&mut self, machine: &str, agent: &'static str, operation: Operation, cx: &mut Context<Self>) {
@@ -604,100 +727,30 @@ impl Root {
         {
             return;
         }
-        let rows = self.accounts.machines.entry(machine.to_owned()).or_default();
-        if unified() {
-            if rows.values().any(|row| row.pending.is_some()) {
-                return;
-            }
-            for row in rows.values_mut() {
-                row.notice = None;
-            }
-        }
-        let row = rows.entry(agent).or_default();
-        if row.pending.is_some() {
-            return;
-        }
-
-        let request_id = id.clone();
-        let target = machine.to_owned();
-        let message = match &operation {
-            Operation::Start(_) => ClientToHub::AccountLoginStart {
-                request_id,
-                machine: target,
-                agent,
-            },
-            Operation::Code(login_id) => {
-                let Some(field) = &row.code else { return };
-                let field = field.field.read(cx);
-                let code = field.text().trim();
-                if code.is_empty() || field.is_composing() {
-                    return;
-                }
-                ClientToHub::AccountLoginCode {
-                    request_id,
-                    machine: target,
-                    login_id: login_id.clone(),
-                    code: code.to_owned(),
-                }
-            }
-            Operation::Cancel(login_id) => ClientToHub::AccountLoginCancel {
-                request_id,
-                machine: target,
-                login_id: login_id.clone(),
-            },
-            Operation::Logout { account, in_use, .. } => ClientToHub::AccountLogout {
-                request_id,
-                machine: target,
-                agent,
-                account: account.clone(),
-                force: (!in_use.is_empty()).then_some(true),
-            },
-            Operation::Switch { account, .. } => ClientToHub::AccountDefaultSet {
-                request_id,
-                machine: target,
-                agent,
-                account: account.clone(),
-            },
-            Operation::Cvp { account, enabled, .. } => ClientToHub::AccountCvpSet {
-                request_id,
-                machine: target,
-                agent,
-                account: account.clone(),
-                enabled: *enabled,
-            },
-        };
-        row.confirm = None;
-        row.notice = None;
-        row.code_error = None;
-        match live.send(&message) {
-            Ok(()) => {
-                let wait = operation.timeout();
-                // The code stays in its field until it worked: a wrong one is put right and sent again.
-                row.pending = Some((id.clone(), operation));
-                let machine = machine.to_owned();
-                cx.spawn(async move |this, cx| {
-                    cx.background_executor().timer(wait).await;
-                    this.update(cx, |this, cx| {
-                        if let Screen::Connected(live) = &this.screen {
-                            this.accounts.result(
-                                &live.machines.list,
-                                &machine,
-                                &id,
-                                &CommandResult {
-                                    error: Some(i18n::text("common-no-reply").into()),
-                                    ..Default::default()
-                                },
-                            );
-                            cx.notify();
-                        }
-                    })
-                    .ok();
+        let sent = self.accounts.update(cx, |accounts, cx| {
+            accounts.page.send(live, id.clone(), machine, agent, operation, cx)
+        });
+        if let Some(wait) = sent {
+            let machine = machine.to_owned();
+            cx.spawn(async move |this, cx| {
+                cx.background_executor().timer(wait).await;
+                this.update(cx, |this, cx| {
+                    if let Screen::Connected(live) = &this.screen {
+                        let lost = CommandResult {
+                            error: Some(i18n::text("common-no-reply").into()),
+                            ..Default::default()
+                        };
+                        this.accounts.update(cx, |accounts, _| {
+                            accounts.page.result(&live.machines.list, &machine, &id, &lost);
+                        });
+                        this.accounts_changed(cx);
+                    }
                 })
-                .detach();
-            }
-            Err(error) => row.notice = Some(Err(error.to_string())),
+                .ok();
+            })
+            .detach();
         }
-        cx.notify();
+        self.accounts_changed(cx);
     }
 }
 
@@ -775,7 +828,7 @@ pub(in crate::ui) fn small_note(text: impl Into<SharedString>) -> Div {
         .child(text.into())
 }
 
-pub(super) fn render(root: &Root, live: &Live, window: &Window, cx: &Context<Root>) -> AnyElement {
+pub(super) fn render(root: &Root, live: &Live, accounts: &Accounts, window: &Window, cx: &Context<Root>) -> AnyElement {
     let window_size = super::touch::room(window);
     let sidebar_width = px(if root.sidebar.collapsed {
         sidebar::COLLAPSED
@@ -830,16 +883,18 @@ pub(super) fn render(root: &Root, live: &Live, window: &Window, cx: &Context<Roo
                         .scroll_down()
                         .px_3()
                         .pb_3()
-                        .child(panel(root, live, &root.parts.overlays_motion, cx))
-                        .scrollbars(),
+                        .child(panel(live, accounts, &root.parts.overlays_motion, cx))
+                        .scrollbars()
+                        .inside_corners(0., RADIUS_XL, 1.),
                 ),
         )
         .into_any_element()
 }
 
 /// The accounts' screen (gasho-web's `AccountsView`, `#/accounts`): the list of the popover, under its title, as a
-/// narrow window's drawer opens it. `narrow`: gasho-web's below `md`, with less room round it.
-pub(super) fn render_page(root: &Root, live: &Live, narrow: bool, cx: &Context<Root>) -> AnyElement {
+/// narrow window's drawer opens it. `narrow`: gasho-web's below `md`, with less room round it. Its moving parts are laid
+/// out over `layer`.
+fn render_page(live: &Live, accounts: &Accounts, narrow: bool, layer: &Slots, cx: &Context<Root>) -> AnyElement {
     div()
         .id("accounts-page")
         .size_full()
@@ -863,7 +918,7 @@ pub(super) fn render_page(root: &Root, live: &Live, narrow: bool, cx: &Context<R
                         .font_weight(FontWeight::SEMIBOLD)
                         .child(i18n::text("accounts-title")),
                 )
-                .child(panel(root, live, &root.parts.root_motion, cx)),
+                .child(panel(live, accounts, layer, cx)),
         )
         .scrollbars()
         .into_any_element()
@@ -871,7 +926,7 @@ pub(super) fn render_page(root: &Root, live: &Live, narrow: bool, cx: &Context<R
 
 /// The working servers' accounts, those connected first, or why there are none (gasho-web's `AccountsPanel`): their
 /// moving parts are laid out over `layer`.
-fn panel(root: &Root, live: &Live, layer: &Slots, cx: &Context<Root>) -> Div {
+fn panel(live: &Live, accounts: &Accounts, layer: &Slots, cx: &Context<Root>) -> Div {
     let mut machines: Vec<_> = live.machines.list.iter().collect();
     machines.sort_by_key(|m| !m.connected);
     let online = matches!(live.link, Link::Online);
@@ -894,17 +949,17 @@ fn panel(root: &Root, live: &Live, layer: &Slots, cx: &Context<Root>) -> Div {
         })
         .children(machines.into_iter().map(|m| {
             if unified() {
-                unified::render_machine(root, live, m, online, layer, cx)
+                unified::render_machine(live, accounts, m, online, layer, cx)
             } else {
-                render_machine(root, live, m, online, layer, cx).into_any_element()
+                render_machine(live, accounts, m, online, layer, cx).into_any_element()
             }
         }))
 }
 
 /// A working server's accounts, by agent: each with its accounts and its own login.
 fn render_machine(
-    root: &Root,
     live: &Live,
+    accounts: &Accounts,
     m: &MachineInfo,
     online: bool,
     layer: &Slots,
@@ -969,10 +1024,10 @@ fn render_machine(
                                 m,
                                 &live.machines,
                                 agent,
-                                root.accounts.machines.get(&m.id).and_then(|a| a.get(agent)),
+                                accounts.machines.get(&m.id).and_then(|a| a.get(agent)),
                                 m.connected && online,
                                 m.can_read_account_usage,
-                                &root.accounts.stops,
+                                &accounts.stops,
                                 layer,
                                 cx,
                             )
@@ -1128,14 +1183,14 @@ fn render_agent(
                         name: name.clone(),
                         provider: None,
                     };
-                    let line = [
-                        plan_label(a.plan.as_deref()),
-                        (a.status != "available").then(|| status_label(&a.status).into_owned()),
-                    ]
-                    .into_iter()
-                    .flatten()
-                    .collect::<Vec<_>>()
-                    .join(" · ");
+                    let line = i18n::in_a_row(
+                        [
+                            plan_label(a.plan.as_deref()),
+                            (a.status != "available").then(|| status_label(&a.status).into_owned()),
+                        ]
+                        .into_iter()
+                        .flatten(),
+                    );
                     let usage = (usage && a.status == "available")
                         .then(|| usage_note(machines.usage_of(&machine.id, agent, Some(&a.id)), agent))
                         .flatten();
@@ -1219,6 +1274,7 @@ fn render_agent(
                 l, code, code_error, online, &doing, &stop, layer, cx, &send,
             ))
         })
+        .child(asked_place(stops, &format!("{}/{agent}", machine.id), cx))
         .when_some(confirm, |b, operation| {
             let id = machine.id.clone();
             let (text, label) = match operation {
@@ -1286,6 +1342,7 @@ fn render_agent(
                             .gap(px(6.))
                             .child(focusable(
                                 small_button("dismiss", i18n::text("common-stop-doing"), None, true)
+                                    .debug_selector(|| "account-dismiss".into())
                                     .on_click(cx.listener(move |this, _, _, cx| this.dismiss_account(&id, agent, cx))),
                                 &stop("dismiss"),
                             ))
@@ -1304,6 +1361,19 @@ fn render_agent(
             };
             b.child(div().mt(px(6.)).tw_text_xs().text_color(rgb(color)).child(text.clone()))
         })
+}
+
+/// The id of [`asked_place`] of `row`, `<working server>/<agent>`.
+fn asked_id(row: &str) -> String {
+    format!("{row}/asked")
+}
+
+/// Where something is asked of `row` (`<working server>/<agent>`), drawn whether it is or not, and not seen: it takes
+/// the keys as the buttons there go ([`Accounts::around_asked`]), for Tab to go on from where they were, as a
+/// browser's does.
+fn asked_place(stops: &Stops, row: &str, cx: &App) -> Stateful<Div> {
+    let id = asked_id(row);
+    stops.stop(id.clone(), cx).around(div().id(SharedString::from(id)))
 }
 
 /// What is asked before switching Codex's default, which stops its turns under way.
@@ -1548,10 +1618,9 @@ where
 }
 
 /// A device code as gasho-web spaces it (`tracking-[0.15em]`): its letters 0.15 of the font apart.
-pub(in crate::ui) fn spaced(code: &str) -> Div {
-    div()
-        .flex()
-        .children(code.chars().map(|c| div().mr(px(16. * 0.15)).child(c.to_string())))
+pub(in crate::ui) fn spaced(code: &str) -> AnyElement {
+    let letters = code.chars().map(|c| div().mr(px(16. * 0.15)).child(c.to_string()));
+    reading::left_to_right(div().flex().children(letters))
 }
 
 #[cfg(test)]
@@ -1701,33 +1770,6 @@ mod tests {
         );
         assert!(row.confirm.is_none());
         assert_eq!(row.notice, Some(Ok("a1@example.com をログアウトしました。".into())));
-    }
-
-    // gasho-web's `setCvp`: turned on, it says where the sessions show it.
-    #[test]
-    fn turning_the_cvp_on_says_where_it_shows() {
-        let switched = |enabled: bool| {
-            let mut row = AgentUi::default();
-            let operation = Operation::Cvp {
-                account: "a1".into(),
-                name: "a1@example.com".into(),
-                enabled,
-            };
-            let done = CommandResult {
-                ok: true,
-                ..Default::default()
-            };
-            row.finish(operation, &done, 1);
-            row.notice
-        };
-        assert_eq!(
-            switched(true),
-            Some(Ok("a1@example.com の CVP を有効にしました。このアカウントの Opus・Sonnet・Mythos のセッションで、モデル名に「CVP」と出します。".into()))
-        );
-        assert_eq!(
-            switched(false),
-            Some(Ok("a1@example.com の CVP を無効にしました。".into()))
-        );
     }
 
     #[test]
@@ -2009,7 +2051,7 @@ mod window_tests {
     use super::super::tests::{connect_for_test, root_for_test};
     use super::*;
 
-    fn redraw(root: &Entity<Root>, cx: &mut VisualTestContext) {
+    pub(super) fn redraw(root: &Entity<Root>, cx: &mut VisualTestContext) {
         for _ in 0..2 {
             root.update(cx, |_, cx| cx.notify());
             cx.run_until_parked();
@@ -2017,7 +2059,7 @@ mod window_tests {
     }
 
     /// The accounts' screen in a window `width` wide, with two accounts of Claude Code on m1: home, the default, and c2.
-    fn accounts_window(app: &mut TestAppContext, width: f32) -> (Entity<Root>, &mut VisualTestContext) {
+    pub(super) fn accounts_window(app: &mut TestAppContext, width: f32) -> (Entity<Root>, &mut VisualTestContext) {
         let (root, cx) = window_for_test(app, |cx| {
             let mut root = root_for_test("m1", "s1", cx);
             root.go(super::super::Route::Accounts, cx);
@@ -2035,7 +2077,8 @@ mod window_tests {
                     .expect("a machine"),
                 ]
                 .into();
-                root.accounts.sync(&live.machines.list, false);
+                let list = live.machines.list.clone();
+                root.change_accounts(cx, |accounts| accounts.sync(&list, false));
             }
             root
         });
@@ -2079,31 +2122,83 @@ mod window_tests {
         assert!(cx.debug_bounds("tooltip").is_none(), "gone once the pointer leaves");
     }
 
-    // gasho-web's `CheckboxItem` of 「CVP が有効」: what it does under its name, a switch 28 by 16 at its right, and a line
-    // between it and what is above and below it (`my-1 h-px`).
-    #[cfg(feature = "canary")]
+    // 4rtofl/Gasho.Epic#1907: the list beside the button scrolls down to the foot of its panel.
     #[test]
-    fn the_cvp_s_item_says_what_it_does_and_has_a_switch() {
+    fn the_thumb_of_the_list_beside_the_button_stays_inside_its_panel_s_round_corner() {
+        use super::super::parts::painted_boxes;
+        use super::super::scrollbar::out_at_ends;
+
         let mut app = TestAppContext::single();
         let (root, cx) = accounts_window(&mut app, 1280.);
-        root.update(cx, |root, cx| {
-            let menu = super::super::dialogs::Menu::Account {
+        root.update(cx, |root, cx| root.go(super::super::Route::Home, cx));
+        redraw(&root, cx);
+        root.update(cx, |root, cx| root.toggle_accounts(cx));
+        cx.simulate_resize(size(px(1280.), px(140.)));
+        redraw(&root, cx);
+        let boxes = painted_boxes(cx);
+        // `w-96`, 12px from the window's top and foot.
+        let panel = (boxes.iter())
+            .find(|b| b.sides == [true; 4] && b.bounds.size == size(px(384.), px(116.)))
+            .unwrap_or_else(|| panic!("the panel is not among {boxes:?}"))
+            .bounds;
+        let out = out_at_ends(cx, "account-list", panel, RADIUS_XL);
+        assert!(out.iter().all(|out| *out < 0.01), "{out:?}px out of {panel:?}");
+    }
+
+    // 4rtofl/Gasho.Epic#1442: gasho-daemon tells itself whether an account is in the Cyber Verification Program, so the
+    // 「…」 of Claude Code's accounts does not switch it, even where an older gasho-daemon says `canSetAccountCvp`. What is
+    // left stands apart by one line alone (`my-1 h-px`), and by none where it is alone.
+    #[test]
+    fn an_account_s_menu_does_not_switch_the_cvp() {
+        use super::super::dialogs::{Menu, MenuAction, menu_actions};
+
+        let mut app = TestAppContext::single();
+        let (root, cx) = accounts_window(&mut app, 1280.);
+        let mut open = |account: &str| {
+            let menu = Menu::Account {
                 machine: "m1".into(),
                 agent: CLAUDE,
-                account: "c2".into(),
+                account: account.into(),
             };
-            root.open_menu(menu, point(px(400.), px(200.)), cx);
-        });
-        redraw(&root, cx);
-        let mut bounds = |name: &'static str| cx.debug_bounds(name).unwrap_or_else(|| panic!("{name} is drawn"));
-        let [default, cvp, logout] =
-            ["menu-account-default", "menu-account-cvp", "menu-account-logout"].map(&mut bounds);
-        assert_eq!(cvp.top() - default.bottom(), px(9.));
-        assert_eq!(logout.top() - cvp.bottom(), px(9.));
-        let [note, switch] = ["menu-account-cvp-note", "menu-account-cvp-switch"].map(&mut bounds);
-        assert_eq!(switch.size, size(px(28.), px(16.)));
-        assert_eq!(cvp.right() - switch.right(), px(10.));
-        assert!(note.right() <= switch.left(), "{note:?} beside {switch:?}");
+            let actions = root.update(cx, |root, cx| {
+                let Screen::Connected(live) = &root.screen else {
+                    unreachable!("connected")
+                };
+                let actions = menu_actions(live, &menu);
+                root.open_menu(menu, point(px(400.), px(200.)), cx);
+                actions
+            });
+            redraw(&root, cx);
+            let bounds =
+                ["menu-account-default", "menu-account-cvp", "menu-account-logout"].map(|n| cx.debug_bounds(n));
+            (actions, bounds)
+        };
+
+        let (actions, [default, cvp, logout]) = open("c2");
+        assert!(
+            matches!(
+                actions[..],
+                [
+                    Some(MenuAction::AccountDefault { .. }),
+                    Some(MenuAction::AccountLogout { .. })
+                ]
+            ),
+            "{} items",
+            actions.len()
+        );
+        assert!(cvp.is_none(), "no 「CVP が有効」");
+        let default = default.expect("made the default from there");
+        let logout = logout.expect("logged out from there");
+        assert_eq!(logout.top() - default.bottom(), px(9.), "one line between them");
+
+        let (actions, [default, cvp, logout]) = open("home");
+        assert!(
+            matches!(actions[..], [Some(MenuAction::AccountLogout { .. })]),
+            "{} items",
+            actions.len()
+        );
+        assert!(default.is_none() && cvp.is_none(), "the default is logged out alone");
+        assert!(logout.is_some());
     }
 
     // As the list opens, the usage of Antigravity's accounts is asked for only where the list has their rows: the one

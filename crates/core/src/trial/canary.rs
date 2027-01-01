@@ -4,12 +4,13 @@
 
 //! Gasho Canary's side of [`crate::trial`]: the trial features outside the screens.
 
-use crate::i18n::{self, ENGLISH, JAPANESE, Language};
+use crate::i18n::{self, Language};
 use crate::state::{ANTIGRAVITY, CODEX, MachineInfo, QWEN};
 
 /// orchestration (4rtofl/Gasho.Epic#1941): the tabs of a worktree leave out the subtasks beside their orchestrator, whose
-/// conversation shows them.
-pub use super::orchestration::subtasks::in_tabs;
+/// conversation shows them. The tabs of those at work (4rtofl/Gasho.Epic#2083) and of one open over the whole window
+/// (4rtofl/Gasho.Epic#2072) go right after its orchestrator's.
+pub use super::orchestration::subtasks::{in_tabs, orchestrator_beside};
 
 /// chat-attachments (4rtofl/Gasho.Epic#1002): a chat's box (Just Chat) attaches files as a session's does
 /// ([`crate::attachment::allows_attachments`]).
@@ -20,6 +21,13 @@ pub const CHAT_ATTACHMENTS: bool = true;
 /// it ([`MachineInfo::can_launch_tables`]): an older one refuses a launch that asks for it.
 pub fn asks_for_tables(machine: Option<&MachineInfo>) -> bool {
     machine.is_some_and(|machine| machine.can_launch_tables)
+}
+
+/// g2rusl (4rtofl/Gasho.Epic#1460): sessions are started asking gasho-daemon to tell the agent of the cards it can place
+/// in a reply (`session.launch`'s `g2rusl`), on a working server whose gasho-daemon says it takes it
+/// ([`MachineInfo::can_launch_g2rusl`]). A reply's cards are drawn in place of their tickets (`src/ui/g2rusl.rs`).
+pub fn asks_for_g2rusl(machine: Option<&MachineInfo>) -> bool {
+    machine.is_some_and(|machine| machine.can_launch_g2rusl)
 }
 
 /// …and a reply's `data-table` block is a figure ([`crate::reply_visual::read_block`]).
@@ -69,7 +77,7 @@ pub const CTRL_ENTER_SEND: bool = true;
 pub const TOUCH: bool = true;
 
 /// cvp-model-label (4rtofl/Gasho.Epic#1069): 「CVP」 after the model of a session in the Cyber Verification Program
-/// (an Opus, a Sonnet or a Mythos), and an account of Claude Code set as in it from its 「…」 in the one list of accounts.
+/// (an Opus, a Sonnet or a Mythos), and in the row of an account of Claude Code in it in the one list of accounts.
 pub const CVP_MODEL_LABEL: bool = true;
 
 /// model-catalog (4rtofl/Gasho.Epic#1159): the message box's model list and the settings' default model are made from
@@ -83,9 +91,60 @@ pub const MODEL_CATALOG: bool = true;
 /// ([`crate::state::MachineInfo::can_read_github_refs`], [`crate::github_refs::cards_for`]).
 pub const GITHUB_REF_CARDS: bool = true;
 
-/// display-language (4rtofl/Gasho.Epic#1286): the languages the screens can be in, picked in 設定 › 表示, in the order of
-/// their own names.
-pub static LANGUAGES: [&Language; 2] = [&ENGLISH, &JAPANESE];
+/// more-images (4rtofl/Gasho.Epic#1272): the files shown as images besides those of [`crate::image_view`], by their
+/// extension, in the file panel, sent by Claude and attached by the user.
+pub const MORE_IMAGES: [&str; 5] = ["ico", "tif", "tiff", "heic", "heif"];
+
+/// display-language (4rtofl/Gasho.Epic#1286, 4rtofl/Gasho.Epic#1310, 4rtofl/Gasho.Epic#1291): the languages the screens can be in, picked in
+/// 設定 › 表示, in the order of their own names, the Latin letters first. The web has all but [`NOT_ON_WEB`].
+pub static LANGUAGES: [&Language; OFFERED] = [
+    &i18n::INDONESIAN,
+    &i18n::MALAY,
+    &i18n::CZECH,
+    &i18n::DANISH,
+    &i18n::GERMAN,
+    &i18n::ENGLISH,
+    &i18n::SPANISH,
+    &i18n::FRENCH,
+    &i18n::ITALIAN,
+    &i18n::HUNGARIAN,
+    &i18n::DUTCH,
+    &i18n::NORWEGIAN,
+    &i18n::POLISH,
+    &i18n::BRAZILIAN_PORTUGUESE,
+    &i18n::EUROPEAN_PORTUGUESE,
+    &i18n::ROMANIAN,
+    &i18n::FINNISH,
+    &i18n::SWEDISH,
+    &i18n::VIETNAMESE,
+    &i18n::TOKI_PONA,
+    &i18n::TURKISH,
+    &i18n::GREEK,
+    &i18n::RUSSIAN,
+    &i18n::UKRAINIAN,
+    &i18n::HEBREW,
+    &i18n::ARABIC,
+    #[cfg(not(target_family = "wasm"))]
+    &i18n::HINDI,
+    #[cfg(not(target_family = "wasm"))]
+    &i18n::BENGALI,
+    #[cfg(not(target_family = "wasm"))]
+    &i18n::THAI,
+    &i18n::KOREAN,
+    &i18n::JAPANESE,
+    &i18n::SIMPLIFIED_CHINESE,
+    &i18n::TRADITIONAL_CHINESE,
+];
+
+/// …and the tags of those the web does not offer: the app's fonts have none of their letters, and there it cannot draw
+/// with the OS's (`ui/fonts.rs`).
+pub const NOT_ON_WEB: [&str; 3] = ["hi", "bn", "th"];
+
+const OFFERED: usize = if cfg!(target_family = "wasm") {
+    33 - NOT_ON_WEB.len()
+} else {
+    33
+};
 
 /// session-stopped-reaction (4rtofl/Gasho.Epic#1251): what is said of an automation that starts when a session stopped
 /// ([`crate::automation::AutomationTrigger::Session`]): how it stops, the id of its text…

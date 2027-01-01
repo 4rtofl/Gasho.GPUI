@@ -33,7 +33,11 @@ pub fn run(app: Application, back: Option<Back>, opened: impl FnOnce() + 'static
         crate::app_icon::show();
         #[cfg(target_os = "windows")]
         crate::notify::register();
-        ui::fonts::load(cx);
+        ui::fonts::load(cx, crate::trial::LANGUAGES.iter().map(|language| language.tag));
+        // gpui hides the pointer at each key that an action takes too, unless told to do so only as text is typed.
+        cx.set_cursor_hide_mode(gpui::CursorHideMode::OnTyping);
+        #[cfg(any(target_family = "wasm", target_os = "android"))]
+        ui::touch::tell();
         let opening = cx.open_window(window_options(cx), move |window, cx| {
             // gpui's Wayland window leaves the titlebar's title out of its xdg_toplevel: set here, it gets it.
             window.set_window_title(crate::edition::NAME);

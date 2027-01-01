@@ -230,7 +230,7 @@ impl Root {
             self.close_bubble(cx);
             return;
         };
-        let transcript = &detail.transcript;
+        let transcript = detail.transcript();
         let view_for = ViewFor::Session {
             machine: transcript.machine.clone(),
             session_id: transcript.session_id.clone(),
@@ -245,10 +245,18 @@ impl Root {
         self.show_menu(items, open, point(at.x, at.y + px(BELOW)), cx);
     }
 
+    /// The text picked that the menu shown offers the plugins' views for.
+    #[cfg(all(test, target_os = "linux"))]
+    pub(in crate::ui) fn offered_for_pick(&mut self) -> Option<String> {
+        let shown = &self.live_mut()?.plugin_views.bubble.open.as_ref()?.shown;
+        let Shown::Menu { open, .. } = shown else { return None };
+        open.pick.as_ref().map(|pick| pick.selected.clone())
+    }
+
     /// A press out of the bubble, in the conversation or not, closes it (gasho-web's `useAnswerSelection`): not one in
     /// what its view opened out of it, nor one in what is open over the app, as the question one of its buttons asks.
     fn press_out_of_bubble(&mut self, event: &MouseDownEvent, cx: &mut Context<Self>) {
-        if self.keys_owned() || self.detail_ref().is_some_and(|detail| detail.viewing()) {
+        if self.keys_owned(cx) || self.detail_ref().is_some_and(|detail| detail.viewing()) {
             return;
         }
         let Some(live) = self.live_mut() else { return };
@@ -378,7 +386,7 @@ impl Root {
                 || live.route != open.route
                 || !live.detail.as_ref().is_some_and(|detail| {
                     matches!(&open.view_for, ViewFor::Session { machine, session_id }
-                        if detail.transcript.is_for(machine, session_id))
+                        if detail.transcript().is_for(machine, session_id))
                 })
         })
     }
@@ -417,8 +425,8 @@ impl Root {
         let Some(open) = &live.plugin_views.bubble.open else {
             return false;
         };
-        if self.modal_open()
-            || self.palette.is_some()
+        if self.modal_open(cx)
+            || self.palette_open(cx)
             || self.menu.is_some()
             || self.popover.is_some()
             || self.sidebar.drawer

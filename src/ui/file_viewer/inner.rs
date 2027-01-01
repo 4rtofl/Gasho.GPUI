@@ -19,13 +19,14 @@ use std::time::Duration;
 use gasho_gpui::attachment::{decoded_pixels, guess_mime};
 use gasho_gpui::hub;
 use gasho_gpui::i18n;
+use gasho_gpui::media_controller::Outcome;
 use gpui::{Context, ImageFormat, RenderImage, SvgRenderer, Task};
 use image::codecs::gif::GifDecoder;
 use image::{AnimationDecoder, ImageDecoder, ImageReader, Limits};
 
 use super::super::attached_image::AttachedViewer;
 use super::super::tab_stops::Stops;
-use super::super::{Detail, MediaEntry, Root};
+use super::super::{Detail, Root};
 use super::formats::Format;
 use super::local::local_name;
 use super::reader::{self, Failure, Untaken};
@@ -173,7 +174,8 @@ fn gif(bytes: &[u8]) -> Option<Arc<RenderImage>> {
     (!frames.is_empty()).then(|| Arc::new(RenderImage::new(frames)))
 }
 
-/// Closes what is open over the file that holds it, and nothing else: false when nothing is.
+/// Closes what is open over the file that holds it, or whose text it is a diagram of, and nothing else: false when
+/// nothing is.
 pub(in crate::ui) fn close_inner(detail: &mut Detail) -> bool {
     let image = close_image(detail);
     let viewing = &mut detail.file_viewing;
@@ -181,7 +183,13 @@ pub(in crate::ui) fn close_inner(detail: &mut Detail) -> bool {
         let Some(holder) = viewing.under.pop() else {
             return false;
         };
-        viewing.open = Some(holder);
+        let over = (viewing.open.replace(holder)).and_then(|mut diagram| diagram.over.take());
+        if let Some(over) = over {
+            viewing.back_to = std::mem::replace(&mut detail.viewer_opener, over.opener);
+            detail.viewer_stops = over.stops;
+            detail.viewing_now = Rc::default();
+            return true;
+        }
     }
     viewing.to_focus = match viewing.open.as_ref().map(|viewer| &viewer.stage) {
         Some(Stage::Archive(pane)) => pane.opener(),
@@ -196,7 +204,7 @@ pub(super) fn close_image(detail: &mut Detail) -> bool {
     let Some(key) = detail.file_viewing.image.take() else {
         return false;
     };
-    detail.media.make_mut().remove(&key);
+    detail.media.forget(&key);
     detail.attached.take_if(|image| image.path == key).is_some()
 }
 
@@ -218,6 +226,8 @@ impl Root {
                 Stage::Reading,
                 Self::read_inner_image(file.clone(), path.clone(), mime, stop.clone(), cx),
             ),
+            // It is played from the parts of it a server gives, and is on none by itself.
+            (None, Ok(format)) if format.is_video() => (Stage::Said(i18n::text(NOT_SHOWN).into()), Task::ready(())),
             (None, Ok(format)) => (
                 Stage::Reading,
                 Self::read_inner_file(file.clone(), format, stop.clone(), cx),
@@ -238,7 +248,7 @@ impl Root {
         detail.viewing_now = Rc::default();
         viewing.under.push(holder);
         viewing.open = Some(FileViewer {
-            path,
+            path: Some(path),
             name,
             inner: Some(file),
             size: Some(size),
@@ -247,6 +257,8 @@ impl Root {
             opening: false,
             opened: None,
             saved: None,
+            source: None,
+            over: None,
             _reading: reading,
         });
         cx.notify();
@@ -323,7 +335,7 @@ impl Root {
         viewing.image = Some(key.clone());
         // The other buttons go with what was said while it was read.
         viewing.to_focus = Some("close".into());
-        detail.media.make_mut().insert(key.clone(), MediaEntry::Loaded(image));
+        detail.media.put(&key, Outcome::Loaded(image));
         detail.attached = Some(AttachedViewer::new(key, name, true));
     }
 

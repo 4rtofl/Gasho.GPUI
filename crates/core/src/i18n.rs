@@ -22,7 +22,7 @@ pub use fluent_bundle::FluentValue;
 use fluent_bundle::concurrent::FluentBundle;
 use fluent_bundle::{FluentArgs, FluentResource};
 
-use crate::digits::grouped;
+use crate::digits::in_threes;
 
 /// A language the screens can be in.
 pub struct Language {
@@ -53,9 +53,11 @@ macro_rules! language {
                 include_str!(concat!("../../../locales/", $tag, "/devices.ftl")),
                 include_str!(concat!("../../../locales/", $tag, "/dialogs.ftl")),
                 include_str!(concat!("../../../locales/", $tag, "/files.ftl")),
+                include_str!(concat!("../../../locales/", $tag, "/g2rusl.ftl")),
                 include_str!(concat!("../../../locales/", $tag, "/graph.ftl")),
                 include_str!(concat!("../../../locales/", $tag, "/home.ftl")),
                 include_str!(concat!("../../../locales/", $tag, "/http.ftl")),
+                include_str!(concat!("../../../locales/", $tag, "/images.ftl")),
                 include_str!(concat!("../../../locales/", $tag, "/language.ftl")),
                 include_str!(concat!("../../../locales/", $tag, "/number.ftl")),
                 include_str!(concat!("../../../locales/", $tag, "/orchestration.ftl")),
@@ -66,6 +68,7 @@ macro_rules! language {
                 include_str!(concat!("../../../locales/", $tag, "/sidebar.ftl")),
                 include_str!(concat!("../../../locales/", $tag, "/tabs.ftl")),
                 include_str!(concat!("../../../locales/", $tag, "/time.ftl")),
+                include_str!(concat!("../../../locales/", $tag, "/together.ftl")),
                 include_str!(concat!("../../../locales/", $tag, "/turns.ftl")),
                 include_str!(concat!("../../../locales/", $tag, "/usage.ftl")),
                 include_str!(concat!("../../../locales/", $tag, "/visuals.ftl")),
@@ -75,8 +78,54 @@ macro_rules! language {
     };
 }
 
+pub static ARABIC: Language = language!("ar", "العربية");
 pub static ENGLISH: Language = language!("en", "English");
+pub static HEBREW: Language = language!("he", "עברית");
 pub static JAPANESE: Language = language!("ja", "日本語");
+
+/// Gasho Canary's besides (4rtofl/Gasho.Epic#1291).
+#[cfg(feature = "canary")]
+mod canary {
+    use super::Language;
+
+    pub static BENGALI: Language = language!("bn", "বাংলা");
+    pub static BRAZILIAN_PORTUGUESE: Language = language!("pt-BR", "Português (Brasil)");
+    pub static CZECH: Language = language!("cs", "Čeština");
+    pub static DANISH: Language = language!("da", "Dansk");
+    pub static DUTCH: Language = language!("nl", "Nederlands");
+    pub static EUROPEAN_PORTUGUESE: Language = language!("pt-PT", "Português (Portugal)");
+    pub static FINNISH: Language = language!("fi", "Suomi");
+    pub static FRENCH: Language = language!("fr", "Français");
+    pub static GERMAN: Language = language!("de", "Deutsch");
+    pub static GREEK: Language = language!("el", "Ελληνικά");
+    pub static HINDI: Language = language!("hi", "हिन्दी");
+    pub static HUNGARIAN: Language = language!("hu", "Magyar");
+    pub static INDONESIAN: Language = language!("id", "Bahasa Indonesia");
+    pub static ITALIAN: Language = language!("it", "Italiano");
+    pub static KOREAN: Language = language!("ko", "한국어");
+    pub static MALAY: Language = language!("ms", "Bahasa Melayu");
+    pub static NORWEGIAN: Language = language!("nb", "Norsk bokmål");
+    pub static POLISH: Language = language!("pl", "Polski");
+    pub static ROMANIAN: Language = language!("ro", "Română");
+    pub static RUSSIAN: Language = language!("ru", "Русский");
+    pub static SIMPLIFIED_CHINESE: Language = language!("zh-Hans", "简体中文");
+    pub static SPANISH: Language = language!("es", "Español");
+    pub static SWEDISH: Language = language!("sv", "Svenska");
+    pub static THAI: Language = language!("th", "ไทย");
+    pub static TOKI_PONA: Language = language!("tok", "toki pona");
+    pub static TRADITIONAL_CHINESE: Language = language!("zh-Hant", "繁體中文");
+    pub static TURKISH: Language = language!("tr", "Türkçe");
+    pub static UKRAINIAN: Language = language!("uk", "Українська");
+    pub static VIETNAMESE: Language = language!("vi", "Tiếng Việt");
+}
+#[cfg(feature = "canary")]
+pub use canary::*;
+
+thread_local! {
+    /// The language of the text being put together, for the numbers in it: what writes them is a function that can hold
+    /// nothing ([`FluentBundle::set_formatter`]).
+    static PUT_TOGETHER_IN: Cell<Option<&'static Language>> = const { Cell::new(None) };
+}
 
 impl Language {
     pub const fn new(tag: &'static str, name: &'static str, files: &'static [&'static str]) -> Self {
@@ -93,6 +142,11 @@ impl Language {
         language.text(&format!("language-name-{}", self.tag))
     }
 
+    /// Whether it is read from right to left.
+    pub fn reads_right_to_left(&self) -> bool {
+        matches!(self.tag, "ar" | "he")
+    }
+
     /// The text `id`, which has nothing to fill in.
     pub fn text(&'static self, id: &str) -> Cow<'static, str> {
         self.or_english(id, None)
@@ -107,6 +161,16 @@ impl Language {
         self.or_english(id, Some(&args.into_iter().collect())).into_owned()
     }
 
+    /// Whether it has a translation of its own of the text `id`.
+    pub fn has(&'static self, id: &str) -> bool {
+        self.texts.get_or_init(|| self.read()).has_message(id)
+    }
+
+    /// The number `n` with its digits in groups of three: 1,234, or 1.234 in German.
+    pub fn grouped(&'static self, n: u64) -> String {
+        in_threes(&n.to_string(), &self.text("number-group"))
+    }
+
     fn or_english(&'static self, id: &str, args: Option<&FluentArgs>) -> Cow<'static, str> {
         let text = self.own(id, args).or_else(|| ENGLISH.own(id, args));
         debug_assert!(text.is_some(), "no language has the text {id}");
@@ -118,7 +182,9 @@ impl Language {
         let texts = self.texts.get_or_init(|| self.read());
         let pattern = texts.get_message(id)?.value()?;
         let mut errors = Vec::new();
+        let around = PUT_TOGETHER_IN.replace(Some(self));
         let text = texts.format_pattern(pattern, args, &mut errors);
+        PUT_TOGETHER_IN.set(around);
         debug_assert!(errors.is_empty(), "{id} in {}: {errors:?}", self.tag);
         Some(text)
     }
@@ -127,13 +193,13 @@ impl Language {
     fn read(&self) -> FluentBundle<FluentResource> {
         let tag = self.tag.parse().expect("a language is named by its BCP 47 tag");
         let mut texts = FluentBundle::new_concurrent(vec![tag]);
-        // The marks Fluent puts around what it fills in, for text read in both directions, would be in every text copied
-        // or compared.
-        texts.set_use_isolating(false);
+        // The marks Fluent puts around what it fills in keep an English name in an Arabic text from moving the words
+        // beside it. In the other languages they would only be in every text copied or compared.
+        texts.set_use_isolating(self.reads_right_to_left());
         texts.set_formatter(Some(|value, _| match value {
             // Fluent's NUMBER groups the digits unless told not to; fluent-bundle leaves that to its user.
             FluentValue::Number(n) if n.options.use_grouping && n.value >= 0. && n.value.fract() == 0. => {
-                Some(grouped(n.value as u64))
+                PUT_TOGETHER_IN.get().map(|language| language.grouped(n.value as u64))
             }
             _ => None,
         }));
@@ -171,6 +237,7 @@ impl fmt::Debug for Language {
 /// The language used among `offered`: the one `picked` in the settings, by its tag; until one is, or while it is not
 /// offered, the OS's (`os`); and English where that is not offered either.
 pub fn resolve(offered: &[&'static Language], picked: Option<&str>, os: Option<&str>) -> &'static Language {
+    let os = os.map(as_named_here);
     let tagged = |tag: &str| offered.iter().copied().find(|language| language.tag == tag);
     picked
         .and_then(tagged)
@@ -184,6 +251,30 @@ pub fn resolve(offered: &[&'static Language], picked: Option<&str>, os: Option<&
         .or_else(|| tagged(ENGLISH.tag))
         .or_else(|| offered.first().copied())
         .unwrap_or(&ENGLISH)
+}
+
+/// The tag `os` of an OS's language as the languages here are named. The OSes tell Chinese by its script or only by where
+/// it is spoken, and this app by its script; Portuguese outside Brazil is Portugal's, and Norwegian is Bokmål.
+fn as_named_here(os: &str) -> &str {
+    let mut parts = os.split('-');
+    let language = parts.next().unwrap_or_default();
+    let is = |tag: &str| language.eq_ignore_ascii_case(tag);
+    let says = |any: &[&str]| {
+        parts
+            .clone()
+            .any(|part| any.iter().any(|tag| part.eq_ignore_ascii_case(tag)))
+    };
+    if is("zh") {
+        let traditional = says(&["Hant"]) || !says(&["Hans"]) && says(&["TW", "HK", "MO"]);
+        if traditional { "zh-Hant" } else { "zh-Hans" }
+    } else if is("pt") {
+        let brazil = says(&["BR"]) || parts.clone().next().is_none();
+        if brazil { "pt-BR" } else { "pt-PT" }
+    } else if is("no") || is("nn") {
+        "nb"
+    } else {
+        os
+    }
 }
 
 /// The tag of the language the OS is set to, such as `ja-JP`: the first of them where it has several.
@@ -226,9 +317,30 @@ pub fn text_with<'a>(id: &str, args: impl IntoIterator<Item = (&'a str, FluentVa
     in_use().text_with(id, args)
 }
 
-/// The texts the text `id` lists, with spaces between them: the names of the months, for one.
+/// A USD amount formatted to two decimal places using the current language's decimal mark.
+pub fn cost_number(cost: f64) -> String {
+    decimal(&format!("{cost:.2}"))
+}
+
+/// A USD amount formatted for the current language (e.g. `$1.23`, `1,23\u{00A0}$`, `US$\u{00A0}1,23`).
+pub fn cost_usd(cost: f64) -> String {
+    text_with("home-cost", [("cost", cost_number(cost).into())])
+}
+
+/// A labeled USD amount formatted for the current language (e.g. `Cost $1.23`, `Kosten: 1,23\u{00A0}$`).
+pub fn cost_label(cost: f64) -> String {
+    text_with("tabs-cost", [("cost", cost_number(cost).into())])
+}
+
+/// Whether the screens are in a language read from right to left.
+pub fn reads_right_to_left() -> bool {
+    in_use().reads_right_to_left()
+}
+
+/// The texts the text `id` lists, with spaces between them: the names of the months, for one. A no-break space is one
+/// inside a name.
 pub fn list(id: &str) -> Vec<String> {
-    text(id).split_whitespace().map(str::to_owned).collect()
+    text(id).split_ascii_whitespace().map(str::to_owned).collect()
 }
 
 /// The text `id` with `args`, as what comes before the place `place` in it and what comes after, for what is drawn there
@@ -240,9 +352,12 @@ pub fn around<'a>(
 ) -> (String, String) {
     // Of the characters kept for a program's own use: in no text.
     const HERE: &str = "\u{e000}";
-    let mut text = text_with(id, args.into_iter().chain([(place, HERE.into())]));
-    let after = (text.find(HERE)).map_or_else(String::new, |at| text.split_off(at)[HERE.len()..].to_owned());
-    (text, after)
+    let text = text_with(id, args.into_iter().chain([(place, HERE.into())]));
+    let (before, after) = text.split_once(HERE).unwrap_or((&text, ""));
+    // The marks around the place (`Language::read`) hold nothing now.
+    let before = before.strip_suffix('\u{2068}').unwrap_or(before);
+    let after = after.strip_prefix('\u{2069}').unwrap_or(after);
+    (before.to_owned(), after.to_owned())
 }
 
 /// The number `n` written without its digits grouped: `1234`, not `1,234`.
@@ -258,24 +373,65 @@ pub fn plain<'a>(n: impl Into<FluentValue<'a>>) -> FluentValue<'a> {
 
 /// 「a、b」, "a, b": things listed in a sentence.
 pub fn listed<T: AsRef<str>>(items: impl IntoIterator<Item = T>) -> String {
-    joined(items, "common-comma")
+    joined(items, &text("common-comma"))
 }
 
 /// 「a・b」, "a · b": things put side by side, each by itself.
 pub fn dotted<T: AsRef<str>>(items: impl IntoIterator<Item = T>) -> String {
-    joined(items, "common-dot")
+    joined(items, &text("common-dot"))
+}
+
+/// "a · b": names, places and times in a row, with the same dot in every language. After an empty first one, the rest of
+/// a row whose start is drawn apart from it: " · b".
+pub fn in_a_row<T: AsRef<str>>(items: impl IntoIterator<Item = T>) -> String {
+    joined(items, " · ")
 }
 
 fn joined<T: AsRef<str>>(items: impl IntoIterator<Item = T>, between: &str) -> String {
-    let between = text(between);
-    let mut joined = String::new();
-    for (i, item) in items.into_iter().enumerate() {
-        if i > 0 {
-            joined.push_str(&between);
+    let mut items = items.into_iter();
+    let Some(first) = items.next() else {
+        return String::new();
+    };
+    let mut joined = first.as_ref().to_owned();
+    for (i, item) in items.enumerate() {
+        if i == 0 {
+            joined = starting(&joined);
         }
-        joined.push_str(item.as_ref());
+        joined.push_str(between);
+        joined.push_str(&apart(item.as_ref()));
     }
     joined
+}
+
+/// 「1.2 → 1.3」: what changes, and what it changes to, or that alone (「→ 1.3」). The arrow goes as the line is read.
+pub fn from_to(from: Option<&str>, to: &str) -> String {
+    if !reads_right_to_left() {
+        return from.map_or_else(|| format!("→ {to}"), |from| format!("{from} → {to}"));
+    }
+    let to = apart(to);
+    let line = from.map_or_else(|| starting(""), starting);
+    let space = if from.is_some() { " " } else { "" };
+    format!("{line}{space}← {to}")
+}
+
+/// `item` where a line put together of several starts: from the right on screens read from there, whatever the item is
+/// in. A name in English would start it from the left.
+pub fn starting(item: &str) -> String {
+    if !reads_right_to_left() {
+        return item.to_owned();
+    }
+    let item = if item.is_empty() { String::new() } else { apart(item) };
+    format!("\u{200f}{item}")
+}
+
+/// `item` with the marks that keep its letters from being put in order together with those beside it, as Fluent puts
+/// around what a text takes ([`Language::text_with`]).
+pub fn apart(item: &str) -> String {
+    if reads_right_to_left() {
+        format!("\u{2068}{item}\u{2069}")
+    } else {
+        item.to_owned()
+    }
 }
 
 /// The units large numbers are cut short with in the language the screens are in, the smallest first, and how many
@@ -288,6 +444,27 @@ pub fn number_units() -> (usize, Vec<String>) {
         "number-units begins with how many digits a unit takes"
     );
     (digits.unwrap_or(3), units)
+}
+
+/// 1847 → "1,847", as the language the screens are in writes it ([`Language::grouped`]).
+pub fn grouped(n: u64) -> String {
+    in_use().grouped(n)
+}
+
+/// `number`, written of digits and a point, with the mark the language the screens are in puts before the decimals: 1.5,
+/// or 1,5 in German.
+pub fn decimal(number: &str) -> String {
+    number.replace('.', &text("number-decimal"))
+}
+
+/// `number`, written of digits and a point, in the unit the text `unit` gives it: 1.5 MB, or 1,5 Mo in French.
+pub fn bytes(unit: &str, number: &str) -> String {
+    text_with(unit, [("number", decimal(number).into())])
+}
+
+/// `number`, as the screens show it, of the units `unit` ([`number_units`]): 1.2万, 12.3K, or 12,3 Tsd. in German.
+pub fn in_units(number: String, unit: &str) -> String {
+    text_with("number-in-units", [("number", number.into()), ("unit", unit.into())])
 }
 
 /// Dates as the language the screens are in writes them (`locales/<tag>/time.ftl`).
@@ -319,6 +496,19 @@ pub mod dates {
     /// 「12月6日」, "Dec 6".
     pub fn month_day(month: i64, day: i64) -> String {
         text_with("time-month-day", [("month", name(month).into()), ("day", plain(day))])
+    }
+
+    /// 12/6, or 6.12. in German: `day` in figures, with the zero that it may have before it.
+    pub fn month_day_in_figures(month: i64, day: &str) -> String {
+        text_with("time-month-day-figures", [("month", plain(month)), ("day", day.into())])
+    }
+
+    /// 2026/12/6, or 6.12.2026 in German.
+    pub fn year_month_day_in_figures(year: i64, month: i64, day: i64) -> String {
+        text_with(
+            "time-year-month-day-figures",
+            [("year", plain(year)), ("month", plain(month)), ("day", plain(day))],
+        )
     }
 
     /// 「2026年12月」, "Dec 2026".

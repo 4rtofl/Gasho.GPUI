@@ -3,32 +3,39 @@
 // SPDX-License-Identifier: MPL-2.0
 
 //! The sessions an orchestrator hands work to, on its screen (4rtofl/Gasho.Epic#1941): their rows in its conversation
-//! ([`list`]), and the conversation of one in the panel beside it ([`panel`]).
+//! ([`list`]), those a turn used under its reply ([`used`]), and the conversation of one in the panel beside it
+//! ([`panel`]).
 //!
 //! The panel's conversation is a [`Detail`] of its own ([`Subtasks::beside`]), drawn by what draws the open session's.
 //! What is pressed in it acts through [`Root`], whose methods are of the open session: a handler made while the panel's
 //! is drawn keeps which conversation that was ([`Conversation`]), and has it in the open one's place while it acts.
 
 use std::cell::{Cell, RefCell};
+use std::collections::HashMap;
 use std::mem;
 use std::time::Duration;
 
 use gasho_gpui::i18n;
-use gasho_gpui::state::{ClientToHub, HubToClient, result_lost};
-use gasho_gpui::trial::orchestration::subtasks::Stops;
+use gasho_gpui::state::{ClientToHub, HubToClient, MachineInfo, result_lost};
+use gasho_gpui::store::conversation::{self, Page};
+use gasho_gpui::trial::orchestration::subtasks::{self, Stops, Tabs};
 use gasho_gpui::usage::now_ms;
 use gpui::{App, Context, ScrollHandle, Task, Window};
 use web_time::Instant;
 
-use super::super::{Answer, Detail, Live, Loading, MediaState, Root, SidePanel};
+use super::super::{Answer, Detail, Live, MediaState, Root, SidePanel};
 
 mod list;
 mod panel;
+mod used;
 
+pub(in crate::ui) use super::super::session_tabs::subtask_tab::SubtaskTabs;
 pub(in crate::ui) use list::{
-    Delegated, delegated, render_subtasks_over_box, subtask_list, subtasks_at_work, subtasks_over_box, with_delegated,
+    Delegated, delegated, lists_delegated, render_subtasks_over_box, state as subtask_state, subtask_list,
+    subtasks_at_work, subtasks_over_box, with_delegated,
 };
 pub(in crate::ui) use panel::{subtask_heading, subtask_panel};
+pub(in crate::ui) use used::used_subtasks;
 
 /// What the screen keeps of the subtasks of the open session.
 #[derive(Default)]
@@ -79,6 +86,14 @@ impl Conversation {
 
     fn of(detail: &Detail) -> Self {
         Self(Some(detail.id))
+    }
+
+    /// The one that `is` what is looked for, of an event of gasho-hub's: none is drawn or acted on meanwhile.
+    pub(in crate::ui) fn find(root: &Root, is: impl Fn(&Detail) -> bool) -> Option<Self> {
+        if root.detail_ref().is_some_and(&is) {
+            return Some(Self(None));
+        }
+        root.details().find(|detail| is(detail)).map(Self::of)
     }
 
     pub(in crate::ui) fn in_panel(self) -> bool {
@@ -140,27 +155,28 @@ pub(in crate::ui) fn beside(subtasks: &Subtasks) -> Option<&Detail> {
 
 /// The session whose conversation is in the panel, by its working server and id.
 pub(in crate::ui) fn subtask_talk(subtasks: &Subtasks) -> Option<(String, String)> {
-    let transcript = &subtasks.beside.as_ref()?.transcript;
+    let transcript = subtasks.beside.as_ref()?.transcript();
     Some((transcript.machine.clone(), transcript.session_id.clone()))
 }
 
+/// The subtasks on `machine` beside the tabs of their orchestrators, by the orchestrators' ids.
+pub(in crate::ui) fn subtask_tabs<'a>(live: &'a Live, machine: &'a MachineInfo) -> HashMap<&'a str, Tabs<'a>> {
+    let open = live.open_session().map(|(_, session)| session.session_id.as_str());
+    subtasks::tabs(machine, &live.subtasks.stops, open)
+}
+
 /// The connection was lost: the answers waited for do not come.
-pub(in crate::ui) fn subtasks_lost(subtasks: &mut Subtasks) {
+pub(in crate::ui) fn subtasks_lost(live: &mut Live) {
+    let subtasks = &mut live.subtasks;
     subtasks.stops.lost(&result_lost());
     // The images are read again as it is back.
     subtasks.media = MediaState::default();
-    if let Some(detail) = &mut subtasks.beside {
-        detail.connection_lost();
-        detail.github_refs_lost();
-    }
+    live.on_subtask(Live::detail_connection_lost);
 }
 
 /// A new connection: the conversation in the panel may have grown meanwhile ([`Live::snapshot_for_detail`]).
 pub(in crate::ui) fn reload_subtask(live: &mut Live) {
-    if let Some(detail) = &mut live.subtasks.beside {
-        detail.loading = None;
-        live.on_subtask(|live| live.load(Loading::Last));
-    }
+    live.on_subtask(Live::load_again);
 }
 
 /// Takes what gasho-hub said of the conversation in the panel, or of a stop of a subtask: whether it was of those.
@@ -187,13 +203,7 @@ pub(in crate::ui) fn subtask_message(root: &mut Root, message: &HubToClient, cx:
         }
         | HubToClient::TranscriptAppend {
             machine, session_id, ..
-        } => detail.transcript.is_for(machine, session_id),
-        HubToClient::File {
-            machine,
-            session_id,
-            path,
-            ..
-        } => detail.transcript.is_for(machine, session_id) && detail.asked_files.contains_key(path),
+        } => detail.transcript().is_for(machine, session_id),
         HubToClient::CommandResult { request_id, .. } => {
             let answers = |a: &Answer| matches!(a, Answer::Sending { request_id: sent, .. } if sent == request_id);
             detail.answers.values().any(answers) || detail.stopping.as_ref().is_some_and(|(sent, _)| sent == request_id)
@@ -249,12 +259,12 @@ impl Live {
         let listed = self.machines.session(machine, session).is_some();
         let mut opened = Detail::new(machine, session, !listed);
         if let Some(kept) = self.hidden.show(machine, session, Instant::now()) {
-            opened.transcript = kept;
+            opened.conversation = conversation::Conversation::new(kept);
         }
         self.subtasks.beside = Some(opened);
         self.sync_watch();
         if listed {
-            self.on_subtask(|live| live.load(Loading::Last));
+            self.on_subtask(|live| live.load(Page::Latest));
         }
     }
 
@@ -263,7 +273,7 @@ impl Live {
         let Some(detail) = self.subtasks.beside.take() else {
             return false;
         };
-        self.hidden.hide(detail.transcript, Instant::now());
+        self.hidden.hide(detail.conversation.into_transcript(), Instant::now());
         true
     }
 }
@@ -271,18 +281,15 @@ impl Live {
 impl Root {
     /// Takes `message` on the conversation in the panel, which is the open one meanwhile.
     fn take_of_subtask(&mut self, message: &HubToClient, cx: &mut Context<Self>) {
-        if matches!(message, HubToClient::File { .. }) {
-            self.reply_file_received(message, cx);
-            return;
-        }
         let Some(live) = self.live_mut() else {
             return;
         };
-        let resent = live.resent_images(message);
+        let resent = live.resent_files(message);
         live.message_for_open_detail(message.clone());
         if let Some(detail) = &mut live.detail {
             for path in resent {
-                detail.media.make_mut().remove(&path);
+                detail.media.forget(&path);
+                super::forget_cover(detail, &path);
             }
         }
         match message {
@@ -303,8 +310,12 @@ impl Root {
         live.follow_open_session();
         let media = MediaState::of(live);
         let back = media.online && !live.subtasks.media.online;
+        let gone = !media.online && live.subtasks.media.online;
         let changed = media != live.subtasks.media;
         live.subtasks.media = media;
+        if gone && let Some(detail) = &live.detail {
+            detail.images_go();
+        }
         self.sync_forms(cx);
         if back {
             self.read_failed_media_again(cx);
@@ -315,8 +326,30 @@ impl Root {
 
     /// Opens the conversation of the subtask `session` in the panel beside its orchestrator's.
     fn open_subtask(&mut self, session: &str, cx: &mut Context<Self>) {
+        if let Some(machine) = self.panel_session().map(|(machine, _)| machine.to_owned()) {
+            self.see_failure(&machine, session, cx);
+        }
         let session_id = session.to_owned();
         self.open_panel(SidePanel::Subtask { session_id }, cx);
+    }
+
+    /// Opens the conversation of the subtask `session` in the panel beside that of `orchestrator`, which is opened first
+    /// where another is: one move, which back takes back at once.
+    pub(in crate::ui) fn open_beside_orchestrator(
+        &mut self,
+        machine: &str,
+        orchestrator: &str,
+        session: &str,
+        cx: &mut Context<Self>,
+    ) {
+        let from = self.place();
+        self.replacing(cx, |this, cx| {
+            if this.panel_session() != Some((machine, orchestrator)) {
+                this.open_session(machine, orchestrator, cx);
+            }
+            this.open_subtask(session, cx);
+        });
+        self.passed(from);
     }
 
     /// Opens the session of the subtask in the panel over the whole window, its conversation as it is read already.

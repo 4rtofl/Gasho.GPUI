@@ -34,7 +34,8 @@ use super::super::theme::{
     SECONDARY, SIDEBAR_BG, SIDEBAR_BORDER, SKY_400, SUBTLE_FG, SUBTLE_ON_GRAY, SURFACE, Shade, TwShadow, TwText, alpha,
     border, rgb, shadow,
 };
-use super::super::{Live, Root, SidebarState, tooltip, touch};
+use super::super::{Live, Root, tooltip, touch};
+use super::view::SidebarView;
 use super::{item_row, row_text, slot};
 
 /// An avatar's size (`md`, `h-9 w-9`).
@@ -52,7 +53,8 @@ pub(in crate::ui) fn section(
     live: &Live,
     reactions: &Reactions,
     open: bool,
-    state: &SidebarState,
+    state: &SidebarView,
+    narrow: bool,
     cx: &Context<Root>,
 ) -> AnyElement {
     let folded = state.reactions_folded;
@@ -99,7 +101,7 @@ pub(in crate::ui) fn section(
     } else {
         let stack = stack(&list, reactions, cx);
         // The name of the one touched; the drawer goes as one is, for the Reaction to be seen.
-        Some(if state.narrow { stack } else { touch::stays(stack) }.into_any_element())
+        Some(if narrow { stack } else { touch::stays(stack) }.into_any_element())
     };
     div().flex().flex_col().child(heading).children(body).into_any_element()
 }

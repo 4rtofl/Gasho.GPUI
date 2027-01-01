@@ -94,12 +94,12 @@ fn a_notification_is_shown_by_the_host_asked_once() {
         body: "応答が終わりました".into(),
         tag: "m1/s1".into(),
     };
-    desktop.show(notice.clone(), Box::new(|| panic!("the host says what was pressed")));
+    desktop.show(notice.clone(), Box::new(|_| panic!("the host says what was pressed")));
     assert_eq!(*host.notices.lock().unwrap(), std::slice::from_ref(&notice));
     assert_eq!(told.try_iter().collect::<Vec<_>>(), [Ok(())]);
 
     host.refuses.store(true, Ordering::Relaxed);
-    desktop.show(notice, Box::new(|| {}));
+    desktop.show(notice, Box::new(|_| {}));
     assert_eq!(
         told.try_iter().collect::<Vec<_>>(),
         [Err("許されていません".to_owned())]

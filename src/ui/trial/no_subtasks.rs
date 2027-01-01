@@ -4,13 +4,16 @@
 
 //! No subtasks beside their orchestrator, in Gasho: the sessions it handed work to are sessions as any other.
 
-use gasho_gpui::state::{HubToClient, MachineInfo, SessionInfo};
-use gpui::{AnyElement, App, Context, Empty, IntoElement, Window};
+use std::hash::Hasher;
 
-use super::super::anim::Slots;
+use gasho_gpui::state::{HubToClient, MachineInfo, SessionInfo};
+use gpui::{AnyElement, App, Context, Div, Empty, IntoElement, Stateful, Window, prelude::*};
+
+use super::super::anim::{Hovered, Slots};
 use super::super::dock_panel::Heading;
-use super::super::reply_card::{Drawn, Turn};
-use super::super::{Detail, Live, Root};
+use super::super::reply_card::{CardsOf, Drawn, Turn};
+use super::super::session_tabs::{Press, TabSort};
+use super::super::{Detail, Live, Root, session_tabs};
 
 /// Nothing is kept of them.
 #[derive(Default)]
@@ -25,6 +28,11 @@ pub(in crate::ui) struct Conversation;
 impl Conversation {
     pub(in crate::ui) fn now() -> Self {
         Self
+    }
+
+    /// The one that `is` what is looked for.
+    pub(in crate::ui) fn find(root: &Root, is: impl Fn(&Detail) -> bool) -> Option<Self> {
+        root.detail_ref().is_some_and(is).then_some(Self)
     }
 
     pub(in crate::ui) fn in_panel(self) -> bool {
@@ -57,7 +65,7 @@ pub(in crate::ui) fn subtask_talk(_: &Subtasks) -> Option<(String, String)> {
     None
 }
 
-pub(in crate::ui) fn subtasks_lost(_: &mut Subtasks) {}
+pub(in crate::ui) fn subtasks_lost(_: &mut Live) {}
 
 pub(in crate::ui) fn reload_subtask(_: &mut Live) {}
 
@@ -87,6 +95,30 @@ pub(in crate::ui) fn subtask_panel(
     _: &Context<Root>,
 ) -> AnyElement {
     Empty.into_any_element()
+}
+
+/// No tab has any of them beside it: each session has its own.
+pub(in crate::ui) struct SubtaskTabs;
+
+impl SubtaskTabs {
+    pub(in crate::ui) fn of(_: &Live, _: &MachineInfo) -> Self {
+        Self
+    }
+
+    pub(in crate::ui) fn hash_after(&self, _orchestrator: &str, _: &mut impl Hasher) {}
+
+    /// Each tab is an item of its row by itself, `is_lifted` while it is dragged.
+    pub(in crate::ui) fn after(
+        &self,
+        _orchestrator: &str,
+        tab: Hovered<Stateful<Div>>,
+        is_lifted: bool,
+        _: &TabSort,
+        _draw: impl Fn(&SessionInfo, Press) -> Hovered<Stateful<Div>>,
+        _: &Context<Root>,
+    ) -> AnyElement {
+        tab.when(is_lifted, session_tabs::lifted).into_any_element()
+    }
 }
 
 /// The conversation tells nothing of them, nor does the message box.
@@ -127,4 +159,14 @@ pub(in crate::ui) fn with_delegated(
     _: &Context<Root>,
 ) -> Vec<AnyElement> {
     body
+}
+
+/// …and it lists none.
+pub(in crate::ui) fn lists_delegated(_: &Turn<'_>, _: &CardsOf) -> bool {
+    false
+}
+
+/// No reply lists them under it.
+pub(in crate::ui) fn used_subtasks(_: &Turn<'_>, _: &Drawn<'_>, _: &Context<Root>) -> Option<AnyElement> {
+    None
 }

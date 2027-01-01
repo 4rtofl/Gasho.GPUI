@@ -26,11 +26,11 @@ mod more_tests;
 mod post;
 mod screen;
 #[cfg(all(test, target_os = "linux"))]
-mod screen_tests;
+pub(super) mod screen_tests;
 
 pub(super) use at_work::AtWork;
 pub(super) use post::{Post, post_page};
-pub(super) use screen::{intro, render};
+pub(super) use screen::{intro, render, runs_pane, transcript};
 
 use std::borrow::Cow;
 use std::collections::{BTreeMap, HashMap};
@@ -136,8 +136,8 @@ impl Group {
     pub(super) fn title(self) -> Cow<'static, str> {
         i18n::text(match self {
             Self::Draft => "reactions-group-draft",
-            Self::Enabled => "reactions-enabled",
-            Self::Paused => "reactions-paused",
+            Self::Enabled => "reactions-group-enabled",
+            Self::Paused => "reactions-group-paused",
         })
     }
 }
@@ -173,7 +173,7 @@ pub(super) fn unread(opened: Option<f64>, a: &Automation) -> bool {
 /// (gasho-web's `stackTip`).
 pub(super) fn stack_tip(a: &Automation, offset: i64) -> String {
     match a.last_run_at.filter(|at| *at > 0.) {
-        Some(at) => format!("{} · {}", a.name, month_day_time(at, offset)),
+        Some(at) => i18n::in_a_row([&a.name, &month_day_time(at, offset)]),
         None => a.name.clone(),
     }
 }
@@ -501,8 +501,8 @@ impl Reactions {
 
     /// Whether `detail` is the conversation of `r`: its session, or the one `automation.chat` answered with.
     pub(super) fn shows(&self, r: &Listed<'_>, detail: &Detail) -> bool {
-        let session = &detail.transcript.session_id;
-        detail.transcript.machine == r.machine.id
+        let session = &detail.transcript().session_id;
+        detail.transcript().machine == r.machine.id
             && (self.chats.get(&r.key()) == Some(session) || r.chat_session().is_some_and(|s| s.session_id == *session))
     }
 
@@ -607,9 +607,10 @@ impl Root {
 
     /// The ▸／▾ beside 「Reactions」: folds their stack, or unfolds it, as the app opens it next time too.
     pub(super) fn toggle_fold_reactions(&mut self, cx: &mut Context<Self>) {
-        self.sidebar.reactions_folded = !self.sidebar.reactions_folded;
-        self.keep_sidebar();
-        cx.notify();
+        let mut sidebar = self.sidebar_view.as_mut(cx);
+        sidebar.reactions_folded = !sidebar.reactions_folded;
+        drop(sidebar);
+        self.keep_sidebar(cx);
     }
 
     /// The records of the runs.
@@ -718,7 +719,7 @@ impl Root {
         }
         let open = self
             .detail_ref()
-            .is_some_and(|d| d.transcript.machine == machine && session.as_ref() == Some(&d.transcript.session_id));
+            .is_some_and(|d| d.transcript().machine == machine && session.as_ref() == Some(&d.transcript().session_id));
         match session {
             Some(_) if open => self.show_asked_post(cx),
             // Its session is there, or was just had: it opens, and shows once it is listed.
@@ -764,7 +765,7 @@ impl Root {
         let open = live
             .open_reaction()
             .is_some_and(|(m, a)| self::key(&m.id, &a.id) == *key);
-        let read = (live.detail.as_ref()).is_some_and(|d| d.transcript.turns.is_some());
+        let read = (live.detail.as_ref()).is_some_and(|d| d.transcript().turns.is_some());
         if !open || !read {
             return;
         }

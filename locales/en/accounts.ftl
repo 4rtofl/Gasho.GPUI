@@ -72,8 +72,6 @@ accounts-logged-in = Logged in.
 accounts-logged-out = Logged out of { $name }.
 accounts-removed = Removed { $name }.
 accounts-added = Added { $name }.
-accounts-cvp-on = Turned on CVP for { $name }. This account’s Opus, Sonnet, and Mythos sessions show “CVP” by the model name.
-accounts-cvp-off = Turned off CVP for { $name }.
 accounts-switched = Switched to { $name }. New sessions will use it.
 # { $count }: how many of Codex's turns stopped.
 accounts-switched-stopped = { $count ->

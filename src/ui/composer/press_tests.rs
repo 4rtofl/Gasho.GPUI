@@ -19,22 +19,22 @@ use super::super::theme::RADIUS_COMPOSER;
 use super::super::{INPUT, Popover, Root, Screen};
 
 /// A window of a computer, and one narrower than gasho-web's `sm`.
-const WIDTHS: [f32; 2] = [1400., 600.];
+pub(super) const WIDTHS: [f32; 2] = [1400., 600.];
 
-const HREF: &str = "https://a.example/steps";
+pub(super) const HREF: &str = "https://a.example/steps";
 
 /// The text of the link in the first reply: longer than a line, for its first to go all across the column.
-fn link() -> String {
+pub(super) fn link() -> String {
     "手順の頁".repeat(20)
 }
 
-fn said(uuid: &str, role: &str, text: &str) -> Value {
+pub(super) fn said(uuid: &str, role: &str, text: &str) -> Value {
     json!({"uuid": uuid, "role": role, "blocks": [{"type": "text", "text": text}]})
 }
 
 /// A window `width` wide on the session s1, managed, with `session`'s fields: a long reply that ends with the link, then
 /// a turn done.
-fn window(app: &mut TestAppContext, width: f32, session: Value) -> (Entity<Root>, &mut VisualTestContext) {
+pub(super) fn window(app: &mut TestAppContext, width: f32, session: Value) -> (Entity<Root>, &mut VisualTestContext) {
     let mut fields = json!({"sessionId": "s1", "cwd": "/repo", "managed": true, "status": "idle"});
     let session = session.as_object().expect("an object").clone();
     fields.as_object_mut().expect("an object").extend(session);
@@ -55,8 +55,9 @@ fn window(app: &mut TestAppContext, width: f32, session: Value) -> (Entity<Root>
         }]))
         .expect("a machine");
         live.follow_open_session();
-        let transcript = &mut live.detail.as_mut().expect("the session is open").transcript;
+        let mut transcript = live.detail.as_mut().expect("the session is open").transcript_mut();
         transcript.entries = serde_json::from_value(entries).expect("entries");
+        drop(transcript);
         root
     });
     root.update(cx, |root, cx| root.sync_forms(cx));
@@ -66,11 +67,11 @@ fn window(app: &mut TestAppContext, width: f32, session: Value) -> (Entity<Root>
 }
 
 /// Drawn again once what moves has come to rest.
-fn settle(root: &Entity<Root>, cx: &mut VisualTestContext) {
+pub(super) fn settle(root: &Entity<Root>, cx: &mut VisualTestContext) {
     for _ in 0..2 {
         cx.executor().advance_clock(Duration::from_secs(1));
         root.update(cx, |root, cx| {
-            root.parts.conversation.update(cx, |_, cx| cx.notify());
+            root.redraw_conversation(cx);
             cx.notify();
         });
         cx.run_until_parked();
@@ -78,7 +79,7 @@ fn settle(root: &Entity<Root>, cx: &mut VisualTestContext) {
 }
 
 #[track_caller]
-fn bounds(cx: &mut VisualTestContext, selector: &'static str) -> Bounds<Pixels> {
+pub(super) fn bounds(cx: &mut VisualTestContext, selector: &'static str) -> Bounds<Pixels> {
     cx.debug_bounds(selector)
         .unwrap_or_else(|| panic!("{selector} is not drawn"))
 }
@@ -96,7 +97,7 @@ fn place(root: &Entity<Root>, cx: &mut VisualTestContext, text: &str, at: usize)
 
 /// A place on the link's first line, near its start.
 #[track_caller]
-fn on_link(root: &Entity<Root>, cx: &mut VisualTestContext) -> Point<Pixels> {
+pub(super) fn on_link(root: &Entity<Root>, cx: &mut VisualTestContext) -> Point<Pixels> {
     place(root, cx, &link(), "手順".len())
 }
 
@@ -110,7 +111,7 @@ fn above(cx: &mut VisualTestContext, up: f32) -> Pixels {
     bounds(cx, "composer-column").top() - px(up)
 }
 
-fn wheel(cx: &mut VisualTestContext, position: Point<Pixels>, y: Pixels) {
+pub(super) fn wheel(cx: &mut VisualTestContext, position: Point<Pixels>, y: Pixels) {
     cx.simulate_event(ScrollEvent {
         position,
         delta: ScrollDelta::Pixels(point(px(0.), y)),
@@ -120,7 +121,7 @@ fn wheel(cx: &mut VisualTestContext, position: Point<Pixels>, y: Pixels) {
 
 /// Scrolls the conversation with the wheel until what `find` finds is `y` down the window, and tells where it is.
 #[track_caller]
-fn bring(
+pub(super) fn bring(
     root: &Entity<Root>,
     cx: &mut VisualTestContext,
     y: Pixels,
@@ -135,7 +136,7 @@ fn bring(
     point(to.x, y)
 }
 
-fn click(root: &Entity<Root>, cx: &mut VisualTestContext, at: Point<Pixels>) {
+pub(super) fn click(root: &Entity<Root>, cx: &mut VisualTestContext, at: Point<Pixels>) {
     cx.simulate_mouse_move(at, None, Modifiers::none());
     cx.simulate_click(at, Modifiers::none());
     settle(root, cx);
@@ -149,7 +150,7 @@ fn typing(root: &Entity<Root>, cx: &mut VisualTestContext) -> bool {
     })
 }
 
-fn scrolled(root: &Entity<Root>, cx: &mut VisualTestContext) -> Pixels {
+pub(super) fn scrolled(root: &Entity<Root>, cx: &mut VisualTestContext) -> Pixels {
     root.read_with(cx, |root, _| {
         root.detail_ref().expect("the session is open").scroll.offset().y
     })
@@ -327,12 +328,13 @@ fn a_link_of_a_page_is_opened_in_sight_and_not_under_the_message_box_s_top() {
         let mut app = TestAppContext::single();
         let (root, cx) = window(&mut app, width, json!({}));
         root.update(cx, |root, cx| {
-            let transcript = &mut root.detail_mut().expect("the session is open").transcript;
+            let mut transcript = root.detail_mut().expect("the session is open").transcript_mut();
             transcript.turns = serde_json::from_value(json!([
                 {"index": 0, "uuid": "u0", "prompt": "調べて", "endTs": "2026-12-13T03:10:00Z"},
                 {"index": 2, "uuid": "u1", "prompt": "続けて", "endTs": "2026-12-13T03:40:00Z"}
             ]))
             .expect("turns");
+            drop(transcript);
             root.go_page(0, cx);
         });
         settle(&root, cx);

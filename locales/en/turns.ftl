@@ -153,7 +153,6 @@ turns-reply-not-sent = Couldn’t send the prompt.
 turns-reply-maybe-sent = The prompt may not have been sent. If it isn’t in the conversation, try again.
 # On the mark CVP by a model's name. { $tier }: Defense Access, for one.
 turns-cvp = CVP ({ $tier })
-turns-cvp-account = CVP is turned on in the account’s settings
 turns-cvp-on = CVP is on
 
 ## What the agent does while it works
