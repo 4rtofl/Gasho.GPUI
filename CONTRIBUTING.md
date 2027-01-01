@@ -185,7 +185,7 @@ CI の `ael`（`.github/workflows/ael.yml`）は、`ael check` で、`.ael/` と
 
 ### `.ael/` を変える PR
 
-`.ael/` の変更が、親の `bump:*` を問わず人のレビュー（CODEOWNERS の `*` の行の人の Approve）に回るのは、禁じる依存を緩めるときだけです。`forbids` の項目を減らす、`forbids` を持つコンポーネントを消す、Waiver を足す・広げる、検査から外すファイル（`kcl.mod` の `ignore`）を増やす、のどれかです。緩めるかどうかを判断できない変更も回ります。`owns` にファイルを足すだけの変更や、`forbids` を増やす変更は、親の `bump:*` のとおりに扱います。決まりの全体は、[Gasho.Epic の CONTRIBUTING.md](https://github.com/4rtofl/Gasho.Epic/blob/main/CONTRIBUTING.md) の「AEL」にあります。
+`.ael/` の変更が、親の `bump:*` を問わず人のレビュー（Gasho.Epic の CODEOWNERS の `*` の行の人の Approve）に回るのは、禁じる依存を緩めるときだけです。`forbids` の項目を減らす、`forbids` を持つコンポーネントを消す、Waiver を足す・広げる、検査から外すファイル（`kcl.mod` の `ignore`）を増やす、のどれかです。緩めるかどうかを判断できない変更も回ります。`owns` にファイルを足すだけの変更や、`forbids` を増やす変更は、親の `bump:*` のとおりに扱います。決まりの全体は、[Gasho.Epic の CONTRIBUTING.md](https://github.com/4rtofl/Gasho.Epic/blob/main/CONTRIBUTING.md) の「AEL」にあります。
 
 `.ael/` に合わせるためにコードを曲げることも、コードに合わせるために `.ael/` の約束を弱めることもしません。合わないときは、`impl.Gap` か Decision に書き、PR の本文で知らせます。
 
