@@ -54,7 +54,8 @@ pub(in crate::ui) struct ServerSetup {
     aside: bool,
 }
 
-/// Opens the setup where the device has neither a registration nor settings: one that had them is to register again.
+/// Opens the setup where the device has neither a registration nor settings: one that had them is to register again. Where
+/// gasho-daemon's direct way is open, the app is connected on it, and does not come to this.
 pub(in crate::ui) fn open_server_setup(root: &mut Root, cx: &mut Context<Root>) {
     let Ok(config) = root.path.clone() else {
         return;
