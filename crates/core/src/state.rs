@@ -233,6 +233,9 @@ pub struct Machines {
     /// The machine and the id of each session whose last turn ended in an error ([`Self::stopped_by_error`]), as its
     /// hooks tell it: kept as they come, since [`Self::events`] holds only the latest of all the sessions together.
     failures: HashSet<(String, String)>,
+    /// The ids of the notifications of a request not read yet whose session was seen waiting for an answer since they
+    /// came ([`Self::request_settled`]): kept as the messages come, since several are taken before anyone looks.
+    seen_waiting: HashSet<String>,
     /// The working servers to send `machine.get` for: a `machine.sessions` could not be applied to them. Taken by
     /// [`Machines::take_stale`].
     stale: Vec<String>,
@@ -648,7 +651,21 @@ impl Machines {
         if self.list.version() != version {
             self.checks.follow(&self.list, self.list.kept(), &self.asked_again);
         }
+        self.see_waiting();
         None
+    }
+
+    /// Brings [`Self::seen_waiting`] up to what the last message left.
+    fn see_waiting(&mut self) {
+        let waiting = |n: &&GashoNotification| {
+            !n.read
+                && n.kind == "permission"
+                && (self.seen_waiting.contains(&n.id)
+                    || (self.session_told_of(n)).is_some_and(|(_, session)| crate::session_ui_state::asking(session)))
+        };
+        self.seen_waiting = (self.notifications.iter().filter(waiting))
+            .map(|n| n.id.clone())
+            .collect();
     }
 
     /// Whether an error stopped the session, on `machine`: it is at rest, and its last turn ended in one. gasho-daemon
@@ -754,17 +771,36 @@ impl Machines {
     /// ([`crate::trial::in_tabs`]) ended its turn or waits for input. What it asks, and an error that stopped it, are
     /// for people too.
     pub fn for_orchestrator_alone(&self, notification: &GashoNotification) -> bool {
-        if !matches!(notification.kind.as_str(), "done" | "idle") {
-            return false;
-        }
-        let Some(machine) = self.list.iter().find(|m| m.id == notification.machine) else {
-            return false;
-        };
+        matches!(notification.kind.as_str(), "done" | "idle")
+            && (self.session_told_of(notification))
+                .is_some_and(|(machine, session)| !crate::trial::in_tabs(machine, session))
+    }
+
+    /// Whether `notification` is of what a session launched by another asked its person, and that session waits for no
+    /// answer any more, wherever it was given.
+    ///
+    /// That it does not wait now is not enough: gasho-daemon tells the notification before it tells that the session
+    /// waits. So it has been seen waiting since the notification came, or was active after it, by the clock of its
+    /// gasho-daemon, which both times are of.
+    pub fn request_settled(&self, notification: &GashoNotification) -> bool {
+        notification.kind == "permission"
+            && self.session_told_of(notification).is_some_and(|(_, session)| {
+                session.launched_by.is_some()
+                    && matches!(session.status, SessionStatus::Busy | SessionStatus::Idle)
+                    && session.permission_requests.is_empty()
+                    && (self.seen_waiting.contains(&notification.id)
+                        || session.last_activity_at.is_some_and(|at| at > notification.at))
+            })
+    }
+
+    /// The session `notification` tells of, with its working server. One told before /clear has the id the session had
+    /// then.
+    fn session_told_of(&self, notification: &GashoNotification) -> Option<(&MachineInfo, &SessionInfo)> {
+        let machine = self.list.iter().find(|m| m.id == notification.machine)?;
         let id = &notification.session_id;
-        // One told before /clear has the id the session had then.
-        (machine.sessions.iter().find(|s| s.session_id == *id))
-            .or_else(|| machine.sessions.iter().find(|s| s.previous_session_ids.contains(id)))
-            .is_some_and(|session| !crate::trial::in_tabs(machine, session))
+        let session = (machine.sessions.iter().find(|s| s.session_id == *id))
+            .or_else(|| machine.sessions.iter().find(|s| s.previous_session_ids.contains(id)))?;
+        Some((machine, session))
     }
 
     /// The notifications the home lists (gasho-web's `notificationShown`): those of a kind it shows, but of a session
