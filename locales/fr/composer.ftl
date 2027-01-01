@@ -32,7 +32,6 @@ composer-tools-both = Ultracode et Fast
 composer-tools-simplify = Simplifier les réponses
 composer-tools-simplify-on = Simplifier les réponses (activé)
 composer-tools-goal = Objectif
-composer-tools-goal-about = Fait du prochain message l’objectif
 
 ## The message box
 

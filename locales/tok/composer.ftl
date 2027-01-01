@@ -33,7 +33,6 @@ composer-tools-both = Ultracode en Fast
 composer-tools-simplify = toki lili pi jan ilo
 composer-tools-simplify-on = toki lili pi jan ilo (open)
 composer-tools-goal = pini wile
-composer-tools-goal-about = toki kama sina li kama pini wile
 
 ## The message box
 

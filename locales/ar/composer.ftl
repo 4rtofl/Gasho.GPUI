@@ -33,7 +33,6 @@ composer-tools-both = { "\u200F" }Ultracode وFast
 composer-tools-simplify = تبسيط الردود
 composer-tools-simplify-on = تبسيط الردود (مفعّل)
 composer-tools-goal = الهدف
-composer-tools-goal-about = تصبح الرسالة التالية هي الهدف
 
 ## The message box
 

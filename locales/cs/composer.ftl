@@ -32,7 +32,6 @@ composer-tools-both = Ultracode a Fast
 composer-tools-simplify = Zjednodušit odpovědi
 composer-tools-simplify-on = Zjednodušit odpovědi (zapnuto)
 composer-tools-goal = Cíl
-composer-tools-goal-about = Nastaví další zprávu jako cíl
 
 ## The message box
 

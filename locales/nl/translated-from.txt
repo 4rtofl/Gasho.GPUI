@@ -720,7 +720,6 @@ composer-terminal-undelivered caa9341c 0e0f2b3e
 composer-too-long 4ee4f16c 3c90430d
 composer-tools-both 83eaa657 db8be9cb
 composer-tools-goal 3ee7099e c5513b4a
-composer-tools-goal-about 81801bb7 a908c1df
 composer-tools-heading 76389aaa ea93d6a2
 composer-tools-simplify b6f12444 9f5f0270
 composer-tools-simplify-on 75b42075 1667ab5c

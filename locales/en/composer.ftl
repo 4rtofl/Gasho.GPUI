@@ -34,9 +34,8 @@ composer-tools-both = Ultracode and Fast
 # A switch: the agent writes shorter replies, with no cards in them.
 composer-tools-simplify = Simplify replies
 composer-tools-simplify-on = Simplify replies (on)
-# What the agent goes on until it reaches: under its name, that the next message sent is it, that one alone.
+# A switch: the next message, that one alone, is what the agent goes on until it reaches.
 composer-tools-goal = Goal
-composer-tools-goal-about = Makes your next message the goal
 
 ## The message box
 
