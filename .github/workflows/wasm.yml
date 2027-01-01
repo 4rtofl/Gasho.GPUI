@@ -20,8 +20,37 @@ concurrency:
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
+  # As ci.yml's, the same text: whether the pull request changes nothing that is checked here.
+  judge:
+    name: judge
+    if: github.event_name == 'pull_request' && github.base_ref == 'main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    outputs:
+      skip: ${{ steps.skip.outcome == 'success' && steps.skip.outputs.skip || '' }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 2
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+      - id: skip
+        run: |
+          if ! git cat-file -e HEAD^1:scripts/skip-heavy.ts 2>/dev/null; then
+            echo "すべて流す：main の scripts/skip-heavy.ts を読めない"
+            exit 0
+          fi
+          git show HEAD^1:scripts/skip-heavy.ts > "$RUNNER_TEMP/skip-heavy.mts"
+          node "$RUNNER_TEMP/skip-heavy.mts"
+        env:
+          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+
   clippy:
     name: clippy (wasm32)
+    needs: judge
+    if: ${{ !cancelled() && needs.judge.outputs.skip != 'true' }}
     runs-on: ubuntu-latest
     timeout-minutes: 30
     steps:
@@ -41,6 +70,7 @@ jobs:
     name: app (Chromium)
     # What does not lint does not build either: no runner is taken for it.
     needs: clippy
+    if: ${{ !cancelled() && needs.clippy.result == 'success' }}
     runs-on: ubuntu-latest
     timeout-minutes: 30
     steps:

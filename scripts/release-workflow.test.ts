@@ -200,7 +200,10 @@ test("a pull request to stable runs the checks main requires", () => {
   assert.match(job(ci, "fmt"), /name: fmt\n/);
   assert.match(job(ci, "linux"), /name: \$\{\{ matrix\.command \}\} \(linux-x64\)\n[\s\S]*command: \[clippy, test\]/);
   assert.match(job(ci, "other"), /\n {4}name: windows-x64\n/);
-  for (const name of ["fmt", "linux", "other"]) assert.doesNotMatch(job(ci, name), /\n {4}if: /, `${name} is skipped for no branch`);
+  assert.doesNotMatch(job(ci, "fmt"), /\n {4}if: /, "fmt is skipped for no branch");
+  // Nor are these, and only a pull request to main leaves their steps out (skip-heavy.test.ts).
+  for (const name of ["linux", "other"]) assert.match(job(ci, name), /\n {4}if: \$\{\{ !cancelled\(\) \}\}\n/, `${name} is skipped for no branch`);
+  assert.match(job(ci, "judge"), /\n {4}if: github\.event_name == 'pull_request' && github\.base_ref == 'main'\n/);
 });
 
 // 6: Gasho.app, before a Stable is cut: the release alone has Apple's secrets.
