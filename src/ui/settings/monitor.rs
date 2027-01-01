@@ -19,7 +19,6 @@ use std::collections::HashMap;
 use std::rc::Rc;
 use std::time::Duration;
 
-use gasho_gpui::direct::is_direct;
 use gasho_gpui::i18n;
 use gasho_gpui::state::{HubToClient, MachineInfo};
 use gasho_gpui::trial::monitor::{
@@ -196,9 +195,8 @@ impl MonitorView {
         }));
     }
 
-    /// What is said of `machine`, and whether its values are those of now. `direct`: it is gasho-daemon that the app is
-    /// connected to, with no Gasho server to be updated.
-    fn says(&self, in_front: bool, direct: bool, live: &Live, machine: &MachineInfo) -> (Cow<'static, str>, bool) {
+    /// What is said of `machine`, and whether its values are those of now.
+    fn says(&self, in_front: bool, live: &Live, machine: &MachineInfo) -> (Cow<'static, str>, bool) {
         let old = self.histories.contains_key(&machine.id);
         let id = if !matches!(live.link, Link::Online) {
             "common-not-connected"
@@ -209,7 +207,8 @@ impl MonitorView {
                 "common-working-server-offline"
             }
         } else if !machine.can_monitor {
-            if direct {
+            // There is no Gasho server to be updated.
+            if live.direct {
                 "settings-monitor-outdated-direct"
             } else {
                 "settings-monitor-outdated"
@@ -342,9 +341,8 @@ fn draw(root: &Root, view: &MonitorView, cx: &Context<Root>) -> AnyElement {
         .machine
         .as_ref()
         .and_then(|id| machines.iter().find(|m| m.id == *id));
-    let direct = (root.connection.connected()).is_some_and(|connected| is_direct(&connected.server));
     let (says, fresh) = match machine {
-        Some(machine) => view.says(root.window_active, direct, live, machine),
+        Some(machine) => view.says(root.window_active, live, machine),
         None => (i18n::text("home-machines-none"), false),
     };
     let room = view.spot.get().map_or(0., |place| f32::from(place.bounds.size.width));
