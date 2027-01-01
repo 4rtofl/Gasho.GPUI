@@ -100,10 +100,13 @@ fn sample(seconds: f64, more: Value) -> Value {
     sample
 }
 
-/// gasho-hub's `machine.monitor` of `machine`, drawn.
+/// gasho-hub's `machine.monitor` of `machine`, drawn: as it is sent, without `sample` where that is null.
 fn tell(root: &Entity<Root>, cx: &mut VisualTestContext, machine: &str, sample: &Value) {
-    let event = hub_event(json!({"type": "machine.monitor", "machine": machine, "sample": sample}));
-    root.update(cx, |root, cx| root.ws_event(event, cx));
+    let mut message = json!({"type": "machine.monitor", "machine": machine});
+    if !sample.is_null() {
+        message["sample"] = sample.clone();
+    }
+    root.update(cx, |root, cx| root.ws_event(hub_event(message), cx));
     cx.run_until_parked();
 }
 
@@ -389,21 +392,66 @@ fn c7_an_older_gasho_daemon_is_not_watched_and_it_says_to_update_it() {
     assert_eq!(sent(), watching("m1"));
 }
 
+/// gasho-hub tells `canMonitor` of a working server connected only: one offline is not said to be older.
 #[test]
-fn a_working_server_offline_says_so_over_its_last_values() {
+fn c7_a_working_server_offline_is_said_to_be_offline_and_not_to_be_updated() {
+    const OUTDATED: &str = "gasho-daemon と Gasho サーバーを更新すると見られます。";
     let written = Arc::new(Written::default());
     let mut app = written_window(&written);
-    let (root, cx) = window(&mut app, json!([machine("m1", "box")]));
-    let _sent = hub(&root, cx, WATCH);
-    open(&root, cx);
-    tell(&root, cx, "m1", &sample(0., json!({})));
     let mut offline = machine("m1", "box");
     offline["connected"] = json!(false);
+    offline.as_object_mut().expect("fields").remove("canMonitor");
+    let (root, cx) = window(&mut app, json!([offline]));
+    let sent = hub(&root, cx, WATCH);
+    open(&root, cx);
+    assert!(written.drew("working server がオフラインです。"));
+    assert!(!written.drew(OUTDATED), "before any value came");
+
+    root.update(cx, |root, _| set_machines(root, json!([machine("m1", "box")])));
+    settle(&root, cx);
+    assert_eq!(sent(), watching("m1"), "the first told to gasho-hub");
+    tell(&root, cx, "m1", &sample(0., json!({})));
+
+    // It goes offline: that no value follows comes with it.
+    written.clear();
+    tell(&root, cx, "m1", &Value::Null);
     root.update(cx, |root, _| set_machines(root, json!([offline])));
     written.clear();
     settle(&root, cx);
     assert!(written.drew("working server がオフラインです。最後に受け取った値を出しています。"));
     assert!(written.drew("12%"));
+    assert!(!written.drew(OUTDATED), "over its last values");
+    assert_eq!(sent(), watching_none());
+
+    // Connected again, it is watched again.
+    root.update(cx, |root, _| set_machines(root, json!([machine("m1", "box")])));
+    settle(&root, cx);
+    assert_eq!(sent(), watching("m1"));
+}
+
+/// gasho-hub tells that no value follows before it tells that the working server is gone.
+#[test]
+fn a_working_server_removed_leaves_its_place_to_another() {
+    let written = Arc::new(Written::default());
+    let mut app = written_window(&written);
+    let (root, cx) = window(&mut app, json!([machine("m1", "box"), machine("m2", "mac")]));
+    let sent = hub(&root, cx, WATCH);
+    open(&root, cx);
+    press(&root, cx, "monitor-machine-field");
+    press(&root, cx, "monitor-machine-option-1");
+    assert_eq!(sent(), watching("m1"));
+    assert_eq!(sent(), watching("m2"));
+    tell(&root, cx, "m2", &sample(0., json!({})));
+    tell(&root, cx, "m2", &Value::Null);
+    assert!(written.drew("更新が止まっています。"));
+
+    root.update(cx, |root, cx| {
+        root.ws_event(hub_event(json!({"type": "machine.removed", "id": "m2"})), cx);
+    });
+    written.clear();
+    settle(&root, cx);
+    assert_eq!(sent(), watching("m1"));
+    assert!(!written.drew("12%"), "the values of the one removed");
 }
 
 #[gpui::test]
@@ -464,7 +512,12 @@ fn c9_the_values_and_the_lines_lie_apart_in_a_wide_and_a_narrow_window(app: &mut
         open(&root, cx);
         for i in 0..3 {
             let more = json!({"gpus": gpus, "disks": disks});
-            tell(&root, cx, "m1", &sample(width * 10. + f64::from(i) * 2., more));
+            tell(
+                &root,
+                cx,
+                "m1",
+                &sample(f64::from(width) * 10. + f64::from(i) * 2., more),
+            );
         }
         let page = at(cx, "settings-modal-page");
         let tiles =

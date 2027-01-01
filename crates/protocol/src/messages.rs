@@ -1303,7 +1303,7 @@ pub struct MachineInfo {
     #[serde(default)]
     pub orchestration_defaults: Option<crate::orchestration::settings::Defaults>,
     /// Whether its hardware can be watched ([`ClientToHub::MonitorWatch`]; 4rtofl/Gasho.Daemon#639). Absent from an older
-    /// gasho-daemon, and from an older gasho-hub.
+    /// gasho-daemon, from an older gasho-hub, and from any while it is not connected.
     #[cfg(feature = "canary")]
     #[serde(default, deserialize_with = "null_as_default")]
     pub can_monitor: bool,
