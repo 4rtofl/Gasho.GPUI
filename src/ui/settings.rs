@@ -4402,7 +4402,13 @@ mod screen_tests {
                 let Screen::Connected(live) = &root.screen else {
                     panic!("expected connected screen");
                 };
-                let rows = nav::categories(live, root.chat_text_size, &root.notify, root.ctrl_enter_send);
+                let rows = nav::categories(
+                    live,
+                    root.chat_text_size,
+                    &root.notify,
+                    root.ctrl_enter_send,
+                    trial::language_summary_of(root),
+                );
                 let general = rows.first().filter(|row| row.id == Category::General);
                 (
                     general.map(|row| row.value.clone()),
@@ -4452,7 +4458,13 @@ mod screen_tests {
                 let Screen::Connected(live) = &root.screen else {
                     panic!("expected connected screen");
                 };
-                let rows = nav::categories(live, root.chat_text_size, &root.notify, root.ctrl_enter_send);
+                let rows = nav::categories(
+                    live,
+                    root.chat_text_size,
+                    &root.notify,
+                    root.ctrl_enter_send,
+                    trial::language_summary_of(root),
+                );
                 (rows[0].id, rows.iter().any(|row| row.id == Category::General))
             })
         };

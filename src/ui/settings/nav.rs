@@ -1020,7 +1020,13 @@ mod tests {
                     let Screen::Connected(live) = &root.screen else {
                         panic!("expected connected screen");
                     };
-                    let rows = categories(live, root.chat_text_size, &root.notify, root.ctrl_enter_send);
+                    let rows = categories(
+                        live,
+                        root.chat_text_size,
+                        &root.notify,
+                        root.ctrl_enter_send,
+                        trial::language_summary_of(root),
+                    );
                     root.settings_page(cx)
                         .nav
                         .shown(&rows, root.sidebar.narrow)
@@ -1084,8 +1090,8 @@ mod tests {
         });
     }
 
-    // Gasho Canary has 「テーマ」 and 「言語」 in 「表示」 (theme-setting, display-language), and Gasho has not; there 「表示」
-    // is found by its words in the language used too.
+    // Gasho Canary has 「テーマ」 in 「表示」 (theme-setting) and 「言語」 as its own category (display-language,
+    // 4rtofl/Gasho.Epic#2179), and Gasho has neither.
     #[cfg(target_os = "linux")]
     #[test]
     fn the_themes_and_the_languages_are_found_in_display() {
@@ -1099,22 +1105,36 @@ mod tests {
                 let Screen::Connected(live) = &root.screen else {
                     panic!("expected connected screen");
                 };
-                let in_display = |query: &str| {
-                    let rows = categories(live, root.chat_text_size, &root.notify, root.ctrl_enter_send);
-                    ids(&search(&rows, query)).contains(&Category::Display)
+                let found = |query: &str| {
+                    let rows = categories(
+                        live,
+                        root.chat_text_size,
+                        &root.notify,
+                        root.ctrl_enter_send,
+                        trial::language_summary_of(root),
+                    );
+                    ids(&search(&rows, query))
                 };
-                for query in [
-                    "テーマ",
-                    "配色",
-                    "ayu",
-                    "Tokyo Night",
-                    "言語",
-                    "Language",
-                    "English",
-                    "日本語",
-                    "toki pona",
-                ] {
+                let in_display = |query: &str| found(query).contains(&Category::Display);
+                let in_language = |query: &str| found(query).contains(&Category::Language);
+                for query in ["テーマ", "配色", "ayu", "Tokyo Night"] {
                     assert_eq!(in_display(query), cfg!(feature = "canary"), "{query}");
+                    assert!(!in_language(query), "{query}");
+                }
+                for query in ["言語", "Language", "English", "日本語", "英語", "Japanese", "toki pona"] {
+                    assert_eq!(in_language(query), cfg!(feature = "canary"), "{query}");
+                    assert!(!in_display(query), "{query}");
+                }
+                #[cfg(feature = "canary")]
+                for language in gasho_gpui::trial::LANGUAGES {
+                    for name in [
+                        Cow::from(language.name),
+                        language.name_in(&JAPANESE),
+                        language.name_in(&ENGLISH),
+                    ] {
+                        assert!(in_language(&name), "{name}");
+                        assert!(!in_display(&name), "{name}");
+                    }
                 }
                 assert!(in_display("会話の文字の大きさ") && !in_display("text size"));
                 use_language_on_this_thread(&ENGLISH);
@@ -1138,12 +1158,22 @@ mod tests {
         gpui_platform::headless().run(|cx| {
             let root = cx.new(|cx| root_for_test("m1", "s1", cx));
             root.update(cx, |root, _| {
-                let Screen::Connected(live) = &mut root.screen else {
+                if let Screen::Connected(live) = &mut root.screen {
+                    live.machines.server = Some(serde_json::from_value(json!({"headings": []})).unwrap());
+                } else {
+                    panic!("expected connected screen");
+                }
+                let Screen::Connected(live) = &root.screen else {
                     panic!("expected connected screen");
                 };
-                live.machines.server = Some(serde_json::from_value(json!({"headings": []})).unwrap());
                 let found = |query: &str| {
-                    let rows = categories(live, root.chat_text_size, &root.notify, root.ctrl_enter_send);
+                    let rows = categories(
+                        live,
+                        root.chat_text_size,
+                        &root.notify,
+                        root.ctrl_enter_send,
+                        trial::language_summary_of(root),
+                    );
                     ids(&search(&rows, query))
                 };
                 use_language_on_this_thread(&ENGLISH);
@@ -1216,16 +1246,17 @@ mod tests {
         });
         let key = |section: Section| (section as usize).to_string();
         // The cards of each category, by what names them: a section's number, or the card's own name.
-        let shown: [(Category, Vec<String>); 8] = [
+        let shown: [(Category, Vec<String>); 9] = [
             (
                 Category::Display,
-                // 「テーマ」 and 「言語」 are Gasho Canary's alone (theme-setting, display-language).
+                // 「テーマ」 is Gasho Canary's alone (theme-setting).
                 if cfg!(feature = "canary") {
-                    vec!["theme".into(), "language".into(), key(Section::Text)]
+                    vec!["theme".into(), key(Section::Text)]
                 } else {
                     vec![key(Section::Text)]
                 },
             ),
+            (Category::Language, vec!["language".into()]),
             (Category::Notify, vec![key(Section::Notify), key(Section::Home)]),
             (
                 Category::Claude,
@@ -1250,9 +1281,10 @@ mod tests {
             (Category::Sidebar, vec![key(Section::Headings)]),
             (Category::About, vec![key(Section::Versions)]),
         ];
-        // Gasho offers no Qwen Code (the trial feature qwen-code), and so has no category of it. Gasho Canary's settings
-        // have the agents in one, without cards (`modal::tests`).
+        // Gasho offers no Qwen Code (the trial feature qwen-code) and no language picker (display-language). Gasho
+        // Canary's settings have the agents in one, without cards (`modal::tests`).
         let shown: Vec<_> = (shown.into_iter())
+            .filter(|(category, _)| cfg!(feature = "canary") || !matches!(category, Category::Language))
             .filter(|(category, _)| gasho_gpui::trial::offers_agent(QWEN) || !matches!(category, Category::Qwen))
             .filter(|(category, _)| category.listed() == *category)
             .collect();
@@ -1503,12 +1535,16 @@ mod tests {
         gpui_platform::headless().run(|cx| {
             let root = cx.new(|cx| root_for_test("m1", "s1", cx));
             root.update(cx, |root, _| {
-                let (size, notify) = (root.chat_text_size, root.notify.clone());
+                let (size, notify, language) = (
+                    root.chat_text_size,
+                    root.notify.clone(),
+                    trial::language_summary_of(root),
+                );
                 let Screen::Connected(live) = &mut root.screen else {
                     panic!("expected connected screen");
                 };
                 let sidebar = |live: &Live| {
-                    categories(live, size, &notify, false)
+                    categories(live, size, &notify, false, language.clone())
                         .into_iter()
                         .find(|row| row.id == Category::Sidebar)
                         .map(|row| row.value)

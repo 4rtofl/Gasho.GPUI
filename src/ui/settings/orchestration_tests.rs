@@ -93,7 +93,13 @@ fn gasho_s_settings_have_no_orchestration() {
         let Screen::Connected(live) = &root.screen else {
             unreachable!()
         };
-        let rows = super::nav::categories(live, root.chat_text_size, &root.notify, root.ctrl_enter_send);
+        let rows = super::nav::categories(
+            live,
+            root.chat_text_size,
+            &root.notify,
+            root.ctrl_enter_send,
+            super::super::trial::language_summary_of(root),
+        );
         assert!(rows.iter().all(|row| row.id != Category::Orchestration));
     });
 }
