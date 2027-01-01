@@ -162,6 +162,9 @@ test("Gasho Canary.app has the gasho-daemon that comes with it among its resourc
   for (const name of ["gasho-daemon", "gasho-terminal-host", "claude-plugin/plugin.json"]) assert.ok(names.includes(`${daemon}/${name}`), name);
   assert.deepEqual(problems(changed(`${daemon}/gasho-terminal-host`)), [`${APP} has no Contents/Resources/gasho-daemon/gasho-terminal-host`]);
   assert.deepEqual(problems(changed(`${daemon}/gasho-daemon`, () => ({ mode: 0o644 }))), [`${APP}'s gasho-daemon is not executable`]);
+  // A link, as gasho-daemon's own release could have one: the apps there are refuse a zip with it.
+  const link = `${daemon}/gasho-terminal-host`;
+  assert.deepEqual(problems(changed(link, () => ({ mode: 0o120755 }))), [`${APP} has ${link}, neither a file nor a folder: no app could update itself to it`]);
   const stable = fakeApp("1.8.0", undefined, GASHO);
   assert.ok(stable.every((e) => !e.name.includes("gasho-daemon")));
   const more = { name: "Gasho.app/Contents/Resources/gasho-daemon/gasho-daemon", data: Buffer.from("x"), mode: 0o755 };

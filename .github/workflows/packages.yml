@@ -116,10 +116,11 @@ jobs:
           name: packages
           path: dist/packages
       # With docker run, not as the job's container: node is the runner's, which Arch Linux and Fedora need not have.
+      # --init: as the first process of a container, Ubuntu's xvfb-run waits for ever.
       - run: |
           node=$(dirname "$(dirname "$(readlink -f "$(command -v node)")")")
           # shellcheck disable=SC2086 # the options of docker are several words
-          docker run --rm $DOCKER -v "$PWD:/src:ro" -v "$node:/node:ro" -w /src -e PREPARE -e PACKAGE -e DEBIAN_FRONTEND=noninteractive "$IMAGE" \
+          docker run --init --rm $DOCKER -v "$PWD:/src:ro" -v "$node:/node:ro" -w /src -e PREPARE -e PACKAGE -e DEBIAN_FRONTEND=noninteractive "$IMAGE" \
             bash -euc 'eval "$PREPARE"; PATH=/node/bin:$PATH; xvfb-run -a -s "-screen 0 1600x1000x24" node scripts/check-install.ts dist/packages/$PACKAGE'
         env:
           DOCKER: ${{ matrix.docker }}

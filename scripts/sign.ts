@@ -388,6 +388,7 @@ export function dmgArgs(file: string, identifier: string, hash: string, keychain
 
 /** What is wrong with the signature of a .dmg, as signed in mode (signedProblems' for what is no program). */
 export function dmgProblems(file: string, identifier: string, mode: "trial" | "developer-id", team?: string): string[] {
+  if (spawnSync("codesign", ["-d", file], { stdio: "ignore" }).status !== 0) return ["it is not signed at all"];
   const requirement = designated(file);
   const problem = mode === "developer-id" ? developerIdProblem(requirement, identifier, team ?? "") : trialProblem(requirement, identifier);
   return [...(problem ? [problem] : []), ...(mode === "developer-id" && !/^Timestamp=/m.test(details(file)) ? ["it has no timestamp of Apple's (no Timestamp=…)"] : [])];
