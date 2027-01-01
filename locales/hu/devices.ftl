@@ -178,3 +178,6 @@ devices-outside-ended = { $count ->
     [one] { $count } beszélgetésben leállt a Claude Code. A beszélgetés a Gashóban a lapoktól balra lévő korábbi beszélgetések közül nyitható meg újra.
    *[other] { $count } beszélgetésben leállt a Claude Code. A beszélgetések a Gashóban a lapoktól balra lévő korábbi beszélgetések közül nyithatók meg újra.
 }
+devices-direct-state = Közvetlen kapcsolat a gasho-daemonnal
+devices-direct-note = A bővítmények és a Senju használatához, vagy ha más eszközről is használná a Gashót, regisztráljon egy Gasho-szerveren.
+devices-direct-register = Regisztrálás Gasho-szerveren

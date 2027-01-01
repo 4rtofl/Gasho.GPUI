@@ -364,3 +364,10 @@ app-page-version = gashoHost の version が合いません（ページは { $pa
 app-page-stopped = アプリが止まりました: { $error }
 app-page-no-reason = ページが理由を言いませんでした
 app-page-no-answer = ページが答えませんでした
+
+## On gasho-daemon’s direct way, with no Gasho server (4rtofl/Gasho.Epic#2164)
+
+app-direct-registers-both = この機械の gasho-daemon も一緒に登録し、見出しと設定を引き継ぎます。
+app-direct-back = 登録せずに使う
+app-direct-moved = この機械の gasho-daemon が Gasho サーバーに登録されました。この端末も登録すると、続きから使えます。
+app-direct-not-registered = この機械の gasho-daemon を登録できませんでした: { $error }

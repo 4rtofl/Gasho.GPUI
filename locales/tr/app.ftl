@@ -313,3 +313,7 @@ app-page-version = gashoHost sürümleri uyuşmuyor (sayfa: { $page }, bu uygula
 app-page-stopped = Uygulama durdu: { $error }
 app-page-no-reason = Sayfa bir neden bildirmedi
 app-page-no-answer = Sayfa yanıt vermedi
+app-direct-registers-both = Bu makinedeki gasho-daemon da birlikte kaydedilir; başlıklarınız ve ayarlarınız korunur.
+app-direct-back = Kaydetmeden kullan
+app-direct-moved = Bu makinedeki gasho-daemon bir Gasho sunucusuna kaydedildi. Kaldığınız yerden devam etmek için bu cihazı da kaydedin.
+app-direct-not-registered = Bu makinedeki gasho-daemon kaydedilemedi: { $error }

@@ -322,3 +322,7 @@ app-page-version = Las versiones de gashoHost no coinciden (la página: { $page 
 app-page-stopped = La app se detuvo: { $error }
 app-page-no-reason = La página no indicó el motivo
 app-page-no-answer = La página no respondió
+app-direct-registers-both = También se registra el gasho-daemon de este equipo y se conservan los encabezados y los ajustes.
+app-direct-back = Usar sin registrar
+app-direct-moved = El gasho-daemon de este equipo se registró en un servidor de Gasho. Registra también este dispositivo para seguir donde lo dejaste.
+app-direct-not-registered = No se pudo registrar el gasho-daemon de este equipo: { $error }

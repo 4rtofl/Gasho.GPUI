@@ -313,3 +313,7 @@ app-page-version = Versi gashoHost tidak sepadan (halaman: { $page }, aplikasi i
 app-page-stopped = Aplikasi terhenti: { $error }
 app-page-no-reason = Halaman tidak memberikan sebab
 app-page-no-answer = Halaman tidak menjawab
+app-direct-registers-both = gasho-daemon pada mesin ini turut didaftarkan, dan tajuk serta tetapan dikekalkan.
+app-direct-back = Guna tanpa mendaftar
+app-direct-moved = gasho-daemon pada mesin ini telah didaftarkan dengan pelayan Gasho. Daftarkan peranti ini juga untuk menyambung kerja anda.
+app-direct-not-registered = Tidak dapat mendaftarkan gasho-daemon pada mesin ini: { $error }

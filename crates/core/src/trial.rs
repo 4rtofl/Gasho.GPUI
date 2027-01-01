@@ -36,3 +36,10 @@ mod plugin_views;
 mod plugin_views;
 
 pub use plugin_views::*;
+
+/// direct-connect: gasho-daemon's direct way (4rtofl/Gasho.Epic#2164), in Gasho Canary where there are Unix sockets.
+#[cfg(all(feature = "canary", unix))]
+pub use crate::direct;
+#[cfg(not(all(feature = "canary", unix)))]
+#[path = "trial/no_direct.rs"]
+pub mod direct;

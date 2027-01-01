@@ -313,3 +313,7 @@ app-page-version = gashoHost-এর ভার্সন মিলছে না (�
 app-page-stopped = অ্যাপটি থেমে গেছে: { $error }
 app-page-no-reason = পেজ কোনো কারণ জানায়নি
 app-page-no-answer = পেজ সাড়া দেয়নি
+app-direct-registers-both = এই মেশিনের gasho-daemon-ও একসঙ্গে নিবন্ধিত হবে, আর শিরোনাম ও সেটিংস আগের মতোই থাকবে।
+app-direct-back = নিবন্ধন ছাড়াই ব্যবহার করুন
+app-direct-moved = এই মেশিনের gasho-daemon একটি Gasho সার্ভারে নিবন্ধিত হয়েছে। আগের জায়গা থেকে চালিয়ে যেতে এই ডিভাইসও নিবন্ধন করুন।
+app-direct-not-registered = এই মেশিনের gasho-daemon নিবন্ধন করা যায়নি: { $error }

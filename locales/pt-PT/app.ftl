@@ -322,3 +322,7 @@ app-page-version = As versões do gashoHost não coincidem (página: { $page }, 
 app-page-stopped = A app parou: { $error }
 app-page-no-reason = A página não indicou o motivo
 app-page-no-answer = A página não respondeu
+app-direct-registers-both = O gasho-daemon desta máquina também é registado, e as secções e as definições são mantidas.
+app-direct-back = Usar sem registar
+app-direct-moved = O gasho-daemon desta máquina foi registado num servidor Gasho. Registe também este dispositivo para continuar onde ficou.
+app-direct-not-registered = Não foi possível registar o gasho-daemon desta máquina: { $error }

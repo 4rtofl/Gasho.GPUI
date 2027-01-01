@@ -325,3 +325,7 @@ app-page-version = Versiunile gashoHost nu corespund (pagina: { $page }, aceast�
 app-page-stopped = Aplicația s-a oprit: { $error }
 app-page-no-reason = Pagina nu a indicat niciun motiv
 app-page-no-answer = Pagina nu a răspuns
+app-direct-registers-both = Se înregistrează și gasho-daemon de pe acest calculator, iar secțiunile și setările se păstrează.
+app-direct-back = Folosește fără înregistrare
+app-direct-moved = gasho-daemon de pe acest calculator a fost înregistrat la un server Gasho. Înregistrați și acest dispozitiv pentru a continua de unde ați rămas.
+app-direct-not-registered = Nu s-a putut înregistra gasho-daemon de pe acest calculator: { $error }

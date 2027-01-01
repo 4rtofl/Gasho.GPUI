@@ -322,3 +322,7 @@ app-page-version = Versionerna av gashoHost stämmer inte överens (sidan: { $pa
 app-page-stopped = Appen stoppades: { $error }
 app-page-no-reason = Sidan angav ingen orsak
 app-page-no-answer = Sidan svarade inte
+app-direct-registers-both = gasho-daemon på den här datorn registreras också, och rubrikerna och inställningarna behålls.
+app-direct-back = Använd utan att registrera
+app-direct-moved = gasho-daemon på den här datorn har registrerats på en Gasho-server. Registrera även den här enheten för att fortsätta där du var.
+app-direct-not-registered = Kunde inte registrera gasho-daemon på den här datorn: { $error }

@@ -20,6 +20,7 @@ use std::time::Duration;
 use crate::auth_session::AuthenticatedSession;
 use crate::hub::{Agent, Error};
 use crate::session::{self, Connected};
+use crate::trial::direct;
 use crate::ws;
 
 /// How long the Gasho server is left alone between two tries (gasho-web's `retryLater(start, 5000)`).
@@ -53,7 +54,7 @@ impl HubEndpointProvider for HubEndpoint {
 }
 
 /// Checks the saved registration with the gasho-hub `provider` tells of, for [`Step::Check`]. `Ok(None)` when the device
-/// has not registered.
+/// has not registered, unless gasho-daemon's direct way is open to it ([`direct`]).
 ///
 /// # Errors
 ///
@@ -64,7 +65,10 @@ pub async fn check(
     provider: &impl HubEndpointProvider,
 ) -> Result<Option<Connected>, Error> {
     match provider.endpoint().await? {
-        HubEndpoint::Saved => session::connect(agent, path).await,
+        HubEndpoint::Saved => match session::connect(agent, path).await? {
+            None => direct::unregistered(agent, path).await,
+            connected => Ok(connected),
+        },
         HubEndpoint::Url(url) => session::reconnect(agent, path, &url).await,
     }
 }
@@ -81,7 +85,7 @@ pub enum Step {
     Check(Attempt),
     /// Wait [`RETRY_EVERY`], for [`ConnectionController::waited`].
     Wait(Attempt),
-    /// Call [`session::pair`], for [`ConnectionController::registered`].
+    /// Call [`direct::pair`], for [`ConnectionController::registered`].
     Register(Attempt),
     /// Start a [`ws::Client`] for [`ConnectionController::connected`], for [`ConnectionController::event`]; or
     /// [`ConnectionController::not_opened`].
@@ -253,7 +257,7 @@ impl<P: HubEndpointProvider> ConnectionController<P> {
         Some(Step::Register(self.next()))
     }
 
-    /// What [`session::pair`] answered.
+    /// What [`direct::pair`] answered.
     #[must_use = "the connection goes no further until the step is done"]
     pub fn registered(&mut self, attempt: Attempt, answer: Result<Connected, Error>) -> Option<Step> {
         if attempt != self.attempt || !matches!(self.phase, Phase::Registering) {

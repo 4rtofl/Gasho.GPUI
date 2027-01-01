@@ -27,6 +27,7 @@ use crate::http::block_on;
 use crate::hub::{self, Agent, Error, ProtocolMismatch};
 use crate::i18n;
 use crate::state::{ClientToHub, HubToClient, not_connected};
+use crate::trial::direct::{self, Socket};
 
 /// The largest message gasho-hub takes (`MaxMessage` in its `ws.go`): it cuts the connection at a larger one.
 const MAX_MESSAGE: usize = 16 << 20;
@@ -312,13 +313,13 @@ const SOCKET: usize = 0;
 /// A connection's socket, registered in the poller from [`Registered::new`] until it is dropped: polling requires it to
 /// be deleted from the poller before it is closed.
 struct Registered {
-    socket: WebSocket<MaybeTlsStream<TcpStream>>,
+    socket: WebSocket<MaybeTlsStream<Socket>>,
     poller: Arc<Poller>,
 }
 
 impl Registered {
     /// Makes the socket non-blocking, so that a read or a write that would wait returns WouldBlock, and registers it.
-    fn new(socket: WebSocket<MaybeTlsStream<TcpStream>>, poller: Arc<Poller>) -> io::Result<Self> {
+    fn new(socket: WebSocket<MaybeTlsStream<Socket>>, poller: Arc<Poller>) -> io::Result<Self> {
         let tcp = tcp_of(socket.get_ref())?;
         tcp.set_nonblocking(true)?;
         // SAFETY: deleted in Drop, before the socket is dropped (fields drop after it).
@@ -447,9 +448,11 @@ impl Worker {
         Ok(mismatch)
     }
 
-    fn open(&self) -> Result<WebSocket<MaybeTlsStream<TcpStream>>, End> {
+    fn open(&self) -> Result<WebSocket<MaybeTlsStream<Socket>>, End> {
         let lost = |e: String| End::Lost(e, false);
-        let tcp = tcp_connect(self.request.uri(), self.options.connect_timeout).map_err(|e| lost(e.to_string()))?;
+        let uri = self.request.uri();
+        let tcp =
+            direct::open(uri, || tcp_connect(uri, self.options.connect_timeout)).map_err(|e| lost(e.to_string()))?;
         let timeout = Some(self.options.connect_timeout);
         tcp.set_read_timeout(timeout).map_err(|e| lost(e.to_string()))?;
         tcp.set_write_timeout(timeout).map_err(|e| lost(e.to_string()))?;
@@ -582,7 +585,8 @@ impl Worker {
                     // tungstenite has queued the answering close: without it gasho-hub sees the socket reset.
                     conn.flush_within(self.options.connect_timeout, &mut events);
                     let code = frame.as_ref().map(|f| u16::from(f.code));
-                    if code == Some(CLOSE_UNAUTHORIZED) {
+                    let reason = frame.as_ref().map_or("", |f| f.reason.as_str());
+                    if code == Some(CLOSE_UNAUTHORIZED) || direct::moved(self.request.uri(), code, reason) {
                         return End::Unauthorized;
                     }
                     let error = match frame {
@@ -630,8 +634,8 @@ impl Worker {
     }
 }
 
-/// The TCP socket under the TLS, if any.
-fn tcp_of(stream: &MaybeTlsStream<TcpStream>) -> io::Result<&TcpStream> {
+/// The socket under the TLS, if any.
+fn tcp_of(stream: &MaybeTlsStream<Socket>) -> io::Result<&Socket> {
     match stream {
         MaybeTlsStream::Plain(tcp) => Ok(tcp),
         MaybeTlsStream::Rustls(tls) => Ok(tls.get_ref()),

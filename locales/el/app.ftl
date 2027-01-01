@@ -322,3 +322,7 @@ app-page-version = Οι εκδόσεις του gashoHost δεν ταιριάζ�
 app-page-stopped = Η εφαρμογή σταμάτησε: { $error }
 app-page-no-reason = Η σελίδα δεν ανέφερε την αιτία
 app-page-no-answer = Η σελίδα δεν απάντησε
+app-direct-registers-both = Καταχωρίζεται και το gasho-daemon σε αυτόν τον υπολογιστή και διατηρούνται οι επικεφαλίδες και οι ρυθμίσεις.
+app-direct-back = Χρήση χωρίς καταχώριση
+app-direct-moved = Το gasho-daemon σε αυτόν τον υπολογιστή καταχωρίστηκε σε διακομιστή Gasho. Καταχωρίστε και αυτή τη συσκευή για να συνεχίσετε από εκεί που μείνατε.
+app-direct-not-registered = Η καταχώριση του gasho-daemon σε αυτόν τον υπολογιστή απέτυχε: { $error }

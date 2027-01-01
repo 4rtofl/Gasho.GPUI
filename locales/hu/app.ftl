@@ -313,3 +313,7 @@ app-page-version = A gashoHost verziói nem egyeznek (az oldalé: { $page }, ez�
 app-page-stopped = Az alkalmazás leállt: { $error }
 app-page-no-reason = Az oldal nem adott meg okot
 app-page-no-answer = Az oldal nem válaszolt
+app-direct-registers-both = A gépen futó gasho-daemon is regisztrálva lesz, a címsorok és a beállítások pedig megmaradnak.
+app-direct-back = Használat regisztráció nélkül
+app-direct-moved = A gépen futó gasho-daemon regisztrálva lett egy Gasho-szerveren. A folytatáshoz regisztrálja ezt az eszközt is.
+app-direct-not-registered = Nem sikerült regisztrálni a gépen futó gasho-daemont: { $error }

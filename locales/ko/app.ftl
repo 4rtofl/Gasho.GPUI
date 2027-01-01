@@ -313,3 +313,7 @@ app-page-version = gashoHost의 버전이 일치하지 않습니다(페이지: {
 app-page-stopped = 앱이 중지되었습니다: { $error }
 app-page-no-reason = 페이지에서 이유를 알려 주지 않았습니다
 app-page-no-answer = 페이지가 응답하지 않았습니다
+app-direct-registers-both = 이 컴퓨터의 gasho-daemon도 함께 등록되며, 섹션과 설정은 그대로 유지됩니다.
+app-direct-back = 등록하지 않고 사용
+app-direct-moved = 이 컴퓨터의 gasho-daemon이 Gasho 서버에 등록되었습니다. 이어서 사용하려면 이 기기도 등록하세요.
+app-direct-not-registered = 이 컴퓨터의 gasho-daemon을 등록하지 못했습니다: { $error }

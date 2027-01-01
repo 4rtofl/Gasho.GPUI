@@ -316,3 +316,7 @@ app-page-version = gashoHost के वर्शन मेल नहीं ख�
 app-page-stopped = ऐप रुक गया: { $error }
 app-page-no-reason = पेज ने कोई वजह नहीं बताई
 app-page-no-answer = पेज ने जवाब नहीं दिया
+app-direct-registers-both = इस मशीन का gasho-daemon भी साथ में रजिस्टर होगा, और हेडिंग और सेटिंग बनी रहेंगी।
+app-direct-back = रजिस्टर किए बिना इस्तेमाल करें
+app-direct-moved = इस मशीन का gasho-daemon एक Gasho सर्वर पर रजिस्टर हो गया है। जहाँ छोड़ा था वहीं से जारी रखने के लिए यह डिवाइस भी रजिस्टर करें।
+app-direct-not-registered = इस मशीन का gasho-daemon रजिस्टर नहीं हो सका: { $error }

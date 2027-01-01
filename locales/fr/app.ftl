@@ -322,3 +322,7 @@ app-page-version = Les versions de gashoHost ne correspondent pas (page : { $pa
 app-page-stopped = L’application s’est arrêtée : { $error }
 app-page-no-reason = La page n’a donné aucune raison
 app-page-no-answer = La page n’a pas répondu
+app-direct-registers-both = Le gasho-daemon de cette machine est associé en même temps ; les sections et les paramètres sont conservés.
+app-direct-back = Utiliser sans associer
+app-direct-moved = Le gasho-daemon de cette machine a été associé à un serveur Gasho. Associez aussi cet appareil pour reprendre où vous en étiez.
+app-direct-not-registered = Impossible d’associer le gasho-daemon de cette machine : { $error }

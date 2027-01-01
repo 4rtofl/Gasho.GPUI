@@ -313,3 +313,7 @@ app-page-version = เวอร์ชันของ gashoHost ไม่ตร�
 app-page-stopped = แอปหยุดทำงาน: { $error }
 app-page-no-reason = หน้าเว็บไม่ได้บอกสาเหตุ
 app-page-no-answer = หน้าเว็บไม่ตอบกลับ
+app-direct-registers-both = ระบบจะลงทะเบียน gasho-daemon ในเครื่องนี้ไปพร้อมกัน โดยหัวข้อและการตั้งค่ายังคงอยู่
+app-direct-back = ใช้โดยไม่ลงทะเบียน
+app-direct-moved = gasho-daemon ในเครื่องนี้ลงทะเบียนกับเซิร์ฟเวอร์ Gasho แล้ว ลงทะเบียนอุปกรณ์นี้ด้วยเพื่อใช้งานต่อจากเดิม
+app-direct-not-registered = ลงทะเบียน gasho-daemon ในเครื่องนี้ไม่ได้: { $error }

@@ -19,7 +19,7 @@ pub struct Connected {
     pub device: config::Device,
 }
 
-fn file_error(e: std::io::Error) -> Error {
+pub(crate) fn file_error(e: std::io::Error) -> Error {
     Error::Other(i18n::text_with("app-config-failed", [("error", e.to_string().into())]))
 }
 
@@ -57,6 +57,11 @@ async fn connect_via(agent: &Agent, path: &Path, url: Option<&str>) -> Result<Op
 pub async fn pair(agent: &Agent, path: &Path, url: &str, name: &str, code: &str) -> Result<Connected, Error> {
     let server = hub::resolve_to_pair(agent, url).await?;
     let device = hub::pair(agent, &server, name, code).await?;
+    keep(path, server, device).await
+}
+
+/// Saves the token of `device`, paired with the gasho-hub at `server`.
+pub(crate) async fn keep(path: &Path, server: String, device: config::Device) -> Result<Connected, Error> {
     let me = hub::Me {
         id: device.device_id.clone(),
         name: device.name.clone(),
