@@ -61,11 +61,6 @@ usage-memory-of = sona ilo { $machine }
 usage-context-tokens = nimi lili { $used } / { $size }
 # Where the values above are from: { $when } is how long ago, such as time-minutes-ago.
 usage-from-reply = tan toki pini pi jan ilo ({ $when })
-usage-from-claude = tan ilo Claude.ai ({ $when })
-usage-from-agy = tan agy usage ({ $when })
-usage-from-codex = tan ilo Codex ({ $when })
-# { $plan }: the plan's name, such as Plus.
-usage-from-codex-plan = tan ilo Codex (esun { $plan }) ({ $when })
 usage-offline = ilo pali li linja ala. ni li nanpa pini tan ona.
 usage-reading = mi lukin e selo kepeken…
 usage-reading-models = mi lukin e selo pi tenpo esun pi lawa sona ale…
