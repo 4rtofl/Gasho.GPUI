@@ -8,6 +8,7 @@
 
 use std::time::Duration;
 
+use gasho_gpui::state::ClientToHub;
 use gasho_gpui::usage::now_ms;
 use gpui::{Bounds, Entity, Pixels, TestAppContext, VisualTestContext, px, size};
 use serde_json::{Value, json};
@@ -16,7 +17,8 @@ use super::super::anim::set_motion_reduced;
 use super::super::parts::window_for_test;
 use super::super::session_tabs::Unread;
 use super::super::sidebar::worktree_dot;
-use super::super::tests::{hub_event, root_for_test};
+use super::super::test_hub::ws_hub;
+use super::super::tests::{connect_for_test, hub_event, root_for_test};
 use super::super::theme::StatusDot;
 use super::super::{Root, Screen};
 
@@ -211,6 +213,199 @@ fn rings(root: &Entity<Root>, cx: &mut VisualTestContext, path: &str) -> (bool, 
     })
 }
 
+fn event(root: &Entity<Root>, cx: &mut VisualTestContext, event: Value) {
+    root.update(cx, |root, cx| root.ws_event(hub_event(event), cx));
+    settle(root, cx);
+}
+
+/// gasho-hub tells the working server's sessions as they are now.
+fn told(root: &Entity<Root>, cx: &mut VisualTestContext, sessions: Vec<Value>) {
+    event(root, cx, json!({"type": "machine", "machine": machine(sessions)}));
+}
+
+/// A window as [`window`] makes, on a hub that tells which of `kinds` it is sent.
+fn on_hub<'a>(
+    app: &'a mut TestAppContext,
+    sessions: Vec<Value>,
+    entries: Vec<Value>,
+    kinds: &'static [&'static str],
+) -> (Entity<Root>, &'a mut VisualTestContext, impl Fn() -> Value + use<>) {
+    let (url, next) = ws_hub(kinds);
+    let (root, cx) = window(app, sessions, entries);
+    root.update(cx, |root, cx| connect_for_test(root, &url, cx));
+    settle(&root, cx);
+    (root, cx, next)
+}
+
+/// No more notifications are said to be read: what is asked for now is the next gasho-hub hears of.
+fn no_more_read(root: &Entity<Root>, cx: &mut VisualTestContext, next: &impl Fn() -> Value) {
+    root.read_with(cx, |root, _| {
+        let Screen::Connected(live) = &root.screen else {
+            unreachable!("the tests' window is connected")
+        };
+        live.send(&ClientToHub::LatestCheck).expect("sent");
+    });
+    assert_eq!(next(), json!({"type": "latest.check"}));
+}
+
+/// What a hub of these tests tells of: the notifications said to be read, and what [`no_more_read`] asks for.
+const READS: &[&str] = &["notification.read", "latest.check"];
+
+/// When c1 asked its person, by the clock of its gasho-daemon.
+const ASKED_AT: f64 = 1_798_761_600_000.;
+
+/// The orchestrator s1 and its subtask c1, which was c0 before /clear and was last active `ms` after [`ASKED_AT`], with
+/// `more` of c1's fields.
+fn with_child(ms: f64, more: Value) -> Vec<Value> {
+    let active = json!({"previousSessionIds": ["c0"], "lastActivityAt": ASKED_AT + ms});
+    let c1 = child("c1", "antigravity", with(active, more));
+    vec![orchestrator("antigravity", json!({})), c1]
+}
+
+/// The fields of a session that waits for the answers to `requests`.
+fn waits_for(requests: &[&str]) -> Value {
+    let request = |id: &&str| json!({"id": id, "toolName": "Bash", "input": "{}"});
+    json!({"status": "waiting", "permissionRequests": requests.iter().map(request).collect::<Vec<_>>()})
+}
+
+/// The notification `id`, of `kind`, told of the session `of` at [`ASKED_AT`].
+fn notice(id: &str, of: &str, kind: &str) -> Value {
+    json!({"id": id, "machine": "m1", "sessionId": of, "at": ASKED_AT, "kind": kind, "title": id})
+}
+
+fn tells_notice(id: &str, of: &str, kind: &str) -> Value {
+    json!({"type": "notification", "notification": notice(id, of, kind)})
+}
+
+fn read(ids: &[&str]) -> Value {
+    json!({"type": "notification.read", "ids": ids})
+}
+
+// 4rtofl/Gasho.GPUI#1220 の完了の条件 1・3.
+#[test]
+fn what_a_subtask_asked_is_read_once_it_is_answered_and_not_before_it_is_told_to_wait() {
+    for (asks, of, why) in [
+        (waits_for(&["p1"]), "c1", "a confirmation"),
+        (json!({"status": "waiting"}), "c1", "in its terminal alone"),
+        (waits_for(&["p1"]), "c0", "told before /clear"),
+    ] {
+        let mut app = TestAppContext::single();
+        let (root, cx, next) = on_hub(&mut app, with_child(-5_000., json!({})), delegated(json!([])), READS);
+        // gasho-daemon tells the notification first, and a list made before c1 asked may come after it.
+        event(&root, cx, tells_notice("asked", of, "permission"));
+        no_more_read(&root, cx, &next);
+        told(&root, cx, with_child(-1_000., json!({})));
+        no_more_read(&root, cx, &next);
+        told(&root, cx, with_child(0., asks));
+        no_more_read(&root, cx, &next);
+        assert_eq!(rings(&root, cx, "/repo"), (true, 1), "{why}");
+
+        // Answered, wherever that was: it goes on with the command it asked for, which tells nothing for long.
+        told(&root, cx, with_child(0., json!({})));
+        assert_eq!(next(), read(&["asked"]), "{why}");
+        assert_eq!(rings(&root, cx, "/repo"), (false, 0), "{why}");
+        // The sessions are told again before gasho-hub says it is read.
+        told(&root, cx, with_child(1_000., json!({})));
+        no_more_read(&root, cx, &next);
+    }
+}
+
+// 4rtofl/Gasho.GPUI#1220 の完了の条件 1: told all at once, as after the app was held up.
+#[test]
+fn what_a_subtask_asked_is_read_though_it_was_answered_before_the_app_came_to_it() {
+    let mut app = TestAppContext::single();
+    let (root, cx, next) = on_hub(&mut app, with_child(-5_000., json!({})), delegated(json!([])), READS);
+    let list = |sessions| json!({"type": "machine", "machine": machine(sessions)});
+    let together = [
+        tells_notice("asked", "c1", "permission"),
+        list(with_child(0., waits_for(&["p1"]))),
+        list(with_child(0., json!({}))),
+    ];
+    root.update(cx, |root, cx| root.ws_events_for_test(together.map(hub_event), cx));
+    settle(&root, cx);
+    assert_eq!(next(), read(&["asked"]));
+    assert_eq!(rings(&root, cx, "/repo"), (false, 0));
+}
+
+// 4rtofl/Gasho.GPUI#1220 の完了の条件 2.
+#[test]
+fn what_a_subtask_asked_stays_unread_while_one_of_them_waits_for_an_answer() {
+    let mut app = TestAppContext::single();
+    let both = with_child(0., waits_for(&["p1", "p2"]));
+    let (root, cx, next) = on_hub(&mut app, both, delegated(json!([])), READS);
+    for id in ["first", "second"] {
+        event(&root, cx, tells_notice(id, "c1", "permission"));
+    }
+    // The first is answered, and the command it was for ends beside the other.
+    for (ms, more) in [
+        (0., waits_for(&["p2"])),
+        (5_000., waits_for(&["p2"])),
+        (6_000., with(waits_for(&["p2"]), json!({"status": "busy"}))),
+        // Not known while gasho-daemon is without the agent's process.
+        (6_000., json!({"status": "unknown"})),
+    ] {
+        told(&root, cx, with_child(ms, more));
+        no_more_read(&root, cx, &next);
+        assert_eq!(rings(&root, cx, "/repo"), (true, 2));
+    }
+    told(&root, cx, with_child(7_000., json!({})));
+    assert_eq!(next(), read(&["second", "first"]));
+    assert_eq!(rings(&root, cx, "/repo"), (false, 0));
+}
+
+// 4rtofl/Gasho.GPUI#1220 の完了の条件 4, and 3 as the app connects between the two messages.
+#[test]
+fn what_a_subtask_was_answered_while_the_app_was_away_is_read_as_it_connects() {
+    let before = || with_child(-5_000., json!({}));
+    let snapshot = |ms, more| {
+        let asked = notice("asked", "c1", "permission");
+        json!({"type": "snapshot", "machines": [machine(with_child(ms, more))], "notifications": [asked]})
+    };
+    for more in [json!({}), json!({"status": "idle", "work": null})] {
+        let mut app = TestAppContext::single();
+        let (root, cx, next) = on_hub(&mut app, before(), delegated(json!([])), READS);
+        event(&root, cx, snapshot(5_000., more));
+        assert_eq!(next(), read(&["asked"]));
+        assert_eq!(rings(&root, cx, "/repo"), (false, 0));
+    }
+
+    let mut app = TestAppContext::single();
+    let (root, cx, next) = on_hub(&mut app, before(), delegated(json!([])), READS);
+    // It has done nothing since it asked: that it waits may be on its way.
+    for (ms, more) in [(-1_000., json!({})), (0., json!({})), (0., waits_for(&["p1"]))] {
+        event(&root, cx, snapshot(ms, more));
+        no_more_read(&root, cx, &next);
+        assert_eq!(rings(&root, cx, "/repo"), (true, 1));
+    }
+    // It was seen to wait on the connection before.
+    event(&root, cx, snapshot(0., json!({})));
+    assert_eq!(next(), read(&["asked"]));
+}
+
+// 4rtofl/Gasho.GPUI#1220 の完了の条件 5.
+#[test]
+fn an_error_of_a_subtask_and_what_any_other_session_asked_stay_unread() {
+    let mut app = TestAppContext::single();
+    // s2 has no `launchedBy`.
+    let sessions = |ms: f64, more: Value| {
+        let s2 = with(
+            json!({"launchedBy": null, "subtask": null, "lastActivityAt": ASKED_AT + ms}),
+            more.clone(),
+        );
+        let mut all = with_child(ms, more);
+        all.push(child("s2", "claude", s2));
+        all
+    };
+    let (root, cx, next) = on_hub(&mut app, sessions(-5_000., json!({})), delegated(json!([])), READS);
+    event(&root, cx, tells_notice("stopped", "c1", "error"));
+    event(&root, cx, tells_notice("asked", "s2", "permission"));
+    for (ms, more) in [(0., waits_for(&["p1"])), (0., json!({})), (5_000., json!({}))] {
+        told(&root, cx, sessions(ms, more));
+        no_more_read(&root, cx, &next);
+        assert_eq!(rings(&root, cx, "/repo"), (true, 2));
+    }
+}
+
 // 4rtofl/Gasho.GPUI#1126 の完了の条件 7.
 #[cfg(not(feature = "canary"))]
 #[test]
@@ -282,14 +477,13 @@ fn gasho_lists_no_subtasks_under_a_reply() {
 #[cfg(feature = "canary")]
 mod canary {
     use gasho_gpui::attachment::base64_encode;
-    use gasho_gpui::state::{ClientToHub, SkillInfo};
+    use gasho_gpui::state::SkillInfo;
     use gpui::Modifiers;
 
     use super::super::super::Route;
     use super::super::super::media_tests::{Shown, drawn_in, freed_since, ids, shown_in};
     use super::super::super::parts::painted_boxes;
-    use super::super::super::test_hub::ws_hub;
-    use super::super::super::tests::{bmp, connect_for_test};
+    use super::super::super::tests::bmp;
     use super::*;
 
     fn at(cx: &mut VisualTestContext, selector: &str) -> Bounds<Pixels> {
@@ -302,16 +496,6 @@ mod canary {
         settle(root, cx);
     }
 
-    fn event(root: &Entity<Root>, cx: &mut VisualTestContext, event: Value) {
-        root.update(cx, |root, cx| root.ws_event(hub_event(event), cx));
-        settle(root, cx);
-    }
-
-    /// gasho-hub tells the working server's sessions as they are now.
-    fn told(root: &Entity<Root>, cx: &mut VisualTestContext, sessions: Vec<Value>) {
-        event(root, cx, json!({"type": "machine", "machine": machine(sessions)}));
-    }
-
     /// The conversation of `session` as gasho-hub answers with it.
     fn page(root: &Entity<Root>, cx: &mut VisualTestContext, session: &str, entries: Value) {
         let total = entries.as_array().map_or(0, Vec::len);
@@ -321,20 +505,6 @@ mod canary {
             json!({"type": "transcript.page", "machine": "m1", "sessionId": session, "start": 0, "total": total,
                 "entries": entries}),
         );
-    }
-
-    /// A window as [`window`] makes, on a hub that tells which of `kinds` it is sent.
-    fn on_hub<'a>(
-        app: &'a mut TestAppContext,
-        sessions: Vec<Value>,
-        entries: Vec<Value>,
-        kinds: &'static [&'static str],
-    ) -> (Entity<Root>, &'a mut VisualTestContext, impl Fn() -> Value + use<>) {
-        let (url, next) = ws_hub(kinds);
-        let (root, cx) = window(app, sessions, entries);
-        root.update(cx, |root, cx| connect_for_test(root, &url, cx));
-        settle(&root, cx);
-        (root, cx, next)
     }
 
     fn answer(root: &Entity<Root>, cx: &mut VisualTestContext, sent: &Value, result: Value) {
@@ -447,17 +617,6 @@ mod canary {
             notified(&root, cx, "done");
             assert_eq!(rings(&root, cx, path), (true, 1), "{why}");
         }
-    }
-
-    /// No more notifications are said to be read: what is asked for now is the next gasho-hub hears of.
-    fn no_more_read(root: &Entity<Root>, cx: &mut VisualTestContext, next: &impl Fn() -> Value) {
-        root.read_with(cx, |root, _| {
-            let Screen::Connected(live) = &root.screen else {
-                unreachable!("the tests' window is connected")
-            };
-            live.send(&ClientToHub::LatestCheck).expect("sent");
-        });
-        assert_eq!(next(), json!({"type": "latest.check"}));
     }
 
     // 4rtofl/Gasho.GPUI#1126 の完了の条件 5.
