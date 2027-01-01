@@ -23,6 +23,7 @@ tabs-background = pali lon monsi: { $count }
 tabs-order-not-saved = mi ken ala awen e nasin pi lipu lili. { $error }
 tabs-not-pinned = mi ken ala awen e lipu lili lon open.
 tabs-not-unpinned = lipu lili li awen lon open. mi ken ala ante e ni.
+tabs-reaction = Reaction
 
 ## The past conversations, under the button before the tabs
 
