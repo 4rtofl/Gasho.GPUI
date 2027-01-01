@@ -2026,6 +2026,7 @@ setup-connect d528fb88 a5574109
 setup-connect-title 66407151 f5c5bf0f
 setup-connecting 8d7881d2 69418691
 setup-core-installing 074cd320 bd817d82
+setup-daemon-left 04a31c19 7981ec3c
 setup-do-git 790ddf3b 463c5867
 setup-do-install 2f2610ab 57b5f5b5
 setup-do-login ce231b30 95873832
@@ -2084,6 +2085,7 @@ setup-refused fe018c56 3e5ea914
 setup-refused-mac 7abd24d2 1d99df0c
 setup-refused-pc 7873e854 90915fa9
 setup-relay f37521c0 dcccc337
+setup-relay-another 45324b32 b4701f52
 setup-relay-best b3cd0ed8 1452deaf
 setup-relay-find 23d7a5e7 4f6f9667
 setup-relay-none 7d4261b4 7d3f1104

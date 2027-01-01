@@ -111,6 +111,8 @@ setup-installing-on = מתקין ב-{ $machines }
 setup-core-installing = מתקין את שרת הממסר ואת Daemon
 setup-not-installed = ההתקנה ב-{ $machine } נכשלה: { $product }
 setup-relay-unreachable = לא ניתן להתחבר ל-{ $host }. יש לבדוק את הכתובת ולוודא ששרת הממסר פועל.
+setup-relay-another = { $server } אינו שרת הממסר שנבחר. יש לבדוק את הכתובת.
+setup-daemon-left = לא ניתן היה לבטל את הרישום של Daemon ב-{ $machine }. יש לעצור שם את Daemon במסוף.
 setup-open = פתיחת Gasho
 
 ## The terms agreed to before a product is installed

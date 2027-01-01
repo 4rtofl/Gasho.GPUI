@@ -107,6 +107,8 @@ setup-installing-on = Memasang pada { $machines }
 setup-core-installing = Memasang pelayan geganti dan Daemon
 setup-not-installed = Tidak dapat memasang pada { $machine }: { $product }
 setup-relay-unreachable = Tidak dapat menyambung ke { $host }. Semak alamatnya dan pastikan pelayan geganti sedang berjalan.
+setup-relay-another = { $server } bukan pelayan geganti yang dipilih. Semak alamatnya.
+setup-daemon-left = Daemon pada { $machine } tidak dapat dinyahdaftar. Hentikan Daemon melalui terminal di sana.
 setup-open = Buka Gasho
 
 ## The terms agreed to before a product is installed

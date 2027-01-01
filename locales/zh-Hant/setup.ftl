@@ -107,6 +107,8 @@ setup-installing-on = 正在安裝到 { $machines }
 setup-core-installing = 正在安裝中繼伺服器和 Daemon
 setup-not-installed = 無法在 { $machine } 上安裝：{ $product }
 setup-relay-unreachable = 無法連線到 { $host }。請檢查位址，以及中繼伺服器是否正在執行。
+setup-relay-another = { $server } 不是所選的中繼伺服器。請檢查位址。
+setup-daemon-left = 無法取消 { $machine } 上 Daemon 的註冊。請在該機器的終端機中停止 Daemon。
 setup-open = 開啟 Gasho
 
 ## The terms agreed to before a product is installed

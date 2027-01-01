@@ -110,6 +110,8 @@ setup-installing-on = Instalando em { $machines }
 setup-core-installing = Instalando o servidor de retransmissão e o Daemon
 setup-not-installed = Não foi possível instalar em { $machine }: { $product }
 setup-relay-unreachable = Não é possível conectar a { $host }. Verifique o endereço e se o servidor de retransmissão está em execução.
+setup-relay-another = { $server } não é o servidor de retransmissão escolhido. Verifique o endereço.
+setup-daemon-left = Não foi possível remover o registro do Daemon em { $machine }. Pare o Daemon por lá em um terminal.
 setup-open = Abrir o Gasho
 
 ## The terms agreed to before a product is installed

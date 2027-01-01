@@ -125,6 +125,10 @@ setup-core-installing = Installing the relay server and Daemon
 # What was not: “Relay server”, "Daemon", or a product.
 setup-not-installed = Couldn’t install on { $machine }: { $product }
 setup-relay-unreachable = Can’t connect to { $host }. Check the address and that the relay server is running.
+# Another server answers at the address of the relay server: what was registered there was taken back.
+setup-relay-another = { $server } isn’t the relay server you chose. Check the address.
+# Under the one before, where it was not.
+setup-daemon-left = Couldn’t unregister Daemon on { $machine }. Stop Daemon in a terminal there.
 setup-open = Open Gasho
 
 ## The terms agreed to before a product is installed

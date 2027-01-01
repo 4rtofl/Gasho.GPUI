@@ -3,7 +3,8 @@
 // SPDX-License-Identifier: MPL-2.0
 
 //! What goes on the machines, and in what order: gasho-hub on the relay, then a gasho-daemon on each machine and this app,
-//! each registered with that gasho-hub by a code of its own. The machines are worked on at once.
+//! each registered with that gasho-hub by a code of its own. The machines are worked on at once. What is registered is done
+//! once the relay itself says that it knows it ([`check_registered`]): another gasho-hub may answer at the address.
 //!
 //! [`Install`] says what may begin ([`Install::start`]) and is told how it ended ([`Install::ended`]); each [`Work`] is
 //! run on a thread of its own. Gasho's install.sh are those Gasho.Installer runs.
@@ -208,8 +209,65 @@ impl Install {
     }
 }
 
-/// `gasho-hub pair` runs one at a time: each writes its code into the same database.
-static PAIRING: Mutex<()> = Mutex::new(());
+/// Says `reached` where anything answers at `server`, whatever it answers: the registration tells of that. A machine with
+/// no curl to ask with says it too, as the script that follows tells that it lacks it.
+fn reaches(server: &str) -> String {
+    let health = quote(&format!("{server}/api/health"));
+    format!(
+        "if ! command -v curl >/dev/null 2>&1 || curl -sS -o /dev/null --max-time 10 {health}; then echo reached; fi\n"
+    )
+}
+
+/// Stops the gasho-daemon just installed and removes its registration, the one of `id` alone. launchd's agent is loaded
+/// again at the next login, where it finds no registration; `launchctl disable` would keep it from being installed anew.
+fn forget(id: &str) -> String {
+    let id = quote(id);
+    format!(
+        r#"{{
+stopped=0
+if [ "$(uname -s)" = Darwin ]; then
+  agent="gui/$(id -u)/local.gasho.daemon"
+  launchctl bootout "$agent" >/dev/null 2>&1
+  i=0
+  while launchctl print "$agent" >/dev/null 2>&1; do
+    i=$((i + 1))
+    [ "$i" -lt 50 ] || {{ stopped=1; break; }}
+    sleep 0.2
+  done
+else
+  systemctl --user disable --now gasho-daemon || stopped=1
+fi
+f=${{GASHO_DAEMON_CONFIG:-$HOME/.config/gasho/daemon.json}}
+if grep -qF -- {id} "$f" 2>/dev/null; then rm -f -- "$f" || stopped=1; fi
+exit "$stopped"
+}}
+"#
+    )
+}
+
+/// The relay's gasho-hub is asked one thing at a time: `gasho-hub pair` writes its code into the database all of them open.
+static ASKING: Mutex<()> = Mutex::new(());
+
+/// What the gasho-hub on `relay` says to `words`, asked on that machine over ssh.
+fn ask_hub(ssh: &Ssh, relay: &Place, words: &[&str]) -> Result<String, String> {
+    let _one_at_a_time = ASKING.lock().unwrap_or_else(PoisonError::into_inner);
+    if System::of(&relay.os) == System::Windows {
+        return ssh.run_command(&relay.target(), &[&["gasho-hub"][..], words].concat(), "");
+    }
+    let words = words.join(" ");
+    let script = format!("{{\n\"$HOME/.local/bin/gasho-hub\" {words} </dev/null\n}}\n");
+    ssh.run(&relay.target(), &script)
+}
+
+/// That the gasho-hub on `relay` knows the device `id`, which was registered at `server`. It is asked on the relay itself:
+/// whatever answers at `server` knows the device, the relay or not.
+pub fn check_registered(ssh: &Ssh, relay: &Place, id: &str, server: &str) -> Result<(), String> {
+    let devices = ask_hub(ssh, relay, &["devices"])?;
+    // `<id>  <kind>  <name>  (last seen: …)`
+    (devices.lines().any(|line| line.split_whitespace().next() == Some(id)))
+        .then_some(())
+        .ok_or_else(|| i18n::text_with("setup-relay-another", [("server", server.into())]))
+}
 
 impl Work {
     /// Runs it: it waits for ssh and the network.
@@ -232,40 +290,48 @@ impl Work {
                 let env = format!("GASHO_CODE={}", quote(&self.code(ssh, "machine")?));
                 let args = format!("--server {} --name {}", quote(&server), quote(self.place.shown()));
                 let said = ssh.run(&self.place.target(), &fetch_and_run("daemon", &env, &args, ""))?;
-                registered_id(&said)
-                    .map(Outcome::Registered)
-                    .ok_or_else(|| last_of(&said))
+                let id = registered_id(&said).ok_or_else(|| last_of(&said))?;
+                let Err(why) = check_registered(ssh, &self.relay, &id, &server) else {
+                    return Ok(Outcome::Registered(id));
+                };
+                // Whoever it is registered with runs agents on the machine until it is stopped.
+                Err(match ssh.run(&self.place.target(), &forget(&id)) {
+                    Ok(_) => why,
+                    Err(_) => {
+                        let machine = [("machine", self.place.shown().into())];
+                        format!("{why}\n{}", i18n::text_with("setup-daemon-left", machine))
+                    }
+                })
             }
         }
     }
 
     /// A code of the relay's gasho-hub, for a `kind` ("machine", "browser"): good for one registration, for 10 minutes.
     fn code(&self, ssh: &Ssh, kind: &str) -> Result<String, String> {
-        let _one_at_a_time = PAIRING.lock().unwrap_or_else(PoisonError::into_inner);
-        let relay = self.relay.target();
-        let said = if System::of(&self.relay.os) == System::Windows {
-            ssh.run_command(&relay, &["gasho-hub", "pair", "--kind", kind], "")?
-        } else {
-            let script = format!("{{\n\"$HOME/.local/bin/gasho-hub\" pair --kind {kind} </dev/null\n}}\n");
-            ssh.run(&relay, &script)?
-        };
+        let said = ask_hub(ssh, &self.relay, &["pair", "--kind", kind])?;
         parse_code(&said).ok_or_else(|| last_of(&said))
     }
 
-    /// Where the gasho-daemon of this work reaches the relay.
+    /// Where the gasho-daemon of this work reaches the relay: it is tried from there, before anything is registered.
     fn server(&self, ssh: &Ssh) -> Result<String, String> {
         if self.place.is_at(&self.relay.host, self.relay.port) {
             return Ok(url("127.0.0.1"));
         }
-        if !is_loopback(&self.relay.host) {
-            return Ok(url(&self.relay.host));
+        let mut host = self.relay.host.clone();
+        if is_loopback(&host) {
+            // The relay is this device, whose address is the one the machine sees ssh come from.
+            let said = ssh.run(&self.place.target(), "echo \"$SSH_CONNECTION\"\n")?;
+            host = (said.split_whitespace().next())
+                .filter(|address| !is_loopback(address))
+                .ok_or_else(|| unreachable_relay(&host))?
+                .to_owned();
         }
-        // The relay is this device, whose address is the one the machine sees ssh come from.
-        let said = ssh.run(&self.place.target(), "echo \"$SSH_CONNECTION\"\n")?;
-        (said.split_whitespace().next())
-            .filter(|address| !is_loopback(address))
-            .map(url)
-            .ok_or_else(|| unreachable_relay(&self.relay.host))
+        let server = url(&host);
+        let said = ssh.run(&self.place.target(), &reaches(&server))?;
+        if !said.contains("reached") {
+            return Err(unreachable_relay(&host));
+        }
+        Ok(server)
     }
 }
 

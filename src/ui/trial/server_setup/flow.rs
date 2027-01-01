@@ -408,9 +408,10 @@ impl Setup {
             return;
         };
         if let Ok(Outcome::Code { server, code }) = &ended.came {
-            let (server, code, host) = (server.clone(), code.clone(), install.relay().host.clone());
+            let (server, code, relay) = (server.clone(), code.clone(), install.relay().clone());
+            let ssh = self.ssh.clone();
             self.root
-                .update(cx, |root, cx| root.register_by_setup(server, host, code, cx))
+                .update(cx, |root, cx| root.register_by_setup(server, relay, code, ssh, cx))
                 .ok();
         }
         install.ended(ended.machine, ended.part, ended.came);

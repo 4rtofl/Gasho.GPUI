@@ -111,6 +111,8 @@ setup-installing-on = Se instalează pe { $machines }
 setup-core-installing = Se instalează serverul de retransmisie și Daemon
 setup-not-installed = Nu s-a putut instala pe { $machine }: { $product }
 setup-relay-unreachable = Nu se poate realiza conexiunea la { $host }. Verificați adresa și dacă serverul de retransmisie rulează.
+setup-relay-another = { $server } nu este serverul de retransmisie ales. Verificați adresa.
+setup-daemon-left = Înregistrarea Daemon pe { $machine } nu a putut fi anulată. Opriți Daemon acolo, într-un terminal.
 setup-open = Deschide Gasho
 
 ## The terms agreed to before a product is installed

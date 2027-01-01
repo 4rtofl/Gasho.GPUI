@@ -107,6 +107,8 @@ setup-installing-on = { $machines }-এ ইনস্টল হচ্ছে
 setup-core-installing = রিলে সার্ভার ও Daemon ইনস্টল হচ্ছে
 setup-not-installed = { $machine }-এ ইনস্টল করা যায়নি: { $product }
 setup-relay-unreachable = { $host }-এর সঙ্গে সংযোগ করা যাচ্ছে না। ঠিকানা এবং রিলে সার্ভার চলছে কি না দেখুন।
+setup-relay-another = { $server } আপনার বেছে নেওয়া রিলে সার্ভার নয়। ঠিকানা দেখুন।
+setup-daemon-left = { $machine }-এ Daemon-এর নিবন্ধন বাতিল করা যায়নি। সেখানকার টার্মিনালে Daemon বন্ধ করুন।
 setup-open = Gasho খুলুন
 
 ## The terms agreed to before a product is installed

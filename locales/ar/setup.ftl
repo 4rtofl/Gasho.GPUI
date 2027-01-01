@@ -113,6 +113,8 @@ setup-installing-on = جارٍ التثبيت على { $machines }
 setup-core-installing = جارٍ تثبيت خادم الترحيل وDaemon
 setup-not-installed = تعذّر التثبيت على { $machine }: { $product }
 setup-relay-unreachable = لا يمكن الاتصال بـ { $host }. تحقق من العنوان ومن أن خادم الترحيل يعمل.
+setup-relay-another = { $server } ليس خادم الترحيل الذي اخترته. تحقق من العنوان.
+setup-daemon-left = تعذّر إلغاء تسجيل Daemon على { $machine }. يجب إيقاف Daemon من الطرفية هناك.
 setup-open = فتح Gasho
 
 ## The terms agreed to before a product is installed

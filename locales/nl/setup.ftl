@@ -110,6 +110,8 @@ setup-installing-on = Installeren op { $machines }…
 setup-core-installing = Relayserver en Daemon installeren…
 setup-not-installed = Installeren op { $machine } mislukt: { $product }
 setup-relay-unreachable = Kan geen verbinding maken met { $host }. Controleer het adres en of de relayserver actief is.
+setup-relay-another = { $server } is niet de gekozen relayserver. Controleer het adres.
+setup-daemon-left = Kan de registratie van Daemon op { $machine } niet intrekken. Stop Daemon daar in een terminal.
 setup-open = Gasho openen
 
 ## The terms agreed to before a product is installed

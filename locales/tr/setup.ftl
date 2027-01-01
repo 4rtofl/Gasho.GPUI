@@ -107,6 +107,8 @@ setup-installing-on = { $machines } üzerine yükleniyor
 setup-core-installing = Aktarma sunucusu ve Daemon yükleniyor
 setup-not-installed = { $machine } üzerine yüklenemedi: { $product }
 setup-relay-unreachable = { $host } adresine bağlanılamıyor. Adresi ve aktarma sunucusunun çalışıp çalışmadığını denetleyin.
+setup-relay-another = { $server }, seçtiğiniz aktarma sunucusu değil. Adresi denetleyin.
+setup-daemon-left = { $machine } üzerindeki Daemon kaydı kaldırılamadı. Daemon’u oradaki bir terminalde durdurun.
 setup-open = Gasho’yu aç
 
 ## The terms agreed to before a product is installed

@@ -110,6 +110,8 @@ setup-installing-on = Installerar på { $machines }
 setup-core-installing = Installerar reläservern och Daemon
 setup-not-installed = Kunde inte installera på { $machine }: { $product }
 setup-relay-unreachable = Kan inte ansluta till { $host }. Kontrollera adressen och att reläservern är igång.
+setup-relay-another = { $server } är inte den valda reläservern. Kontrollera adressen.
+setup-daemon-left = Det gick inte att avregistrera Daemon på { $machine }. Stoppa Daemon i en terminal där.
 setup-open = Öppna Gasho
 
 ## The terms agreed to before a product is installed

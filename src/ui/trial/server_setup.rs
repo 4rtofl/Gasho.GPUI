@@ -160,8 +160,9 @@ pub(in crate::ui) fn server_setup_follow(root: &mut Root, cx: &mut Context<Root>
 }
 
 impl Root {
-    /// Registers this app with the gasho-hub at `server` on `host`, by the `code` the setup had it make.
-    fn register_by_setup(&mut self, server: String, host: String, code: String, cx: &mut Context<Self>) {
+    /// Registers this app with the gasho-hub at `server` on `relay`, by the `code` the setup had it make. The
+    /// registration is kept once the relay, asked over `ssh`, knows it.
+    fn register_by_setup(&mut self, server: String, relay: Place, code: String, ssh: Ssh, cx: &mut Context<Self>) {
         let step = match self.task {
             None => self.connection.controller.register(),
             Some(_) => None,
@@ -171,9 +172,13 @@ impl Root {
             return self.tell_setup_registered(Err(why), cx);
         };
         let name = self.value(NAME, cx);
+        let host = relay.host.clone();
         self.run(
             cx,
-            move |agent, path| async move { session::pair(&agent, &path, &server, &name, &code).await },
+            move |agent, path| async move {
+                let known = |id: &str| install::check_registered(&ssh, &relay, id, &server).map_err(Error::Other);
+                session::pair_if(&agent, &path, &server, &name, &code, known).await
+            },
             move |this, result, cx| {
                 let why = match &result {
                     Ok(_) => Ok(()),

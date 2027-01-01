@@ -112,6 +112,8 @@ setup-installing-on = Встановлення на: { $machines }
 setup-core-installing = Встановлення сервера-ретранслятора та Daemon…
 setup-not-installed = Не вдалося встановити на { $machine }: { $product }
 setup-relay-unreachable = Не вдається підключитися до { $host }. Перевірте адресу та чи працює сервер-ретранслятор.
+setup-relay-another = { $server } — не вибраний сервер-ретранслятор. Перевірте адресу.
+setup-daemon-left = Не вдалося скасувати реєстрацію Daemon на { $machine }. Зупиніть Daemon там у терміналі.
 setup-open = Відкрити Gasho
 
 ## The terms agreed to before a product is installed

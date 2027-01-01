@@ -110,6 +110,8 @@ setup-installing-on = Installation sur { $machines }
 setup-core-installing = Installation du serveur relais et de Daemon
 setup-not-installed = Échec de l’installation sur { $machine } : { $product }
 setup-relay-unreachable = Connexion à { $host } impossible. Vérifiez l’adresse et que le serveur relais est en cours d’exécution.
+setup-relay-another = { $server } n’est pas le serveur relais choisi. Vérifiez l’adresse.
+setup-daemon-left = Impossible de dissocier Daemon sur { $machine }. Arrêtez-y Daemon dans un terminal.
 setup-open = Ouvrir Gasho
 
 ## The terms agreed to before a product is installed

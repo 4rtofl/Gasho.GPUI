@@ -112,6 +112,8 @@ setup-installing-on = Instalowanie na: { $machines }
 setup-core-installing = Instalowanie serwera pośredniczącego i programu Daemon…
 setup-not-installed = Nie udało się zainstalować na { $machine }: { $product }
 setup-relay-unreachable = Nie można połączyć się z { $host }. Sprawdź adres i to, czy działa serwer pośredniczący.
+setup-relay-another = { $server } nie jest wybranym serwerem pośredniczącym. Sprawdź adres.
+setup-daemon-left = Nie udało się wyrejestrować programu Daemon na { $machine }. Zatrzymaj tam Daemon w terminalu.
 setup-open = Otwórz Gasho
 
 ## The terms agreed to before a product is installed

@@ -111,6 +111,8 @@ setup-installing-on = Instaluje se na: { $machines }
 setup-core-installing = Instaluje se předávací server a Daemon…
 setup-not-installed = Na počítač { $machine } se nepodařilo nainstalovat: { $product }
 setup-relay-unreachable = K serveru { $host } se nelze připojit. Zkontrolujte adresu a to, zda předávací server běží.
+setup-relay-another = { $server } není vybraný předávací server. Zkontrolujte adresu.
+setup-daemon-left = Registraci programu Daemon na { $machine } se nepodařilo zrušit. Zastavte Daemon v tamním terminálu.
 setup-open = Otevřít Gasho
 
 ## The terms agreed to before a product is installed

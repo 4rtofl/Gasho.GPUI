@@ -107,6 +107,8 @@ setup-installing-on = Menginstal di { $machines }
 setup-core-installing = Menginstal server relai dan Daemon
 setup-not-installed = Gagal menginstal di { $machine }: { $product }
 setup-relay-unreachable = Tidak dapat terhubung ke { $host }. Periksa alamatnya dan pastikan server relai berjalan.
+setup-relay-another = { $server } bukan server relai yang dipilih. Periksa alamatnya.
+setup-daemon-left = Pendaftaran Daemon di { $machine } tidak dapat dibatalkan. Hentikan Daemon lewat terminal di sana.
 setup-open = Buka Gasho
 
 ## The terms agreed to before a product is installed
