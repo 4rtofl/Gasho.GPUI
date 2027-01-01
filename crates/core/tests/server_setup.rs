@@ -247,6 +247,25 @@ fn a_machine_not_met_before_is_trusted_by_the_person_alone() {
     assert!(lan.connect("nas", nothing_asked).is_ok(), "it is known from then on");
 }
 
+// 完了の条件 4: two machines with one key (a copy of a disk) are two machines.
+#[test]
+fn a_machine_trusted_does_not_trust_another_that_shows_the_same_fingerprint() {
+    let lan = Lan::new(&[("nas", "known=0"), ("copy", "known=0")]);
+    assert!(lan.connect("nas", |_| Answer::Trust).is_ok());
+    let mut asked = Vec::new();
+    let refused = lan.connect("copy", |ask| {
+        asked.push(ask);
+        Answer::GiveUp
+    });
+    assert_eq!(refused, Err(Trouble::GivenUp));
+    assert_eq!(asked, [Ask::Fingerprint(PRINT.to_owned())]);
+    assert!(!lan.dir.join("trusted-copy").exists(), "ssh was not told yes");
+
+    // A config that writes the keys nowhere: the machine trusted is not asked about again.
+    fs::remove_file(lan.dir.join("trusted-nas")).unwrap();
+    assert!(lan.connect("nas", nothing_asked).is_ok());
+}
+
 // 完了の条件 5
 #[test]
 fn a_fingerprint_written_is_the_one_shown_or_not() {
