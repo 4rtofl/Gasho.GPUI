@@ -141,8 +141,8 @@ fn render_warnings(asked: &TrustRequest) -> Div {
         }))
 }
 
-/// What comes of not trusting it, or why the answer was not taken, and the buttons: 「信頼しない」 is the first the keys
-/// come to.
+/// What comes of not trusting it while that can be chosen, or why the answer was not taken, and the buttons: the keys
+/// come to 「信頼しない」 first.
 fn render_foot(connected: bool, asked: &TrustRequest, state: State<'_>, detail: &Detail, cx: &Context<Root>) -> Div {
     let idle = connected && !matches!(state, State::Sending { .. });
     let id = &asked.id;
@@ -173,19 +173,27 @@ fn render_foot(connected: bool, asked: &TrustRequest, state: State<'_>, detail: 
         .py(px(6.))
         .pr(px(6.))
         .pl(px(14.))
-        .child(div().flex_1().min_w(px(SAID)).text_size(px(12.)).map(|said| {
-            match state {
-                State::Failed(why) => {
-                    let id = id.clone();
-                    said.debug_selector(move || format!("trust-error-{id}"))
-                        .text_color(DESTRUCTIVE())
-                        .child(why.to_owned())
-                }
-                State::Asking { .. } | State::Sending { .. } => said
-                    .text_color(NEUTRAL_500())
-                    .child(i18n::text("orchestration-trust-refusing")),
-            }
-        }))
+        .child(
+            div()
+                .flex_1()
+                .min_w(px(SAID))
+                .text_size(px(12.))
+                .map(|said| match state {
+                    State::Failed(why) => {
+                        let id = id.clone();
+                        said.debug_selector(move || format!("trust-error-{id}"))
+                            .text_color(DESTRUCTIVE())
+                            .child(why.to_owned())
+                    }
+                    State::Asking { .. } => {
+                        let id = id.clone();
+                        said.debug_selector(move || format!("trust-refusing-{id}"))
+                            .text_color(NEUTRAL_400())
+                            .child(i18n::text("orchestration-trust-refusing"))
+                    }
+                    State::Sending { .. } => said,
+                }),
+        )
         .child(
             div()
                 .flex_none()

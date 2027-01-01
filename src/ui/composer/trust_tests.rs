@@ -172,6 +172,8 @@ mod canary {
         press(&root, cx, REFUSE);
         now_asks(&root, cx, json!([request("t2", "tools", 2)]), true);
         assert!(drawn(cx, CARD), "starting");
+        assert!(drawn(cx, "trust-refusing-t2"));
+        assert!(!drawn(cx, "trust-refusing-t1"), "it can be refused no more");
         press(&root, cx, GO);
 
         press(&root, cx, "trust-refuse-t2");
