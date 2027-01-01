@@ -173,7 +173,7 @@ fn machines_added_in_the_setup_and_in_the_settings_are_all_kept(app: &mut TestAp
         _kept,
     } = taking_in(app);
     // The setup is opened while the install from the settings goes on, and the same machine is added there too.
-    root.update(cx, |root, cx| open_setup_from_app(root, cx));
+    root.update(cx, open_setup_from_app);
     let setup = setup_of(&root, cx);
     for host in ["nas", "build"] {
         join(&setup, host, cx);
@@ -220,7 +220,7 @@ fn what_the_settings_asked_is_answered_to_them_while_the_setup_is_open(app: &mut
     cx.run_until_parked();
     let of_settings = sent().expect("the settings ask for the tools");
 
-    root.update(cx, |root, cx| open_setup_from_app(root, cx));
+    root.update(cx, open_setup_from_app);
     let setup = setup_of(&root, cx);
     setup.update(cx, |setup, _| installed_on_m1(setup));
     tell(&root, snapshot, cx);
