@@ -171,8 +171,9 @@ impl Drop for Running {
 struct Met {
     /// By ssh's question, which names the user and the machine: a way through another machine asks for two.
     passwords: HashMap<String, Password>,
-    /// Those the person trusted, for a config that writes them nowhere.
-    fingerprints: HashSet<String>,
+    /// Those the person trusted, each with the machine it was shown for, for a config that writes them nowhere. Another
+    /// machine that shows the same one is asked about.
+    fingerprints: HashSet<(String, String)>,
 }
 
 impl Met {
@@ -402,11 +403,14 @@ impl Ssh {
     ) -> Result<Option<String>, GivenUp> {
         match Prompt::read(prompt) {
             Prompt::Fingerprint(print) => {
-                if !self.met().fingerprints.contains(&print) {
-                    let Answer::Trust = ask(Ask::Fingerprint(print.clone())) else {
+                // "The authenticity of host '[nas]:2222 ([192.0.2.40]:2222)' can't be established."
+                let machine = prompt.split('\'').nth(1).unwrap_or(prompt).to_owned();
+                let shown = (machine, print);
+                if !self.met().fingerprints.contains(&shown) {
+                    let Answer::Trust = ask(Ask::Fingerprint(shown.1.clone())) else {
                         return Err(GivenUp);
                     };
-                    self.met().fingerprints.insert(print);
+                    self.met().fingerprints.insert(shown);
                 }
                 Ok(Some("yes".to_owned()))
             }
