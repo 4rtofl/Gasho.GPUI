@@ -223,7 +223,7 @@ function checkout({ main = {}, change = {}, moved = {} }: { main?: Files; change
   const head = git("rev-parse", "HEAD");
   // main has moved on: what it changed is not the pull request's.
   git("switch", "-q", "main");
-  write({ "src/other.rs": "// other\n" });
+  write({ "build.rs": "// other\n" });
   commit("another pull request");
   git("switch", "-q", "--detach");
   git("merge", "-q", "--no-ff", "-m", "merge", "branch");
