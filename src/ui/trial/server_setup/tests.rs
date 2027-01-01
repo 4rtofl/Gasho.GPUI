@@ -280,37 +280,45 @@ fn place(host: &str, os: &str) -> Place {
 }
 
 #[gpui::test]
-fn windows_as_the_relay_shows_the_command_of_winget(app: &mut TestAppContext) {
+fn windows_as_the_relay_says_that_there_is_none_for_it_yet(app: &mut TestAppContext) {
     let (root, setup, cx, dir) = first_run(app);
-    let windows = setup.update(cx, |setup, cx| {
+    setup.update(cx, |setup, cx| {
         setup.go(Page::Machines, cx);
-        setup
-            .machines
-            .joined(place("build", "Ubuntu 24.04"), "Ubuntu 24.04".into(), false);
-        let windows = setup
-            .machines
-            .joined(place("desk", "Windows 11"), "Windows 11".into(), false);
+        for (host, os) in [("build", "Ubuntu 24.04"), ("desk", "Windows 11")] {
+            setup.machines.joined(place(host, os), os.into(), false);
+        }
         cx.notify();
-        windows
     });
     press("setup-next", cx);
-    assert!(is_drawn("setup-relay-picker", cx));
-    assert!(!is_drawn("setup-winget", cx), "Linux is the one recommended");
+    assert!(!is_drawn("setup-relay-windows", cx), "Linux is the one recommended");
     // The list opens over the dialog, whose buttons it covers.
     press("setup-relay-picker", cx);
-    assert_eq!(windows, 2);
     press("setup-relay-2", cx);
     assert!(!is_drawn("setup-relays", cx));
-    assert!(is_drawn("setup-winget", cx));
+    assert!(is_drawn("setup-relay-windows", cx));
+    press("setup-install", cx);
     setup.read_with(cx, |setup, _| {
-        let workers: Vec<_> = setup
-            .machines
-            .workers()
-            .iter()
-            .map(|machine| &*machine.place.host)
-            .collect();
-        assert_eq!(workers, ["build"]);
+        assert!(
+            setup.install.is_none(),
+            "nothing is installed for a relay that is not there"
+        );
+        assert!(matches!(setup.dialog, Some(Dialog::Confirm { .. })));
+        let workers = setup.machines.workers();
+        assert_eq!(workers.iter().map(|m| &*m.place.host).collect::<Vec<_>>(), ["build"]);
     });
+    press("setup-relay-picker", cx);
+    press("setup-relay-1", cx);
+    assert!(!is_drawn("setup-relay-windows", cx));
+    setup.update(cx, |setup, _| setup.ssh.program = dir.join("no-ssh"));
+    press("setup-install", cx);
+    setup.read_with(cx, |setup, _| {
+        assert_eq!(
+            setup.install.as_ref().map(|install| &*install.relay().host),
+            Some("build")
+        );
+    });
+    let failed = |setup: &Setup| (setup.install.as_ref()).is_some_and(|install| install.failed().count() > 0);
+    run_until(cx, |cx| setup.read_with(cx, |setup, _| failed(setup)));
     end(&root, cx, dir);
 }
 

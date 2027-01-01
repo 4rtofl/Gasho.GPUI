@@ -13,7 +13,7 @@ use std::path::{Path, PathBuf};
 use std::sync::mpsc;
 
 use gasho_gpui_core::server_setup::hosts::{self, Place};
-use gasho_gpui_core::server_setup::install::{Install, Outcome, Part, State, WINGET};
+use gasho_gpui_core::server_setup::install::{Install, Outcome, Part, State};
 use gasho_gpui_core::server_setup::kept;
 use gasho_gpui_core::server_setup::machines::{Edited, Fault, Machines, System};
 use gasho_gpui_core::server_setup::software::{At, Card, Product, Software};
@@ -469,7 +469,6 @@ fn gasho_hub_is_not_installed_on_windows() {
     run(&mut install, &lan.ssh);
     assert!(install.is_done(), "{:?}", install.jobs());
     assert!(lan.lines("hubs.log").is_empty(), "the person installs it");
-    assert!(WINGET.starts_with("winget install "));
 }
 
 fn tool(json: &str) -> SetupTool {
