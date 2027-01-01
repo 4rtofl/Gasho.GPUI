@@ -71,14 +71,17 @@ pub struct UpdateDialog {
 
 /// Revoking a device's registration, in a dialog over the screen.
 pub struct DeviceRevoke {
+    /// What is revoked now: of a machine, each of `beside` in its turn, and the one refused once more.
     pub id: String,
     /// Its name when the dialog opened, which the dialog says.
     pub name: String,
     pub kind: String,
     /// It is this device: revoking it takes this one back to the pairing screen.
     pub current: bool,
-    /// What else is registered from the same machine, whose registrations are revoked after its own.
+    /// What else is registered from the same machine and is left, whose registrations are revoked after its own.
     beside: Vec<String>,
+    /// It opened with something in `beside`.
+    of_several: bool,
     /// Who waits for the answer to the request sent.
     pub busy: Option<Answer>,
     /// The files not saved were asked about, and are left.
@@ -93,6 +96,7 @@ impl DeviceRevoke {
             kind: device.kind.clone(),
             current: device.current,
             beside: vec![],
+            of_several: false,
             busy: None,
             leaves: false,
         }
@@ -405,6 +409,13 @@ impl Root {
     /// What gasho-hub answered: a change closes its dialog and shows in the list, a refusal stays in the dialog, unless
     /// the device is gone. The list, or why it was not read, shows in the screen alone.
     fn device_answered(&mut self, in_dialog: bool, result: Result<DeviceReply, Refusal>, cx: &mut Context<Self>) {
+        // One of a machine's that is gone meanwhile is as it was asked to be: what is left of the machine goes on.
+        let result = match (result, &self.overlay.read(cx).dialog) {
+            (Err(Refusal::Gone), Some(Dialog::DeviceRevoke(d))) if d.of_several && d.busy.is_some() => {
+                Ok(DeviceReply::Revoked(d.id.clone()))
+            }
+            (result, _) => result,
+        };
         let changed = matches!(result, Ok(DeviceReply::Renamed { .. } | DeviceReply::Revoked(_)));
         let reload = (self.devices).update(cx, |devices, _| std::mem::take(&mut devices.page.reload));
         if reload || changed {
@@ -433,12 +444,21 @@ impl Root {
                         rows.retain(|d| d.id != id);
                     }
                 });
-                let beside = match &mut self.overlay.as_mut(cx).dialog {
-                    Some(Dialog::DeviceRevoke(d)) => d.beside.pop(),
+                // The dialog is of the next one from now on: pressed again after a refusal, it asks for that one.
+                let next = match &mut self.overlay.as_mut(cx).dialog {
+                    Some(Dialog::DeviceRevoke(d)) => d.beside.pop().inspect(|next| d.id.clone_from(next)),
                     _ => None,
                 };
-                if !beside.is_some_and(|id| self.device_request(DeviceRequest::Revoke(id), cx)) {
-                    self.close_device_dialog(cx);
+                match next {
+                    None => self.close_device_dialog(cx),
+                    Some(next) => {
+                        if !self.device_request(DeviceRequest::Revoke(next), cx)
+                            && let Some(Dialog::DeviceRevoke(d)) = &mut self.overlay.as_mut(cx).dialog
+                        {
+                            // Not asked for: the dialog stays, to be pressed again.
+                            d.busy = None;
+                        }
+                    }
                 }
             }
             Err(Refusal::Gone) => {
@@ -535,6 +555,7 @@ impl Root {
             return false;
         }
         let revoke = DeviceRevoke {
+            of_several: !beside.is_empty(),
             beside,
             ..DeviceRevoke::new(device)
         };
