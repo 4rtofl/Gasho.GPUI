@@ -7,6 +7,7 @@
 
 use crate::ui::theme::{AMBER_400, Shade, is_light, overlay, rgb, shadow};
 use crate::ui::theme::{NEUTRAL_300, NEUTRAL_900, NEUTRAL_950};
+#[cfg(feature = "canary")]
 use std::borrow::Cow;
 use std::cell::{Cell, RefCell};
 use std::collections::HashSet;
@@ -1296,6 +1297,7 @@ fn count(label: impl Into<SharedString>) -> AnyElement {
 }
 
 /// [`row_badge`]'s words, on red where they are of an error.
+#[cfg(feature = "canary")]
 fn row_count(badge: Cow<'static, str>) -> AnyElement {
     if badge == i18n::text(FAILED) {
         tinted_count(badge, alpha(RED_500, 0x38), RED_200)
