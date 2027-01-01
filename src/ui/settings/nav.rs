@@ -53,6 +53,8 @@ pub(in crate::ui) enum Category {
     Defaults,
     /// Gasho Canary's alone (the trial feature orchestration), and after the last for the reason above.
     Orchestration,
+    /// Gasho Canary's alone (the trial feature display-language), and after the last for the reason above.
+    Language,
 }
 
 impl Category {
@@ -77,9 +79,11 @@ impl Category {
     /// The names of its settings, which it is found by besides its own name and what its row says, as gasho-web's
     /// `CATEGORY_WORDS` with this app's settings.
     fn words(self) -> Cow<'static, str> {
-        i18n::text(match self {
+        let id = match self {
             Self::General => "settings-general-words",
             Self::Display => "settings-display-words",
+            // Found by its name in Japanese and English and the languages' (`Row::words`).
+            Self::Language => return Cow::Borrowed(""),
             Self::Notify => "settings-notifications-words",
             Self::Claude => "settings-claude-words",
             Self::Codex | Self::Antigravity => "settings-agent-words",
@@ -91,7 +95,8 @@ impl Category {
             Self::Plugins => "settings-plugins-words",
             Self::Orchestration => "settings-orchestration-words",
             Self::About => "settings-versions-words",
-        })
+        };
+        i18n::text(id)
     }
 }
 
@@ -108,7 +113,15 @@ const AGENTS_HEADING: &str = "settings-agents-heading";
 
 /// The groups the categories are listed in, apart; the agents' under a heading of their own.
 const GROUPS: [(Option<&str>, &[Category]); 5] = [
-    (None, &[Category::General, Category::Display, Category::Notify]),
+    (
+        None,
+        &[
+            Category::General,
+            Category::Display,
+            Category::Language,
+            Category::Notify,
+        ],
+    ),
     (
         Some(AGENTS_HEADING),
         &[Category::Claude, Category::Codex, Category::Antigravity, Category::Qwen],
@@ -166,7 +179,13 @@ impl Nav {
 }
 
 /// The categories shown, in their order: those whose settings this Gasho server and its working servers have.
-pub(super) fn categories(live: &Live, size: u16, notify: &config::Notify, ctrl_enter_send: bool) -> Vec<Row> {
+pub(super) fn categories(
+    live: &Live,
+    size: u16,
+    notify: &config::Notify,
+    ctrl_enter_send: bool,
+    language: Option<String>,
+) -> Vec<Row> {
     // It has only 「Ctrl+Enter で送信する」, so it is there only where the trial feature ctrl-enter-send is Gasho's, and
     // not on a device used by touch, whose return key always breaks the line.
     let general = (gasho_gpui::trial::CTRL_ENTER_SEND && !touch::on()).then(|| Row {
@@ -184,33 +203,40 @@ pub(super) fn categories(live: &Live, size: u16, notify: &config::Notify, ctrl_e
         words: String::new(),
     });
     let mut rows: Vec<Row> = general.into_iter().collect();
-    rows.extend([
-        Row {
-            id: Category::Display,
-            name: i18n::text("settings-display").into(),
-            icon: "type",
-            tile: SKY_600,
-            value: i18n::text_with("settings-display-value", [("size", size.into())]),
-            default: false,
-            words: [trial::theme_words(), trial::language_words(), trial::island_words()].join(" "),
+    rows.push(Row {
+        id: Category::Display,
+        name: i18n::text("settings-display").into(),
+        icon: "type",
+        tile: SKY_600,
+        value: i18n::text_with("settings-display-value", [("size", size.into())]),
+        default: false,
+        words: [trial::theme_words(), trial::island_words()].join(" "),
+    });
+    rows.extend(language.map(|value| Row {
+        id: Category::Language,
+        name: i18n::text("language").into(),
+        icon: "globe",
+        tile: SKY_600,
+        value,
+        default: false,
+        words: trial::language_words(),
+    }));
+    rows.push(Row {
+        id: Category::Notify,
+        name: i18n::text("settings-notifications").into(),
+        icon: "bell",
+        tile: ROSE_600,
+        value: if notify.enabled {
+            i18n::text_with(
+                "settings-notifications-on",
+                [("count", i18n::plain(notify.kinds.len()))],
+            )
+        } else {
+            i18n::text("settings-notifications-off").into()
         },
-        Row {
-            id: Category::Notify,
-            name: i18n::text("settings-notifications").into(),
-            icon: "bell",
-            tile: ROSE_600,
-            value: if notify.enabled {
-                i18n::text_with(
-                    "settings-notifications-on",
-                    [("count", i18n::plain(notify.kinds.len()))],
-                )
-            } else {
-                i18n::text("settings-notifications-off").into()
-            },
-            default: false,
-            words: String::new(),
-        },
-    ]);
+        default: false,
+        words: String::new(),
+    });
     let agents = agent_rows(live);
     if trial::SETTINGS_MODAL {
         rows.extend(defaults_row(&agents, live));
@@ -493,7 +519,13 @@ impl Root {
         let Screen::Connected(live) = &self.screen else {
             return;
         };
-        let rows = categories(live, self.chat_text_size, &self.notify, self.ctrl_enter_send);
+        let rows = categories(
+            live,
+            self.chat_text_size,
+            &self.notify,
+            self.ctrl_enter_send,
+            trial::language_summary_of(self),
+        );
         if let Some(first) = search(&rows, &query(&self.settings.read(cx).fields, cx)).first() {
             let id = first.id;
             self.pick_settings_category(id, cx);
@@ -513,7 +545,13 @@ impl Root {
             return &[];
         }
         let settings = self.settings_page(cx);
-        let rows = categories(live, self.chat_text_size, &self.notify, self.ctrl_enter_send);
+        let rows = categories(
+            live,
+            self.chat_text_size,
+            &self.notify,
+            self.ctrl_enter_send,
+            trial::language_summary_of(self),
+        );
         let narrow = trial::settings_narrow(&self.sidebar);
         let shown = settings.nav.shown(&rows, narrow);
         let search = if narrow {
@@ -536,7 +574,13 @@ impl Root {
 /// The page of the settings: the sections of the category shown, or, on a narrow window, the list of the categories
 /// first.
 pub(super) fn render(page: &Page, cx: &Context<Root>) -> AnyElement {
-    let rows = categories(page.live, page.size, page.notify, page.ctrl_enter_send);
+    let rows = categories(
+        page.live,
+        page.size,
+        page.notify,
+        page.ctrl_enter_send,
+        trial::language_summary(page),
+    );
     let Some(shown) = page.settings.nav.shown(&rows, page.narrow) else {
         return list(page, &rows, cx);
     };
@@ -668,7 +712,13 @@ pub(super) fn category_stop(id: Category) -> String {
 
 /// The category row of the sidebar open: the one shown, whose ground glides to it.
 pub(super) fn open_row(page: &Page) -> Option<SharedString> {
-    let rows = categories(page.live, page.size, page.notify, page.ctrl_enter_send);
+    let rows = categories(
+        page.live,
+        page.size,
+        page.notify,
+        page.ctrl_enter_send,
+        trial::language_summary(page),
+    );
     page.settings
         .nav
         .shown(&rows, false)
@@ -680,7 +730,13 @@ pub(super) fn open_row(page: &Page) -> Option<SharedString> {
 /// in its own.
 pub(super) fn render_sidebar_top(page: &Page, look: &SidebarLook, cx: &Context<Root>) -> AnyElement {
     let collapsed = look.collapsed;
-    let rows = categories(page.live, page.size, page.notify, page.ctrl_enter_send);
+    let rows = categories(
+        page.live,
+        page.size,
+        page.notify,
+        page.ctrl_enter_send,
+        trial::language_summary(page),
+    );
     let query = query(page.fields, cx);
     let found = search(&rows, &query);
     // The narrow window's list has its own 「戻る」 in place of this one: the two are not drawn at once.
@@ -754,7 +810,13 @@ fn pressed_row(row: SidebarRow, focus: &FocusHandle, act: impl Fn(&mut Window, &
 /// as the sidebar's rows do.
 pub(super) fn render_sidebar_list(page: &Page, look: &SidebarLook, cx: &Context<Root>) -> AnyElement {
     let (collapsed, labels) = (look.collapsed, look.labels);
-    let rows = categories(page.live, page.size, page.notify, page.ctrl_enter_send);
+    let rows = categories(
+        page.live,
+        page.size,
+        page.notify,
+        page.ctrl_enter_send,
+        trial::language_summary(page),
+    );
     let query = query(page.fields, cx);
     let found = search(&rows, &query);
     let item = |row: &Row| {
