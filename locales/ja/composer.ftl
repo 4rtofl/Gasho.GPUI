@@ -34,9 +34,8 @@ composer-tools-both = Ultracode と Fast
 # A switch: the agent writes shorter replies, with no cards in them.
 composer-tools-simplify = 回答を簡略化
 composer-tools-simplify-on = 回答を簡略化（オン）
-# What the agent goes on until it reaches: under its name, that the next message sent is it, that one alone.
+# A switch: the next message, that one alone, is what the agent goes on until it reaches.
 composer-tools-goal = ゴール
-composer-tools-goal-about = 次のメッセージをゴールにする
 
 ## The message box
 
