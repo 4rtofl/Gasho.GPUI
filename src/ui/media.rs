@@ -9,6 +9,7 @@
 use std::collections::{BTreeSet, HashSet};
 use std::sync::Arc;
 
+use gasho_gpui::attachment;
 use gasho_gpui::file_router::{FileKey, FileSource};
 use gasho_gpui::file_text::{decode_base64, is_svg};
 use gasho_gpui::hub;
@@ -18,7 +19,7 @@ use gasho_gpui::state::HubToClient;
 use gpui::{Context, RenderImage};
 
 use super::file_reads::Reader;
-use super::{Root, Screen, attached_images, detail, image_size, shown_images, trial};
+use super::{Root, Screen, attached_images, detail, image_size, shown_images, theme, trial};
 
 /// An image that was asked for.
 pub(super) type ImageState = Media<Arc<RenderImage>>;
@@ -162,7 +163,7 @@ pub(super) fn decoded(key: &str, mime: &str, bytes: Vec<u8>, svg_renderer: gpui:
     };
     let image = image_size::to_decode(format, bytes)
         .ok_or_else(|| gasho_gpui::not_shown!("大きすぎるか、大きさを読めません").to_owned())
-        .and_then(|bytes| super::read_image(format, bytes, svg_renderer));
+        .and_then(|bytes| read_image(format, bytes, svg_renderer));
     match image {
         Ok(image) => Outcome::Loaded(image),
         Err(e) => {
@@ -422,5 +423,118 @@ impl Root {
             }
             kept
         });
+    }
+}
+
+/// The image of the file `bytes`, or why there is none.
+pub(super) fn read_image(
+    format: gpui::ImageFormat,
+    bytes: Vec<u8>,
+    svg_renderer: gpui::SvgRenderer,
+) -> Result<Arc<gpui::RenderImage>, String> {
+    match format {
+        gpui::ImageFormat::Gif => read_gif(bytes),
+        _ => (gpui::Image::from_bytes(format, bytes).to_image_data(svg_renderer)).map_err(|error| error.to_string()),
+    }
+}
+
+/// How many errors in a row a GIF is read past. The next frame may be read after one (its data was not of its size), but
+/// where the file is cut short, or is no longer a GIF, the same error comes back for ever.
+const GIF_ERRORS: usize = 64;
+
+/// The frames of the GIF `bytes` that can be read, as gpui reads them; but gpui reads past every error, and so never
+/// comes to the end of a GIF gone wrong, and takes as much memory as a file says its picture is large.
+pub(super) fn read_gif(bytes: Vec<u8>) -> Result<Arc<gpui::RenderImage>, String> {
+    use image::{AnimationDecoder as _, ImageDecoder as _};
+
+    let read = image::codecs::gif::GifDecoder::new(std::io::Cursor::new(bytes));
+    let mut gif = read.map_err(|error| error.to_string())?;
+    let (width, height) = gif.dimensions();
+    if width == 0 || height == 0 {
+        return Err("GIF has no size".into());
+    }
+    let mut limits = image::Limits::no_limits();
+    // Three pictures of 4 bytes a pixel: the frame, what it is drawn over, and the two together.
+    limits.max_alloc = Some(3 * 4 * attachment::MAX_THUMBNAIL_PIXELS);
+    gif.set_limits(limits).map_err(|error| error.to_string())?;
+    let mut frames = Vec::new();
+    let mut errors = 0;
+    for frame in gif.into_frames() {
+        match frame {
+            Ok(mut frame) => {
+                // gpui draws BGRA.
+                for pixel in frame.buffer_mut().as_chunks_mut::<4>().0 {
+                    pixel.swap(0, 2);
+                }
+                frames.push(frame);
+                errors = 0;
+            }
+            Err(_) if errors == GIF_ERRORS => break,
+            Err(_) => errors += 1,
+        }
+    }
+    if frames.is_empty() {
+        return Err("GIF could not be decoded: all frames failed".into());
+    }
+    Ok(Arc::new(gpui::RenderImage::new(frames)))
+}
+
+pub(super) fn decode_thumbnail(
+    mime: Option<&str>,
+    bytes: &mut Vec<u8>,
+    renderer: &gpui::SvgRenderer,
+) -> Option<Arc<gpui::RenderImage>> {
+    if !attachment::should_decode_thumbnail(mime, bytes) {
+        return None;
+    }
+    let format = mime.and_then(gpui::ImageFormat::from_mime_type)?;
+    let decode = |bytes: Vec<u8>| {
+        let image = gpui::Image::from_bytes(format, bytes);
+        (image.to_image_data(renderer.clone()).ok(), image.bytes)
+    };
+    let full = match format {
+        gpui::ImageFormat::Svg => {
+            let edge = gpui::DevicePixels(attachment::THUMBNAIL_EDGE_PX as i32);
+            let svg = renderer.parse_svg(bytes).ok()?;
+            let as_wide = gpui::SvgSize::Size(gpui::size(edge, edge));
+            renderer.render_parsed(&svg, as_wide).ok()?
+        }
+        gpui::ImageFormat::Gif => read_gif(attachment::first_gif_frame(bytes)?).ok()?,
+        _ => {
+            let (decoded, file) = decode(std::mem::take(bytes));
+            *bytes = file;
+            decoded?
+        }
+    };
+    let size = full.size(0);
+    let (w, h) = (size.width.0.max(0) as u32, size.height.0.max(0) as u32);
+    if w <= attachment::THUMBNAIL_EDGE_PX && h <= attachment::THUMBNAIL_EDGE_PX {
+        return Some(full);
+    }
+    let raw = full.as_bytes(0)?;
+    let bmp = attachment::downsample_bgra_to_bmp(
+        raw,
+        w,
+        h,
+        attachment::THUMBNAIL_EDGE_PX,
+        theme::to_hex(theme::SURFACE_RAISED()),
+    )?;
+    drop(full);
+    gpui::Image::from_bytes(gpui::ImageFormat::Bmp, bmp)
+        .to_image_data(renderer.clone())
+        .ok()
+}
+
+pub(super) fn image_extension(format: gpui::ImageFormat) -> &'static str {
+    match format {
+        gpui::ImageFormat::Png => "png",
+        gpui::ImageFormat::Jpeg => "jpg",
+        gpui::ImageFormat::Webp => "webp",
+        gpui::ImageFormat::Gif => "gif",
+        gpui::ImageFormat::Svg => "svg",
+        gpui::ImageFormat::Bmp => "bmp",
+        gpui::ImageFormat::Tiff => "tif",
+        gpui::ImageFormat::Ico => "ico",
+        gpui::ImageFormat::Pnm => "pnm",
     }
 }
