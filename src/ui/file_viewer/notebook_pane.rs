@@ -36,6 +36,7 @@ use super::super::files_panel::{LINE_HEIGHT, Lines, TEXT_SIZE, WithPick, follow_
 use super::super::focus_ring::watch_pointer;
 use super::super::fonts::is_cjk;
 use super::super::lazy_rows::lazy_rows;
+use super::super::media::read_gif;
 use super::super::pick_text::Pick;
 use super::super::reading;
 use super::super::rich_text::{Inlines, Piece, rich_text};
@@ -45,7 +46,7 @@ use super::super::theme::{
     MUTED_FG, RADIUS_MD, RED_300, RED_400, RED_500, SURFACE, TwText, VIOLET_300, VIOLET_400, rgb, soft,
 };
 use super::super::touch::ScrollsDown as _;
-use super::super::{Detail, Root, read_gif, terminal};
+use super::super::{Detail, Root, terminal};
 use super::ansi::{Color, Mark, Style, Written};
 use super::diagram_fence::apart;
 use super::json_pane::Place;
