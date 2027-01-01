@@ -21,32 +21,15 @@ together-summary-can-close = আপডেট করা যাবে: { $names }
 
 ## The dialog that asks before the updates start
 
-together-ask-all-to = { $count }টি { $version }-এ আপডেট করবেন?
-# Where they do not all go to one version.
-together-ask-all = { $count }টি আপডেট করবেন?
-together-ask-together = সবগুলো একসঙ্গে আপডেট হয়। শেষ না হওয়া পর্যন্ত (1–2 মিনিট) Gasho ব্যবহার করা যায় না। সেশনগুলো চলতে থাকে।
-together-ask-back = যেটি ঠিকমতো চালু হয় না, সেটি স্বয়ংক্রিয়ভাবে আগের ভার্সনে ফেরানো হয়।
-# Only when this app is one of them.
-together-ask-app-last = সবশেষে এই অ্যাপটি আবার খোলা হয়। না-পাঠানো লেখা থাকলে তার আগে জিজ্ঞাসা করা হয়।
 # The last line of the dialog of one card's update.
 together-ask-lock = শেষ না হওয়া পর্যন্ত Gasho ব্যবহার করা যায় না।
-together-ask-senju = “{ $name }”-এর gasho-senju { $version }-এ আপডেট করবেন?
-together-ask-senju-does = { $version } ইনস্টল করে, তারপর ভার্সন বদলে gasho-senju রিস্টার্ট করে। এতে সমস্যা হলে কিছুই বদলানো হয় না।
-together-ask-senju-meanwhile = রিস্টার্টের সময় (কয়েক সেকেন্ড) সেশনগুলো এই Senju নিয়ন্ত্রণ করতে পারে না।
 # Under a working server in the list, where something waits on it.
 together-ask-inputs = { $count }টি প্রম্পট পাঠানোর অপেক্ষায় আছে। পাঠানো শেষ হলে ভার্সন বদলানো হবে। 5 মিনিট পরেও কিছু বাকি থাকলে এই ওয়ার্কিং সার্ভারের আপডেট বাতিল হবে।
 together-ask-requests = { $count }টি অনুমতির অনুরোধ অপেক্ষায় আছে। রিস্টার্টের পর Gasho থেকে উত্তর দেওয়া যাবে না, তাই টার্মিনালে বা অফিশিয়াল অ্যাপে উত্তর দিন।
-# The tooltip of the versions in the list, which open the changes.
-together-ask-changes = GitHub-এ পরিবর্তন দেখুন
 together-ask-run = আপডেট করুন
 
 ## The panel over the whole window while the updates run
 
-together-lock-title = { $count }টি আপডেট হচ্ছে
-# Of one card's update. { $name }: what is updated, which ends in Latin letters…
-together-lock-title-one = { $name } আপডেট হচ্ছে
-# …or does not.
-together-lock-title-one-close = { $name } আপডেট হচ্ছে
 together-lock-sub = শেষ না হওয়া পর্যন্ত Gasho ব্যবহার করা যায় না। সেশনগুলো চলতে থাকে।
 together-lock-leaving = { $version } দিয়ে আবার খোলা হচ্ছে…
 together-lock-failed = কয়েকটি { $version }-এ আপডেট করা যায়নি

@@ -96,65 +96,21 @@ pub(in crate::ui) fn render(
     let machines = &live.machines;
     let latest = machines.latest.as_ref();
     let server = machines.server.as_ref();
-    // 「すべて更新」's items: what each part is updated to, unless it went back by itself from that very version.
-    let targets = bulk_update::targets(machines);
     let all = devices.all.as_ref();
     let running = devices.updating_all();
-    let part_of = |machine: Option<&str>| {
-        let key = machine.map(str::to_owned);
-        PartOf {
-            latest,
-            to: (targets.iter())
-                .find(|t| t.machine.as_deref() == machine)
-                .map(|t| t.version.clone()),
-            started: devices.started.get(&key).map(String::as_str),
-            failure: all.and_then(|a| a.failures.get(&key)).map(String::as_str),
-        }
-    };
     // What a run of all at once gave up on (Gasho Canary's update-together), where 「すべて更新」 tells of none.
     let gave_up = |machine: Option<&str>| trial::update_together_failure(together, machine);
-    let hub = devices_cards::hub_part(server, connected, &part_of(None), clock);
-    let machine_parts: Vec<Part> = (machines.list.iter())
-        .map(|m| devices_cards::machine_part(m, &part_of(Some(m.id.as_str())), clock))
-        .collect();
-    // While the Gasho server cannot be reached, what it last told of the working servers is not shown.
-    let parts: Vec<Part> = iter::once(hub.clone())
-        .chain(machine_parts.iter().filter(|_| connected).cloned())
-        .collect();
-    let run = all
-        .and_then(|a| a.running().zip(a.progress()))
-        .map(|(target, (index, total, name))| Run {
-            machine: target.machine.as_deref(),
-            name,
-            index,
-            total,
-        });
-    let logins = devices_cards::login_problems(&machines.list);
-    let summary = devices_cards::summarize(
-        &SummaryOf {
-            parts: &parts,
-            run,
-            connected,
-            latest,
-            logins: &logins,
-            db_failing: connected && server.is_some_and(|s| s.db_write_failed.is_some()),
-            version: server.map(|s| s.version.as_str()),
-            app: app.part.as_ref(),
-        },
-        clock,
-    );
-    let (summary, count) = trial::update_together_summary(
-        live,
-        together,
+    let Standing {
+        hub,
+        machines: machine_parts,
         summary,
-        targets.len(),
-        parts.iter().any(|part| part.manual.is_some()),
-    );
+        count,
+        changes,
+    } = standing(live, devices, together, app.part.as_ref(), true, clock);
     let waiting = |machine: Option<&str>| running && all.is_some_and(|a| a.waits(machine));
     let failure = |machine: Option<&str>| {
         (all.and_then(|a| a.failures.get(&machine.map(str::to_owned))).cloned()).or_else(|| gave_up(machine))
     };
-    let changes = changes_url(machines, &targets);
     let checking = latest.is_some_and(|l| l.checking);
 
     let hub_card = part_card(
@@ -379,6 +335,95 @@ pub(in crate::ui) fn render(
         .handle(&devices.scroll);
     devices.redraw_at.set(clock.changes.get());
     screen
+}
+
+/// How everything stands: each part, the sentence at the top, and how many 「すべて更新」 updates.
+pub(in crate::ui) struct Standing {
+    pub(in crate::ui) hub: Part,
+    /// The working servers', in their order.
+    pub(in crate::ui) machines: Vec<Part>,
+    pub(in crate::ui) summary: Summary,
+    pub(in crate::ui) count: usize,
+    /// Where the changes are told.
+    pub(in crate::ui) changes: Option<String>,
+}
+
+/// `app`: where this app's update stands. `logins`: whether the sentence tells of an agent not logged in to.
+pub(in crate::ui) fn standing(
+    live: &Live,
+    devices: &Devices,
+    together: &trial::Together,
+    app: Option<&Part>,
+    logins: bool,
+    clock: &Clock,
+) -> Standing {
+    let connected = matches!(live.link, Link::Online);
+    let machines = &live.machines;
+    let latest = machines.latest.as_ref();
+    let server = machines.server.as_ref();
+    // 「すべて更新」's items: what each part is updated to, unless it went back by itself from that very version.
+    let targets = bulk_update::targets(machines);
+    let all = devices.all.as_ref();
+    let part_of = |machine: Option<&str>| {
+        let key = machine.map(str::to_owned);
+        PartOf {
+            latest,
+            to: (targets.iter())
+                .find(|t| t.machine.as_deref() == machine)
+                .map(|t| t.version.clone()),
+            started: devices.started.get(&key).map(String::as_str),
+            failure: all.and_then(|a| a.failures.get(&key)).map(String::as_str),
+        }
+    };
+    let hub = devices_cards::hub_part(server, connected, &part_of(None), clock);
+    let machine_parts: Vec<Part> = (machines.list.iter())
+        .map(|m| devices_cards::machine_part(m, &part_of(Some(m.id.as_str())), clock))
+        .collect();
+    // While the Gasho server cannot be reached, what it last told of the working servers is not shown.
+    let parts: Vec<Part> = iter::once(hub.clone())
+        .chain(machine_parts.iter().filter(|_| connected).cloned())
+        .collect();
+    let run = all
+        .and_then(|a| a.running().zip(a.progress()))
+        .map(|(target, (index, total, name))| Run {
+            machine: target.machine.as_deref(),
+            name,
+            index,
+            total,
+        });
+    let logins = if logins {
+        devices_cards::login_problems(&machines.list)
+    } else {
+        vec![]
+    };
+    let summary = devices_cards::summarize(
+        &SummaryOf {
+            parts: &parts,
+            run,
+            connected,
+            latest,
+            logins: &logins,
+            db_failing: connected && server.is_some_and(|s| s.db_write_failed.is_some()),
+            version: server.map(|s| s.version.as_str()),
+            app,
+        },
+        clock,
+    );
+    let (summary, count) = trial::update_together_summary(
+        live,
+        together,
+        summary,
+        targets.len(),
+        parts.iter().any(|part| part.manual.is_some()),
+    );
+    let changes = changes_url(machines, &targets);
+    Standing {
+        hub,
+        machines: machine_parts,
+        summary,
+        count,
+        changes,
+    }
 }
 
 /// What this app's card says of it: its program and version, as gasho-web's says gasho-web's.
@@ -881,7 +926,7 @@ fn part_card(
 }
 
 /// 「オフライン・3 分前」: not connected, and since when.
-fn offline_since(ago: String) -> String {
+pub(in crate::ui) fn offline_since(ago: String) -> String {
     i18n::dotted([i18n::text("common-offline"), ago.into()])
 }
 
@@ -892,7 +937,7 @@ pub(in crate::ui) fn last_seen(at: Option<f64>, ago: impl FnOnce(f64) -> String)
 }
 
 /// Whether it is connected, by a dot, and `text` (gasho-web's `StatusLine`).
-fn status_line(connected: bool, text: impl IntoElement) -> Div {
+pub(in crate::ui) fn status_line(connected: bool, text: impl IntoElement) -> Div {
     div()
         .flex()
         .min_w_0()
@@ -1183,7 +1228,7 @@ pub(in crate::ui) fn card_items(live: &Live, card: Option<&str>, running: bool) 
 
 impl Root {
     /// Opens a card's 「…」 under it, its right edge at the button's (`align="end" sideOffset={4}`).
-    fn open_card_menu(&mut self, menu: Menu, key: &str, cx: &mut Context<Self>) {
+    pub(in crate::ui) fn open_card_menu(&mut self, menu: Menu, key: &str, cx: &mut Context<Self>) {
         let Some(bounds) = self.devices.read(cx).page.triggers.borrow().get(key).copied() else {
             return;
         };
@@ -1239,9 +1284,12 @@ impl Root {
             }
             MenuAction::DeviceRevoke(id) => {
                 if let Some(device) = self.card_device(&id, cx) {
-                    self.open_device_revoke(&device, cx);
+                    let beside = trial::registered_beside(self, &id, cx);
+                    self.open_device_revoke(&device, beside, cx);
                 }
             }
+            #[cfg(feature = "canary")]
+            MenuAction::MachineEdit(id) => self.edit_machine(&id, cx),
             _ => {}
         }
     }

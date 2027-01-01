@@ -444,17 +444,22 @@ mod tests {
                     "order": ["plugin:kanban:board", "devices", "home"],
                     "hidden": [CHAT, "plugin:kanban:board"]
                 });
-                let first = ["home", "chat", "devices", "plugins", "automations"];
+                // In Gasho Canary 端末 is in the settings: the order kept with it is that of the others.
+                let first: &[&str] = if cfg!(feature = "canary") {
+                    &["home", "chat", "plugins", "automations"]
+                } else {
+                    &["home", "chat", "devices", "plugins", "automations"]
+                };
                 set_up(live(root), Some(kept));
                 let shown = items::items(live(root));
                 if cfg!(feature = "canary") {
-                    assert_eq!(pages(&shown.shown), ["devices", "plugins", "automations", "home"]);
+                    assert_eq!(pages(&shown.shown), ["plugins", "automations", "home"]);
                     assert_eq!(pages(&shown.hidden), ["chat"]);
                     assert_eq!(shown.hidden[0].plugin.as_deref(), Some("Just Chat"));
                     assert!(shown.hides(Some("chat")) && !shown.hides(Some("home")));
                     assert_eq!(
                         palette_pages(root, cx),
-                        ["端末", "プラグイン", "自動処理", "ホーム", "Chat", "設定"]
+                        ["プラグイン", "自動処理", "ホーム", "Chat", "設定"]
                     );
                 } else {
                     assert_eq!(
@@ -470,10 +475,12 @@ mod tests {
                     (first.to_vec(), 0),
                     "none sent"
                 );
-                assert_eq!(
-                    palette_pages(root, cx),
-                    ["ホーム", "Chat", "端末", "プラグイン", "自動処理", "設定"]
-                );
+                let named: &[&str] = if cfg!(feature = "canary") {
+                    &["ホーム", "Chat", "プラグイン", "自動処理", "設定"]
+                } else {
+                    &["ホーム", "Chat", "端末", "プラグイン", "自動処理", "設定"]
+                };
+                assert_eq!(palette_pages(root, cx), named);
             });
             cx.spawn(async |cx| cx.update(|cx| cx.quit())).detach();
         });

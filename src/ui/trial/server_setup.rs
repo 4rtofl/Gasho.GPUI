@@ -9,10 +9,13 @@
 //! [`Setup`] is a view of its own, over the whole window until the person opens Gasho. The [`Root`] gives it what comes
 //! from the Gasho server, and sends what it asks for. It never reads the [`Root`] while that is changed, and the other way
 //! round: what one tells the other goes through the functions here.
+//!
+//! 設定 › 端末 (4rtofl/Gasho.Epic#2165) has one of its own ([`over`]), whose dialogs alone are drawn, over the settings.
 
 mod art;
 mod dialogs;
 mod flow;
+mod over;
 mod screens;
 #[cfg(all(test, target_os = "linux"))]
 mod tests;
@@ -22,6 +25,10 @@ use std::collections::{HashMap, HashSet};
 use std::path::PathBuf;
 use std::rc::Rc;
 use std::sync::mpsc;
+
+pub(in crate::ui) use art::{logo, product_mark, system_mark};
+pub(in crate::ui) use over::*;
+pub(in crate::ui) use screens::{at_terminal, not_installed};
 
 use gasho_gpui::config;
 use gasho_gpui::connection_controller::Step;
@@ -52,6 +59,8 @@ pub(in crate::ui) struct ServerSetup {
     view: Option<Entity<Setup>>,
     /// The person went on to register with a Gasho server they have: the screen of that shows, and leads back.
     aside: bool,
+    /// The one of 設定 › 端末, from the first time the settings open.
+    over: Option<Entity<Setup>>,
 }
 
 /// Opens the setup where the device has neither a registration nor settings: one that had them is to register again.
@@ -59,13 +68,15 @@ pub(in crate::ui) fn open_server_setup(root: &mut Root, cx: &mut Context<Root>) 
     let Ok(config) = root.path.clone() else {
         return;
     };
-    if touch::on() || !matches!(config::load(&config), Ok(None)) {
+    // Neither the web nor Android has an ssh.
+    let has_ssh = !cfg!(any(target_family = "wasm", target_os = "android"));
+    if !has_ssh || touch::on() || !matches!(config::load(&config), Ok(None)) {
         return;
     }
     let of = cx.weak_entity();
     root.setup = ServerSetup {
-        view: Some(cx.new(|cx| Setup::new(of, config, cx))),
-        aside: false,
+        view: Some(cx.new(|cx| Setup::new(of, config, None, cx))),
+        ..ServerSetup::default()
     };
     cx.notify();
 }
@@ -118,7 +129,7 @@ pub(in crate::ui) fn server_setup_change(root: &mut Root, cx: &mut Context<Root>
 
 /// Takes a message that is the setup's: whether it was.
 pub(in crate::ui) fn server_setup_message(root: &mut Root, message: &HubToClient, cx: &mut Context<Root>) -> bool {
-    let Some(setup) = root.setup.view.clone() else {
+    let Some(setup) = root.setup.view.clone().or_else(|| root.setup.over.clone()) else {
         return false;
     };
     match message {
@@ -136,13 +147,14 @@ pub(in crate::ui) fn server_setup_message(root: &mut Root, message: &HubToClient
 
 /// The connection was lost, and with it the answers to what was asked.
 pub(in crate::ui) fn server_setup_lost(root: &Root, cx: &mut Context<Root>) {
-    if let Some(setup) = &root.setup.view {
+    for setup in root.setup.view.iter().chain(&root.setup.over) {
         setup.update(cx, Setup::connection_lost);
     }
 }
 
 /// The working servers, or the connection, may have changed.
 pub(in crate::ui) fn server_setup_follow(root: &mut Root, cx: &mut Context<Root>) {
+    follow_over(root, cx);
     let Some(setup) = root.setup.view.clone() else {
         return;
     };
@@ -279,6 +291,8 @@ enum Dialog {
     Add {
         for_relay: bool,
         more: bool,
+        /// What is written is how this machine is connected to, rather than a new one's.
+        of: Option<u64>,
     },
     Edit(u64),
     Connect,
@@ -376,6 +390,8 @@ struct Ended {
 
 pub(in crate::ui) struct Setup {
     root: WeakEntity<Root>,
+    /// Where its dialogs are drawn over 設定 › 端末, and nothing else of it: what that waits for.
+    over: Option<Over>,
     /// The app's settings, beside which the machines are kept.
     config: PathBuf,
     ssh: Ssh,
@@ -417,8 +433,10 @@ pub(in crate::ui) struct Setup {
 }
 
 impl Setup {
-    fn new(root: WeakEntity<Root>, config: PathBuf, cx: &mut Context<Self>) -> Self {
-        let focus = cx.focus_handle();
+    /// `over`: the focus of the window, for the one of 設定 › 端末.
+    fn new(root: WeakEntity<Root>, config: PathBuf, over: Option<FocusHandle>, cx: &mut Context<Self>) -> Self {
+        let is_over = over.is_some();
+        let focus = over.unwrap_or_else(|| cx.focus_handle());
         let host = {
             let focus = focus.clone();
             cx.new(|cx| ModalHost::new(focus, cx))
@@ -453,6 +471,7 @@ impl Setup {
         let me = std::env::current_exe().unwrap_or_else(|_| "gasho-gpui".into());
         Self {
             root,
+            over: is_over.then(Over::default),
             machines: Machines::new(kept::load(&config)),
             config,
             ssh: Ssh::new(me),

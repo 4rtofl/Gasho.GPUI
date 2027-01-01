@@ -134,7 +134,7 @@ pub struct List<'a> {
 
 /// 端末's badge: gasho-daemon on a working server, or the Gasho server itself, can be updated (gasho-web's
 /// `updateToTell`, `hubUpdateToTell`), or a newer version of this app is out.
-fn devices_badge(live: &Live) -> Option<String> {
+pub(super) fn devices_badge(live: &Live) -> Option<String> {
     (live.app_update
         || !gasho_gpui::bulk_update::targets(&live.machines).is_empty()
         || super::trial::senju_update_out(live))
@@ -441,7 +441,7 @@ fn pages(root: &Root, live: &Live, look: &SidebarLook, cx: &Context<Root>) -> An
                 "nav-settings".into(),
                 i18n::text("sidebar-settings").into(),
                 "settings",
-                None,
+                super::trial::settings_badge(live),
             ),
             "nav-settings".into(),
             Command::Go(Route::Settings),

@@ -1,0 +1,57 @@
+# SPDX-FileCopyrightText: 2027 4rtofl
+#
+# SPDX-License-Identifier: MPL-2.0
+
+### 端末 in the settings: the machines and the devices.
+
+## The list, and this app over it (src/ui/settings/machines.rs)
+
+machines-can-update-app = Gasho App を更新できます
+# { $count }: the machines, without this app.
+machines-can-update-both = Gasho App とマシン { $count } 台を更新できます
+machines-can-update = マシン { $count } 台を更新できます
+machines-update-all = すべて更新
+machines-checking = 調べています
+machines-all-latest = すべて最新
+machines-updating = 更新しています
+machines-restarting = 起動し直しています
+# The state of a machine being added.
+machines-coming = Daemon をインストール中
+
+## The page of a machine
+
+# Under the name of a machine that is not connected.
+machines-not-reached = 電源とネットワークに問題がなければ、Daemon を起動し直してください。
+machines-restart = Daemon を起動し直す
+machines-software = ソフトウェア
+# The heading over whether the sessions may use the screen of the machine (Senju).
+machines-screen = 画面の操作
+machines-connection = 接続とバージョン
+machines-edit = 編集
+# { $name }: a machine’s or a device’s.
+machines-unregister-title = 「{ $name }」の登録を取り消しますか？
+
+## The devices that are no machine
+
+# The heading over the devices that are registered and are no machine.
+machines-devices = ほかの端末
+machines-device-add = 端末を追加する
+machines-devices-none = 登録した端末はありません。
+machines-device-add-title = 端末を追加
+machines-device-add-note = 新しい端末で Gasho を開き、中継サーバーのアドレスとこのコードを入力します。
+machines-device-code = 登録コード
+
+## Updating (src/ui/trial/update_together.rs)
+
+machines-update-to = { $version } に更新しますか？
+machines-update-one = { $name } を { $version } に更新しますか？
+# For a name that does not end in a Latin letter or a digit.
+machines-update-one-close = { $name }を { $version } に更新しますか？
+machines-update-lock = 終わるまで（1〜2 分）、Gasho は操作できません。
+machines-update-goes-on = セッションは動き続けます。
+machines-update-app-last = 最後に、Gasho App を開き直します。
+
+## The category of the settings (src/ui/settings/nav.rs)
+
+# What the category is found by in the search of the settings, besides its name.
+machines-words = マシン 更新 Gasho App Daemon Senju エージェント ログイン 登録コード

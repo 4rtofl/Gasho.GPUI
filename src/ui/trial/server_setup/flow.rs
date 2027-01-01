@@ -96,6 +96,11 @@ impl Setup {
         }
     }
 
+    /// `place` is connected to as the machine `id` of the list.
+    pub(super) fn join_known(&mut self, id: u64, place: Place, cx: &mut Context<Self>) {
+        self.join(Joins::Listed(id), To::Place(place), cx);
+    }
+
     fn join(&mut self, what: Joins, to: To, cx: &mut Context<Self>) {
         if let Joins::Listed(id) = what {
             self.lost.remove(&id);
@@ -117,16 +122,16 @@ impl Setup {
                 To::Place(place) => place,
                 To::Written(new) => hosts::written(&ssh, &new),
             };
-            tells.send_blocking(Heard::Place(place.clone())).ok();
+            tells.try_send(Heard::Place(place.clone())).ok();
             let ended = ssh.connect(&place.target(), |ask| {
                 let (answer, answered) = mpsc::channel();
-                if tells.send_blocking(Heard::Asks(ask, answer)).is_err() {
+                if tells.try_send(Heard::Asks(ask, answer)).is_err() {
                     return Answer::GiveUp;
                 }
                 // Closed as the person goes on with something else.
                 answered.recv().unwrap_or(Answer::GiveUp)
             });
-            tells.send_blocking(Heard::Ended(ended)).ok();
+            tells.try_send(Heard::Ended(ended)).ok();
         });
         let heard = cx.spawn(async move |this, cx| {
             while let Ok(heard) = heard.recv().await {
@@ -181,6 +186,9 @@ impl Setup {
 
     fn joined(&mut self, what: Joins, place: Place, os: String, cx: &mut Context<Self>) {
         self.joining = None;
+        if self.over.is_some() {
+            return self.joined_over(what, place, os, cx);
+        }
         let for_relay = what == Joins::New { for_relay: true };
         // A machine of the list may have been edited since to be another: it is the one connected to that is added.
         self.machines.joined(place, os, for_relay);
@@ -198,6 +206,7 @@ impl Setup {
         match what {
             Joins::Listed(id) => {
                 self.lost.insert(id);
+                self.not_started_again(id, unreachable_ssh(&place.host));
                 if matches!(self.dialog, Some(Dialog::Connect)) {
                     self.dialog = None;
                     self.restage(cx);
@@ -206,13 +215,20 @@ impl Setup {
             // What was written is there to be put right.
             Joins::New { for_relay } => {
                 let more = !Self::field_text(&self.fields.port, cx).trim().is_empty();
-                self.show(Dialog::Add { for_relay, more }, cx);
+                self.show(
+                    Dialog::Add {
+                        for_relay,
+                        more,
+                        of: None,
+                    },
+                    cx,
+                );
                 self.wrong = Some(unreachable_ssh(&place.host).into());
             }
         }
     }
 
-    fn keep_machines(&self) {
+    pub(super) fn keep_machines(&self) {
         // The list is only longer to make again where it cannot be kept.
         kept::save(&self.config, self.machines.kept()).ok();
     }
@@ -221,18 +237,35 @@ impl Setup {
         for field in [&self.fields.name, &self.fields.host, &self.fields.port] {
             Self::write(field, "", cx);
         }
-        self.show(Dialog::Add { for_relay, more: false }, cx);
+        self.show(
+            Dialog::Add {
+                for_relay,
+                more: false,
+                of: None,
+            },
+            cx,
+        );
     }
 
     /// 「追加」.
     pub(super) fn add_machine(&mut self, cx: &mut Context<Self>) {
-        let Some(Dialog::Add { for_relay, more }) = &mut self.dialog else {
+        let Some(Dialog::Add { for_relay, more, of }) = &mut self.dialog else {
             return;
         };
-        let for_relay = *for_relay;
+        let (for_relay, of) = (*for_relay, *of);
         let [name, host, port] =
             [&self.fields.name, &self.fields.host, &self.fields.port].map(|field| Self::field_text(field, cx));
-        match self.machines.write(&name, &host, &port) {
+        let written = match of {
+            Some(id) => match self.machines.rewrite(id, &name, &host, &port) {
+                Ok(()) => return self.rewritten(id, cx),
+                Err(fault) => Err(fault),
+            },
+            None => self
+                .machines
+                .write(&name, &host, &port)
+                .and_then(|new| self.not_there(new)),
+        };
+        match written {
             Ok(new) => {
                 self.joining = None;
                 self.show(Dialog::Connect, cx);
@@ -398,7 +431,7 @@ impl Setup {
             std::thread::spawn(move || {
                 let came = work.run(&ssh);
                 let (machine, part) = (work.machine, work.part);
-                ended.send_blocking(Ended { machine, part, came }).ok();
+                ended.try_send(Ended { machine, part, came }).ok();
             });
         }
     }
@@ -413,6 +446,10 @@ impl Setup {
             self.root
                 .update(cx, |root, cx| root.register_by_setup(server, relay, code, ssh, cx))
                 .ok();
+        }
+        if let Ok(Outcome::Registered(device)) = &ended.came {
+            self.machines.registered(ended.machine, device);
+            kept::save(&self.config, self.machines.kept()).ok();
         }
         install.ended(ended.machine, ended.part, ended.came);
         self.run_jobs();
@@ -456,7 +493,7 @@ impl Setup {
     }
 
     /// What the Gasho server knows a machine as.
-    fn id_of(&self, machine: u64) -> Option<String> {
+    pub(super) fn id_of(&self, machine: u64) -> Option<String> {
         self.install.as_ref()?.registered(machine).map(str::to_owned)
     }
 
@@ -500,6 +537,9 @@ impl Setup {
             .map(|(machine, _)| machine)
             .collect();
         for machine in machines {
+            if !self.is_looked_at(machine) {
+                continue;
+            }
             let ready = (self.told_of(machine)).is_some_and(|info| info.connected && info.can_set_up_tools);
             if ready && !self.software.is_told(machine) {
                 self.ask_tools_of(machine);
@@ -655,6 +695,16 @@ impl Setup {
         for machine in failed {
             self.ask_wanted(machine);
         }
+        self.send(cx);
+    }
+
+    /// [`Self::act_again`] on one machine.
+    pub(super) fn act_again_on(&mut self, machine: u64, product: Product, cx: &mut Context<Self>) {
+        if self.software.manual(product).contains(&machine) {
+            self.ask_tools_of(machine);
+        }
+        self.software.again_on(product, Some(machine));
+        self.ask_wanted(machine);
         self.send(cx);
     }
 

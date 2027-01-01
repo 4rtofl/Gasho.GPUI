@@ -18,17 +18,20 @@ use gpui::{
 
 pub(super) use self::model_picker::Picker;
 use super::nav::{self, Row};
-use super::{Category, PRIORITY, Page, SettingsField, language, scrolled_page, sections};
+use super::{Category, PRIORITY, Page, SettingsField, language, machines, scrolled_page, sections};
 use crate::ui::anim::HoverColorsExt;
 use crate::ui::dialogs::BACKDROP;
 use crate::ui::icons::icon;
 use crate::ui::input::TextInput;
 use crate::ui::scrollbar::ScrollbarsExt;
+use crate::ui::sidebar::devices_badge;
 use crate::ui::tab_stops::{BUTTON_KEYS, act, pressable, reveal, round_until};
 use crate::ui::theme::{
-    FOREGROUND, MUTED_FG, RADIUS_2XL, RADIUS_LG, SURFACE, SURFACE_HOVER, SURFACE_RAISED, TwShadow, TwText, border,
+    AMBER_200, AMBER_400, FOREGROUND, MUTED_FG, RADIUS_2XL, RADIUS_LG, SURFACE, SURFACE_HOVER, SURFACE_RAISED,
+    TwShadow, TwText, alpha, border, rgb,
 };
 use crate::ui::touch::ScrollsDown as _;
+use crate::ui::trial::open_setup_over;
 use crate::ui::{Root, Route, Screen, enter, focus_ring, info_tip, touch, window_controls};
 
 pub(in crate::ui) mod defaults;
@@ -73,8 +76,10 @@ impl Root {
             }
             return false;
         }
+        let update = matches!(&self.screen, Screen::Connected(live) if devices_badge(live).is_some());
         self.change_settings(cx, |settings| settings.nav.open(None));
-        if !self.settings_modal_open() {
+        let opens = !self.settings_modal_open();
+        if opens {
             self.settings_modal.open = true;
             self.settings_modal.drawn = None;
             self.top_of_settings(cx);
@@ -82,6 +87,13 @@ impl Root {
             self.popover = None;
             self.sidebar_view.as_mut(cx).close_menus();
             info_tip::close(cx);
+        }
+        open_setup_over(self, cx);
+        // What there is to do first, where there is an update: the list of the machines, else the first category.
+        if update {
+            self.show_machines(cx);
+        } else {
+            self.open_machine(None, cx);
         }
         self.plugin_fields(cx);
         cx.notify();
@@ -91,6 +103,7 @@ impl Root {
     pub(in crate::ui) fn close_settings(&mut self, cx: &mut Context<Self>) {
         if std::mem::take(&mut self.settings_modal.open) {
             self.change_settings(cx, |settings| settings.picker = None);
+            self.open_machine(None, cx);
             cx.notify();
         }
     }
@@ -232,8 +245,9 @@ pub(in crate::ui) fn render(root: &Root, page: &Page, cx: &Context<Root>) -> Opt
             Some(row) => {
                 let list = act(cx, |this, _, cx| this.settings_list(cx));
                 let focus = page.settings.stops.get("settings-to-list", cx);
-                let back =
-                    nav::back("settings-to-list", i18n::text("settings-title").into(), &focus, list).into_any_element();
+                let back = machine_back(page, row.id, cx).unwrap_or_else(|| {
+                    nav::back("settings-to-list", i18n::text("settings-title").into(), &focus, list).into_any_element()
+                });
                 (back, holds(page, row.id, cx))
             }
             None => (
@@ -260,7 +274,7 @@ pub(in crate::ui) fn render(root: &Root, page: &Page, cx: &Context<Root>) -> Opt
                 column()
                     .flex_1()
                     .min_w_0()
-                    .child(bar(None, page, cx))
+                    .child(bar(shown.and_then(|row| machine_back(page, row.id, cx)), page, cx))
                     .children(shown.map(|row| holds(page, row.id, cx))),
             )
     };
@@ -378,6 +392,11 @@ fn follow_item(cx: &Context<Root>) -> impl IntoElement + use<> {
     .size_0()
 }
 
+/// 「‹ 端末」, over the page of a machine.
+fn machine_back(page: &Page, at: Category, cx: &Context<Root>) -> Option<AnyElement> {
+    (at == Category::Devices).then(|| machines::back(page, cx)).flatten()
+}
+
 fn title() -> Div {
     div()
         .tw_text_lg()
@@ -473,6 +492,20 @@ fn categories(page: &Page, rows: &[Row], at: Option<Category>, cx: &Context<Root
         )
 }
 
+/// 「更新」, that some are out.
+fn update_badge(text: String) -> Div {
+    div()
+        .debug_selector(|| "settings-update-badge".into())
+        .flex_none()
+        .px(px(7.))
+        .rounded_full()
+        .bg(alpha(rgb(AMBER_400), 0x29))
+        .text_color(rgb(AMBER_200))
+        .text_size(px(11.))
+        .line_height(px(18.))
+        .child(text)
+}
+
 fn category(row: &Row, on: bool, page: &Page, cx: &Context<Root>) -> AnyElement {
     let (id, name, selector) = (row.id, row.name.clone(), row.name.clone());
     let color = if on { FOREGROUND() } else { MUTED_FG() };
@@ -517,6 +550,12 @@ fn category(row: &Row, on: bool, page: &Page, cx: &Context<Root>) -> AnyElement 
             .hover_now(|b| if on { b } else { b.bg(SURFACE_HOVER()) })
             .child(icon(row.icon, 16., color))
             .child(label)
+            .children(
+                (id == Category::Devices)
+                    .then(|| devices_badge(page.live))
+                    .flatten()
+                    .map(update_badge),
+            )
             .when(page.narrow, |b| b.child(icon("chevron-right", 16., MUTED_FG()))),
         &page.settings.stops.get(nav::category_stop(id), cx),
         BUTTON_KEYS,

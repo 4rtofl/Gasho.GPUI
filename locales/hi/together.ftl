@@ -21,18 +21,8 @@ together-summary-can-close = अपडेट के लिए तैयार: {
 
 ## The dialog that asks before the updates start
 
-together-ask-all-to = { $count } आइटम { $version } पर अपडेट करें?
-# Where they do not all go to one version.
-together-ask-all = { $count } आइटम अपडेट करें?
-together-ask-together = सभी एक साथ अपडेट होते हैं। अपडेट पूरा होने तक (1–2 मिनट) Gasho इस्तेमाल नहीं किया जा सकता। सेशन चलते रहते हैं।
-together-ask-back = जो ठीक से शुरू नहीं होता, उसका पिछला वर्शन अपने-आप वापस आ जाता है।
-# Only when this app is one of them.
-together-ask-app-last = आखिर में यह ऐप फिर से खुलता है। अगर कोई टेक्स्ट भेजा नहीं गया है, तो उससे पहले आपसे पूछा जाता है।
 # The last line of the dialog of one card's update.
 together-ask-lock = अपडेट पूरा होने तक Gasho इस्तेमाल नहीं किया जा सकता।
-together-ask-senju = “{ $name }” पर gasho-senju को { $version } पर अपडेट करें?
-together-ask-senju-does = { $version } इंस्टॉल करके उस पर स्विच किया जाता है और gasho-senju को रीस्टार्ट किया जाता है। ऐसा न हो पाने पर कुछ भी नहीं बदला जाता।
-together-ask-senju-meanwhile = रीस्टार्ट के दौरान (कुछ सेकंड) सेशन इस Senju को कंट्रोल नहीं कर सकते।
 # Under a working server in the list, where something waits on it.
 together-ask-inputs = { $count ->
     [one] { $count } प्रॉम्प्ट भेजे जाने की कतार में है। उसके भेजे जाने के बाद ही वर्शन बदलेगा। अगर वह 5 मिनट बाद भी कतार में रहा, तो इस वर्किंग सर्वर का अपडेट रद्द हो जाएगा।
@@ -42,20 +32,10 @@ together-ask-requests = { $count ->
     [one] अनुमति के { $count } अनुरोध को जवाब का इंतज़ार है। रीस्टार्ट के बाद Gasho से उसका जवाब नहीं दिया जा सकेगा, इसलिए टर्मिनल या आधिकारिक ऐप में जवाब दें।
    *[other] अनुमति के { $count } अनुरोधों को जवाब का इंतज़ार है। रीस्टार्ट के बाद Gasho से उनका जवाब नहीं दिया जा सकेगा, इसलिए टर्मिनल या आधिकारिक ऐप में जवाब दें।
 }
-# The tooltip of the versions in the list, which open the changes.
-together-ask-changes = GitHub पर बदलाव देखें
 together-ask-run = अपडेट करें
 
 ## The panel over the whole window while the updates run
 
-together-lock-title = { $count ->
-    [one] { $count } आइटम अपडेट हो रहा है
-   *[other] { $count } आइटम अपडेट हो रहे हैं
-}
-# Of one card's update. { $name }: what is updated, which ends in Latin letters…
-together-lock-title-one = { $name } का अपडेट चल रहा है
-# …or does not.
-together-lock-title-one-close = { $name } का अपडेट चल रहा है
 together-lock-sub = अपडेट पूरा होने तक Gasho इस्तेमाल नहीं किया जा सकता। सेशन चलते रहते हैं।
 together-lock-leaving = { $version } के साथ फिर से खुल रहा है…
 together-lock-failed = कुछ { $version } पर अपडेट नहीं हो सके

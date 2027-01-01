@@ -27,18 +27,8 @@ together-summary-can-close = You can update { $names }
 
 ## The dialog that asks before the updates start
 
-together-ask-all-to = Update { $count } to { $version }?
-# Where they do not all go to one version.
-together-ask-all = Update { $count }?
-together-ask-together = They’re updated at the same time. You can’t use Gasho until it’s done (1–2 minutes). Sessions keep running.
-together-ask-back = Anything that doesn’t start properly goes back to its previous version automatically.
-# Only when this app is one of them.
-together-ask-app-last = This app reopens last. If you have unsent text, you’re asked first.
 # The last line of the dialog of one card's update.
 together-ask-lock = You can’t use Gasho until it’s done.
-together-ask-senju = Update gasho-senju on “{ $name }” to { $version }?
-together-ask-senju-does = Gasho downloads { $version }, switches to it, and restarts gasho-senju. If that fails, nothing is changed.
-together-ask-senju-meanwhile = Sessions can’t control this Senju while it restarts (a few seconds).
 # Under a working server in the list, where something waits on it.
 together-ask-inputs = { $count ->
     [one] { $count } input is waiting to be sent. It’s sent before the switch. If it’s still waiting after 5 minutes, this working server isn’t updated.
@@ -48,17 +38,10 @@ together-ask-requests = { $count ->
     [one] { $count } permission request is waiting. After the restart you can’t answer it from Gasho, so answer it in the terminal or the official app.
    *[other] { $count } permission requests are waiting. After the restart you can’t answer them from Gasho, so answer them in the terminal or the official app.
 }
-# The tooltip of the versions in the list, which open the changes.
-together-ask-changes = See the changes on GitHub
 together-ask-run = Update
 
 ## The panel over the whole window while the updates run
 
-together-lock-title = Updating { $count }
-# Of one card's update. { $name }: what is updated, which ends in Latin letters…
-together-lock-title-one = Updating { $name }
-# …or does not.
-together-lock-title-one-close = Updating { $name }
 together-lock-sub = You can’t use Gasho until it’s done. Sessions keep running.
 together-lock-leaving = Reopening as { $version }…
 together-lock-failed = Some couldn’t be updated to { $version }

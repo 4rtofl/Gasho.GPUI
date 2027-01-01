@@ -18,12 +18,12 @@ use crate::ui::icons::{ANTIGRAVITY_COLOR, icon, setup_pictures};
 use crate::ui::session_tabs::mark_of;
 use crate::ui::theme::{FOREGROUND, MUTED_FG, rgb};
 
-pub(super) fn logo(size: f32) -> impl IntoElement {
+pub(in crate::ui) fn logo(size: f32) -> impl IntoElement {
     img(setup_pictures::LOGO).flex_none().size(px(size))
 }
 
 /// The mark of what a machine runs: Ubuntu's, Apple's, or a server of any other kind.
-pub(super) fn system_mark(os: &str, size: f32) -> AnyElement {
+pub(in crate::ui) fn system_mark(os: &str, size: f32) -> AnyElement {
     if os.starts_with("Ubuntu") {
         icon("mark-ubuntu", size, rgb(0xe95420)).into_any_element()
     } else if System::of(os) == System::Mac {
@@ -33,7 +33,7 @@ pub(super) fn system_mark(os: &str, size: f32) -> AnyElement {
     }
 }
 
-pub(super) fn product_mark(product: Product, size: f32) -> AnyElement {
+pub(in crate::ui) fn product_mark(product: Product, size: f32) -> AnyElement {
     match product {
         Product::Antigravity => antigravity(size),
         Product::Git => icon("mark-git", size, rgb(0xf05032)).into_any_element(),

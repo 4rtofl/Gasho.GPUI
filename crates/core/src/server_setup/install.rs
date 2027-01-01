@@ -43,6 +43,18 @@ until curl -fsS -o /dev/null http://127.0.0.1:7742/api/health; do
 done
 "#;
 
+/// Stopped or not, the gasho-daemon runs after this. launchd may have let the agent go, and is then given it again.
+const START_AGAIN: &str = r#"{
+if [ "$(uname -s)" = Darwin ]; then
+  user="gui/$(id -u)"
+  launchctl kickstart -k "$user/local.gasho.daemon" 2>/dev/null ||
+    launchctl bootstrap "$user" "$HOME/Library/LaunchAgents/local.gasho.daemon.plist"
+else
+  systemctl --user restart gasho-daemon
+fi
+}
+"#;
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum Part {
     /// gasho-hub.
@@ -115,6 +127,27 @@ impl Install {
             workers,
             jobs,
             registered: HashMap::new(),
+        }
+    }
+
+    /// Nothing to install: the machines whose gasho-daemons gasho-hub knows, each with its id there and its name.
+    pub fn of_registered(machines: impl IntoIterator<Item = (u64, String, String)>) -> Self {
+        let (mut workers, mut registered) = (Vec::new(), HashMap::new());
+        for (machine, id, name) in machines {
+            registered.insert(machine, id);
+            workers.push((
+                machine,
+                Place {
+                    name: Some(name),
+                    ..Place::default()
+                },
+            ));
+        }
+        Self {
+            relay: (0, Place::default()),
+            workers,
+            jobs: Vec::new(),
+            registered,
         }
     }
 
@@ -283,25 +316,16 @@ impl Work {
             }
             Part::App => Ok(Outcome::Code {
                 code: self.code(ssh, "browser")?,
-                server: url(&self.relay.host),
+                server: address(&self.relay.host),
             }),
             Part::Daemon => {
                 let server = self.server(ssh)?;
-                let env = format!("GASHO_CODE={}", quote(&self.code(ssh, "machine")?));
-                let args = format!("--server {} --name {}", quote(&server), quote(self.place.shown()));
-                let said = ssh.run(&self.place.target(), &fetch_and_run("daemon", &env, &args, ""))?;
-                let id = registered_id(&said).ok_or_else(|| last_of(&said))?;
-                let Err(why) = check_registered(ssh, &self.relay, &id, &server) else {
-                    return Ok(Outcome::Registered(id));
-                };
-                // Whoever it is registered with runs agents on the machine until it is stopped.
-                Err(match ssh.run(&self.place.target(), &forget(&id)) {
-                    Ok(_) => why,
-                    Err(_) => {
-                        let machine = [("machine", self.place.shown().into())];
-                        format!("{why}\n{}", i18n::text_with("setup-daemon-left", machine))
-                    }
-                })
+                let code = self.code(ssh, "machine")?;
+                let id = install_daemon(ssh, &self.place, &server, &code)?;
+                match check_registered(ssh, &self.relay, &id, &server) {
+                    Ok(()) => Ok(Outcome::Registered(id)),
+                    Err(why) => Err(take_back(ssh, &self.place, &id, why)),
+                }
             }
         }
     }
@@ -315,7 +339,7 @@ impl Work {
     /// Where the gasho-daemon of this work reaches the relay: it is tried from there, before anything is registered.
     fn server(&self, ssh: &Ssh) -> Result<String, String> {
         if self.place.is_at(&self.relay.host, self.relay.port) {
-            return Ok(url("127.0.0.1"));
+            return Ok(address("127.0.0.1"));
         }
         let mut host = self.relay.host.clone();
         if is_loopback(&host) {
@@ -326,13 +350,67 @@ impl Work {
                 .ok_or_else(|| unreachable_relay(&host))?
                 .to_owned();
         }
-        let server = url(&host);
+        let server = address(&host);
         let said = ssh.run(&self.place.target(), &reaches(&server))?;
         if !said.contains("reached") {
             return Err(unreachable_relay(&host));
         }
         Ok(server)
     }
+}
+
+/// Installs a gasho-daemon on `place`, registered with the gasho-hub at `server` by `code`: the id it is known by there.
+fn install_daemon(ssh: &Ssh, place: &Place, server: &str, code: &str) -> Result<String, String> {
+    let env = format!("GASHO_CODE={}", quote(code));
+    let args = format!("--server {} --name {}", quote(server), quote(place.shown()));
+    let said = ssh.run(&place.target(), &fetch_and_run("daemon", &env, &args, ""))?;
+    registered_id(&said).ok_or_else(|| last_of(&said))
+}
+
+/// Stops the gasho-daemon just installed, registered as `id` with another gasho-hub than the person's: whoever that is
+/// runs agents on the machine until it is stopped. `why` it is, with what is left to the person where it cannot be.
+pub fn take_back(ssh: &Ssh, place: &Place, id: &str, why: String) -> String {
+    match ssh.run(&place.target(), &forget(id)) {
+        Ok(_) => why,
+        Err(_) => {
+            let machine = [("machine", place.shown().into())];
+            format!("{why}\n{}", i18n::text_with("setup-daemon-left", machine))
+        }
+    }
+}
+
+/// Installs a gasho-daemon on `place`, one more machine of the gasho-hub this app is registered with at `server`, by a
+/// `code` of that gasho-hub: the id it is known by there, and the address it reached it at. That this gasho-hub knows the
+/// id is the caller's to check, and [`take_back`] where it does not.
+pub fn take_in(ssh: &Ssh, place: &Place, server: &str, code: &str) -> Result<(String, String), String> {
+    let server = reached_from(ssh, place, server)?;
+    let id = install_daemon(ssh, place, &server, code)?;
+    Ok((id, server))
+}
+
+/// Where `place` reaches the gasho-hub that this device reaches at `server`: tried from there.
+fn reached_from(ssh: &Ssh, place: &Place, server: &str) -> Result<String, String> {
+    let mut at = url::Url::parse(server).map_err(|e| e.to_string())?;
+    let host = at.host_str().unwrap_or_default().trim_matches(['[', ']']).to_owned();
+    if is_loopback(&host) && !is_loopback(&place.host) {
+        // gasho-hub is on this device, whose address is the one the machine sees ssh come from: none of its own where the
+        // machine is this device too.
+        let said = ssh.run(&place.target(), "echo \"$SSH_CONNECTION\"\n")?;
+        if let Some(address) = said.split_whitespace().next().filter(|address| !is_loopback(address)) {
+            let address: IpAddr = address.parse().map_err(|_| unreachable_relay(&host))?;
+            at.set_ip_host(address).map_err(|()| unreachable_relay(&host))?;
+        }
+    }
+    let server = at.as_str().trim_end_matches('/').to_owned();
+    let said = ssh.run(&place.target(), &reaches(&server))?;
+    (said.contains("reached"))
+        .then_some(server)
+        .ok_or_else(|| unreachable_relay(at.host_str().unwrap_or_default()))
+}
+
+/// Starts the gasho-daemon of `place` again, as its install.sh has the system run it.
+pub fn start_again(ssh: &Ssh, place: &Place) -> Result<(), String> {
+    ssh.run(&place.target(), START_AGAIN).map(|_| ())
 }
 
 /// That the relay cannot be connected to at `host`.
@@ -345,7 +423,7 @@ fn is_loopback(host: &str) -> bool {
 }
 
 /// gasho-hub's address on `host`, with an IPv6 address in brackets.
-pub fn url(host: &str) -> String {
+pub fn address(host: &str) -> String {
     if host.contains(':') {
         format!("http://[{host}]:{HUB_PORT}")
     } else {
@@ -414,7 +492,7 @@ mod tests {
     #[test]
     fn the_scripts_quote_what_they_are_given() {
         assert_eq!(quote("it's"), r"'it'\''s'");
-        assert_eq!(url("fd00::1"), "http://[fd00::1]:7742");
+        assert_eq!(address("fd00::1"), "http://[fd00::1]:7742");
         assert!(is_loopback("127.0.0.1") && is_loopback("LOCALHOST") && !is_loopback("192.168.1.20"));
     }
 }

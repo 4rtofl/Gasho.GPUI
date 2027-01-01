@@ -21,32 +21,15 @@ together-summary-can-close = { $names }を更新できます
 
 ## The dialog that asks before the updates start
 
-together-ask-all-to = { $count } つを { $version } に更新しますか？
-# Where they do not all go to one version.
-together-ask-all = { $count } つを更新しますか？
-together-ask-together = 同時に更新します。終わるまで（1〜2 分）、Gasho は操作できません。セッションは動き続けます。
-together-ask-back = うまく起動しなかったものは、自動で前のバージョンに戻します。
-# Only when this app is one of them.
-together-ask-app-last = 最後に、このアプリを開き直します。書きかけの文があるときは、その前に聞きます。
 # The last line of the dialog of one card's update.
 together-ask-lock = 終わるまで、Gasho は操作できません。
-together-ask-senju = 「{ $name }」の gasho-senju を { $version } に更新しますか？
-together-ask-senju-does = { $version } を取り込み、切り替えて、gasho-senju を動かし直します。うまくいかなかったときは、何も変えません。
-together-ask-senju-meanwhile = 動かし直すあいだ（数秒）、セッションはこの Senju を操作できません。
 # Under a working server in the list, where something waits on it.
 together-ask-inputs = 送るのを待っている入力が { $count } 件あります。送り終えてから切り替えます。5分たっても残っているときは、この working server の更新をやめます。
 together-ask-requests = 権限の確認を待っているものが { $count } 件あります。動かし直したあとは Gasho から答えられなくなるので、ターミナルか公式アプリで答えてください。
-# The tooltip of the versions in the list, which open the changes.
-together-ask-changes = 変更を GitHub で見る
 together-ask-run = 更新する
 
 ## The panel over the whole window while the updates run
 
-together-lock-title = { $count } つを更新しています
-# Of one card's update. { $name }: what is updated, which ends in Latin letters…
-together-lock-title-one = { $name } を更新しています
-# …or does not.
-together-lock-title-one-close = { $name }を更新しています
 together-lock-sub = 終わるまで、Gasho は操作できません。セッションは動き続けます。
 together-lock-leaving = { $version } で開き直します…
 together-lock-failed = { $version } にできなかったものがあります

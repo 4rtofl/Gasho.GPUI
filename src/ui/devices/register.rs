@@ -22,7 +22,7 @@ use super::super::{
         FOREGROUND, HIGHLIGHT, MONO, MUTED_FG, MUTED_ON_GRAY, RADIUS_LG, RADIUS_XL, RED_400, SURFACE_HOVER, TwText,
         alpha, border, command_line, rgb,
     },
-    tooltip,
+    tooltip, trial,
 };
 use super::DeviceRequest;
 
@@ -34,6 +34,15 @@ pub(in crate::ui) const COPIED_MS: f64 = 2000.;
 pub(in crate::ui) enum RegisterTab {
     Browser,
     Machine,
+    /// Neither: 「端末を追加」 of the settings in Gasho Canary (4rtofl/Gasho.Epic#2165), which has no tabs.
+    #[cfg(feature = "canary")]
+    Device,
+}
+
+impl RegisterTab {
+    fn has_tabs(self) -> bool {
+        matches!(self, Self::Browser | Self::Machine)
+    }
 }
 
 /// The registration open over the screen.
@@ -69,7 +78,9 @@ impl RegisterDialog {
             if code.expires_at <= now {
                 stops.push(Control::Issue);
             }
-            stops.push(Control::RegisterTab);
+            if self.tab.has_tabs() {
+                stops.push(Control::RegisterTab);
+            }
             if self.tab == RegisterTab::Machine {
                 stops.push(Control::Command);
             }
@@ -187,8 +198,9 @@ pub(in crate::ui) fn render(
             .flex()
             .flex_col()
             .gap_4()
+            .children((!d.tab.has_tabs()).then(|| trial::register_device_note(server)))
             .child(code_line(code, d.copied_at, now, focus, cx))
-            .child(
+            .children(d.tab.has_tabs().then(|| {
                 div()
                     .flex()
                     .flex_col()
@@ -217,8 +229,10 @@ pub(in crate::ui) fn render(
                                 // click GPUI sends as they are let go is not sent then.
                                 move |_, _, cx| cx.write_to_clipboard(ClipboardItem::new_string(command.clone())),
                             )),
-                    }),
-            )
+                        #[cfg(feature = "canary")]
+                        RegisterTab::Device => div(),
+                    })
+            }))
             .into_any_element()
     } else {
         div()
@@ -241,7 +255,11 @@ pub(in crate::ui) fn render(
                     div()
                         .tw_text_base()
                         .font_weight(FontWeight::SEMIBOLD)
-                        .child(i18n::text("devices-register-title")),
+                        .child(i18n::text(if d.tab.has_tabs() {
+                            "devices-register-title"
+                        } else {
+                            "machines-device-add-title"
+                        })),
                 )
                 .child(pressable_button(
                     icon_button("register-close").child(icon("x", 18., MUTED_FG())),

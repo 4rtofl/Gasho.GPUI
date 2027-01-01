@@ -716,10 +716,7 @@ mod not_shown_tests {
         cx.simulate_keystrokes("enter");
         cx.run_until_parked();
         assert!(
-            root.read_with(
-                cx,
-                |root, _| matches!(&root.screen, Screen::Connected(live) if live.route == Route::Devices)
-            ),
+            root.read_with(cx, |root, cx| root.devices_open(cx)),
             "Enter on protocol-action navigates to Devices"
         );
         assert!(
