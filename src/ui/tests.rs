@@ -451,6 +451,7 @@ pub(super) fn root_for_test(open_machine: &str, open_session: &str, cx: &mut Con
             cx.new(|cx| devices::DevicesView::new(root, cx))
         },
         together: trial::Together::default(),
+        setup: trial::ServerSetup::default(),
         plugins: {
             let root = cx.weak_entity();
             cx.new(|cx| plugins::PluginsView::new(root, cx))

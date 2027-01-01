@@ -160,7 +160,10 @@ impl Root {
                 self.connection.tried = self.value(URL, cx);
                 self.take_step(step, cx);
             }
-            Taken::SignedOut => self.show_register(),
+            Taken::SignedOut => {
+                self.show_register();
+                trial::open_server_setup(self, cx);
+            }
             Taken::Late => {}
         }
     }
@@ -223,7 +226,7 @@ impl Root {
         );
     }
 
-    fn registered(&mut self, attempt: Attempt, result: Result<Connected, Error>, cx: &mut Context<Self>) {
+    pub(super) fn registered(&mut self, attempt: Attempt, result: Result<Connected, Error>, cx: &mut Context<Self>) {
         match self
             .connection
             .take(|controller| controller.registered(attempt, result))

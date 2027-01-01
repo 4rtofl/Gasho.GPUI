@@ -65,6 +65,14 @@ mod direct;
 
 pub(super) use direct::*;
 
+#[cfg(all(feature = "canary", not(any(target_family = "wasm", target_os = "android"))))]
+mod server_setup;
+#[cfg(not(all(feature = "canary", not(any(target_family = "wasm", target_os = "android")))))]
+#[path = "trial/no_server_setup.rs"]
+mod server_setup;
+
+pub(super) use server_setup::*;
+
 /// Opens a file of the conversation as its chip is pressed.
 pub(super) type OpenFile = Box<dyn Fn(&mut super::Root, &mut gpui::Context<super::Root>)>;
 

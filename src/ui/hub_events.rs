@@ -67,6 +67,7 @@ impl Root {
         if !after.any {
             return;
         }
+        trial::server_setup_follow(self, cx);
         if after.plugins_changed {
             self.apply_theme(cx);
             self.plugin_fields(cx);
@@ -163,6 +164,7 @@ impl Root {
     pub(super) fn take_event(&mut self, event: ws::Event, after: &mut AfterEvents, cx: &mut Context<Self>) {
         if matches!(event, ws::Event::Connected | ws::Event::Reconnecting { .. }) {
             self.answers_lost(after, cx);
+            trial::server_setup_lost(self, cx);
         }
         if matches!(
             event,
@@ -173,7 +175,8 @@ impl Root {
         if let ws::Event::Message(message) = &event
             && (trial::plugin_talk_message(self, message, cx)
                 || trial::subtask_message(self, message, cx)
-                || trial::monitor_message(self, message, cx))
+                || trial::monitor_message(self, message, cx)
+                || trial::server_setup_message(self, message, cx))
         {
             return;
         }

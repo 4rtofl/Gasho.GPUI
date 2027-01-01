@@ -65,6 +65,7 @@ macro_rules! language {
                 include_str!(concat!("../../../locales/", $tag, "/reactions.ftl")),
                 include_str!(concat!("../../../locales/", $tag, "/senju.ftl")),
                 include_str!(concat!("../../../locales/", $tag, "/settings.ftl")),
+                include_str!(concat!("../../../locales/", $tag, "/setup.ftl")),
                 include_str!(concat!("../../../locales/", $tag, "/sidebar.ftl")),
                 include_str!(concat!("../../../locales/", $tag, "/tabs.ftl")),
                 include_str!(concat!("../../../locales/", $tag, "/time.ftl")),
