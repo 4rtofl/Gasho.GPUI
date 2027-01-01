@@ -30,8 +30,8 @@ use super::super::icons::icon;
 use super::super::parts::UPDATE_LOCK_PRIORITY;
 use super::super::screens;
 use super::super::theme::{
-    AMBER_400, BACKGROUND, EMERALD_400, FOREGROUND, MONO, MUTED_FG, RADIUS_2XL, RADIUS_XL, RED_400, SURFACE, TwText,
-    border, rgb, spinning,
+    AMBER_400, BACKGROUND, EMERALD_400, FOREGROUND, MUTED_FG, RADIUS_2XL, RADIUS_XL, RED_400, SURFACE, TwText, border,
+    rgb, spinning,
 };
 use super::super::touch::ScrollsDown as _;
 use super::super::{Link, Live, Root, Screen, ScrollFocus};
@@ -594,7 +594,7 @@ pub(in crate::ui) fn together_body(live: &Live, ask: &TogetherAsk, _: &Context<R
                 })
                 .map(bulk_update::pending_work)
                 .unwrap_or_default();
-            let waits = |count: usize, part: &str, id: &str| {
+            let waits = |count: u32, part: &str, id: &str| {
                 let selector = format!("update-all-{part}-{i}");
                 (count > 0).then(|| {
                     div()

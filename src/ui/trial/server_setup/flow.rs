@@ -249,10 +249,9 @@ impl Setup {
 
     /// 「追加」.
     pub(super) fn add_machine(&mut self, cx: &mut Context<Self>) {
-        let Some(Dialog::Add { for_relay, more, of }) = &mut self.dialog else {
+        let Some(Dialog::Add { for_relay, of, .. }) = self.dialog else {
             return;
         };
-        let (for_relay, of) = (*for_relay, *of);
         let [name, host, port] =
             [&self.fields.name, &self.fields.host, &self.fields.port].map(|field| Self::field_text(field, cx));
         let written = match of {
@@ -272,7 +271,9 @@ impl Setup {
                 self.join(Joins::New { for_relay }, To::Written(new), cx);
             }
             Err(fault) => {
-                *more |= fault == Fault::Port;
+                if let Some(Dialog::Add { more, .. }) = &mut self.dialog {
+                    *more |= fault == Fault::Port;
+                }
                 self.wrong = Some(fault.text().into());
                 cx.notify();
             }

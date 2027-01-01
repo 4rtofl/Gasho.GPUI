@@ -390,11 +390,11 @@ impl Drawn<'_, '_> {
     }
 
     /// The 「…」 that opens `menu`.
-    fn menu(&self, key: &str, menu: Menu) -> AnyElement {
+    fn menu(&self, key: &str, menu: impl Fn() -> Menu + 'static) -> AnyElement {
         let triggers = self.devices.triggers.clone();
         let (key, opens) = (key.to_owned(), key.to_owned());
         let button = self.icon_button(format!("machine-menu-{key}"), "ellipsis", None, move |this, _, cx| {
-            this.open_card_menu(menu.clone(), &opens, cx)
+            this.open_card_menu(menu(), &opens, cx)
         });
         div()
             .flex_none()
@@ -490,11 +490,11 @@ impl Drawn<'_, '_> {
         // In a window this narrow, the button has no room beside the logo.
         let under = self.page.sidebar.window_width < 380.;
         let menu = this.map(|d| {
-            let menu = Menu::DeviceCard {
-                card: Some(d.id.clone()),
+            let card = d.id.clone();
+            self.menu("app", move || Menu::DeviceCard {
+                card: Some(card.clone()),
                 running: false,
-            };
-            self.menu("app", menu)
+            })
         });
         let actions = (app.action.is_some() || menu.is_some()).then(|| {
             div()
@@ -995,7 +995,10 @@ impl Drawn<'_, '_> {
                     .flex_none()
                     .tooltip(tooltip::text(i18n::text("devices-last-seen"))),
             )
-            .child(self.menu(&d.id, Menu::DeviceCard { card, running: false }))
+            .child(self.menu(&d.id, move || Menu::DeviceCard {
+                card: card.clone(),
+                running: false,
+            }))
     }
 
     /// A machine's page.
@@ -1022,7 +1025,8 @@ impl Drawn<'_, '_> {
             hub: machine.hub,
             placed: self.placed(machine),
         };
-        let menu = (!menu_items(self.page.live, &menu).is_empty()).then(|| self.menu(key, Menu::Machine(menu)));
+        let menu = (!menu_items(self.page.live, &menu).is_empty())
+            .then(|| self.menu(key, move || Menu::Machine(menu.clone())));
         let update = (!targets.is_empty()).then(|| {
             let to = i18n::text_with("devices-menu-update", [("version", highest_to(targets).into())]);
             let targets = targets.to_vec();

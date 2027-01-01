@@ -478,8 +478,8 @@ fn section_heading(
         )
         .children(register.map(|tab| {
             let (id, does) = match tab {
-                RegisterTab::Browser => ("register-browser", "devices-add-browser"),
                 RegisterTab::Machine => ("register-machine", "devices-add-machine"),
+                _ => ("register-browser", "devices-add-browser"),
             };
             focusable(
                 div()
