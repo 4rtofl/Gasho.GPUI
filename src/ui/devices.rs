@@ -214,8 +214,6 @@ pub(super) struct Devices {
     to_updates: Cell<bool>,
     /// The focus of the screen's controls Tab goes among.
     pub(super) stops: Stops,
-    /// The screen is of one gasho-daemon, on its direct way, as last drawn: no device is registered nor updated from it.
-    alone: Cell<bool>,
     /// Where the cards' 「…」s were laid out, by card: their menus open under them.
     pub(super) triggers: Triggers,
 }
@@ -235,7 +233,6 @@ impl Devices {
             scroll: ScrollHandle::new(),
             to_updates: Cell::new(false),
             stops: Stops::default(),
-            alone: Cell::new(false),
             triggers: Triggers::default(),
         }
     }
@@ -1339,7 +1336,6 @@ mod dialog_tests {
                         live,
                         page(root, cx),
                         &root.together,
-                        None,
                         AppUpdate::default(),
                         800.,
                         800.,
@@ -1396,7 +1392,6 @@ mod dialog_tests {
                         live,
                         page(root, cx),
                         &root.together,
-                        None,
                         AppUpdate::default(),
                         800.,
                         800.,
@@ -1683,7 +1678,6 @@ mod dialog_tests {
                         live,
                         page(root, cx),
                         &root.together,
-                        None,
                         AppUpdate::default(),
                         800.,
                         800.,

@@ -8,6 +8,7 @@
 //! how this app connects to a machine it added, is the setup's ([`crate::ui::trial::setup_over`]).
 
 use gasho_gpui::devices_cards::{self, AgentState, CardNote, SummaryMark};
+use gasho_gpui::direct;
 use gasho_gpui::hub::DeviceInfo;
 use gasho_gpui::i18n;
 use gasho_gpui::senju::{self, POLICIES, SenjuState};
@@ -127,7 +128,7 @@ impl Root {
         let Screen::Connected(live) = &self.screen else {
             return vec![];
         };
-        rows_of(live, &self.devices.read(cx).page)
+        rows_of(self, live, &self.devices.read(cx).page)
     }
 
     /// What else is registered from the machine of `id`: its gasho-senju, whose registration goes with its gasho-daemon's.
@@ -140,13 +141,23 @@ impl Root {
     }
 }
 
+/// Whether the app is connected to the gasho-daemon of this machine, and to no Gasho server (4rtofl/Gasho.Epic#2164).
+fn is_direct(root: &Root) -> bool {
+    (root.connection.connected()).is_some_and(|connected| direct::is_direct(&connected.server))
+}
+
 /// The machines `live` tells of, with those registered that never connected.
-fn rows_of(live: &super::Live, devices: &Devices) -> Vec<Machine> {
+fn rows_of(root: &Root, live: &super::Live, devices: &Devices) -> Vec<Machine> {
     let never: Vec<(String, String)> = (devices.rows.iter().flatten())
         .filter(|d| d.kind == "machine" && !live.machines.list.iter().any(|m| m.id == d.id))
         .map(|d| (d.id.clone(), d.name.clone()))
         .collect();
-    machines::rows(&live.machines, &never, matches!(live.link, Link::Online))
+    let rows = machines::rows(&live.machines, &never, matches!(live.link, Link::Online));
+    if is_direct(root) {
+        machines::without_hub(rows)
+    } else {
+        rows
+    }
 }
 
 /// How a button looks.
@@ -164,6 +175,8 @@ struct Drawn<'a, 'b> {
     setup: Option<&'a Setup>,
     rows: Vec<Machine>,
     online: bool,
+    /// There is no Gasho server: nothing is registered with one, renamed nor revoked from here.
+    direct: bool,
     clock: Clock,
     cx: &'a Context<'b, Root>,
 }
@@ -175,13 +188,15 @@ pub(in crate::ui) fn sections(page: &Page, cx: &Context<Root>) -> Vec<Div> {
         page,
         devices,
         setup: setup_over(page.root).map(|setup| setup.read(cx)),
-        rows: rows_of(page.live, devices),
+        rows: rows_of(page.root, page.live, devices),
         online: matches!(page.live.link, Link::Online),
+        direct: is_direct(page.root),
         clock: Clock::new(now_ms()),
         cx,
     };
     let held = match drawn.opened() {
         Some(machine) => drawn.machine(machine),
+        None if drawn.direct => vec![drawn.app(), drawn.list(), drawn.register()],
         None => vec![drawn.app(), drawn.list(), drawn.others()],
     };
     if let Some(d) = crate::ui::devices::register::open(page.live, cx) {
@@ -202,7 +217,7 @@ pub(in crate::ui) fn sections(page: &Page, cx: &Context<Root>) -> Vec<Div> {
 /// 「‹ 端末」 over a machine's page, which goes back to the list.
 pub(super) fn back(page: &Page, cx: &Context<Root>) -> Option<AnyElement> {
     let at = page.settings.machine.as_ref()?;
-    rows_of(page.live, &page.root.devices.read(cx).page)
+    rows_of(page.root, page.live, &page.root.devices.read(cx).page)
         .iter()
         .any(|row| row.has(at))
         .then(|| {
@@ -471,22 +486,25 @@ impl Drawn<'_, '_> {
                     .debug_selector(|| "machines-app-version".into())
                     .mt(px(3.)),
             )
-            .child(
-                div()
-                    .mt(px(2.))
-                    .min_h(px(32.))
-                    .flex()
-                    .items_center()
-                    .gap(px(2.))
-                    .child(
-                        said(words)
-                            .debug_selector(|| "machines-checked".into())
-                            .min_w_0()
-                            .when(warns, |b| b.text_color(rgb(AMBER_400))),
-                    )
-                    .children(check),
-            )
-            .children(sub.map(said));
+            // A Gasho server is what looks for the versions.
+            .when(!self.direct, |b| {
+                b.child(
+                    div()
+                        .mt(px(2.))
+                        .min_h(px(32.))
+                        .flex()
+                        .items_center()
+                        .gap(px(2.))
+                        .child(
+                            said(words)
+                                .debug_selector(|| "machines-checked".into())
+                                .min_w_0()
+                                .when(warns, |b| b.text_color(rgb(AMBER_400))),
+                        )
+                        .children(check),
+                )
+                .children(sub.map(said))
+            });
         // In a window this narrow, the button has no room beside the logo.
         let under = self.page.sidebar.window_width < 380.;
         let menu = this.map(|d| {
@@ -608,7 +626,9 @@ impl Drawn<'_, '_> {
     /// The machines, a row each, and those a gasho-daemon goes on now.
     fn list(&self) -> Div {
         // Neither the web nor Android has an ssh, and a phone is not where a server is set up from.
-        let can_add = self.setup.is_some() && !touch::on() && !cfg!(any(target_family = "wasm", target_os = "android"));
+        // Nor is there a Gasho server to register a machine with on the direct way.
+        let has_ssh = !cfg!(any(target_family = "wasm", target_os = "android"));
+        let can_add = self.setup.is_some() && !self.direct && !touch::on() && has_ssh;
         let add = can_add.then(|| {
             self.button(
                 "machines-add",
@@ -933,6 +953,45 @@ impl Drawn<'_, '_> {
             .collect()
     }
 
+    /// In place of the other devices on the direct way: that the app is on it, and the way to a Gasho server.
+    fn register(&self) -> Div {
+        div().child(
+            card()
+                .debug_selector(|| "devices-card-direct".into())
+                .flex()
+                .flex_wrap()
+                .items_center()
+                .gap_x(px(16.))
+                .gap_y(px(12.))
+                .py(px(14.))
+                .px(px(16.))
+                .child(
+                    div()
+                        .flex_1()
+                        .min_w(px(200.))
+                        .flex()
+                        .flex_col()
+                        .gap(px(3.))
+                        .child(
+                            div()
+                                .text_size(px(15.))
+                                .font_weight(FontWeight::MEDIUM)
+                                .child(i18n::text("devices-direct-state")),
+                        )
+                        .child(said(i18n::text("devices-direct-note")).line_height(relative(1.6))),
+                )
+                .child(self.button(
+                    "direct-register",
+                    Look::Primary,
+                    36.,
+                    None,
+                    i18n::text("devices-direct-register"),
+                    true,
+                    |this, _, cx| trial::register_from_direct(this, cx),
+                )),
+        )
+    }
+
     /// The other devices registered: the browsers, and the apps.
     fn others(&self) -> Div {
         let add = self.button(
@@ -1025,7 +1084,7 @@ impl Drawn<'_, '_> {
             hub: machine.hub,
             placed: self.placed(machine),
         };
-        let menu = (!menu_items(self.page.live, &menu).is_empty())
+        let menu = (!self.direct && !menu_items(self.page.live, &menu).is_empty())
             .then(|| self.menu(key, move || Menu::Machine(menu.clone())));
         let update = (!targets.is_empty()).then(|| {
             let to = i18n::text_with("devices-menu-update", [("version", highest_to(targets).into())]);

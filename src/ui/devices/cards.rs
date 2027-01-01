@@ -78,14 +78,12 @@ pub(in crate::ui) struct AppUpdate {
 
 /// The page, as gasho-web's `DevicesCards`. What goes on moving in it is laid out in `over`, drawn over it; `viewport`
 /// is the window's width, which gasho-web's `sm:` and `md:` go by, and `room` what the sidebar leaves the page, which the
-/// sentence at the top goes by. `together`: what Gasho Canary keeps of updating all at once; `direct`: its card in the
-/// place of the Gasho server's, where there is none ([`Devices::alone`]).
+/// sentence at the top goes by. `together`: what Gasho Canary keeps of updating all at once.
 #[allow(clippy::too_many_arguments)]
 pub(in crate::ui) fn render(
     live: &Live,
     devices: &Devices,
     together: &trial::Together,
-    direct: Option<AnyElement>,
     app: AppUpdate,
     viewport: f32,
     room: f32,
@@ -115,23 +113,20 @@ pub(in crate::ui) fn render(
     };
     let checking = latest.is_some_and(|l| l.checking);
 
-    let alone = devices.alone.get();
-    let hub_card = direct.unwrap_or_else(|| {
-        part_card(
-            "hub",
-            "server",
-            i18n::text("common-gasho-server"),
-            match server.filter(|_| connected) {
-                Some(s) => format!("gasho-hub {}", s.version),
-                None => i18n::text("devices-hub-version-unknown").into(),
-            },
-            devices_cards::mark_of(&hub, waiting(None)),
-            devices_cards::hub_notes(server, connected, hub.lost, failure(None).as_deref(), clock),
-            card_menu(live, devices, None, cx),
-            wide,
-            over,
-        )
-    });
+    let hub_card = part_card(
+        "hub",
+        "server",
+        i18n::text("common-gasho-server"),
+        match server.filter(|_| connected) {
+            Some(s) => format!("gasho-hub {}", s.version),
+            None => i18n::text("devices-hub-version-unknown").into(),
+        },
+        devices_cards::mark_of(&hub, waiting(None)),
+        devices_cards::hub_notes(server, connected, hub.lost, failure(None).as_deref(), clock),
+        card_menu(live, devices, None, cx),
+        wide,
+        over,
+    );
     // `max-w-[920px] p-4 md:px-7 md:py-8`, its padding in its width.
     let (px_page, py_page) = if viewport >= MD { (28., 32.) } else { (16., 16.) };
     let page_width = room.min(PAGE_WIDTH) - 2. * px_page;
@@ -289,19 +284,17 @@ pub(in crate::ui) fn render(
                 .child(i18n::text("devices-title"))
                 .into_any_element(),
         ))
-        .children((!alone).then(|| {
-            item(summary_panel(
-                &summary,
-                count,
-                changes,
-                checking,
-                running,
-                summary_wide,
-                devices,
-                over,
-                cx,
-            ))
-        }))
+        .child(item(summary_panel(
+            &summary,
+            count,
+            changes,
+            checking,
+            running,
+            summary_wide,
+            devices,
+            over,
+            cx,
+        )))
         .child(item(
             section(
                 section_heading("hub", i18n::text("common-gasho-server"), None, devices, connected, cx),
@@ -314,7 +307,7 @@ pub(in crate::ui) fn render(
                 section_heading(
                     "machines",
                     i18n::text("devices-machines"),
-                    (!alone).then_some(RegisterTab::Machine),
+                    Some(RegisterTab::Machine),
                     devices,
                     connected,
                     cx,
@@ -324,22 +317,20 @@ pub(in crate::ui) fn render(
             .into_any_element(),
         ))
         .children(senju_section.map(item))
-        .children((!alone).then(|| {
-            item(
-                section(
-                    section_heading(
-                        "browsers",
-                        i18n::text("devices-browsers"),
-                        Some(RegisterTab::Browser),
-                        devices,
-                        connected,
-                        cx,
-                    ),
-                    browser_section,
-                )
-                .into_any_element(),
+        .child(item(
+            section(
+                section_heading(
+                    "browsers",
+                    i18n::text("devices-browsers"),
+                    Some(RegisterTab::Browser),
+                    devices,
+                    connected,
+                    cx,
+                ),
+                browser_section,
             )
-        }))
+            .into_any_element(),
+        ))
         .scrollbars()
         .handle(&devices.scroll);
     devices.redraw_at.set(clock.changes.get());
@@ -1121,7 +1112,7 @@ pub(in crate::ui) fn card_menu(
     cx: &Context<Root>,
 ) -> Option<AnyElement> {
     let running = devices.updating_all();
-    if devices.alone.get() || card_items(live, card, running).is_empty() {
+    if card_items(live, card, running).is_empty() {
         return None;
     }
     let key = card.unwrap_or("hub").to_owned();

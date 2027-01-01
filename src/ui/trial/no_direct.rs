@@ -7,8 +7,7 @@
 
 use gpui::{AnyElement, Context};
 
-use super::super::devices::Devices;
-use super::super::{Root, anim::Slots};
+use super::super::Root;
 
 /// Nothing is kept of it.
 #[derive(Default)]
@@ -22,10 +21,9 @@ impl LeftDirect {
     }
 }
 
-/// The 端末 screen has the Gasho server's card.
-pub(in crate::ui) fn direct_card(_: &Root, _: &Devices, _: &Slots, _: &Context<Root>) -> Option<AnyElement> {
-    None
-}
+/// There is no way to leave, where Gasho Canary has none.
+#[cfg(feature = "canary")]
+pub(in crate::ui) fn register_from_direct(_: &mut Root, _: &mut Context<Root>) {}
 
 /// The form to register with has nothing more under its button.
 pub(in crate::ui) fn under_register(_: &Root, _idle: bool, _: &Context<Root>) -> Option<AnyElement> {

@@ -202,6 +202,16 @@ pub fn rows(machines: &Machines, never: &[(String, String)], online: bool) -> Ve
     rows
 }
 
+/// `rows` of a gasho-daemon this app is connected to directly (4rtofl/Gasho.Epic#2164): there is no gasho-hub, and what it
+/// sends as the server's is its own.
+pub fn without_hub(mut rows: Vec<Machine>) -> Vec<Machine> {
+    rows.retain(|row| row.part() != Part::Hub);
+    for row in &mut rows {
+        row.hub = false;
+    }
+    rows
+}
+
 /// What 「更新」 of a row updates now: of what runs on that machine, in the order it is named. One that went back by itself
 /// from that very version is among them, which 「すべて更新」 leaves to its row.
 pub fn updates(machine: &Machine, machines: &Machines) -> Vec<Target> {
