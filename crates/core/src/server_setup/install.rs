@@ -220,6 +220,7 @@ fn reaches(server: &str) -> String {
 
 /// Stops the gasho-daemon just installed and removes its registration, the one of `id` alone. launchd's agent is loaded
 /// again at the next login, where it finds no registration; `launchctl disable` would keep it from being installed anew.
+/// Where the installation failed before there was a service, there is none to stop.
 fn forget(id: &str) -> String {
     let id = quote(id);
     format!(
@@ -235,7 +236,8 @@ if [ "$(uname -s)" = Darwin ]; then
     sleep 0.2
   done
 else
-  systemctl --user disable --now gasho-daemon || stopped=1
+  systemctl --user disable --now gasho-daemon ||
+    [ "$(systemctl --user show -p LoadState --value gasho-daemon 2>/dev/null)" = not-found ] || stopped=1
 fi
 f=${{GASHO_DAEMON_CONFIG:-$HOME/.config/gasho/daemon.json}}
 if grep -qF -- {id} "$f" 2>/dev/null; then rm -f -- "$f" || stopped=1; fi
@@ -289,10 +291,13 @@ impl Work {
                 let server = self.server(ssh)?;
                 let env = format!("GASHO_CODE={}", quote(&self.code(ssh, "machine")?));
                 let args = format!("--server {} --name {}", quote(&server), quote(self.place.shown()));
-                let said = ssh.run(&self.place.target(), &fetch_and_run("daemon", &env, &args, ""))?;
-                let id = registered_id(&said).ok_or_else(|| last_of(&said))?;
+                let (said, came) = ssh.run_heard(&self.place.target(), &fetch_and_run("daemon", &env, &args, ""));
+                let Some(id) = registered_id(&said) else {
+                    return Err(came.err().unwrap_or_else(|| last_of(&said)));
+                };
+                // It is registered from here on, even where the script failed at what comes after (its service, lingering).
                 let Err(why) = check_registered(ssh, &self.relay, &id, &server) else {
-                    return Ok(Outcome::Registered(id));
+                    return came.map(|()| Outcome::Registered(id));
                 };
                 // Whoever it is registered with runs agents on the machine until it is stopped.
                 Err(match ssh.run(&self.place.target(), &forget(&id)) {
