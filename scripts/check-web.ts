@@ -367,12 +367,12 @@ async function tapEach(page: Page, places: number[][]): Promise<void> {
 }
 
 /** Opens the conversation whose answer is `words` and the card `name`, and keeps the picture `card-<name>` of it. */
-async function openedCard(of: Of, name: keyof typeof CARDS, words = ""): Promise<Opened & { hub: WebHub }> {
+async function openedCard(of: Of, name: keyof typeof CARDS, words = "", logs?: boolean): Promise<Opened & { hub: WebHub }> {
   const phone = device();
   const answer = { type: "text", text: `${words}[g2:6tqf2d]`, cards: [{ ticket: "6tqf2d", source: CARDS[name], words: "カード" }] };
   const entries = [ENTRIES[0], { ...ENTRIES[1], blocks: [answer] }];
   const hub = await hubOf(phone, { answer: (m) => (m.type === "transcript.get" ? transcriptOf(m, entries) : undefined) });
-  const { page, told } = await opened(of, { server: hub.url, ...phone });
+  const { page, told } = await opened(of, { server: hub.url, ...phone }, undefined, logs);
   await until(told, "it connects", () => hub.connections.length > 0);
   await page.waitForTimeout(2000);
   await page.touchscreen.tap(width / 2, 700);
@@ -560,7 +560,7 @@ const checks: Record<string, (of: Of) => Promise<void>> = {
     await until(told, "it connects", () => hub.connections.length === 1);
     await page.waitForTimeout(1000);
     const cut = Date.now();
-    hub.end();
+    hub.end(4000);
     await until(told, "it connects again", () => hub.connections.length === 2);
     const waited = hub.asked.filter((a) => a.route === CONNECT)[1].at - cut;
     assert.ok(waited >= 500, `it waited ${waited} ms to connect again`);
@@ -582,6 +582,19 @@ const checks: Record<string, (of: Of) => Promise<void>> = {
     assert.equal(count(hub, CONNECT), 4, "it does not connect again after a 401");
     await shot(page, "after-401");
     await backAtRegistration({ page, told }, hub);
+
+    // 4rtofl/Gasho.GPUI#1257 の完了の条件 11: the page was given the lines of the log, and none has the token.
+    const lines = told.log as { level: string; from: string; text: string }[];
+    assert.deepEqual([lines[0]?.level, lines[0]?.from], ["info", "start"], JSON.stringify(lines));
+    assert.match(lines[0].text, /^gasho-gpui-canary \d+\.\d+\.\d+ started \(web\)$/);
+    const cuts = lines.filter((l) => l.level === "warn" && l.from === "hub").map((l) => l.text);
+    assert.ok(cuts[0]?.includes("4000"), `why it was cut first: ${JSON.stringify(lines)}`);
+    assert.ok(cuts.includes("disconnected: the device is not registered any more"), JSON.stringify(cuts));
+    for (const line of lines) {
+      assert.deepEqual(Object.keys(line).sort(), ["from", "level", "text"]);
+      assert.ok(["error", "warn", "info", "debug"].includes(line.level), line.level);
+      assert.ok(!JSON.stringify(line).includes(phone.token), line.text);
+    }
     await hub.close();
   },
 
@@ -677,41 +690,6 @@ const checks: Record<string, (of: Of) => Promise<void>> = {
     await hub.close();
   },
 
-  // 4rtofl/Gasho.GPUI#1257 の完了の条件 11
-  async log(of) {
-    const phone = device();
-    const hub = await hubOf(phone);
-    const { page, told } = await opened(of, { server: hub.url, ...phone });
-    await until(told, "it connects", () => hub.connections.length === 1);
-    const lines = () => told.log as { level: string; from: string; text: string }[];
-    const start = lines()[0];
-    assert.deepEqual([start?.level, start?.from], ["info", "start"], JSON.stringify(told.log));
-    assert.match(start.text, /^gasho-gpui-canary \d+\.\d+\.\d+ started \(web\)$/);
-    hub.end(4000);
-    await until(told, "the page is told why it was cut", () => lines().some((l) => l.level === "warn" && l.from === "hub" && l.text.includes("4000")));
-    await until(told, "it connects again", () => hub.connections.length === 2);
-    await page.waitForTimeout(1000);
-    for (const line of lines()) {
-      assert.deepEqual(Object.keys(line).sort(), ["from", "level", "text"]);
-      assert.ok(["error", "warn", "info", "debug"].includes(line.level), line.level);
-      assert.ok(!JSON.stringify(line).includes(phone.token), line.text);
-    }
-    await hub.close();
-  },
-
-  // 4rtofl/Gasho.GPUI#1257 の完了の条件 11：行を受け取らない、前からあるページ
-  async "no-log"(of) {
-    const phone = device();
-    const hub = await hubOf(phone);
-    const { page, told } = await opened(of, { server: hub.url, ...phone }, undefined, false);
-    await until(told, "it connects", () => hub.connections.length === 1);
-    hub.end(4000);
-    await until(told, "it connects again", () => hub.connections.length === 2);
-    await page.waitForTimeout(1000);
-    assert.deepEqual([told.log, told.failed], [[], []]);
-    await hub.close();
-  },
-
   // 4rtofl/Gasho.GPUI#687 の完了の条件 4 と 5
   async language(of) {
     /** 設定 › 表示, which is in the language the app is in (whether picked or the browser's). */
@@ -783,7 +761,8 @@ const checks: Record<string, (of: Of) => Promise<void>> = {
 
   // 4rtofl/Gasho.GPUI#788: solids a clock turns are drawn again and again, and the app goes on beside them.
   async turning(of) {
-    const { page, told, hub } = await openedCard(of, "turning");
+    // In a page from before it took the lines of the log (4rtofl/Gasho.GPUI#1257 の完了の条件 11).
+    const { page, told, hub } = await openedCard(of, "turning", "", false);
     await solidsDrawn(page, "turning");
     const seen = new Set<number>();
     for (let i = 0; i < 6; i++) {
@@ -794,6 +773,7 @@ const checks: Record<string, (of: Of) => Promise<void>> = {
     assert.ok(seen.size >= 3, `they turn: ${[...seen].join(", ")}`);
     hub.end();
     await until(told, "it connects again", () => hub.connections.length === 2);
+    assert.deepEqual([told.log, told.failed], [[], []]);
     await hub.close();
   },
 };

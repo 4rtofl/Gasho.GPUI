@@ -228,6 +228,23 @@ precedence = "override"
 SPDX-FileCopyrightText = "2023 LobeHub"
 SPDX-License-Identifier = "MIT"
 
+# The picture of the server setup (4rtofl/Gasho.Epic#2166): a drawing of ours with the logo above in it.
+[[annotations]]
+path = "assets/setup/servers.svg"
+precedence = "override"
+SPDX-FileCopyrightText = [
+  "2027 4rtofl",
+  "2019 Twitter, Inc and other contributors",
+]
+SPDX-License-Identifier = "MPL-2.0 AND CC-BY-4.0"
+
+# The bubble in it.
+[[annotations]]
+path = "assets/setup/bubble.svg"
+precedence = "override"
+SPDX-FileCopyrightText = "2027 4rtofl"
+SPDX-License-Identifier = "MPL-2.0"
+
 # AEL's agent skills, as 0xff-ai/ael v0.3.0's skills/<name>/SKILL.md, unchanged (4rtofl/Gasho.Epic#1200), where `ael setup`
 # puts them for Claude Code and for the other agents.
 [[annotations]]

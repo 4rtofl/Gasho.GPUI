@@ -56,6 +56,7 @@ Gasho Canary は、動いているあいだに起きたことを、ログのフ�
 
 - 更新用の起動：`--self-update-identify`・`--self-update-replace`（[self-update.md](self-update.md)）
 - ファイルを読む起動：`--read-file`・`--take-file`
+- `ssh` がパスワードなどを聞くために起動したもの（サーバーセットアップ。環境変数 `GASHO_SSH_ASKPASS`）
 - `wasm-check`
 
 更新のあとに開き直したアプリは、同じフォルダーに続けて書きます。

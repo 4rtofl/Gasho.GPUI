@@ -10,10 +10,12 @@
 
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
+use std::time::{Duration, Instant};
 
 use gasho_gpui::edition::APP_ID;
 use gasho_gpui::runlog::DIR_VAR;
 use gasho_gpui::self_update::{IDENTIFY, REPLACE};
+use gasho_gpui::server_setup::askpass::{CHANNEL, Channel};
 use gasho_gpui_test_support::temp_dir;
 
 /// The app, whose settings and log are in `home`: nothing of this machine's is read nor written.
@@ -28,6 +30,8 @@ fn the_app(home: &Path) -> Command {
         .env(DIR_VAR, logs(home));
     app
 }
+
+const WAIT: Duration = Duration::from_secs(60);
 
 fn logs(home: &Path) -> PathBuf {
     home.join("the-log")
@@ -64,12 +68,37 @@ fn what_the_app_does_for_an_update_and_to_read_a_file_says_what_was_agreed_alone
     }
 }
 
+// 完了の条件 10 と同じことを、ssh がパスワードを聞くために起動したときに
+#[test]
+fn what_the_app_says_to_ssh_is_the_answer_alone_and_it_writes_no_log() {
+    let home = temp_dir("run-log-askpass");
+    let channel = Channel::open().unwrap();
+    let app = the_app(&home)
+        .arg("dev@build's password: ")
+        .env(CHANNEL, channel.address().unwrap())
+        .stdin(Stdio::null())
+        .stdout(Stdio::piped())
+        .spawn()
+        .unwrap();
+    let from = Instant::now();
+    let question = loop {
+        if let Some(question) = channel.question() {
+            break question;
+        }
+        assert!(from.elapsed() < WAIT, "the app asks within a minute");
+        std::thread::sleep(Duration::from_millis(20));
+    };
+    question.answer(Some("made-up-for-the-test"));
+    let out = app.wait_with_output().unwrap();
+    assert_eq!(String::from_utf8(out.stdout).unwrap(), "made-up-for-the-test\n");
+    assert!(home.read_dir().unwrap().next().is_none(), "nothing is written");
+}
+
 /// The app with its window open, on Linux, whose platform opens windows with no display.
 #[cfg(target_os = "linux")]
 mod open {
     use std::process::Child;
     use std::sync::mpsc::Receiver;
-    use std::time::{Duration, Instant};
 
     use gasho_gpui_test_support::{HubSocket, Reply, Server, health, not_found};
     use serde_json::{Value, json};
@@ -78,7 +107,6 @@ mod open {
 
     /// Of no form by which a token is known.
     const TOKEN: &str = "plain-words-of-a-token";
-    const WAIT: Duration = Duration::from_secs(60);
 
     struct Open {
         app: Child,
