@@ -346,11 +346,12 @@ fn comments_are_kept_in_the_stack_and_sent_together() {
 fn recorded(root: &Entity<Root>, cx: &mut VisualTestContext, text: &str, turns: Value) {
     root.update(cx, |root, cx| {
         let entry = json!({"uuid": "u", "role": "user", "blocks": [{"type": "text", "text": text}]});
-        let transcript = root.detail_mut().unwrap().transcript_mut();
+        let mut transcript = root.detail_mut().unwrap().transcript_mut();
         transcript.loaded = true;
         transcript.entries = vec![serde_json::from_value(entry).unwrap()];
         transcript.turns = serde_json::from_value(turns).unwrap();
         transcript.revision += 1;
+        drop(transcript);
         root.pending_inputs.clear();
         root.redraw_conversation(cx);
     });
@@ -701,8 +702,8 @@ fn comments_that_may_not_have_been_sent_go_from_the_stack_only_as_the_conversati
         root.update(cx, |root, cx| {
             let entry = json!({"uuid": text, "ts": "2100-01-01T00:00:00Z", "role": "user",
                 "blocks": [{"type": "text", "text": text}]});
-            let transcript = root.detail_mut().unwrap().transcript_mut();
-            transcript.entries.push(serde_json::from_value(entry).unwrap());
+            let entry = serde_json::from_value(entry).unwrap();
+            root.detail_mut().unwrap().transcript_mut().entries.push(entry);
             root.settle_open_pending(cx);
             assert!(root.pending_inputs.is_empty(), "{text} is delivered");
             assert!(

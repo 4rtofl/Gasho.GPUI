@@ -646,7 +646,7 @@ fn an_update_waits_for_the_person_and_takes_no_comment_on_a_page() {
     };
     found(&root, cx, offer(Some(how)));
     click(&root, cx, "app-update");
-    click(&root, cx, "device-update-run");
+    click(&root, cx, "confirm-run");
     downloaded(&root, cx);
     assert_eq!(state(&root, cx), "waiting");
     assert_eq!(left(cx), [(1, 1), (1, 0)]);
