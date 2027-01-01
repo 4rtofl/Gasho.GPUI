@@ -34,8 +34,11 @@ fn android_main(app: android_activity::AndroidApp) {
 - 同じプロセスの中で Activity が作り直され、`android_main` がもう一度呼ばれたら、殻は `set` もやり直します。あとから渡したものが、前のものに代わります
 - `set` を呼ばずに始めると、設定の読み書きと通知は「アプリの殻がホストを渡していません」で失敗します
 - lib は、cargo の feature `canary` を付けて使います。付けないと、指での操作（trial の機能 `touch`）が入りません
-- cargo の `[patch]` は、組むワークスペースの `Cargo.toml` のものだけが効きます。殻の `Cargo.toml` に写すのは、このリポジトリの `Cargo.toml` の `[patch.crates-io.markdown]`（一部の Markdown で落ちる不具合の直し、[4rtofl/Gasho.Epic#1779](https://github.com/4rtofl/Gasho.Epic/issues/1779)）だけです。書かないと、その Markdown は、書かれたままの文字で出ます
-- gpui の fork（`[patch.crates-io.gpui]` など、4rtofl/gpui）は、殻に写しません。gpui-mobile は crates.io の gpui 0.3.0 に合わせていて、fork は `PlatformWindow::on_hit_test_window_control` の形が違うためです。そのため、lib は、fork なしの gpui 0.3.0 でも組める形を保ちます。このリポジトリの CI の `clippy (android-arm64)` は fork を使って組むので、fork なしで組めることは確かめていません。それを確かめるのは、Gasho.Android の CI です
+- cargo の `[patch]` は、組むワークスペースの `Cargo.toml` のものだけが効きます。殻の `Cargo.toml` には、次の 2 つを、このリポジトリの `Cargo.toml` と同じ rev で書きます
+  - `[patch.crates-io.gpui]`：gpui の fork（[4rtofl/gpui](https://github.com/4rtofl/gpui)）。lib は、画面の並びを左右逆にする指定（[4rtofl/Gasho.Epic#1310](https://github.com/4rtofl/Gasho.Epic/issues/1310)）など、fork にしか無い API を使うので、crates.io の gpui 0.3.0 では組めません。gpui-mobile が直接使う `gpui_renderer_wgpu` も、同じ rev の fork にします（`[patch.crates-io.gpui_renderer_wgpu]`。このリポジトリの `Cargo.toml` には無い項目です）
+  - `[patch.crates-io.markdown]`：一部の Markdown で落ちる不具合の直し（[4rtofl/Gasho.Epic#1779](https://github.com/4rtofl/Gasho.Epic/issues/1779)）。書かないと、その Markdown は、書かれたままの文字で出ます
+- gpui-mobile は、その rev の fork に合わせます。fork は、`PlatformWindow::on_hit_test_window_control` の形が crates.io の gpui 0.3.0 と違います（渡す関数が、点の `Point<Pixels>` を受け取る）
+- このリポジトリの `Cargo.toml` で fork の rev を進めたら、殻が参照する Gasho.GPUI の rev を上げるときに、殻の `[patch]` も同じ rev にし、gpui-mobile も合わせます。このリポジトリの CI の `clippy (android-arm64)` は gpui-mobile を組まないので、合っていることは確かめません。それを確かめるのは、Gasho.Android の CI です
 
 ## 形
 
