@@ -10,7 +10,7 @@
 //! run on a thread of its own. Gasho's install.sh are those Gasho.Installer runs.
 
 use std::collections::HashMap;
-use std::net::IpAddr;
+use std::net::{IpAddr, Ipv4Addr, Ipv6Addr};
 use std::sync::{Mutex, PoisonError};
 
 use super::hosts::Place;
@@ -31,6 +31,19 @@ const LINGER: &str = r#"if [ "$(uname -s)" = Linux ] && command -v loginctl >/de
     loginctl enable-linger "$u" >/dev/null 2>&1
     [ "$(loginctl show-user "$u" -p Linger --value 2>/dev/null)" = yes ] || { echo "sudo loginctl enable-linger $u" >&2; exit 1; }
   fi
+fi
+"#;
+
+/// Has the gasho-hub about to be installed take connections from Tailscale too: by itself it takes those of the LAN alone,
+/// and it reads this as it starts. One that is there already, and what its hub.env says of it, stay as they are.
+const TAKE_TAILSCALE: &str = r#"hub_env=${GASHO_HUB_ENV:-${XDG_CONFIG_HOME:-$HOME/.config}/gasho/hub.env}
+if [ "$hub_env" != off ] && [ ! -e "$HOME/.local/bin/gasho-hub" ] &&
+  ! curl -s -o /dev/null --max-time 5 http://127.0.0.1:7742/api/health &&
+  ! grep -Eqs '^[[:space:]]*(export[[:space:]]+)?GASHO_ALLOW_NETS[[:space:]]*=' "$hub_env"; then
+  mkdir -p "$(dirname "$hub_env")" || exit 1
+  # A last line without its end is ended first.
+  if [ -s "$hub_env" ] && [ -n "$(tail -c 1 "$hub_env")" ]; then echo >>"$hub_env" || exit 1; fi
+  echo 'GASHO_ALLOW_NETS=lan,tailscale' >>"$hub_env" || exit 1
 fi
 "#;
 
@@ -101,6 +114,8 @@ pub struct Work {
     pub part: Part,
     place: Place,
     relay: Place,
+    /// Where ssh reaches the machines that tell whether the relay is connected to over Tailscale.
+    reached: Vec<String>,
 }
 
 /// The installation of one setup.
@@ -182,6 +197,13 @@ impl Install {
     /// What may begin now, and has with this: nothing registers before gasho-hub runs.
     pub fn start(&mut self) -> Vec<Work> {
         let up = self.state(Part::Relay) == Some(&State::Done);
+        let relay = &self.relay.1.host;
+        let reached: Vec<String> = if is_loopback(relay) {
+            // This device, which the other machines reach on the network that it reaches them on.
+            self.workers.iter().map(|(_, place)| place.host.clone()).collect()
+        } else {
+            vec![relay.clone()]
+        };
         let mut works = Vec::new();
         for job in &mut self.jobs {
             if job.state != State::Waiting || (job.part != Part::Relay && !up) {
@@ -194,6 +216,7 @@ impl Install {
                 part: job.part,
                 place: place.map_or(&self.relay.1, |(_, place)| place).clone(),
                 relay: self.relay.1.clone(),
+                reached: reached.clone(),
             });
         }
         works
@@ -242,13 +265,29 @@ impl Install {
     }
 }
 
-/// Says `reached` where anything answers at `server`, whatever it answers: the registration tells of that. A machine with
-/// no curl to ask with says it too, as the script that follows tells that it lacks it.
+/// Says `reached` where anything answers at `server`, with the status it answers with and the address it is at: the
+/// registration tells of the rest. A machine with no curl to ask with says it too, as the script that follows tells that it
+/// lacks it.
 fn reaches(server: &str) -> String {
     let health = quote(&format!("{server}/api/health"));
     format!(
-        "if ! command -v curl >/dev/null 2>&1 || curl -sS -o /dev/null --max-time 10 {health}; then echo reached; fi\n"
+        "if ! command -v curl >/dev/null 2>&1; then echo reached\n\
+         elif at=$(curl -sS -o /dev/null --max-time 10 -w '%{{http_code}} %{{remote_ip}}' {health}); then\n  \
+         echo \"reached $at\"\nfi\n"
     )
+}
+
+/// That `place` connects to the gasho-hub at `server`, on `host`: tried from there.
+fn try_from(ssh: &Ssh, place: &Place, server: &str, host: &str) -> Result<(), String> {
+    let said = ssh.run(&place.target(), &reaches(server))?;
+    let (_, at) = said.rsplit_once("reached").ok_or_else(|| unreachable_relay(host))?;
+    let mut at = at.split_whitespace();
+    let refused = at.next() == Some("403");
+    let address = at.next().and_then(|address| address.parse().ok());
+    if refused && address.is_some_and(is_tailscale) {
+        return Err(shut_out(host));
+    }
+    Ok(())
 }
 
 /// Stops the gasho-daemon just installed and removes its registration, the one of `id` alone. launchd's agent is loaded
@@ -313,7 +352,9 @@ impl Work {
                 self.code(ssh, "machine").map(|_| Outcome::Installed)
             }
             Part::Relay => {
-                let script = fetch_and_run("hub", "", "", HUB_ANSWERS);
+                let tailscale = self.reached.iter().any(|host| is_on_tailscale(ssh, host));
+                let before = if tailscale { TAKE_TAILSCALE } else { "" };
+                let script = fetch_and_run("hub", before, "", "", HUB_ANSWERS);
                 ssh.run(&self.relay.target(), &script).map(|_| Outcome::Installed)
             }
             Part::App => Ok(Outcome::Code {
@@ -353,10 +394,7 @@ impl Work {
                 .to_owned();
         }
         let server = address(&host);
-        let said = ssh.run(&self.place.target(), &reaches(&server))?;
-        if !said.contains("reached") {
-            return Err(unreachable_relay(&host));
-        }
+        try_from(ssh, &self.place, &server, &host)?;
         Ok(server)
     }
 }
@@ -367,7 +405,7 @@ impl Work {
 fn install_daemon(ssh: &Ssh, place: &Place, server: &str, code: &str) -> Result<(String, Result<(), String>), String> {
     let env = format!("GASHO_CODE={}", quote(code));
     let args = format!("--server {} --name {}", quote(server), quote(place.shown()));
-    let (said, came) = ssh.run_heard(&place.target(), &fetch_and_run("daemon", &env, &args, ""));
+    let (said, came) = ssh.run_heard(&place.target(), &fetch_and_run("daemon", "", &env, &args, ""));
     match registered_id(&said) {
         Some(id) => Ok((id, came)),
         None => Err(came.err().unwrap_or_else(|| last_of(&said))),
@@ -420,10 +458,8 @@ fn reached_from(ssh: &Ssh, place: &Place, server: &str) -> Result<String, String
         }
     }
     let server = at.as_str().trim_end_matches('/').to_owned();
-    let said = ssh.run(&place.target(), &reaches(&server))?;
-    (said.contains("reached"))
-        .then_some(server)
-        .ok_or_else(|| unreachable_relay(at.host_str().unwrap_or_default()))
+    try_from(ssh, place, &server, at.host_str().unwrap_or_default())?;
+    Ok(server)
 }
 
 /// Starts the gasho-daemon of `place` again, as its install.sh has the system run it.
@@ -434,6 +470,24 @@ pub fn start_again(ssh: &Ssh, place: &Place) -> Result<(), String> {
 /// That the relay cannot be connected to at `host`.
 pub fn unreachable_relay(host: &str) -> String {
     i18n::text_with("setup-relay-unreachable", [("host", host.into())])
+}
+
+/// That the relay, connected to at `host`, takes no connection from Tailscale, and what to write there so that it does.
+pub fn shut_out(host: &str) -> String {
+    i18n::text_with("setup-relay-shut-out", [("host", host.into())])
+}
+
+/// Whether what connects to `host` from here does so over Tailscale.
+pub fn is_on_tailscale(ssh: &Ssh, host: &str) -> bool {
+    (ssh.addresses)(host).into_iter().any(is_tailscale)
+}
+
+/// Whether the address is one Tailscale gives: 100.64.0.0/10 and fd7a:115c:a1e0::/48, which gasho-hub calls `tailscale`.
+fn is_tailscale(ip: IpAddr) -> bool {
+    match ip.to_canonical() {
+        IpAddr::V4(ip) => ip & Ipv4Addr::new(255, 192, 0, 0) == Ipv4Addr::new(100, 64, 0, 0),
+        IpAddr::V6(ip) => ip & Ipv6Addr::from_bits(!0 << 80) == Ipv6Addr::new(0xfd7a, 0x115c, 0xa1e0, 0, 0, 0, 0, 0),
+    }
 }
 
 fn is_loopback(host: &str) -> bool {
@@ -454,16 +508,16 @@ fn quote(value: &str) -> String {
     format!("'{}'", value.replace('\'', r"'\''"))
 }
 
-/// A script that fetches the install.sh of `what` and runs it with `env` and `args` (for sh, quoted), then sees to
-/// lingering and runs `after`. The file is fetched whole before it runs: `curl … | sh` would run an empty script, and
+/// A script that fetches the install.sh of `what`, runs `before` and then it with `env` and `args` (for sh, quoted), sees
+/// to lingering and runs `after`. The file is fetched whole before it runs: `curl … | sh` would run an empty script, and
 /// succeed, when the fetch fails. The script is in braces so that sh reads it whole before it runs any of it, and what
 /// it runs reads none of it.
-fn fetch_and_run(what: &str, env: &str, args: &str, after: &str) -> String {
+fn fetch_and_run(what: &str, before: &str, env: &str, args: &str, after: &str) -> String {
     let url = format!("{RELEASES}/{what}/install.sh");
     format!(
         "{{\nf=$(mktemp) || exit 1\ntrap 'rm -f \"$f\"' EXIT\n\
          curl -fsSL '{url}' -o \"$f\" || {{ echo \"could not fetch {url}\" >&2; exit 1; }}\n\
-         {env} sh \"$f\" {args} </dev/null || exit $?\n{LINGER}{after}}}\n"
+         {before}{env} sh \"$f\" {args} </dev/null || exit $?\n{LINGER}{after}}}\n"
     )
 }
 
@@ -505,6 +559,30 @@ mod tests {
             registered_id("registered \"a\" (b) with c\" (m-1) with http://192.168.1.20:7742\nstarted\n").as_deref(),
             Some("m-1")
         );
+    }
+
+    #[test]
+    fn an_address_of_tailscale_is_told_as_gasho_hub_tells_it() {
+        let is = |ip: &str| is_tailscale(ip.parse().unwrap());
+        for ip in [
+            "100.64.0.0",
+            "100.127.255.255",
+            "::ffff:100.101.102.103",
+            "fd7a:115c:a1e0::1",
+            "fd7a:115c:a1e0:ffff:ffff:ffff:ffff:ffff",
+        ] {
+            assert!(is(ip), "{ip}");
+        }
+        for ip in [
+            "100.63.255.255",
+            "100.128.0.0",
+            "192.168.1.20",
+            "127.0.0.1",
+            "fd7a:115c:a1e1::1",
+            "::1",
+        ] {
+            assert!(!is(ip), "{ip}");
+        }
     }
 
     #[test]
