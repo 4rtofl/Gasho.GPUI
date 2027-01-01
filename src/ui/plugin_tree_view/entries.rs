@@ -8,6 +8,7 @@
 
 use std::rc::Rc;
 
+use gasho_gpui::i18n;
 use gasho_gpui::plugin_tree::{Dropped, Part, SessionRef, WorktreeRef};
 use gasho_gpui::state::{MachineInfo, SessionInfo, agent_name, display_name};
 use gasho_gpui::worktree::WorktreeEntry;
@@ -27,21 +28,24 @@ use super::{Act, ButtonStyle, Drawing, NodeId, hugged, icon_color, marked_button
 pub(super) fn found<'a>(live: &'a Live, of: &SessionRef) -> Result<(&'a MachineInfo, &'a SessionInfo), String> {
     let SessionRef { machine, session_id } = of;
     if !live.machines.list.iter().any(|m| m.id == *machine) {
-        return Err(format!("working server {machine} のことが分かりません。"));
+        return Err(i18n::text_with(
+            "plugins-view-unknown-server",
+            [("server", machine.as_str().into())],
+        ));
     }
-    live.machines.session(machine, session_id).ok_or_else(|| {
-        format!(
-            "このセッション（{session_id}）は見つかりません。終了したか、working server の gasho-daemon が接続していません。"
-        )
-    })
+    live.machines
+        .session(machine, session_id)
+        .ok_or_else(|| i18n::text_with("plugins-view-no-session", [("id", session_id.as_str().into())]))
 }
 
-/// A row of `title` over `under`, with `mark` on its left and `state` on its right.
+/// A row of `title` over `under`, `scale` times their standard size ([`Drawing::scale`]), with `mark` on its left and
+/// `state` on its right.
 fn row(
     id: SharedString,
     mark: impl IntoElement,
     title: String,
     under: String,
+    scale: f32,
     state: Option<AnyElement>,
 ) -> Hovered<Stateful<Div>> {
     div()
@@ -62,8 +66,20 @@ fn row(
                 .min_w_0()
                 .flex()
                 .flex_col()
-                .child(div().tw_text_sm().text_color(FOREGROUND()).truncate().child(title))
-                .child(div().tw_text_xs().text_color(MUTED_FG()).truncate().child(under)),
+                .child(
+                    div()
+                        .tw_text_sm_by(scale)
+                        .text_color(FOREGROUND())
+                        .truncate()
+                        .child(title),
+                )
+                .child(
+                    div()
+                        .tw_text_xs_by(scale)
+                        .text_color(MUTED_FG())
+                        .truncate()
+                        .child(under),
+                ),
         )
         .children(state.map(|state| div().flex_none().child(state)))
         .hover_now(|row| row.bg(SURFACE_RAISED()))
@@ -75,12 +91,20 @@ pub(in crate::ui) fn session_row(
     id: SharedString,
     session: &SessionInfo,
     failed: bool,
+    scale: f32,
     over: &Slots,
 ) -> Hovered<Stateful<Div>> {
     let agent = session.agent();
     let state = status_badge(SharedString::from(format!("{id}-state")), session, failed, over);
     let mark = div().children(mark_of(agent, 16.));
-    row(id, mark, display_name(session), agent_name(agent).into(), Some(state))
+    row(
+        id,
+        mark,
+        display_name(session),
+        agent_name(agent).into(),
+        scale,
+        Some(state),
+    )
 }
 
 /// The row `id` of the worktree `entry`: its branch (or its name, over the branch), its repository, and what its
@@ -89,6 +113,7 @@ pub(in crate::ui) fn worktree_row(
     id: SharedString,
     entry: &WorktreeEntry,
     unread: &Unread,
+    scale: f32,
     over: &Slots,
 ) -> Hovered<Stateful<Div>> {
     let mark = status_dot(
@@ -102,9 +127,9 @@ pub(in crate::ui) fn worktree_row(
     let under = if under.is_empty() {
         entry.path.clone()
     } else {
-        under.join(" · ")
+        i18n::in_a_row(under)
     };
-    row(id, mark, entry.title().to_owned(), under, None)
+    row(id, mark, entry.title().to_owned(), under, scale, None)
 }
 
 /// What is dragged, under the pointer: its name.
@@ -145,7 +170,7 @@ impl Drawing {
         match found(live, of) {
             Ok((machine, session)) => {
                 let failed = live.machines.stopped_by_error(machine, session);
-                let row = session_row(self.id("session", id), session, failed, &self.kept.moving);
+                let row = session_row(self.id("session", id), session, failed, self.scale, &self.kept.moving);
                 let row = dragged(row, Dropped::Session(of.clone()), display_name(session));
                 let of = of.clone();
                 self.changes(row, ("session", id), move || Act::OpenSession(of.clone()), cx)
@@ -161,10 +186,13 @@ impl Drawing {
         let entries = live.machines.list.worktrees();
         let entry = (entries.iter()).find(|entry| entry.machine_id == of.machine && entry.path == of.path);
         let Some(entry) = entry else {
-            return self.not_shown(format!("このワークツリー（{}）は見つかりません。", of.path));
+            return self.not_shown(i18n::text_with(
+                "plugins-view-no-worktree",
+                [("path", of.path.as_str().into())],
+            ));
         };
         let unread = Unread::of(&live.machines);
-        let row = worktree_row(self.id("worktree", id), entry, &unread, &self.kept.moving);
+        let row = worktree_row(self.id("worktree", id), entry, &unread, self.scale, &self.kept.moving);
         let row = dragged(row, Dropped::Worktree(of.clone()), entry.title().to_owned());
         let key = entry.key.clone();
         self.changes(row, ("worktree", id), move || Act::OpenWorktree(key.clone()), cx)

@@ -35,7 +35,9 @@ fn open(root: &Entity<Root>, cx: &mut VisualTestContext) -> Option<String> {
 
 /// Whether the dialog that makes or changes a Reaction is open.
 fn dialog(root: &Entity<Root>, cx: &mut VisualTestContext) -> bool {
-    root.update(cx, |root, _| matches!(live(root).dialog, Some(Dialog::Reaction(_))))
+    root.update(cx, |root, cx| {
+        matches!(live(root).dialog(cx), Some(Dialog::Reaction(_)))
+    })
 }
 
 /// The screen's own controls among those `gone` through.
@@ -235,8 +237,11 @@ fn tab_comes_to_the_controls_of_a_post_and_enter_presses_them(app: &mut TestAppC
     let (root, cx) = screen(app);
     root.update(cx, |root, cx| {
         let live = live(root);
-        live.detail.as_mut().expect("the conversation is open").transcript.turns =
-            Some(vec![turn(0, T - HOUR), turn(4, T + HOUR)]);
+        live.detail
+            .as_mut()
+            .expect("the conversation is open")
+            .transcript_mut()
+            .turns = Some(vec![turn(0, T - HOUR), turn(4, T + HOUR)]);
         let mut post = run("p1", T, Some("CI を直しました。"));
         post.event.url = Some("https://github.com/o/r/pull/1".into());
         live.reaction_records.told("m1", post);

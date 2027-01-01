@@ -16,6 +16,7 @@ use egpui::motion::{Easing, keyframes};
 use gasho_gpui::github_refs::{self, Block, Card, ItemCard, Look, RefCache};
 use gasho_gpui::hub;
 use gasho_gpui::local_time;
+use gasho_gpui::media_controller::Outcome;
 use gasho_gpui::state::{ClientToHub, CommandResult, GitHubRefKey};
 use gpui::{
     Animation, AnimationExt, AnyElement, App, Context, Div, FontWeight, Hsla, ParentElement, RenderImage, Rgba, Styled,
@@ -24,9 +25,11 @@ use gpui::{
 
 use super::anim::motion_reduced;
 use super::icons::icon;
-use super::rich_text::Peeks;
+use super::markdown_view::ref_key;
+use super::media::decoded;
+use super::rich_text::{PeekKey, Peeks};
 use super::theme::*;
-use super::{Detail, MediaEntry, Root};
+use super::{Detail, Root};
 
 /// The colors of a state's icon, and of its pill's ground and words.
 fn colors(look: Look) -> (Rgba, Rgba, Rgba) {
@@ -342,10 +345,11 @@ impl super::markdown_view::Reply<'_> {
         let avatars = self.detail.ref_avatars.clone();
         let root = self.cx.entity().downgrade();
         Peeks {
-            content: Rc::new(move |key: &GitHubRefKey, _: &mut Window, cx: &mut App| {
-                content(key, &cache, &avatars, cx)
+            content: Rc::new(move |key: &PeekKey, _: &mut Window, cx: &mut App| {
+                content(&ref_key(key), &cache, &avatars, cx)
             }),
-            opened: Rc::new(move |keys: Vec<GitHubRefKey>, cx: &mut App| {
+            opened: Rc::new(move |keys: Vec<PeekKey>, cx: &mut App| {
+                let keys: Vec<GitHubRefKey> = keys.iter().map(ref_key).collect();
                 root.update(cx, |root, cx| root.read_github_refs(&keys, cx)).ok();
             }),
         }
@@ -366,7 +370,7 @@ impl Root {
         if ask.is_empty() {
             return;
         }
-        let machine = detail.transcript.machine.clone();
+        let machine = detail.transcript().machine.clone();
         let sent = live.send(&ClientToHub::GitHubRefs {
             request_id: request_id.clone(),
             machine,
@@ -380,7 +384,7 @@ impl Root {
         if sent.is_err() {
             refs.connection_lost();
         }
-        cx.notify();
+        self.conversation_shows(cx);
     }
 
     /// The answer to a `github.refs`: what it read is kept, and the icons of those who opened them are read.
@@ -398,7 +402,7 @@ impl Root {
         for url in wanted {
             self.read_ref_avatar(url, cx);
         }
-        cx.notify();
+        self.conversation_shows(cx);
     }
 
     /// Reads the GitHub icon at `url` as a picture of Claude's reply is read from the web (`fetch_web_image`).
@@ -412,23 +416,26 @@ impl Root {
         let svg_renderer = cx.svg_renderer();
         let work = cx.background_executor().spawn(async move {
             match hub::fetch_web_image(&agent, &url).await {
-                Ok(media) => super::decoded(&url, &media.mime, media.bytes, svg_renderer),
+                Ok(media) => {
+                    let icon = decoded(&url, &media.mime, media.bytes, svg_renderer);
+                    (url, icon)
+                }
                 Err(e) => {
                     eprintln!("GitHub のアイコンを読めませんでした（{url}）: {e}");
-                    (url, MediaEntry::Failed)
+                    (url, Outcome::Failed)
                 }
             }
         });
         cx.spawn(async move |this, cx| {
-            let (url, entry) = work.await;
+            let (url, icon) = work.await;
             this.update(cx, |this, cx| {
                 let Some(detail) = this.detail_mut().filter(|d| d.id == detail_id) else {
                     return;
                 };
-                if let MediaEntry::Loaded(image) = entry {
+                if let Outcome::Loaded(image) = icon {
                     Rc::make_mut(&mut detail.ref_avatars).insert(url, image.clone());
                     this.images.push(image);
-                    cx.notify();
+                    this.conversation_shows(cx);
                 }
             })
             .ok();

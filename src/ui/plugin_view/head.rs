@@ -10,6 +10,7 @@
 //! the place has no heading (the screen of a worktree, the plugin's settings, the view of each working server), it is
 //! over the view, which draws it.
 
+use gasho_gpui::i18n;
 use gasho_gpui::plugin_tree::Target;
 use gpui::{AnyElement, App, Div, Entity, FontWeight, SharedString, Window, div, prelude::*, px};
 
@@ -20,6 +21,7 @@ use super::super::plugin_tree_view::header_icon;
 use super::super::tab_stops::{BUTTON_KEYS, pressable};
 use super::super::theme::*;
 use super::super::tooltip;
+use super::super::window_controls;
 use super::view::{PluginView, Said};
 
 /// How wide a title that is longer is at least with the parts at the header's end beside it.
@@ -79,7 +81,7 @@ impl Head {
             .justify_center()
             .rounded(px(RADIUS_MD))
             .cursor_pointer()
-            .tooltip(tooltip::text("戻る"))
+            .tooltip(tooltip::text(i18n::text("common-back")))
             .hover_now(|b| b.bg(SURFACE_RAISED()))
             .child(icon("arrow-left", 16., MUTED_FG()));
         let from = self.view.downgrade();
@@ -106,7 +108,12 @@ impl RenderOnce for Head {
                 .children(end)
         });
         let around = self.view.read(cx).head_focus.clone();
-        let head = div()
+        // At the top of a page, Windows drags the window by what is empty in it.
+        let part = |of_page: fn() -> Div| match self.look {
+            Look::Page | Look::Bar => of_page(),
+            _ => div(),
+        };
+        let head = part(window_controls::vacant)
             .debug_selector(|| "plugin-head".into())
             .track_focus(&around)
             .text_color(FOREGROUND());
@@ -116,22 +123,29 @@ impl RenderOnce for Head {
         let mark = (header.icon.as_ref()).and_then(header_icon);
         // Over a page and a view, a line longer than the room goes on in the next, as gasho-web's; a bar has one line.
         let wraps = matches!(self.look, Look::Page | Look::View);
-        let line = move || div().when(!wraps, |line| line.truncate());
-        let title = line().child(header.title.clone());
+        let line = move |said: String| {
+            if wraps {
+                return div().child(said);
+            }
+            // gpui begins another line at a line break, in a text it truncates too.
+            let parts: Vec<&str> = said.lines().filter(|part| !part.is_empty()).collect();
+            div().truncate().child(parts.join(" "))
+        };
+        let title = line(header.title.clone());
         let title = match self.look {
             Look::Panel | Look::View => title.tw_text_base(),
             Look::Page => title.tw_text_xl(),
             Look::TopBar | Look::Bar | Look::Tile => title.tw_text_sm(),
         };
         let subtitle = header.subtitle.clone().map(|said| {
-            let line = line().text_color(MUTED_FG()).child(said);
+            let line = line(said).text_color(MUTED_FG());
             match self.look {
                 Look::TopBar => line.text_size(px(11.)).line_height(px(11. * 1.25)),
                 Look::Page => line.tw_text_sm(),
                 _ => line.tw_text_xs(),
             }
         });
-        let words = div()
+        let words = part(window_controls::words)
             .debug_selector(|| "plugin-head-words".into())
             .flex_auto()
             .min_w_0()
@@ -149,7 +163,7 @@ impl RenderOnce for Head {
         let at_top = move |line: Div| {
             if top { line.items_start() } else { line.items_center() }
         };
-        let row = div()
+        let row = part(window_controls::vacant)
             .flex_1()
             .min_w_0()
             .flex()

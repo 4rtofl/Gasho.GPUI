@@ -18,6 +18,7 @@ use super::super::{MediaEntry, Root};
 use super::PluginView;
 use super::part_tests::{click, event, part, showing, shows, text};
 use super::tests::{control, draws, in_bubble, kept_by, opened, place, place_wide, says, window, written};
+use super::typing_tests::fails;
 
 /// A tree of revision 2 of `nodes`, the last of them its root.
 fn of(nodes: &[Value]) -> Value {
@@ -31,11 +32,16 @@ fn filling(nodes: &[Value]) -> Value {
 
 /// A button that sends its key.
 fn button(key: &str) -> Value {
+    labelled(key, key)
+}
+
+/// [`button`], called `label`.
+fn labelled(key: &str, label: &str) -> Value {
     let press = json!({"tag": "action", "val": key});
     part(
         key,
         "button",
-        json!({"label": key, "press": press, "style": "secondary", "busy": false, "disabled": false}),
+        json!({"label": label, "press": press, "style": "secondary", "busy": false, "disabled": false}),
     )
 }
 
@@ -492,6 +498,40 @@ fn a_card_in_a_row_is_as_wide_as_what_is_in_it(app: &mut TestAppContext) {
     assert!(inner.top() > card.bottom());
 }
 
+/// A row 300 px wide of a button (`long`) whose label is longer than that, and one (`short`) whose label is not.
+fn long_and_short() -> Value {
+    of(&[
+        labelled("long", &"長い文が続く。".repeat(12)),
+        button("short"),
+        line("all", &[0, 1]),
+    ])
+}
+
+/// 4rtofl/Gasho.GPUI#1039 (1): a button whose label is longer than the row it is in ends where the row does, and its
+/// label goes on in the next lines.
+#[gpui::test]
+fn a_long_label_goes_on_in_the_next_lines_of_its_button(app: &mut TestAppContext) {
+    let (root, cx, sent) = window(app);
+    let view = beside(&root, &sent, long_and_short(), cx);
+    let button = control(&view, "button", "long", cx);
+    assert_eq!(button.left(), px(900.));
+    assert!(button.right() <= px(1200.), "it goes out of its row: {button:?}");
+    let [long, short] = ["long", "short"].map(|key| label_at(&view, key, cx).unwrap().size.height);
+    assert!(long >= short * 2., "{long:?}, a line is {short:?}");
+}
+
+/// 4rtofl/Gasho.GPUI#1039 (2): a button whose label is shorter than the row is as wide as that, and one line high.
+#[gpui::test]
+fn a_short_label_beside_a_long_one_has_its_button_as_wide_as_itself(app: &mut TestAppContext) {
+    let (root, cx, sent) = window(app);
+    let view = beside(&root, &sent, long_and_short(), cx);
+    let button = control(&view, "button", "short", cx);
+    let label = label_at(&view, "short", cx).unwrap();
+    // 10 px and a border on each side of it.
+    assert_eq!(button.size, size(label.size.width + px(22.), px(30.)));
+    assert!(button.size.width < px(100.), "{button:?}");
+}
+
 /// 4rtofl/Gasho.GPUI#851 (11): how far a view is scrolled belongs to its root: another starts at its top, and the one before
 /// comes back where it was.
 #[gpui::test]
@@ -875,4 +915,78 @@ fn why_a_press_failed_is_said_by_what_was_pressed() {
     click(&root, one, cx);
     assert_eq!(control(&view, "button", "two", cx), two);
     assert_eq!(event(&root, &sent, cx).0, "one");
+}
+
+/// What the notices say, each with whether it is of an error.
+fn notices(root: &Entity<Root>, cx: &mut VisualTestContext) -> Vec<(String, bool)> {
+    root.update(cx, |root, _| {
+        root.live_mut().unwrap().plugin_views.notices.said_for_test()
+    })
+}
+
+/// 4rtofl/Gasho.GPUI#1182: a press failed, and what was pressed goes with the next tree: a notice says why.
+#[gpui::test]
+fn why_a_press_failed_is_said_by_a_notice_as_what_was_pressed_goes(app: &mut TestAppContext) {
+    let (root, cx, sent) = window(app);
+    let with = |keys: &[&str]| {
+        let mut nodes: Vec<Value> = keys.iter().map(|key| button(key)).collect();
+        nodes.push(stack("all", "stretch", &(0..keys.len()).collect::<Vec<_>>()));
+        of(&nodes)
+    };
+    let view = showing(&root, &sent, with(&["one", "two"]), cx);
+    let one = control(&view, "button", "one", cx);
+    click(&root, one, cx);
+    fails(&root, &sent().unwrap(), "できません", cx);
+    // It says so itself while it is there, drawn again too.
+    shows(&root, &view, &sent, with(&["one", "two"]), cx);
+    assert_eq!(notices(&root, cx), []);
+    let of_one = kept_by(&view, "one", cx);
+    view.read_with(cx, |view, _| {
+        assert_eq!(
+            view.kept.failures.borrow().get(&of_one).map(String::as_str),
+            Some("できません")
+        );
+    });
+
+    shows(&root, &view, &sent, with(&["two"]), cx);
+    let said = [("p：できません".to_owned(), true)];
+    assert_eq!(notices(&root, cx), said);
+    // Once.
+    shows(&root, &view, &sent, with(&["two"]), cx);
+    assert_eq!(notices(&root, cx), said);
+}
+
+/// 4rtofl/Gasho.GPUI#1182: what was pressed is gone before its press fails: a notice says why, and the view does not too.
+#[gpui::test]
+fn why_a_press_failed_is_said_by_a_notice_once_what_was_pressed_is_gone(app: &mut TestAppContext) {
+    let (root, cx, sent) = window(app);
+    let view = showing(&root, &sent, of(&[button("one")]), cx);
+    let one = control(&view, "button", "one", cx);
+    click(&root, one, cx);
+    let wire = sent().unwrap();
+    shows(&root, &view, &sent, of(&[button("two")]), cx);
+    fails(&root, &wire, "できません", cx);
+    let said = [("p：できません".to_owned(), true)];
+    assert_eq!(notices(&root, cx), said);
+    view.read_with(cx, |view, _| assert_eq!(view.trouble, None));
+    shows(&root, &view, &sent, of(&[button("two")]), cx);
+    assert_eq!(notices(&root, cx), said);
+}
+
+/// 4rtofl/Gasho.GPUI#1182: why a press failed was said by what was pressed, and the person went on: it is not said again
+/// as that goes.
+#[gpui::test]
+fn why_a_press_failed_is_not_said_again_once_the_person_went_on(app: &mut TestAppContext) {
+    let (root, cx, sent) = window(app);
+    let both = of(&[button("one"), button("two"), stack("all", "stretch", &[0, 1])]);
+    let view = showing(&root, &sent, both, cx);
+    let one = control(&view, "button", "one", cx);
+    click(&root, one, cx);
+    fails(&root, &sent().unwrap(), "できません", cx);
+    let two = control(&view, "button", "two", cx);
+    click(&root, two, cx);
+    assert_eq!(event(&root, &sent, cx).0, "two");
+    draws(&root, &sent().unwrap(), of(&[button("two")]), cx);
+    redraw(&root, cx);
+    assert_eq!(notices(&root, cx), []);
 }

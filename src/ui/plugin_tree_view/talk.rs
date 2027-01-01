@@ -12,12 +12,13 @@ use std::collections::HashSet;
 use std::rc::Rc;
 
 use gasho_gpui::attachment::{MessagePart, message_parts};
+use gasho_gpui::i18n;
 use gasho_gpui::model;
 use gasho_gpui::pending::{PendingRef, match_recorded};
 use gasho_gpui::plugin_tree::SessionRef;
 use gasho_gpui::state::{
     ClientToHub, CommandResult, HubToClient, MachineInfo, SessionInfo, SessionStatus, Transcript, TranscriptBlock,
-    TranscriptEntry, TranscriptRole,
+    TranscriptRole,
 };
 use gasho_gpui::transcript_group::{self, Call, Item, Part as Shown};
 use gasho_gpui::worktree::shown_status;
@@ -48,9 +49,8 @@ const AHEAD: f32 = 200.;
 /// How long a message the session has taken stays in the conversation without being recorded in it, once the session is
 /// idle: a command of the agent's own is never recorded.
 const TAKEN: f64 = 5_000.;
-/// Why a second conversation of a view is not shown.
-const ONLY_ONE: &str = "1 つの画面に出せる会話は 1 つだけです。";
-const NOT_MANAGED: &str = "このセッションは Gasho から起動したものではないので、表示しません。";
+/// Why a second conversation of a view is not shown, by its id.
+const ONLY_ONE: &str = "plugins-view-one-talk";
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Asked {
@@ -337,6 +337,17 @@ impl Talk {
         (sent, self.said.as_ref().map(|(words, _)| words.clone()))
     }
 
+    /// Its rows are as high as they are drawn next, where the list is scrolled to as far along the row there.
+    pub(super) fn remeasure(&self) {
+        self.list.remeasure();
+    }
+
+    /// How high all of it is, as far as its rows were measured.
+    #[cfg(all(test, target_os = "linux"))]
+    pub(in crate::ui) fn height_for_test(&self) -> f32 {
+        Scrolled(self.list.clone()).height()
+    }
+
     /// Lays its rows out for the session at `status`, with `waiting` messages waiting for it, at `now`; `offline`: the name
     /// of its working server while that is.
     fn lay(&mut self, status: SessionStatus, waiting: u32, offline: Option<SharedString>, now: f64) {
@@ -393,7 +404,10 @@ fn in_column(what: Div) -> Div {
 
 /// Why a message was not taken.
 pub(in crate::ui) fn not_sent(result: &CommandResult) -> String {
-    result.error.clone().unwrap_or_else(|| "送れませんでした。".into())
+    result
+        .error
+        .clone()
+        .unwrap_or_else(|| i18n::text("app-not-sent").into())
 }
 
 /// Whether the page `message` is the one asked for: the `older` one, before the entry `start`, or the latest.
@@ -421,7 +435,7 @@ pub(in crate::ui) fn talkable<'a>(
     if session.managed {
         Ok((machine, session))
     } else {
-        Err(NOT_MANAGED.into())
+        Err(i18n::text("plugins-view-not-managed").into())
     }
 }
 
@@ -431,7 +445,7 @@ pub(in crate::ui) fn may_not_send(live: &Live, id: &str) -> Option<String> {
     let may = info.is_some_and(|info| info.manifest.asks().iter().any(|asked| asked == "session.input"));
     (!may).then(|| {
         let name = info.map_or(id, |info| info.name());
-        format!("{name} には、セッションに発言を送る権限がありません（gasho-plugin.json の permissions）。")
+        i18n::text_with("plugins-view-may-not-send", [("plugin", name.into())])
     })
 }
 
@@ -451,12 +465,13 @@ impl ListScroll for Scrolled {
     }
 }
 
-fn note(words: impl Into<SharedString>) -> Div {
-    div().tw_text_xs().text_color(MUTED_FG()).child(words.into())
+/// `words`, `scale` times their standard size ([`Drawing::scale`]).
+fn note(words: impl Into<SharedString>, scale: f32) -> Div {
+    div().tw_text_xs_by(scale).text_color(MUTED_FG()).child(words.into())
 }
 
 /// What the person said, in a bubble on the right.
-fn bubble(children: impl IntoIterator<Item = AnyElement>) -> Div {
+fn bubble(children: impl IntoIterator<Item = AnyElement>, scale: f32) -> Div {
     div().w_full().pl(relative(0.15)).flex().flex_col().items_end().child(
         div()
             .max_w_full()
@@ -468,7 +483,7 @@ fn bubble(children: impl IntoIterator<Item = AnyElement>) -> Div {
             .rounded(px(16.))
             .rounded_br(px(6.))
             .bg(alpha(PRIMARY(), 0x1a))
-            .tw_text_sm()
+            .tw_text_sm_by(scale)
             .children(children),
     )
 }
@@ -478,20 +493,20 @@ fn file_name(path: &str) -> &str {
     path.rsplit(['/', '\\']).next().unwrap_or(path)
 }
 
-fn files(names: impl IntoIterator<Item = String>) -> Div {
+fn files(names: impl IntoIterator<Item = String>, scale: f32) -> Div {
     let names: Vec<_> = names.into_iter().collect();
     div()
         .flex()
         .items_center()
         .gap(px(6.))
         .child(icon("paperclip", 14., MUTED_FG()))
-        .child(note(names.join("、")).min_w_0())
+        .child(note(i18n::listed(names), scale).min_w_0())
 }
 
 impl Drawing {
     /// A box that says why what goes there is not shown.
     pub(super) fn not_shown(&self, why: impl Into<SharedString>) -> AnyElement {
-        framed().w_full().child(note(why)).into_any_element()
+        framed().w_full().child(note(why, self.scale)).into_any_element()
     }
 
     /// The session `named` by the parts of the view's conversation, by the id it goes on under (`/clear`): they name it by
@@ -504,7 +519,7 @@ impl Drawing {
     /// The conversation of the node `id`.
     pub(super) fn transcript(self: &Rc<Self>, id: NodeId, session: &SessionRef, cx: &App) -> AnyElement {
         if self.tree.talk().is_none_or(|talk| talk.transcript != Some(id)) {
-            return self.not_shown(ONLY_ONE);
+            return self.not_shown(i18n::text(ONLY_ONE));
         }
         let Some(live) = self.live(cx) else {
             return div().into_any_element();
@@ -527,7 +542,7 @@ impl Drawing {
                 .flex()
                 .items_center()
                 .justify_center()
-                .child(note("まだ会話がありません"))
+                .child(note(i18n::text("conversation-empty"), self.scale))
                 .into_any_element();
         }
         let of = self.clone();
@@ -562,26 +577,31 @@ impl Drawing {
                         .id(self.id("read-again", id))
                         .cursor_pointer()
                         .underline()
-                        .child("もう一度");
-                    note(format!("会話を読めませんでした: {why}"))
-                        .flex()
-                        .flex_wrap()
-                        .gap(px(8.))
-                        .child(self.changes(again, ("again", id), || Act::ReadOn, cx))
-                        .into_any_element()
+                        .child(i18n::text("common-retry"));
+                    note(
+                        i18n::text_with("plugins-view-talk-unread", [("why", why.into())]),
+                        self.scale,
+                    )
+                    .flex()
+                    .flex_wrap()
+                    .gap(px(8.))
+                    .child(self.changes(again, ("again", id), || Act::ReadOn, cx))
+                    .into_any_element()
                 }
                 None => {
                     if talk.transcript.loaded && talk.asked.is_none() && talk.online {
                         let act = self.act.clone();
                         cx.defer(move |cx| act(Act::ReadOn, cx));
                     }
-                    note("読み込み中…").into_any_element()
+                    note(i18n::text("common-loading"), self.scale).into_any_element()
                 }
             },
             Row::Item(item) => self.talk_item(id, talk, &talk.items[item], cx),
             Row::Sent(at) => {
                 let text = div().min_w_0().child(talk.sent[at].text.clone());
-                bubble([text.into_any_element()]).opacity(0.6).into_any_element()
+                bubble([text.into_any_element()], self.scale)
+                    .opacity(0.6)
+                    .into_any_element()
             }
             Row::State(status) => {
                 let waits = status == SessionStatus::Waiting;
@@ -596,14 +616,19 @@ impl Drawing {
                         Ping::Pinging,
                         Some(&self.kept.moving),
                     ))
-                    .child(note(if waits {
-                        "確認を待っています。セッションの画面で答えてください。"
-                    } else {
-                        "作業中…"
-                    }))
+                    .child(note(
+                        i18n::text(if waits {
+                            "plugins-view-talk-waits"
+                        } else {
+                            "plugins-view-talk-works"
+                        }),
+                        self.scale,
+                    ))
                     .into_any_element()
             }
-            Row::Offline => note(offline_said(talk.offline.as_deref().unwrap_or_default())).into_any_element(),
+            Row::Offline => {
+                note(offline_said(talk.offline.as_deref().unwrap_or_default()), self.scale).into_any_element()
+            }
         };
         let drawn = in_column(div().child(drawn)).debug_selector(move || format!("talk-row-{i}"));
         div()
@@ -631,9 +656,12 @@ impl Drawing {
                     .min_w_0()
                     .items_center()
                     .gap(px(8.))
-                    .child(div().flex_none().child(format!("ツール {} 回", calls.len())))
+                    .child(div().flex_none().child(i18n::text_with(
+                        "conversation-tools",
+                        [("count", i18n::plain(calls.len()))],
+                    )))
                     .when_some(latest.filter(|_| !open), |title, latest| {
-                        title.children(tool_label(latest.name, &latest.summary))
+                        title.children(tool_label(&latest.name, &latest.summary))
                     })
                     .when(*error_count > 0, |title| {
                         title.child(
@@ -641,7 +669,10 @@ impl Drawing {
                                 .ml_auto()
                                 .flex_none()
                                 .text_color(DESTRUCTIVE())
-                                .child(format!("エラー {error_count} 回")),
+                                .child(i18n::text_with(
+                                    "conversation-tools-failed",
+                                    [("count", i18n::plain(*error_count))],
+                                )),
                         )
                     });
                 let inside = open.then(|| {
@@ -663,7 +694,7 @@ impl Drawing {
                 let printed = printed
                     .filter(|text| !text.trim().is_empty())
                     .map(|text| self.talk_text(id, &key, &text).into_any_element());
-                bubble([text.into_any_element()].into_iter().chain(printed)).into_any_element()
+                bubble([text.into_any_element()].into_iter().chain(printed), self.scale).into_any_element()
             }
             Item::Compaction { .. } => {
                 let line = || div().h(px(1.)).flex_1().bg(border());
@@ -672,7 +703,7 @@ impl Drawing {
                     .items_center()
                     .gap(px(12.))
                     .child(line())
-                    .child(note("会話を要約しました"))
+                    .child(note(i18n::text("conversation-summarized"), self.scale))
                     .child(line())
                     .into_any_element()
             }
@@ -683,23 +714,25 @@ impl Drawing {
         let entries = &talk.transcript.entries;
         let entry = &entries[at];
         if entry.unreadable {
-            return note("この行を表示できません").into_any_element();
+            return note(i18n::text("conversation-unreadable"), self.scale).into_any_element();
         }
         if entry.interrupted {
-            return note("割り込まれました").text_color(rgb(AMBER_400)).into_any_element();
+            return note(i18n::text("conversation-interrupted"), self.scale)
+                .text_color(rgb(AMBER_400))
+                .into_any_element();
         }
         let system = entry.role == TranscriptRole::System;
         let shown = parts.iter().map(|part| match part {
             Shown::Said(block) => match &entry.blocks[*block] {
-                TranscriptBlock::Text { text } if system => div().min_w_0().child(text.clone()).into_any_element(),
-                TranscriptBlock::Text { text } if entry.role == TranscriptRole::Assistant => {
+                TranscriptBlock::Text { text, .. } if system => div().min_w_0().child(text.clone()).into_any_element(),
+                TranscriptBlock::Text { text, .. } if entry.role == TranscriptRole::Assistant => {
                     self.said(id, &talk.key(at, block), text, cx)
                 }
-                TranscriptBlock::Text { text } => {
+                TranscriptBlock::Text { text, .. } => {
                     let parts = message_parts(text).into_iter().enumerate().map(|(i, part)| match part {
                         MessagePart::Text(text) => self.said(id, &talk.key(at, format!("{block}.{i}")), &text, cx),
                         MessagePart::Files(sent) => {
-                            files(sent.iter().map(|file| file.name.to_owned())).into_any_element()
+                            files(sent.iter().map(|file| file.name.to_owned()), self.scale).into_any_element()
                         }
                     });
                     div()
@@ -710,7 +743,7 @@ impl Drawing {
                         .children(parts)
                         .into_any_element()
                 }
-                _ => image_mark(1.).into_any_element(),
+                _ => image_mark(self.scale).into_any_element(),
             },
             Shown::Call(call) => self.talk_call(id, talk, call, cx),
             Shown::Sent { block, .. } => match &entry.blocks[*block] {
@@ -718,7 +751,10 @@ impl Drawing {
                     .flex()
                     .flex_col()
                     .gap(px(4.))
-                    .child(files(sent.files.iter().map(|file| file_name(&file.path).to_owned())))
+                    .child(files(
+                        sent.files.iter().map(|file| file_name(&file.path).to_owned()),
+                        self.scale,
+                    ))
                     .children(sent.caption.clone())
                     .into_any_element(),
                 _ => div().into_any_element(),
@@ -739,8 +775,8 @@ impl Drawing {
             },
         });
         let shown: Vec<_> = shown.collect();
-        if by_person(entry) {
-            return bubble(shown).into_any_element();
+        if entry.sent_by_person() {
+            return bubble(shown, self.scale).into_any_element();
         }
         div()
             .min_w_0()
@@ -748,8 +784,10 @@ impl Drawing {
             .flex()
             .flex_col()
             .gap(px(8.))
-            .tw_text_sm()
-            .when(system, |said| said.tw_text_xs().italic().text_color(MUTED_FG()))
+            .tw_text_sm_by(self.scale)
+            .when(system, |said| {
+                said.tw_text_xs_by(self.scale).italic().text_color(MUTED_FG())
+            })
             .children(shown)
             .into_any_element()
     }
@@ -772,9 +810,15 @@ impl Drawing {
             .min_w_0()
             .items_center()
             .gap(px(8.))
-            .children(tool_label(shown.name, &shown.summary))
+            .children(tool_label(&shown.name, &shown.summary))
             .when(shown.is_error(), |title| {
-                title.child(div().ml_auto().flex_none().text_color(DESTRUCTIVE()).child("エラー"))
+                title.child(
+                    div()
+                        .ml_auto()
+                        .flex_none()
+                        .text_color(DESTRUCTIVE())
+                        .child(i18n::text("conversation-tool-failed")),
+                )
             });
         let inside = talk.open.contains(&key).then(|| {
             div()
@@ -801,7 +845,9 @@ impl Drawing {
     /// The text of a call, scrolled on its own.
     fn talk_text(&self, id: NodeId, key: &str, text: &str) -> Div {
         let name = self.id(&format!("talk-text-{key}"), id).to_string();
-        div().min_w_0().child(fold_text(name, text, &self.kept.picks, 1.))
+        div()
+            .min_w_0()
+            .child(fold_text(name, text, &self.kept.picks, self.scale))
     }
 
     /// A line that opens on `inside`, kept open by `key`.
@@ -835,7 +881,7 @@ impl Drawing {
             .rounded(px(RADIUS_MD))
             .border_1()
             .border_color(border())
-            .tw_text_xs()
+            .tw_text_xs_by(self.scale)
             .text_color(MUTED_FG())
             .child(self.changes(line, (what.as_str(), id), move || Act::OpenFold(key.clone()), cx))
             .children(inside.map(|inside| {
@@ -859,7 +905,7 @@ impl Drawing {
         cx: &App,
     ) -> AnyElement {
         if self.tree.talk().is_none_or(|talk| talk.input != Some(id)) {
-            return self.not_shown(ONLY_ONE);
+            return self.not_shown(i18n::text(ONLY_ONE));
         }
         let Some(live) = self.live(cx) else {
             return div().into_any_element();
@@ -873,7 +919,7 @@ impl Drawing {
             return self.not_shown(why);
         }
         let pickers = (self.root.as_ref()).filter(|_| pickers).and_then(|root| {
-            let picks = root.read(cx).plugin_picks(of);
+            let picks = root.read(cx).plugin_picks(of, cx);
             pickers::pickers(
                 machine,
                 session,
@@ -906,12 +952,17 @@ impl Drawing {
         let act = usable.then_some(move || if stops { Act::Interrupt } else { Act::Send });
         let button = self.keyed(button, ("send", id), super::BUTTON_KEYS, act, cx);
         let stop = self.kept.stops.stop(field_stop(self.tree.state_key(id)), cx);
+        // It goes with the box, whose text keeps its size.
+        let note = |words: String| note(words, 1.);
         // The conversation beside it says it, where there is one.
         let said_beside = self.tree.talk().is_some_and(|talk| talk.transcript.is_some());
         let line = match (machine.connected, session.pending_inputs) {
-            (false, _) => (!said_beside).then(|| note("working server がオフラインです。")),
+            (false, _) => (!said_beside).then(|| note(i18n::text("common-working-server-offline").into_owned())),
             (true, 0) => pickers.as_ref().and_then(|pickers| pickers.note.clone()).map(note),
-            (true, waiting) => Some(note(format!("送信待ち {waiting} 件。作業が終わったら順に送ります。"))),
+            (true, waiting) => Some(note(i18n::text_with(
+                "composer-waiting-to-send",
+                [("count", i18n::plain(waiting))],
+            ))),
         };
         let frame = div()
             .w_full()
@@ -984,7 +1035,8 @@ impl Drawing {
             };
             // The others are under the upper ones here, not in their place.
             let upper = pickers.models.iter().filter(|choice| choice.id != pickers::MORE);
-            let others = (!pickers.more.is_empty()).then(|| (Choice::Heading("その他のモデル".into()), None));
+            let others =
+                (!pickers.more.is_empty()).then(|| (Choice::Heading(i18n::text("composer-model-others").into()), None));
             let lines = (upper.map(item))
                 .chain(others)
                 .chain(pickers.more.iter().map(item))
@@ -1058,12 +1110,6 @@ impl Talk {
     fn key(&self, at: usize, which: impl std::fmt::Display) -> String {
         format!("{}.{which}", self.transcript.start + at as u64)
     }
-}
-
-/// Whether the person said `entry`: the results of the agent's calls are the user's too, in the conversation.
-fn by_person(entry: &TranscriptEntry) -> bool {
-    let results = (entry.blocks.iter()).all(|block| matches!(block, TranscriptBlock::ToolResult { .. }));
-    entry.role == TranscriptRole::User && !entry.is_sidechain && !results
 }
 
 #[cfg(test)]

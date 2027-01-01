@@ -6,7 +6,7 @@
 //! hash (`lib/route.ts`'s `go`): a move to another place adds the one left to the trail, and lets go of those gone back
 //! from; a move that replaces the place, as gasho-web's `go(…, { replace: true })`, adds nothing.
 
-use gpui::{Context, Keystroke};
+use gpui::Context;
 
 use super::{Root, Route, Screen, SidePanel};
 
@@ -60,24 +60,6 @@ impl Way {
             Self::Forward => Self::Back,
         }
     }
-
-    /// A browser's keys for it: Alt+←/→, or ⌘[ / ⌘] on macOS, whose Option+←/→ move by words in a field.
-    pub(super) fn of_key(keystroke: &Keystroke) -> Option<Self> {
-        let m = keystroke.modifiers;
-        let (held, back, forward) = if cfg!(target_os = "macos") {
-            (m.platform, "[", "]")
-        } else {
-            (m.alt, "left", "right")
-        };
-        if !held || m.number_of_modifiers() != 1 {
-            return None;
-        }
-        match keystroke.key.as_str() {
-            key if key == back => Some(Self::Back),
-            key if key == forward => Some(Self::Forward),
-            _ => None,
-        }
-    }
 }
 
 impl Root {
@@ -116,7 +98,7 @@ impl Root {
     /// Back or forward by a key or a button of the mouse, as a browser's, unless what is open over the screen, or the
     /// viewer of the files sent, holds the keys.
     pub(super) fn travel_shortcut(&mut self, way: Way, cx: &mut Context<Self>) {
-        if !self.keys_owned() && !self.detail_ref().is_some_and(|d| d.viewing()) {
+        if !self.keys_owned(cx) && !self.detail_ref().is_some_and(|d| d.viewing()) {
             self.travel(way, cx);
         }
     }
@@ -155,6 +137,10 @@ impl Root {
 
 #[cfg(test)]
 mod tests {
+    use gasho_gpui_ui_kit::reading;
+    use gpui::Keystroke;
+
+    use super::super::key_bindings::KeyBindings;
     use super::*;
 
     #[test]
@@ -174,7 +160,8 @@ mod tests {
 
     #[test]
     fn a_browser_s_keys_go_back_and_forward() {
-        let key = |key: &'static str| Way::of_key(&Keystroke::parse(key).unwrap());
+        let keys = KeyBindings::default();
+        let key = |key: &'static str| keys.way(&Keystroke::parse(key).unwrap());
         if cfg!(target_os = "macos") {
             assert_eq!(key("cmd-["), Some(Way::Back));
             assert_eq!(key("cmd-]"), Some(Way::Forward));
@@ -187,5 +174,14 @@ mod tests {
         for other in ["left", "ctrl-alt-left", "alt-shift-left", "alt-up", "ctrl-left"] {
             assert_eq!(key(other), None, "{other}");
         }
+        // As the arrows of the buttons point there; the brackets are where they were on the keyboard
+        // (4rtofl/Gasho.Epic#1310).
+        reading::read_from_right(true);
+        let back = if cfg!(target_os = "macos") {
+            "cmd-["
+        } else {
+            "alt-right"
+        };
+        assert_eq!(key(back), Some(Way::Back));
     }
 }

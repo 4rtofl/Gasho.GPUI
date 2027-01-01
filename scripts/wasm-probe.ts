@@ -6,7 +6,7 @@
 // its folder wit/ is copied from Cargo's checkout of it (`cargo metadata`), so that the probe is built for the WIT the
 // app's host is. It is built once more with the WIT of plugin API 2.0 (the checkout's probe/wit-2.0/), as the plugins
 // released for it are. Prints `GASHO_APP_PROBE=<the component>` and `GASHO_APP_PROBE_2_0=<that of 2.0>`, for
-// $GITHUB_ENV: the tests of tests/app_part.rs run them, and fail without them in CI.
+// $GITHUB_ENV: the tests of crates/core/tests/app_part.rs run them, and fail without them in CI.
 //
 //   node scripts/wasm-probe.ts >>"$GITHUB_ENV"
 import { execFileSync } from "node:child_process";

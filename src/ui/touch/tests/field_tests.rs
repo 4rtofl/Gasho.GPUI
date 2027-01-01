@@ -23,7 +23,7 @@ pub(super) fn assert_typed_in_view(cx: &mut VisualTestContext) {
 fn refusing(app: &mut TestAppContext, touch: bool) -> (Entity<Root>, &mut VisualTestContext) {
     let (root, cx) = registering(app, touch, None);
     root.update(cx, |root, cx| {
-        root.message = Some(SHUT_OUT.into());
+        root.message = Some(gasho_gpui::i18n::text(SHUT_OUT).into());
         cx.notify();
     });
     settle(&root, cx);
@@ -138,14 +138,16 @@ fn a_setting_of_a_plugin_is_typed_in_over_the_keyboard() {
             unreachable!("the tests' window is connected")
         };
         live.machines.plugins = serde_json::from_value(plugins).expect("a plugin");
-        root.settings.show_plugin("p");
+        root.change_settings(cx, |settings| settings.show_plugin("p"));
         root.plugin_fields(cx);
-        root.settings.scroll.clone()
+        root.settings_page(cx).scroll.clone()
     });
     settle(&root, cx);
     to_end(&root, cx, &scroll);
     let field = root.read_with(cx, |root, cx| {
-        let last = root.additional_fields().find(|field| field.read(cx).text() == "値 29");
+        let last = root
+            .additional_fields(cx)
+            .find(|field| field.read(cx).text() == "値 29");
         last.cloned().expect("the last setting has its field")
     });
     assert_brought_over(&root, cx, &field, &scroll);
@@ -295,7 +297,7 @@ pub(super) fn with_figure<'a>(
     ];
     let (root, cx) = window_saying(app, touch, entries);
     root.update(cx, |root, _| {
-        let transcript = &mut root.detail_mut().expect("the session is open").transcript;
+        let mut transcript = root.detail_mut().expect("the session is open").transcript_mut();
         transcript.loaded = true;
         transcript.turns =
             serde_json::from_value(json!([{"index": 0, "uuid": "e0", "prompt": "表にして"}])).expect("a turn");

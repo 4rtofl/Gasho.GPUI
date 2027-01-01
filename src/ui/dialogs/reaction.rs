@@ -7,22 +7,23 @@
 //! Reactions), the glyph it will have, its name, and the emoji, 「絵文字なし」 (its name's initials) first. What it
 //! does is decided in its conversation, after it is made.
 
+use crate::ui::overlay_host::OverlayFields;
 use std::rc::Rc;
 
 use gasho_gpui::automation::{Automation, initials};
+use gasho_gpui::i18n;
 use gasho_gpui::state::{ClientToHub, CommandResult};
-use gpui::{App, Context, Entity, FontWeight, SharedString, Window, div, prelude::*, px};
+use gpui::{App, Context, FontWeight, SharedString, Window, div, prelude::*, px};
 
 use super::super::anim::HoverColorsExt;
 use super::super::focus_ring::FocusRingExt;
-use super::super::input::TextInput;
 use super::super::radios::Radios;
 use super::super::reactions::{self, EMOJIS};
-use super::super::select::{OnPick, SelectOption, select};
+use super::super::select::{OnPick, SelectOption, select_in_dialog};
 use super::super::theme::*;
 use super::{
-    Control, Dialog, DialogFocus, LOST, Live, Root, Screen, error_text, field_label, pressable_button, primary,
-    secondary,
+    Control, Dialog, DialogFocus, Live, Root, Screen, error_text, field_label, lost, pressable_button, primary,
+    secondary, sent_field,
 };
 use crate::ui::REACTION_NAME;
 
@@ -46,7 +47,7 @@ pub struct ReactionDialog {
 impl ReactionDialog {
     pub(super) fn connection_lost(&mut self) {
         if self.busy.take().is_some() {
-            self.error = Some(LOST.into());
+            self.error = Some(lost());
         }
     }
 
@@ -78,7 +79,7 @@ impl ReactionDialog {
 
     /// The emoji offered: one it was given elsewhere (`gasho-daemon automation edit --emoji`) has a cell of its own at
     /// the end (gasho-web's `choices`).
-    fn choices(&self) -> Vec<SharedString> {
+    pub(super) fn choices(&self) -> Vec<SharedString> {
         let was = self.was.as_ref().and_then(|(_, emoji)| emoji.as_deref());
         let elsewhere = was.filter(|emoji| !EMOJIS.contains(emoji));
         (EMOJIS.into_iter().chain(elsewhere))
@@ -96,12 +97,11 @@ impl ReactionDialog {
     pub(super) fn answered(&mut self, request_id: &str, result: &CommandResult) -> Option<Result<Made, ()>> {
         self.busy.take_if(|r| r == request_id)?;
         if !result.ok {
-            let error = result.error.as_deref().unwrap_or(if self.editing.is_some() {
-                "変えられませんでした。"
-            } else {
-                "作れませんでした。"
+            self.error = Some(match &result.error {
+                Some(error) => error.clone().into(),
+                None if self.editing.is_some() => i18n::text("common-not-changed").into(),
+                None => i18n::text("reactions-not-created").into(),
             });
-            self.error = Some(error.to_owned().into());
             return Some(Err(()));
         }
         Some(Ok(Made {
@@ -137,7 +137,7 @@ const COLUMNS: usize = 8;
 pub(super) fn render(
     live: &Live,
     d: &ReactionDialog,
-    inputs: &[Entity<TextInput>],
+    inputs: &OverlayFields,
     focus: &DialogFocus,
     cx: &Context<Root>,
 ) -> impl IntoElement + use<> {
@@ -149,22 +149,14 @@ pub(super) fn render(
     let initial = initials(&typed);
     let (title, says, ok) = match d.editing {
         None => (
-            "新しい Reaction",
-            Some("いつ何をするかは、作ったあとの会話で決めます。"),
-            if busy {
-                "作成しています…"
-            } else {
-                "作成する"
-            },
+            i18n::text("reactions-new"),
+            Some(i18n::text("reactions-new-note")),
+            i18n::text(if busy { "reactions-creating" } else { "reactions-create" }),
         ),
         Some(_) => (
-            "名前と絵文字を変える",
+            i18n::text("reactions-edit"),
             None,
-            if busy {
-                "変更しています…"
-            } else {
-                "変更する"
-            },
+            i18n::text(if busy { "common-changing" } else { "common-change" }),
         ),
     };
     let (glyph, emoji) = match &d.emoji {
@@ -196,21 +188,21 @@ pub(super) fn render(
         let at = servers.iter().position(|(id, _)| *id == d.machine);
         let ids: Vec<String> = servers.iter().map(|(id, _)| id.clone()).collect();
         let listener = cx.listener(move |this, &i: &usize, _, cx| {
-            if let (Some(id), Some(Dialog::Reaction(d))) = (ids.get(i), this.live_mut().and_then(|l| l.dialog.as_mut()))
-            {
+            if let (Some(id), Some(Dialog::Reaction(d))) = (ids.get(i), this.overlay.as_mut(cx).dialog.as_mut()) {
                 d.machine = id.clone();
                 d.error = None;
-                cx.notify();
             }
         });
         let pick = Rc::new(move |i, window: &mut Window, cx: &mut App| listener(&i, window, cx)) as OnPick;
-        div().mt_4().child(field_label("working server").child(select(
-            "reaction-server",
-            focus.handle.clone(),
-            options,
-            at,
-            (!busy).then_some(pick),
-        )))
+        div().mt_4().child(
+            field_label(i18n::text("reactions-working-server")).child(select_in_dialog(
+                "reaction-server",
+                focus.clone(),
+                options,
+                at,
+                (!busy).then_some(pick),
+            )),
+        )
     });
     let choices = d.choices();
     let picked = match &d.emoji {
@@ -225,9 +217,8 @@ pub(super) fn render(
         &focus.panel,
         cx,
         move |this, i, cx| {
-            if let Some(Dialog::Reaction(d)) = this.live_mut().and_then(|l| l.dialog.as_mut()) {
+            if let Some(Dialog::Reaction(d)) = this.overlay.as_mut(cx).dialog.as_mut() {
                 d.emoji = i.checked_sub(1).map(|i| offered[i].to_string());
-                cx.notify();
             }
         },
     )
@@ -242,16 +233,16 @@ pub(super) fn render(
             .items_center()
             .justify_center()
             .rounded(px(10.))
-            .cursor_pointer()
+            .when(!busy, |b| b.cursor_pointer())
             .when(on, |b| {
                 b.bg(rgb(CELL_LIT)).border_1().border_color(alpha(FOREGROUND(), 0x38))
             })
             .when(!on, |b| b.border_1().border_color(gpui::transparent_black()))
-            .hover_now(|b| b.bg(rgb(CELL_LIT)))
+            .hover_now(move |b| if busy { b } else { b.bg(rgb(CELL_LIT)) })
             .tooltip(super::super::tooltip::text(label));
         emojis.option(i, cell).focus_ring(emojis.focus(i)).inset()
     };
-    let none = cell(0, "reaction-emoji-none".into(), "絵文字なし（名前の頭文字）".into())
+    let none = cell(0, "reaction-emoji-none".into(), i18n::text("reactions-no-emoji").into())
         .text_size(px(13.))
         .font_weight(FontWeight::MEDIUM)
         .text_color(MUTED_FG())
@@ -276,7 +267,6 @@ pub(super) fn render(
         })
         .collect();
     div()
-        .debug_selector(|| "reaction-dialog".into())
         .flex()
         .flex_col()
         .child(super::title(title, None, busy, focus.get(&Control::Close), cx))
@@ -286,7 +276,7 @@ pub(super) fn render(
                 div()
                     .flex_1()
                     .min_w_0()
-                    .child(field_label("名前").child(inputs[REACTION_NAME].clone())),
+                    .child(field_label(i18n::text("common-name")).child(sent_field(&inputs[REACTION_NAME], busy))),
             ),
         )
         .child(
@@ -295,8 +285,20 @@ pub(super) fn render(
                 .flex()
                 .flex_col()
                 .gap(px(6.))
-                .child(div().tw_text_xs().text_color(MUTED_FG()).child("アイコンの絵文字"))
-                .child(div().flex().flex_col().gap_1().children(rows)),
+                .child(
+                    div()
+                        .tw_text_xs()
+                        .text_color(MUTED_FG())
+                        .child(i18n::text("reactions-emoji")),
+                )
+                .child(
+                    div()
+                        .flex()
+                        .flex_col()
+                        .gap_1()
+                        .when(busy, |b| b.opacity(0.6))
+                        .children(rows),
+                ),
         )
         .children(says.map(|says| {
             div()
@@ -323,7 +325,7 @@ pub(super) fn render(
                 .justify_end()
                 .gap_2()
                 .child(pressable_button(
-                    secondary("reaction-dialog-cancel", "キャンセル", !busy),
+                    secondary("reaction-dialog-cancel", i18n::text("common-cancel"), !busy),
                     focus.get(&Control::Cancel),
                     !busy,
                     cx,
@@ -351,7 +353,7 @@ impl Root {
         let Screen::Connected(live) = &self.screen else {
             return;
         };
-        if live.modal_busy() {
+        if live.modal_busy(cx) {
             return;
         }
         let (machine, id, name, emoji) = match &editing {
@@ -390,7 +392,9 @@ impl Root {
         };
         let opener = self.dialog_opener_now(window, cx);
         self.set_value(REACTION_NAME, &name, cx);
-        self.inputs[REACTION_NAME].update(cx, |input, cx| input.select_all(cx));
+        self.field(REACTION_NAME, cx)
+            .clone()
+            .update(cx, |input, cx| input.select_all(cx));
         self.open_dialog(Dialog::Reaction(dialog), cx);
         self.dialog_opener = opener;
         window.focus(&self.focus(REACTION_NAME, cx), cx);
@@ -398,10 +402,9 @@ impl Root {
 
     /// The dialog's name was typed: its glyph follows it, and why it was refused goes (gasho-web's `setError`).
     pub(in crate::ui) fn reaction_name_edited(&mut self, cx: &mut Context<Self>) {
-        if let Some(Dialog::Reaction(d)) = self.live_mut().and_then(|l| l.dialog.as_mut()) {
+        if let Some(Dialog::Reaction(d)) = &mut self.overlay.as_mut(cx).dialog {
             d.error = None;
         }
-        cx.notify();
     }
 
     /// The dialog's 「作成する」 or 「変更する」, or Enter in its field.
@@ -409,11 +412,11 @@ impl Root {
         if self.composing(&[REACTION_NAME], cx) {
             return;
         }
-        let typed = self.inputs[REACTION_NAME].read(cx).text().to_owned();
+        let typed = self.field(REACTION_NAME, cx).read(cx).text().to_owned();
         let Some(Screen::Connected(live)) = Some(&self.screen) else {
             return;
         };
-        let Some(Dialog::Reaction(d)) = live.dialog.as_ref() else {
+        let Some(Dialog::Reaction(d)) = live.dialog(cx) else {
             return;
         };
         if !d.ready(&typed, d.automations(live)) {
@@ -440,7 +443,7 @@ impl Root {
                 }
             }
         });
-        if let Some(Dialog::Reaction(d)) = self.live_mut().and_then(|l| l.dialog.as_mut()) {
+        if let Some(Dialog::Reaction(d)) = &mut self.overlay.as_mut(cx).dialog {
             match sent {
                 Ok(request_id) => {
                     d.busy = Some(request_id);

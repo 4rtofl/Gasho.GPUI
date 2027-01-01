@@ -431,7 +431,7 @@ impl Drawing {
             .flex()
             .items_center()
             .gap(px(6.))
-            .tw_text_sm()
+            .tw_text_sm_by(self.scale)
             .font_weight(FontWeight::SEMIBOLD)
             .text_color(FOREGROUND())
             .children((icon.as_ref()).and_then(|icon| self.tone_icon(id, icon, 16.)))

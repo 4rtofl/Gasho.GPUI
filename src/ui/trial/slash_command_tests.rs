@@ -52,7 +52,7 @@ fn window(app: &mut TestAppContext, session: Value) -> (Entity<Root>, &mut Visua
 fn enter(root: &Entity<Root>, cx: &mut VisualTestContext, text: &str) {
     cx.update(|window, cx| {
         root.update(cx, |root, cx| {
-            root.inputs[INPUT].update(cx, |input, cx| input.set_text(text, cx));
+            root.message_box(cx).update(cx, |input, cx| input.set_text(text, cx));
             root.submit(INPUT, window, cx);
         });
     });
@@ -61,7 +61,7 @@ fn enter(root: &Entity<Root>, cx: &mut VisualTestContext, text: &str) {
 
 /// What the message box holds.
 fn written(root: &Entity<Root>, cx: &mut VisualTestContext) -> String {
-    root.read_with(cx, |root, cx| root.inputs[INPUT].read(cx).text().to_owned())
+    root.read_with(cx, |root, cx| root.message_box(cx).read(cx).text().to_owned())
 }
 
 /// Whether `selector` is drawn, once what moves has come to rest.
@@ -214,16 +214,25 @@ fn fast_on_turns_it_on_and_fast_off_turns_it_off() {
     assert_eq!(sent_after(json!({"fast": true}), &["/fast"]), off);
 }
 
-// 完了の条件 7.
+// 完了の条件 7 / 4rtofl/Gasho.GPUI#1156 (6).
 #[cfg(feature = "canary")]
 #[test]
 fn usage_opens_the_usage_details() {
+    let session = json!({
+        "context": {"used": 100_000, "size": 200_000, "percent": 50, "at": 0},
+        "limits": {
+            "at": 1,
+            "fiveHour": {"percent": 20, "resetsAt": 4_102_444_800_000_f64},
+        },
+    });
     for command in ["/usage", "/cost", "/stats"] {
         let mut app = TestAppContext::single();
-        let (root, cx) = window(&mut app, json!({}));
+        let (root, cx) = window(&mut app, session.clone());
         assert!(!drawn(&root, cx, "usage-details"));
         enter(&root, cx, command);
         assert!(drawn(&root, cx, "usage-details"), "{command}");
+        assert!(cx.debug_bounds("usage-limit-5時間の上限").is_some(), "{command}");
+        assert!(cx.debug_bounds("usage-context").is_none(), "{command}");
         assert_eq!(written(&root, cx), "", "{command}");
         assert_eq!(sent_after(json!({}), &[command]), json!({"text": "hi"}), "{command}");
     }
@@ -323,7 +332,8 @@ fn the_send_button_does_the_command_written() {
     let (root, cx) = window(&mut app, json!({}));
     for _ in 0..2 {
         root.update(cx, |root, cx| {
-            root.inputs[INPUT].update(cx, |input, cx| input.set_text("/model", cx));
+            root.message_box(cx)
+                .update(cx, |input, cx| input.set_text("/model", cx));
         });
         assert!(drawn(&root, cx, "send"));
         let send = cx.debug_bounds("send").expect("the send button is drawn");
@@ -340,8 +350,11 @@ fn a_command_done_is_in_the_history_of_the_box() {
     let mut app = TestAppContext::single();
     let (root, cx) = window(&mut app, json!({}));
     enter(&root, cx, "/effort max");
-    root.read_with(cx, |root, _| {
+    root.read_with(cx, |root, cx| {
         let key = ("m1".to_owned(), "s1".to_owned());
-        assert_eq!(root.prompt_histories[&key].entries(), ["/effort max".to_owned()]);
+        assert_eq!(
+            root.composer.read(cx).prompt_histories[&key].entries(),
+            ["/effort max".to_owned()]
+        );
     });
 }

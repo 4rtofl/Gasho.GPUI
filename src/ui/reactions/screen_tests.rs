@@ -10,10 +10,10 @@
 #![cfg_attr(not(feature = "canary"), allow(dead_code, unused_imports))]
 
 use gasho_gpui::automation::AutomationRun;
-use gasho_gpui::state::{RESULT_LOST, TranscriptTurn};
+use gasho_gpui::state::{TranscriptTurn, result_lost};
 use gasho_gpui::usage::iso_time;
 use gasho_gpui::ws;
-use gpui::{Bounds, Entity, Modifiers, Pixels, TestAppContext, VisualTestContext, size};
+use gpui::{Bounds, Entity, Modifiers, Pixels, TestAppContext, VisualTestContext, point, px, size};
 use serde_json::json;
 
 use super::super::dialogs::Dialog;
@@ -24,6 +24,7 @@ use super::super::{
     INPUT, Live, Root, Route, Screen,
     parts::window_for_test,
     tests::{hub_event, root_for_test},
+    window_controls::{self, told},
 };
 use super::Pane;
 
@@ -60,7 +61,7 @@ fn set_up(live: &mut Live, can: bool) {
 
 /// A window `width` wide on `route`, with the working server of [`set_up`]. ci-fix's conversation was the one opened
 /// last (gasho-web's `lastOpened`): the screen opens it while nothing is picked.
-pub(super) fn window(
+pub(in crate::ui) fn window(
     app: &mut TestAppContext,
     width: f32,
     can: bool,
@@ -170,8 +171,8 @@ fn the_chevron_folds_the_stack_and_the_heading_opens_the_screen(app: &mut TestAp
     redraw(&root, cx);
     assert!(at(cx, "reactions-stack").is_none(), "folded");
     assert!(at(cx, "reactions-heading").is_some(), "its heading stays");
-    root.update(cx, |root, _| {
-        assert!(root.sidebar.reactions_folded);
+    root.update(cx, |root, cx| {
+        assert!(root.sidebar_view.read(cx).reactions_folded);
         assert_eq!(live(root).route, Route::Home, "folding opens nothing");
     });
 
@@ -301,16 +302,19 @@ fn the_screen_lists_the_reactions_beside_the_conversation_of_the_one_opened_last
     for drawn in [
         "reaction-new",
         "reaction-runs",
-        "reaction-group-有効",
-        "reaction-group-作りかけ",
+        "reaction-group-Enabled",
+        "reaction-group-Draft",
         "reaction-chat",
     ] {
         assert!(at(cx, drawn).is_some(), "{drawn}");
     }
-    assert!(at(cx, "reaction-group-停止中").is_none(), "no group with none");
+    assert!(at(cx, "reaction-group-Paused").is_none(), "no group with none");
     assert!(at(cx, "reaction-chat").unwrap().left() >= list.right());
     root.update(cx, |root, _| {
-        assert_eq!(root.detail_ref().map(|d| d.transcript.session_id.as_str()), Some("c1"));
+        assert_eq!(
+            root.detail_ref().map(|d| d.transcript().session_id.as_str()),
+            Some("c1")
+        );
         assert_eq!(
             root.reactions.last.as_deref(),
             Some("m1/a1"),
@@ -340,7 +344,10 @@ fn the_screen_lists_the_reactions_beside_the_conversation_of_the_one_opened_last
     redraw(&root, cx);
     starts_under_its_heading(cx);
     root.update(cx, |root, _| {
-        assert_eq!(root.detail_ref().map(|d| d.transcript.session_id.as_str()), Some("c2"));
+        assert_eq!(
+            root.detail_ref().map(|d| d.transcript().session_id.as_str()),
+            Some("c2")
+        );
         let live = live(root);
         assert!(live.pages().is_some_and(|p| p.reaction().is_some_and(|a| a.id == "a2")));
         assert_eq!(
@@ -454,7 +461,9 @@ fn lit(cx: &mut VisualTestContext) -> Option<&'static str> {
 
 /// The session of the conversation open.
 fn open_session(root: &Entity<Root>, cx: &mut VisualTestContext) -> Option<String> {
-    root.read_with(cx, |root, _| root.detail_ref().map(|d| d.transcript.session_id.clone()))
+    root.read_with(cx, |root, _| {
+        root.detail_ref().map(|d| d.transcript().session_id.clone())
+    })
 }
 
 // The parent's 6 (gasho-web's `fallback`, `groups[0]?.items[0]`, from 4rtofl/Gasho.Web#274): with nothing picked and
@@ -581,8 +590,11 @@ fn a_run_is_a_post_among_the_pages_of_its_conversation(app: &mut TestAppContext)
     let (root, cx) = window(app, 1280., true, Route::Automations);
     root.update(cx, |root, _| {
         let live = live(root);
-        live.detail.as_mut().expect("the conversation is open").transcript.turns =
-            Some(vec![turn(0, T - HOUR), turn(4, T + HOUR)]);
+        live.detail
+            .as_mut()
+            .expect("the conversation is open")
+            .transcript_mut()
+            .turns = Some(vec![turn(0, T - HOUR), turn(4, T + HOUR)]);
         live.reaction_records.told("m1", run("p1", T, None));
         let pages = live.pages().unwrap();
         assert_eq!(pages.turns.len(), 3);
@@ -628,6 +640,43 @@ fn a_run_is_a_post_among_the_pages_of_its_conversation(app: &mut TestAppContext)
     });
 }
 
+// 4rtofl/Gasho.Epic#2135: 「セッションを開く」 of a run's post opens that run in the Reaction tab of its worktree, with no tab of
+// its own, though another run started since.
+#[cfg(feature = "canary")]
+#[gpui::test]
+fn a_run_opened_from_its_post_is_the_one_the_reaction_tab_shows(app: &mut TestAppContext) {
+    let (root, cx) = window(app, 1280., true, Route::Automations);
+    root.update(cx, |root, _| {
+        let live = live(root);
+        for (id, at) in [("r1", T), ("r2", T + HOUR)] {
+            let session = json!({"sessionId": id, "cwd": "/repo", "status": "idle", "managed": true,
+                "reactionId": "a1", "startedAt": at});
+            live.machines.list[0]
+                .sessions
+                .push(serde_json::from_value(session).unwrap());
+        }
+        let detail = live.detail.as_mut().expect("the conversation is open");
+        detail.transcript_mut().turns = Some(vec![turn(0, T - HOUR), turn(4, T + HOUR)]);
+        live.reaction_records
+            .told("m1", run("p1", T, Some("CI を直しました。")));
+    });
+    root.update(cx, |root, cx| root.go_page(1, cx));
+    redraw(&root, cx);
+    let button = at(cx, "post-session").expect("「セッションを開く」");
+    cx.simulate_click(button.center(), Modifiers::none());
+    redraw(&root, cx);
+    assert_eq!(open_session(&root, cx).as_deref(), Some("r1"));
+    assert!(at(cx, "tab-active-reaction").is_some() && at(cx, "reaction-runs").is_some());
+    assert!(at(cx, "tab-r1").is_none() && at(cx, "tab-r2").is_none());
+    assert!(at(cx, "tab-s1").is_some(), "the person's");
+
+    // The Reactions screen has its conversation and the post as before.
+    root.update(cx, |root, cx| root.open_reaction("m1", "a1", cx));
+    redraw(&root, cx);
+    assert_eq!(open_session(&root, cx).as_deref(), Some("c1"));
+    assert!(at(cx, "reaction-chat").is_some() && at(cx, "reaction-switch").is_some());
+}
+
 // gasho-web's `RunPost`: the line of its event under its heading is `text-[15px]` at the conversation's `leading-[1.8]`,
 // 27px high whatever the conversation's text size, then 24px (`mb-6`) to what its session does.
 #[cfg(feature = "canary")]
@@ -636,8 +685,11 @@ fn a_post_s_event_is_a_line_of_15px_text_at_1_8(app: &mut TestAppContext) {
     let (root, cx) = window(app, 1280., true, Route::Automations);
     root.update(cx, |root, _| {
         let live = live(root);
-        live.detail.as_mut().expect("the conversation is open").transcript.turns =
-            Some(vec![turn(0, T - HOUR), turn(4, T + HOUR)]);
+        live.detail
+            .as_mut()
+            .expect("the conversation is open")
+            .transcript_mut()
+            .turns = Some(vec![turn(0, T - HOUR), turn(4, T + HOUR)]);
         live.reaction_records.told("m1", run("p1", T, None));
     });
     root.update(cx, |root, cx| root.go_page(1, cx));
@@ -671,7 +723,7 @@ fn the_dialog_makes_a_reaction_with_a_name_and_an_emoji(app: &mut TestAppContext
     root.update_in(cx, |root, window, cx| root.open_reaction_dialog(None, window, cx));
     redraw(&root, cx);
     for drawn in [
-        "reaction-dialog",
+        "modal-panel",
         "reaction-dialog-glyph",
         "reaction-emoji-none",
         "reaction-emoji-22",
@@ -679,8 +731,8 @@ fn the_dialog_makes_a_reaction_with_a_name_and_an_emoji(app: &mut TestAppContext
         assert!(at(cx, drawn).is_some(), "{drawn}");
     }
     assert!(at(cx, "reaction-server").is_none(), "one working server: none to pick");
-    root.update(cx, |root, _| {
-        let Some(Dialog::Reaction(d)) = &live(root).dialog else {
+    root.update(cx, |root, cx| {
+        let Some(Dialog::Reaction(d)) = live(root).dialog(cx) else {
             panic!("the dialog is open");
         };
         assert_eq!(
@@ -695,8 +747,8 @@ fn the_dialog_makes_a_reaction_with_a_name_and_an_emoji(app: &mut TestAppContext
         root.open_reaction_dialog(Some(("m1".into(), "a1".into())), window, cx)
     });
     root.update(cx, |root, cx| {
-        assert_eq!(root.inputs[super::super::REACTION_NAME].read(cx).text(), "ci-fix");
-        let Some(Dialog::Reaction(d)) = &live(root).dialog else {
+        assert_eq!(root.field(super::super::REACTION_NAME, cx).read(cx).text(), "ci-fix");
+        let Some(Dialog::Reaction(d)) = live(root).dialog(cx) else {
             panic!("the dialog is open");
         };
         assert_eq!((d.editing.as_deref(), d.emoji.as_deref()), (Some("a1"), Some("🩹")));
@@ -829,7 +881,7 @@ fn what_was_asked_on_a_connection_lost_says_that_its_result_is_not_known(app: &m
         root.run_reaction("m1", "a1", cx);
         sent().expect("automation.run");
         root.reactions_connection_lost();
-        assert_eq!(root.reactions.error("m1/a1"), Some(RESULT_LOST));
+        assert_eq!(root.reactions.error("m1/a1"), Some(&*result_lost()));
     });
 }
 
@@ -945,6 +997,65 @@ fn each_reaction_tells_of_its_own_input_and_puts_that_back(app: &mut TestAppCont
     assert!(at(cx, "bubble-unsent").is_some(), "still there on the way back");
     assert_eq!(put_back(&root, cx), "a1 へ");
     assert!(at(cx, "bubble-unsent").is_none());
+}
+
+// 4rtofl/Gasho.Epic#1271: the conversation has no layer here, and the message box's view, which draws it, draws the
+// frames of an image in it: one out of sight asks for none.
+#[cfg(feature = "canary")]
+#[gpui::test]
+fn an_image_scrolled_out_of_sight_in_a_reaction_s_conversation_asks_for_no_frames(app: &mut TestAppContext) {
+    use gasho_gpui::media_controller::Outcome;
+
+    use super::super::{parts::drawn, tests::gif};
+
+    let (root, cx) = window(app, 1280., true, Route::Automations);
+    redraw(&root, cx);
+    root.update(cx, |root, cx| {
+        let image = gpui::Image::from_bytes(gpui::ImageFormat::Gif, gif(&[10, 10]));
+        let image = image.to_image_data(cx.svg_renderer()).expect("a GIF");
+        let detail = live(root).detail.as_mut().expect("its conversation is open");
+        // Its turns asked for, and none told: the conversation shown whole.
+        detail.set_idle();
+        detail.transcript_mut().loaded = true;
+        detail.transcript_mut().asked_turns = true;
+        detail.transcript_mut().entries = serde_json::from_value(json!([
+            {"uuid": "e0", "role": "assistant", "blocks": [
+                {"type": "tool_use", "id": "f1", "name": "SendUserFile", "input": "{}",
+                    "sent": {"files": [{"path": "/repo/a.gif", "kind": "image"}]}}
+            ]},
+            {"uuid": "e1", "role": "assistant", "blocks": [{"type": "text", "text": "一つの段落。\n\n".repeat(80)}]}
+        ]))
+        .unwrap();
+        detail.transcript_mut().revision += 1;
+        detail.media.put("/repo/a.gif", Outcome::Loaded(image));
+    });
+    // Come to its end, where it opens.
+    redraw(&root, cx);
+    redraw(&root, cx);
+    let composer = root.read_with(cx, |root, _| root.composer.entity_id());
+    // How often the message box's view is drawn in two seconds, ten rounds of the image's frames, `y` down its conversation.
+    let drawn_in_2s = |cx: &mut VisualTestContext, y: f32| {
+        root.update(cx, |root, _| {
+            let detail = live(root).detail.as_ref().expect("its conversation is open");
+            detail.scroll.set_offset(gpui::point(gpui::px(0.), gpui::px(-y)));
+        });
+        redraw(&root, cx);
+        let pass = |cx: &mut VisualTestContext| {
+            for _ in 0..20 {
+                cx.executor().advance_clock(std::time::Duration::from_millis(100));
+                cx.run_until_parked();
+            }
+        };
+        // What it had asked for where it was.
+        pass(cx);
+        let before = drawn::times(composer);
+        pass(cx);
+        drawn::times(composer) - before
+    };
+    let played = drawn_in_2s(cx, 0.);
+    assert!(played >= 20, "{played}");
+    assert_eq!(drawn_in_2s(cx, 1500.), 0, "out of sight");
+    assert!(drawn_in_2s(cx, 0.) >= 20, "in sight again");
 }
 
 /// The files `names` to attach, in a folder of their own.
@@ -1218,7 +1329,9 @@ fn in_gasho_the_automations_screen_shows_a_draft_s_card_with_a_switch_that_canno
     assert!(at(cx, "automation-card-m1-a1").is_some());
     assert!(at(cx, "automation-card-m1-a2").is_some(), "the draft's");
     let errors = |root: &Entity<Root>, cx: &mut VisualTestContext, id: &str| {
-        root.read_with(cx, |root, _| root.automations.error("m1", id).map(str::to_owned))
+        root.read_with(cx, |root, cx| {
+            root.automations.read(cx).page.error("m1", id).map(str::to_owned)
+        })
     };
     let draft = at(cx, "automation-switch-m1-a2").expect("the draft's switch");
     cx.simulate_click(draft.center(), Modifiers::none());
@@ -1251,7 +1364,7 @@ fn pick_in_palette(root: &Entity<Root>, cx: &mut VisualTestContext, label: &str)
                 rows.iter().position(|i| entries[*i].item.label == label)
             })
             .expect("listed");
-        root.palette = Some(row);
+        root.overlay.as_mut(cx).open_palette();
         root.run_palette_row(row, window, cx);
     });
     redraw(root, cx);
@@ -1310,7 +1423,7 @@ fn what_a_turn_asked_links_to_the_next_turn_past_a_post_between_them(app: &mut T
         let mut asked = turn(0, T - HOUR);
         asked.title = Some(serde_json::from_value(json!({"text": "どちらにしますか", "state": "ask"})).unwrap());
         // Their entries read: the page of what asked has its card.
-        let transcript = &mut live.detail.as_mut().expect("the conversation is open").transcript;
+        let mut transcript = live.detail.as_mut().expect("the conversation is open").transcript_mut();
         transcript.loaded = true;
         transcript.entries = serde_json::from_value(json!(
             (0..6)
@@ -1343,8 +1456,11 @@ fn the_message_box_tells_the_page_of_the_latest_turn_past_the_posts_after_it(app
     let (root, cx) = window(app, 1280., true, Route::Automations);
     root.update(cx, |root, _| {
         let live = live(root);
-        live.detail.as_mut().expect("the conversation is open").transcript.turns =
-            Some(vec![turn(0, T - 2. * HOUR), turn(4, T - HOUR)]);
+        live.detail
+            .as_mut()
+            .expect("the conversation is open")
+            .transcript_mut()
+            .turns = Some(vec![turn(0, T - 2. * HOUR), turn(4, T - HOUR)]);
         live.reaction_records
             .told("m1", run("p1", T, Some("CI を直しました。")));
         let c1 = live.machines.list[0]
@@ -1405,14 +1521,14 @@ fn the_message_box_of_a_reaction_has_the_plus_menu_of_the_session_screen(app: &m
     assert!(at(cx, "attach-files").is_none(), "＋ is in its place");
     click(cx, "plus-menu-button");
     click(cx, "plus-schedule");
-    root.update(cx, |root, _| {
-        assert!(matches!(live(root).dialog, Some(Dialog::Schedule(_))));
-        live(root).dialog = None;
+    root.update(cx, |root, cx| {
+        assert!(matches!(live(root).dialog(cx), Some(Dialog::Schedule(_))));
+        live(root).drop_dialog(cx);
     });
     click(cx, "plus-menu-button");
     click(cx, "plus-switch-account");
-    root.update(cx, |root, _| {
-        assert!(matches!(&live(root).dialog, Some(Dialog::SwitchAccount(d)) if d.session_id == "c1"));
+    root.update(cx, |root, cx| {
+        assert!(matches!(live(root).dialog(cx), Some(Dialog::SwitchAccount(d)) if d.session_id == "c1"));
     });
 }
 
@@ -1423,7 +1539,11 @@ fn at_work_in_r1(live: &mut Live, background: serde_json::Value) {
     live.machines.list[0]
         .sessions
         .push(serde_json::from_value(session).unwrap());
-    live.detail.as_mut().expect("the conversation is open").transcript.turns = Some(vec![turn(0, T - HOUR)]);
+    live.detail
+        .as_mut()
+        .expect("the conversation is open")
+        .transcript_mut()
+        .turns = Some(vec![turn(0, T - HOUR)]);
     live.reaction_records.told("m1", run("p1", T, None));
 }
 
@@ -1470,7 +1590,7 @@ fn c1_turns_come(root: &Entity<Root>, cx: &mut VisualTestContext) {
         "entries": [], "turns": [turn(0, T - HOUR), turn(4, T + HOUR)]});
     root.update(cx, |root, cx| {
         assert!(
-            root.detail_ref().is_some_and(|d| d.loading.is_some()),
+            root.detail_ref().is_some_and(|d| d.awaited().is_some()),
             "c1 is asked for"
         );
         root.ws_event(hub_event(page), cx);
@@ -1642,7 +1762,7 @@ fn a_post_at_work_shows_what_its_session_does_as_it_goes(app: &mut TestAppContex
     assert!(card.contains(&working.center()));
     root.update(cx, |root, _| {
         let live = live(root);
-        let open = &live.detail.as_ref().expect("the conversation is open").transcript;
+        let open = live.detail.as_ref().expect("the conversation is open").transcript();
         assert_eq!(
             (open.session_id.as_str(), open.entries.len()),
             ("c1", 0),
@@ -1747,10 +1867,10 @@ fn a_link_of_a_reaction_s_conversation_is_opened_in_sight_and_not_under_the_mess
     root.update(cx, |root, _| {
         let detail = live(root).detail.as_mut().expect("the conversation is open");
         // Its turns asked for, and none told: the conversation shown whole.
-        detail.transcript_error = None;
-        detail.transcript.loaded = true;
-        detail.transcript.asked_turns = true;
-        detail.transcript.entries = serde_json::from_value(json!([
+        detail.set_idle();
+        detail.transcript_mut().loaded = true;
+        detail.transcript_mut().asked_turns = true;
+        detail.transcript_mut().entries = serde_json::from_value(json!([
             said("u0", "user", "調べて"),
             said("a0", "assistant", &reply),
             said("u1", "user", "続けて"),
@@ -1789,4 +1909,27 @@ fn a_link_of_a_reaction_s_conversation_is_opened_in_sight_and_not_under_the_mess
         press(cx, message_box.top() - px(80.)).as_deref(),
         Some("https://a.example/steps")
     );
+}
+
+// 4rtofl/Gasho.Epic#1916: at the usual width, Windows drags the window by what is empty at the screen's top: around
+// 「新しい Reaction」 and beside the title of what is open, and not by what is pressed there.
+#[cfg(feature = "canary")]
+#[gpui::test]
+fn on_windows_the_window_is_dragged_by_what_is_empty_at_the_screen_s_top(app: &mut TestAppContext) {
+    window_controls::show_for_test(true);
+    let (root, cx) = window(app, 1400., true, Route::Automations);
+    let new = at(cx, "reaction-new").expect("the list is drawn");
+    assert!(!told::at(cx, new.center()), "it is pressed");
+    assert!(told::at(cx, point(new.center().x, px(4.))), "over it");
+    let toggle = at(cx, "reaction-switch").expect("the conversation's heading is drawn");
+    assert!(!told::at(cx, toggle.center()), "it is pressed");
+    let beside = point(toggle.left() - px(40.), toggle.center().y);
+    assert!(told::at(cx, beside), "between the name and the buttons");
+    let left = new.left() - px(8.);
+    told::sweep(cx, left, px(1400.));
+
+    root.update(cx, |root, cx| root.open_reaction_runs(cx));
+    redraw(&root, cx);
+    assert!(told::at(cx, beside), "the records");
+    told::sweep(cx, left, px(1400.));
 }

@@ -6,23 +6,13 @@
 //! the next in the order they are drawn, round from the last to the first, and Enter (and Space, for a button) presses
 //! the one they are at, which is ringed while the keys brought them there.
 
-use std::cell::RefCell;
-use std::collections::HashMap;
-use std::rc::Rc;
+use gpui::{App, Context, FocusHandle, Focusable, Keystroke, Window};
 
-use gpui::{
-    AnyElement, App, Bounds, Context, FocusHandle, InteractiveElement, KeyDownEvent, Keystroke, Pixels, ScrollHandle,
-    SharedString, StatefulInteractiveElement, Styled, Window, div, prelude::*, px,
-};
+pub(super) use gasho_gpui_ui_kit::tab_stops::*;
 
 use super::dialogs::Dialog;
-use super::focus_ring::{FocusRingExt, Ringed};
-use super::{History, Popover, Root, Route, Screen, trial};
+use super::{Detail, History, Popover, Root, Route, Screen, trial};
 
-/// Enter and Space, as a `button` takes them.
-pub(super) const BUTTON_KEYS: &[&str] = &["enter", "space"];
-/// Enter, as a link takes it.
-pub(super) const LINK_KEYS: &[&str] = &["enter"];
 /// The id of the stop around the buttons at the right of a chat's name, on the Chat page.
 pub(super) const CHAT_ACTIONS: &str = "chat-actions";
 /// The id of the stop around the switch and the buttons at the right of a Reaction's name.
@@ -31,342 +21,13 @@ pub(super) const REACTION_ACTIONS: &str = "reaction-actions";
 /// The id of the mark where the message box is, with what is asked at its top, among the stops over it.
 pub(super) const BOX_PLACE: &str = "box-place";
 
-/// A control the keys come to: its focus, and where it was drawn last ([`Stop::drawn`]), to bring it into view as they
-/// do.
-#[derive(Clone)]
-pub(super) struct Stop {
-    pub(super) focus: FocusHandle,
-    layout: ScrollHandle,
-    /// What scrolls it into view, the innermost first, of a control that is in none of the conversation's
-    /// ([`Stops::stop_in`]).
-    pub(super) within: Vec<ScrollHandle>,
-}
-
-impl Stop {
-    fn new(cx: &App) -> Self {
-        Self {
-            focus: cx.focus_handle().tab_stop(true),
-            layout: ScrollHandle::new(),
-            within: Vec::new(),
-        }
-    }
-
-    /// `control`, drawn where the stop keeps it: what [`Root::tab_session`] brings into view.
-    pub(super) fn drawn<E: StatefulInteractiveElement>(&self, control: E) -> E {
-        control.track_scroll(&self.layout)
-    }
-
-    /// The scroll handle `drawn` follows the control with, for an egpui control that follows it itself.
-    pub(super) fn scroll(&self) -> &ScrollHandle {
-        &self.layout
-    }
-
-    /// Where the control was drawn last.
-    pub(super) fn bounds(&self) -> Bounds<Pixels> {
-        self.layout.bounds()
-    }
-
-    /// A mark inside a control of egpui's, which has a focus of its own, that tells it is the one with the focus
-    /// ([`Stops::marked_inside`]) where it is drawn (with [`Stop::drawn`]). It takes no room, so no click comes to it.
-    pub(super) fn mark(&self, id: SharedString) -> impl IntoElement + use<> {
-        div()
-            .id(id)
-            .absolute()
-            .size_0()
-            .track_focus(&self.focus.clone().tab_stop(false))
-    }
-
-    /// `part`, drawn where the stop keeps it, around controls of egpui's, which have a focus of their own: the one with
-    /// the focus is inside it ([`Stops::holding`]). Tab does not come to it.
-    pub(super) fn around<E: StatefulInteractiveElement>(&self, part: E) -> E {
-        self.drawn(part).track_focus(&self.focus.clone().tab_stop(false))
-    }
-
-    /// What gives the keys to the control it is a child of, which takes the mouse itself: Tab comes to it, and one of
-    /// `keys` going down does `act`. A press of the mouse on the control leaves the focus where it was, as the control
-    /// takes none of its own. The control is ringed by its caller, with the stop's focus.
-    pub(super) fn holder<F: Fn(&mut Window, &mut App) + 'static>(
-        &self,
-        keys: &'static [&'static str],
-        act: F,
-    ) -> impl IntoElement + use<F> {
-        self.drawn(div().id(&self.focus))
-            .absolute()
-            .top_0()
-            .left_0()
-            .size_full()
-            // It takes no room, so no click comes to it.
-            .child(on_keys(div().absolute().size_0().track_focus(&self.focus), keys, act))
-    }
-
-    /// `control`, drawn where the stop keeps it, as [`presses`] makes it.
-    pub(super) fn presses<E: StatefulInteractiveElement>(
-        &self,
-        control: E,
-        keys: &'static [&'static str],
-        act: impl Fn(&mut Window, &mut App) + 'static,
-    ) -> E {
-        presses(self.drawn(control), &self.focus, keys, act)
-    }
-
-    /// `control`, a `button` doing `act`, ringed while the keys brought the focus to it. While it is `disabled`
-    /// (`None`) the keys do not come to it, and it gives up the focus it had ([`Root::focus_lost`]).
-    pub(super) fn button<E: StatefulInteractiveElement + Styled + IntoElement + 'static>(
-        &self,
-        control: E,
-        act: Option<impl Fn(&mut Window, &mut App) + 'static>,
-    ) -> Ringed<E> {
-        match act {
-            Some(act) => self.presses(control, BUTTON_KEYS, act).focus_ring(Some(&self.focus)),
-            None => control.focus_ring(None),
-        }
-    }
-}
-
-/// A `button` that takes the mouse itself, which the keys come to as well.
-pub(super) trait KeyedExt: ParentElement + Styled + IntoElement + 'static {
-    /// The button doing `act` by the keys at `stop` too ([`Stop::holder`]), ringed while they brought the focus to it.
-    fn keyed(self, stop: &Stop, act: impl Fn(&mut Window, &mut App) + 'static) -> Ringed<Self> {
-        self.child(stop.holder(BUTTON_KEYS, act)).focus_ring(Some(&stop.focus))
-    }
-
-    /// As [`KeyedExt::keyed`], and, while it is disabled (`None`), the keys do not come to it, and it gives up the focus
-    /// it had ([`Root::focus_lost`]).
-    fn keyed_if(self, stop: &Stop, act: Option<impl Fn(&mut Window, &mut App) + 'static>) -> Ringed<Self> {
-        match act {
-            Some(act) => self.keyed(stop, act),
-            None => self.focus_ring(None),
-        }
-    }
-}
-
-impl<E: ParentElement + Styled + IntoElement + 'static> KeyedExt for E {}
-
-/// The focus of each control of a screen the keys come to, by its id, made as it is first drawn.
-#[derive(Default)]
-pub(super) struct Stops(RefCell<HashMap<SharedString, Stop>>);
-
-impl Stops {
-    /// The focus of the control `id`.
-    pub(super) fn get(&self, id: impl Into<SharedString>, cx: &App) -> FocusHandle {
-        self.stop(id, cx).focus
-    }
-
-    /// The control `id`.
-    pub(super) fn stop(&self, id: impl Into<SharedString>, cx: &App) -> Stop {
-        self.0
-            .borrow_mut()
-            .entry(id.into())
-            .or_insert_with(|| Stop::new(cx))
-            .clone()
-    }
-
-    /// The control `id`, which `within` scrolls into view.
-    pub(super) fn stop_in(&self, id: impl Into<SharedString>, within: &ScrollHandle, cx: &App) -> Stop {
-        self.stop_in_each(id, [within], cx)
-    }
-
-    /// The control `id`, which each of `within` scrolls into view, the innermost first.
-    pub(super) fn stop_in_each<const N: usize>(
-        &self,
-        id: impl Into<SharedString>,
-        within: [&ScrollHandle; N],
-        cx: &App,
-    ) -> Stop {
-        let mut stops = self.0.borrow_mut();
-        let stop = stops.entry(id.into()).or_insert_with(|| Stop::new(cx));
-        stop.within = within.map(ScrollHandle::clone).into();
-        stop.clone()
-    }
-
-    /// Whether one of the controls has the focus.
-    pub(super) fn focused(&self, window: &Window) -> bool {
-        self.focused_stop(window).is_some()
-    }
-
-    /// The control whose [`Stop::mark`] is inside `focused`, an element of a control (not one around them all).
-    pub(super) fn marked_inside(&self, focused: &FocusHandle, window: &Window) -> Option<Stop> {
-        self.0
-            .borrow()
-            .values()
-            .find(|stop| stop.focus != *focused && focused.contains(&stop.focus, window))
-            .cloned()
-    }
-
-    /// The part whose [`Stop::around`] holds `focused`, an element of a control inside it (not the part itself).
-    pub(super) fn holding(&self, focused: &FocusHandle, window: &Window) -> Option<Stop> {
-        self.0
-            .borrow()
-            .values()
-            .find(|stop| stop.focus != *focused && stop.focus.contains(focused, window))
-            .cloned()
-    }
-
-    /// The control that has the focus.
-    pub(super) fn focused_stop(&self, window: &Window) -> Option<Stop> {
-        self.0
-            .borrow()
-            .values()
-            .find(|stop| stop.focus.is_focused(window))
-            .cloned()
-    }
-
-    /// The id of the control that has the focus.
-    pub(super) fn focused_id(&self, window: &Window) -> Option<SharedString> {
-        let stops = self.0.borrow();
-        stops
-            .iter()
-            .find(|(_, stop)| stop.focus.is_focused(window))
-            .map(|(id, _)| id.clone())
-    }
-}
-
-/// Scrolls each of `scrolls` in turn, the innermost first, as little as brings `bounds` into its view, as a browser
-/// brings the control the focus comes to into view (`block: "nearest"`): to its top when it is above the view or taller
-/// than it, to its bottom when it is under it.
-pub(super) fn reveal<'a>(mut bounds: Bounds<Pixels>, scrolls: impl IntoIterator<Item = &'a ScrollHandle>) {
-    for scroll in scrolls {
-        let viewport = scroll.bounds();
-        let mut offset = scroll.offset();
-        let delta = if bounds.top() < viewport.top() || bounds.size.height > viewport.size.height {
-            viewport.top() - bounds.top()
-        } else {
-            (viewport.bottom() - bounds.bottom()).min(px(0.))
-        };
-        let y = (offset.y + delta).clamp(-scroll.max_offset().y, px(0.));
-        bounds.origin.y += y - offset.y;
-        offset.y = y;
-        scroll.set_offset(offset);
-    }
-}
-
-/// As [`reveal`], of what scrolls sideways (`inline: "nearest"`).
-pub(super) fn reveal_across(bounds: Bounds<Pixels>, scroll: &ScrollHandle) {
-    let viewport = scroll.bounds();
-    let mut offset = scroll.offset();
-    let delta = if bounds.left() < viewport.left() || bounds.size.width > viewport.size.width {
-        viewport.left() - bounds.left()
-    } else {
-        (viewport.right() - bounds.right()).min(px(0.))
-    };
-    offset.x = (offset.x + delta).clamp(-scroll.max_offset().x, px(0.));
-    scroll.set_offset(offset);
-}
-
-/// `f` on the screen, as what a press or a key does.
+/// `f` on the screen, as what a press or a key does in the conversation it is made for ([`trial::heard`]).
 pub(super) fn act(
     cx: &Context<Root>,
     f: impl Fn(&mut Root, &mut Window, &mut Context<Root>) + 'static,
 ) -> impl Fn(&mut Window, &mut App) + 'static {
-    let listener = cx.listener(move |root, _: &(), window, cx| f(root, window, cx));
+    let listener = trial::heard(cx, move |root, _: &(), window, cx| f(root, window, cx));
     move |window, cx| listener(&(), window, cx)
-}
-
-/// `control`, which the keys come to by `focus`, ringed while they brought it there, doing `act` (none while it is
-/// disabled) when pressed or when one of `keys` is.
-pub(super) fn pressable<E: StatefulInteractiveElement + Styled + IntoElement + 'static>(
-    control: E,
-    focus: &FocusHandle,
-    keys: &'static [&'static str],
-    act: Option<impl Fn(&mut Window, &mut App) + 'static>,
-) -> AnyElement {
-    let control = match act {
-        Some(act) => presses(control, focus, keys, act),
-        None => control.track_focus(focus),
-    };
-    control.focus_ring(Some(focus)).into_any_element()
-}
-
-/// [`pressable`], of a control that may hold others (a row with a button at its end): a key does its act with the focus
-/// on it itself, and one that comes up from what it holds goes on.
-#[cfg(feature = "canary")]
-pub(super) fn pressable_itself<E: StatefulInteractiveElement + Styled + IntoElement + 'static>(
-    control: E,
-    focus: &FocusHandle,
-    keys: &'static [&'static str],
-    act: Option<impl Fn(&mut Window, &mut App) + 'static>,
-) -> AnyElement {
-    let Some(act) = act else {
-        return pressable(control, focus, keys, None::<fn(&mut Window, &mut App)>);
-    };
-    let act = Rc::new(act);
-    let (by_key, own) = (act.clone(), focus.clone());
-    let control = control.on_key_down(move |event: &KeyDownEvent, window, cx| {
-        if own.is_focused(window) && presses_with(event, keys) {
-            by_key(window, cx);
-            cx.stop_propagation();
-        }
-    });
-    let by_mouse = move |window: &mut Window, cx: &mut App| act(window, cx);
-    pressable(control, focus, &[], Some(by_mouse))
-}
-
-/// `control`, which the keys come to by `focus`, ringed while they brought it there, that acts by its own click: Enter
-/// and Space give it the click GPUI gives the element with the focus as they are let go.
-pub(super) fn focusable<E: StatefulInteractiveElement + Styled + IntoElement + 'static>(
-    control: E,
-    focus: &FocusHandle,
-) -> AnyElement {
-    control.track_focus(focus).focus_ring(Some(focus)).into_any_element()
-}
-
-/// `control`, which the keys come to by `focus`, doing `act` when pressed or when one of `keys` goes down, as a `button`
-/// (or a link) does: ringed by its caller, which knows how. The click GPUI sends as Enter or Space is let go is left
-/// alone, the key having acted as it went down.
-pub(super) fn presses<E: StatefulInteractiveElement>(
-    control: E,
-    focus: &FocusHandle,
-    keys: &'static [&'static str],
-    act: impl Fn(&mut Window, &mut App) + 'static,
-) -> E {
-    let act = Rc::new(act);
-    let by_key = act.clone();
-    let control = control.track_focus(focus).on_click(move |event, window, cx| {
-        if !event.is_keyboard() {
-            act(window, cx);
-        }
-    });
-    on_keys(control, keys, move |window, cx| by_key(window, cx))
-}
-
-/// `control`, doing `act` as one of `keys` goes down with the focus in it.
-pub(super) fn on_keys<E: InteractiveElement>(
-    control: E,
-    keys: &'static [&'static str],
-    act: impl Fn(&mut Window, &mut App) + 'static,
-) -> E {
-    control.on_key_down(move |event: &KeyDownEvent, window, cx| {
-        if presses_with(event, keys) {
-            act(window, cx);
-            cx.stop_propagation();
-        }
-    })
-}
-
-/// Whether `event` is one of `keys` going down, by itself.
-fn presses_with(event: &KeyDownEvent, keys: &[&str]) -> bool {
-    !event.is_held && !event.keystroke.modifiers.modified() && keys.contains(&event.keystroke.key.as_str())
-}
-
-/// `holder` of a button of egpui's which `focus` has the keys of, doing `act` as Enter or Space goes down, as
-/// [`pressable`] does: egpui's button would act as the key is let go, by the click GPUI sends then.
-pub(super) fn act_on_key_down<E: InteractiveElement>(
-    holder: E,
-    focus: &FocusHandle,
-    act: impl Fn(&mut Window, &mut App) + 'static,
-) -> E {
-    let focus = focus.clone();
-    holder.capture_key_down(move |event: &KeyDownEvent, window, cx| {
-        let key = &event.keystroke;
-        if !focus.is_focused(window) || key.modifiers.modified() || !BUTTON_KEYS.contains(&key.key.as_str()) {
-            return;
-        }
-        if !event.is_held {
-            act(window, cx);
-        }
-        // Kept from the button, which would click for it.
-        cx.stop_propagation();
-    })
 }
 
 impl Root {
@@ -382,11 +43,11 @@ impl Root {
             || m.platform
             || m.function
             // From the sidebar, which every screen has, to the screen beside it. The Reactions' goes as a session's.
-            || !((tabs_controls(&live.route) && !self.reactions_open()) || self.sidebar.stops.focused(window))
-            || self.modal_open()
-            || self.palette.is_some()
+            || !((tabs_controls(&live.route) && !self.reactions_open()) || self.sidebar_view.read(cx).stops.focused(window))
+            || self.modal_open(cx)
+            || self.palette_open(cx)
             || self.menu.is_some()
-            || self.sidebar_menu_open()
+            || self.sidebar_menu_open(cx)
             || self.sidebar.drawer
         {
             return false;
@@ -394,12 +55,24 @@ impl Root {
         step(m.shift, window, cx);
         super::focus_ring::moved_by_key(window, cx);
         self.reveal_focused(window, cx);
+        self.focus_came_by_key(cx);
         true
     }
 
+    /// Has the conversation drawn whole where it was drawn without its rows out of view: the keys may have come into it, and
+    /// go on through all of its controls.
+    fn focus_came_by_key(&self, cx: &mut App) {
+        if self
+            .detail_ref()
+            .is_some_and(|detail| detail.text_picks.drawn_in_part().is_some())
+        {
+            self.redraw_conversation(cx);
+        }
+    }
+
     /// Whether a menu of the sidebar's is open, which holds Tab as Radix's do.
-    fn sidebar_menu_open(&self) -> bool {
-        self.sidebar.menu_open() || self.reactions.more_open
+    fn sidebar_menu_open(&self, cx: &App) -> bool {
+        self.sidebar_view.read(cx).menu_open() || self.reactions.more_open
     }
 
     /// Takes Tab (Shift+Tab back) from a button of the screens before the connection, among their buttons and fields
@@ -422,14 +95,14 @@ impl Root {
         let Screen::Connected(live) = &self.screen else {
             return false;
         };
-        let detail = matches!(live.dialog, Some(Dialog::PluginDetail(_)))
-            .then(|| self.plugins.grid.detail_focus.as_ref())
+        let detail = matches!(live.dialog(cx), Some(Dialog::PluginDetail(_)))
+            .then(|| self.plugins_page(cx).grid.detail_focus.clone())
             .flatten();
-        let accounts = self.accounts.open && !self.modal_open();
-        let viewed = (live.detail.as_ref()).filter(|detail| detail.viewing() && !self.modal_open());
-        let history = self.open_history().filter(|_| !self.modal_open());
+        let accounts = self.accounts_page(cx).open && !self.modal_open(cx);
+        let viewed = (live.detail.as_ref()).filter(|detail| detail.viewing() && !self.modal_open(cx));
+        let history = self.open_history().filter(|_| !self.modal_open(cx));
         if !(accounts || detail.is_some() || viewed.is_some() || history.is_some())
-            || self.palette.is_some()
+            || self.palette_open(cx)
             || self.menu.is_some()
             || self.sidebar.drawer
         {
@@ -440,11 +113,11 @@ impl Root {
             return true;
         }
         let history = history.filter(|_| !accounts && detail.is_none() && viewed.is_none());
-        let held = round_until(back, window, cx, |window, cx| match (viewed, detail, history) {
-            (Some(viewed), ..) => viewed.viewer_stops.focused(window),
+        let held = round_until(back, window, cx, |window, cx| match (viewed, &detail, history) {
+            (Some(viewed), ..) => viewed.viewer_stops.focused(window) || self.file_field_focused(window, cx),
             (None, Some(detail), _) => detail.contains_focused(window, cx),
             (None, None, Some(history)) => history.control_focused(window, cx),
-            (None, None, None) => self.accounts.has_focus(window, cx),
+            (None, None, None) => self.accounts_page(cx).has_focus(window, cx),
         });
         if let Some(history) = history {
             if !held {
@@ -454,9 +127,50 @@ impl Root {
             }
         } else if let Some(stop) = viewed.and_then(|viewed| viewed.viewer_stops.focused_stop(window)) {
             reveal(stop.bounds(), &stop.within);
+            if let Some(across) = &stop.across {
+                reveal_across(stop.bounds(), across);
+            }
         }
         super::focus_ring::moved_by_key(window, cx);
         true
+    }
+
+    /// Whether a control of a currently visible top warning banner holds focus.
+    pub(super) fn banner_focused(&self, window: &Window) -> bool {
+        let Screen::Connected(live) = &self.screen else {
+            return false;
+        };
+        let Some(id) = self.banner_stops.focused_id(window) else {
+            return false;
+        };
+        match id.as_str() {
+            "protocol-action" => match live.protocol {
+                Some(gasho_gpui::hub::ProtocolMismatch::HubTooOld(_)) => live.route != Route::Devices,
+                Some(gasho_gpui::hub::ProtocolMismatch::HubTooNew(_)) => true,
+                None => false,
+            },
+            "list-unread-action" => live.list_unread && live.protocol.is_none(),
+            "notice-action" => self.notice.as_deref() == Some(super::devices::device_gone().as_ref()),
+            "notice-close" => self.notice.is_some(),
+            "chat-stopped-action" => super::just_chat::stopped(live).is_some(),
+            _ => false,
+        }
+    }
+
+    /// Whether a control of the plugin removal `UndoToast` currently holds focus.
+    pub(super) fn undo_toast_focused(&self, window: &Window, cx: &App) -> bool {
+        self.plugins_page(cx)
+            .grid
+            .removal
+            .toast
+            .as_ref()
+            .is_some_and(|toast| toast.read(cx).focused(window, cx))
+    }
+
+    /// Whether the keys are in the field of the file open in the Viewer.
+    pub(super) fn file_field_focused(&self, window: &Window, cx: &App) -> bool {
+        self.detail_ref().is_some_and(Detail::viewing)
+            && trial::file_field(self, cx).is_some_and(|field| field.read(cx).focus_handle(cx).is_focused(window))
     }
 
     /// Whether the focus is on a control of the sidebar, the accounts' list, the past conversations', a plugin's detail,
@@ -464,27 +178,35 @@ impl Root {
     /// longer drawn keeps the focus, so those of a screen left count for none.
     pub(super) fn screen_control_focused(&self, window: &Window, cx: &App) -> bool {
         let Screen::Connected(live) = &self.screen else {
-            return matches!(self.screen, Screen::Pair | Screen::Retry) && self.auth_stops.focused(window);
+            // Of the screen shown alone: what is answered before the window is drawn again goes from the one to connect
+            // again from to the one to register at with nothing drawn between, its button still with the focus.
+            let its: &[&str] = match self.screen {
+                Screen::Pair => &["pair", "show-server"],
+                Screen::Retry => &["retry", "to-pair"],
+                Screen::Connecting | Screen::Connected(_) => &[],
+            };
+            return (self.auth_stops.focused_id(window)).is_some_and(|id| its.contains(&&*id));
         };
-        let grid = &self.plugins.grid;
-        let plugin_detail = matches!(live.dialog, Some(Dialog::PluginDetail(_)));
+        let grid = &self.plugins_page(cx).grid;
+        let plugin_detail = matches!(live.dialog(cx), Some(Dialog::PluginDetail(_)));
         // The conversation's controls, those around it, egpui's steps in it, and the cards of questions'.
         let conversation = || {
-            live.detail.as_ref().is_some_and(|detail| {
+            self.details().any(|detail| {
                 detail.stops.focused(window)
                     || detail.over.focused(window)
                     || self.marked_focused(detail, window, cx).is_some()
                     || detail.focused_question(window).is_some()
             })
         };
-        (self.accounts.open && self.accounts.has_focus(window, cx))
-            || (!self.sidebar.narrow && self.sidebar.stops.focused(window))
+        (self.accounts_page(cx).open && self.accounts_page(cx).has_focus(window, cx))
+            || self.banner_focused(window)
+            || (!self.sidebar.narrow && self.sidebar_view.read(cx).stops.focused(window))
             // The button that opens the drawer, which gives the keys back as it does.
             || (self.sidebar.narrow
                 && !self.sidebar.drawer
-                && (window.focused(cx)).is_some_and(|focused| self.sidebar.stops.holding(&focused, window).is_some()))
+                && (window.focused(cx)).is_some_and(|focused| self.sidebar_view.read(cx).stops.holding(&focused, window).is_some()))
             || (matches!(live.route, Route::Session { .. } | Route::Worktree { .. } | Route::PluginTab { .. })
-                && self.tab_sort.stops.focused(window))
+                && self.tabs(cx).stops.focused(window))
             || self.open_history().is_some_and(|history| history.stops.focused(window))
             || (plugin_detail
                 && (grid
@@ -495,12 +217,13 @@ impl Root {
                     || super::split_button::menu_open()))
             || (live.detail.as_ref()).is_some_and(|detail| detail.viewing() && detail.viewer_stops.focused(window))
             || match live.route {
-                Route::Devices => self.devices.stops.focused(window),
-                Route::Accounts => self.accounts.has_focus(window, cx),
+                Route::Devices => self.devices.read(cx).page.stops.focused(window),
+                Route::Accounts => self.accounts_page(cx).has_focus(window, cx),
                 // A Reaction's conversation is beside their list.
                 Route::Automations => {
-                    self.automations.stops.focused(window)
-                        || self.automations.sort_focus.is_focused(window)
+                    let page = &self.automations.read(cx).page;
+                    page.stops.focused(window)
+                        || page.sort_focus.is_focused(window)
                         || conversation()
                 }
                 Route::Plugins => {
@@ -513,41 +236,43 @@ impl Root {
                     (of_a_card && !in_closed_detail) || grid.tab_focus.as_ref().is_some_and(|f| f.is_focused(window))
                 }
                 Route::Session { .. } => conversation(),
-                _ => (self.chat_stops()).is_some_and(|chat| chat.focused(window) || conversation()),
+                _ => (self.chat_stops(cx)).is_some_and(|chat| chat.focused(window) || conversation()),
             }
     }
 
     /// Moves the focus to the accounts' first control as the list opens, and back to what had it as the list closes
     /// with the focus in it, as gasho-web's popover does (Radix's `onOpenAutoFocus` and `onCloseAutoFocus`).
     pub(super) fn sync_accounts_focus(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        if self.accounts.open && self.accounts.opener.is_none() {
-            self.accounts.opener = Some(window.focused(cx).unwrap_or_else(|| self.focus.clone()));
+        let accounts = self.accounts_page(cx);
+        let open = accounts.open;
+        if open && accounts.opener.is_none() {
+            let opener = window.focused(cx).unwrap_or_else(|| self.focus.clone());
+            self.change_accounts(cx, |accounts| accounts.opener = Some(opener));
             // Among the controls as the frame being drawn has them.
             let root = cx.weak_entity();
             window.defer(cx, move |window, cx| {
                 root.update(cx, |root, cx| root.focus_into_accounts(window, cx)).ok();
             });
-        } else if !self.accounts.open
-            && let Some(opener) = self.accounts.opener.take()
-            && self.accounts.has_focus(window, cx)
+        } else if !open
+            && let Some(opener) = self.change_accounts(cx, |accounts| accounts.opener.take())
+            && self.accounts_page(cx).has_focus(window, cx)
         {
             window.focus(&opener, cx);
         }
     }
 
     fn focus_into_accounts(&self, window: &mut Window, cx: &mut App) {
-        if self.accounts.open {
-            focus_into(window, cx, |window, cx| self.accounts.has_focus(window, cx));
+        if self.accounts_page(cx).open {
+            focus_into(window, cx, |window, cx| self.accounts_page(cx).has_focus(window, cx));
         }
     }
 
     /// The controls of the Chat page, while it is open.
-    pub(super) fn chat_stops(&self) -> Option<&Stops> {
-        #[cfg(feature = "just-chat")]
+    pub(super) fn chat_stops<'a>(&self, cx: &'a App) -> Option<&'a Stops> {
         if let Screen::Connected(live) = &self.screen
             && live.route == Route::JustChat
         {
-            return Some(&live.chat.stops);
+            return Some(&self.chat_page_kept(cx).stops);
         }
         None
     }
@@ -555,11 +280,11 @@ impl Root {
     /// What is around the buttons at the right of a chat's or a Reaction's name, while one that comes and goes has the
     /// focus: as they ask whether to remove it, or as they wait for what a Reaction's asked.
     pub(super) fn around_actions(&self, window: &Window, cx: &App) -> Option<FocusHandle> {
-        if let Some(chat) = self.chat_stops() {
+        if let Some(chat) = self.chat_stops(cx) {
             let removes = chat.focused_id(window)?.starts_with("chat-remove");
             return removes.then(|| chat.get(CHAT_ACTIONS, cx));
         }
-        let stops = self.reactions_open().then_some(&self.automations.stops)?;
+        let stops = self.reactions_open().then(|| &self.automations.read(cx).page.stops)?;
         let id = stops.focused_id(window)?;
         let of_the_name =
             matches!(&*id, "reaction-switch" | "reaction-run" | "reaction-edit") || id.starts_with("reaction-remove");
@@ -580,11 +305,11 @@ impl Root {
     /// it), and back to what had it as the list closes with the focus in it, as gasho-web's popover does.
     pub(super) fn sync_history_focus(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let list = self.open_history().map(|history| history.stops.get(History::LIST, cx));
-        match (list, self.tab_sort.history_opener.take()) {
+        match (list, self.update_tabs(cx, |tabs| tabs.history_opener.take())) {
             (Some(list), None) => {
                 let opener = window.focused(cx).unwrap_or_else(|| self.focus.clone());
                 window.focus(&list, cx);
-                self.tab_sort.history_opener = Some((opener, list));
+                self.update_tabs(cx, |tabs| tabs.history_opener = Some((opener, list)));
                 // Among the controls as the frame being drawn has them.
                 let root = cx.weak_entity();
                 window.defer(cx, move |window, cx| {
@@ -592,7 +317,7 @@ impl Root {
                 });
             }
             (None, Some((opener, list))) if list.contains_focused(window, cx) => self.focus_back(&opener, window, cx),
-            (Some(_), opener) => self.tab_sort.history_opener = opener,
+            (Some(_), opener) => self.update_tabs(cx, |tabs| tabs.history_opener = opener),
             (None, _) => {}
         }
     }
@@ -604,14 +329,33 @@ impl Root {
     }
 
     /// Moves the focus into an image or a file as it opens over the window ([`Self::focus_into_viewer`]), and back to what
-    /// had it as it closes, as gasho-web's dialog does.
+    /// had it as it closes, as gasho-web's dialog does; as one opened from another file comes or closes, to a control
+    /// there.
     pub(super) fn sync_viewer_focus(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let focused = window.focused(cx).unwrap_or_else(|| self.focus.clone());
+        // What is over the Viewer keeps the keys until it closes.
+        let covered = self.palette_open(cx) || self.modal_open(cx) || trial::plugin_dialog_open(self);
         let Some(detail) = self.detail_mut() else {
             return;
         };
         if detail.viewing() {
             if detail.viewer_opener.is_some() {
+                if !covered && let Some(focus) = trial::back_in_file(detail) {
+                    // By the mouse, as a file it opens (`focus_into_viewer`).
+                    let focus = if super::focus_ring::key_pressed_last(cx) {
+                        focus
+                    } else {
+                        self.focus.clone()
+                    };
+                    window.defer(cx, move |window, cx| {
+                        super::focus_ring::focus_by_last_input(&focus, window, cx)
+                    });
+                } else if !covered && let Some(control) = trial::file_viewer_focus(detail) {
+                    let control = detail.viewer_stops.get(control, cx);
+                    // As in `focus_into_viewer`: Space, to go on in the mail, would open again what the mouse closed.
+                    let unringed = trial::viewing_mail(detail) && !super::focus_ring::key_pressed_last(cx);
+                    window.focus(if unringed { &self.focus } else { &control }, cx);
+                }
                 return;
             }
             detail.viewer_opener = Some(focused);
@@ -626,9 +370,9 @@ impl Root {
             if trial::plugin_dialog_opened_from(self, &opener) {
                 return;
             }
-            if self.focus_dialog_open() {
+            if self.dialog_open(cx) {
                 self.dialog_opener = Some(opener);
-            } else if !trial::sidebar_panel_opened_from(&mut self.sidebar, &opener) {
+            } else if !self.update_sidebar(cx, |sidebar| trial::sidebar_panel_opened_from(sidebar, &opener)) {
                 self.focus_back(&opener, window, cx);
             }
         }
@@ -653,8 +397,6 @@ impl Root {
 #[cfg(all(test, target_os = "linux"))]
 impl Root {
     pub(super) fn focus_described(&self, window: &Window, cx: &App) -> String {
-        use gpui::Focusable;
-
         let Some(focused) = window.focused(cx) else {
             return "none".into();
         };
@@ -662,14 +404,14 @@ impl Root {
             return "not connected".into();
         };
         let screens = [
-            ("accounts", &self.accounts.stops),
-            ("devices", &self.devices.stops),
-            ("automations", &self.automations.stops),
-            ("plugins", &self.plugins.grid.stops),
-            ("settings", &self.settings.stops),
-            ("sidebar", &self.sidebar.stops),
-            ("tabs", &self.tab_sort.stops),
-            ("files", &self.files.stops),
+            ("accounts", &self.accounts_page(cx).stops),
+            ("devices", &self.devices.read(cx).page.stops),
+            ("automations", &self.automations.read(cx).page.stops),
+            ("plugins", &self.plugins_page(cx).grid.stops),
+            ("settings", &self.settings_page(cx).stops),
+            ("sidebar", &self.sidebar_view.read(cx).stops),
+            ("tabs", &self.tabs(cx).stops),
+            ("files", &self.dock.read(cx).files.stops),
         ];
         for (name, stops) in screens {
             if let Some(id) = stops.focused_id(window) {
@@ -677,22 +419,23 @@ impl Root {
             }
         }
         // egpui's buttons, which keep their focus to themselves.
-        for (name, stops) in [("plugins", &self.plugins.grid.stops), ("sidebar", &self.sidebar.stops)] {
-            let held = (stops.0.borrow().iter())
-                .find(|(_, stop)| stop.focus != focused && stop.focus.contains(&focused, window))
-                .map(|(id, _)| id.clone());
+        for (name, stops) in [
+            ("plugins", &self.plugins_page(cx).grid.stops),
+            ("sidebar", &self.sidebar_view.read(cx).stops),
+        ] {
+            let held = stops.id_of(|stop| stop.focus != focused && stop.focus.contains(&focused, window));
             if let Some(id) = held {
                 return format!("{name}:{id}");
             }
         }
-        if let Some(id) = self.chat_stops().and_then(|chat| chat.focused_id(window)) {
+        if let Some(id) = self.chat_stops(cx).and_then(|chat| chat.focused_id(window)) {
             return format!("chat:{id}");
         }
         let history = self.open_history().and_then(|history| history.stops.focused_id(window));
         if let Some(id) = history {
             return format!("history:{id}");
         }
-        if let Some(Dialog::ClonePalette(palette)) = &live.dialog
+        if let Some(Dialog::ClonePalette(palette)) = live.dialog(cx)
             && let Some(id) = palette.stops.focused_id(window)
         {
             return format!("clone:{id}");
@@ -708,23 +451,23 @@ impl Root {
                     return format!("{name}:{id}");
                 }
             }
+            if self.file_field_focused(window, cx) {
+                return "viewer:field".into();
+            }
             // What to change in a plan, or why a screen is refused, being written.
             let written = (detail.forms.iter().filter(|form| form.question.is_none()))
                 .find(|form| form.fields.iter().any(|f| f.read(cx).focus_handle(cx) == focused));
             if let Some(form) = written {
                 return format!("form:{}", form.permission_id);
             }
-            let marks = detail.marks.0.borrow();
-            let marked = marks.iter().find(|(_, mark)| {
-                focused != self.focus && mark.focus != focused && focused.contains(&mark.focus, window)
-            });
-            if let Some((id, _)) = marked {
+            let marked = detail
+                .marks
+                .id_of(|mark| focused != self.focus && mark.focus != focused && focused.contains(&mark.focus, window));
+            if let Some(id) = marked {
                 return format!("step:{id}");
             }
-            let figures = detail.figures.0.borrow();
-            let held =
-                (figures.iter()).find(|(_, part)| part.focus != focused && part.focus.contains(&focused, window));
-            if let Some((id, _)) = held {
+            let held = (detail.figures).id_of(|part| part.focus != focused && part.focus.contains(&focused, window));
+            if let Some(id) = held {
                 return format!("figure:{id}");
             }
             for controls in detail.forms.iter().filter_map(|form| form.question.as_ref()) {
@@ -748,7 +491,7 @@ impl Root {
                 }
             }
         }
-        let toolbar = &self.toolbar_focus;
+        let toolbar = &self.composer.read(cx).toolbar_focus;
         let buttons = [
             ("attach", &toolbar.attach),
             ("model", &toolbar.model),
@@ -760,19 +503,26 @@ impl Root {
         if let Some((name, _)) = buttons.into_iter().find(|(_, handle)| **handle == focused) {
             return format!("toolbar:{name}");
         }
-        if let Some(i) = (0..self.inputs.len()).find(|&i| self.focus(i, cx) == focused) {
+        if let Some(i) = (0..self.inputs.len())
+            .chain([super::PAGE_QUERY, super::INPUT])
+            .chain(super::OVERLAY_FIELDS)
+            .find(|&i| self.focus(i, cx) == focused)
+        {
             return format!("input {i}");
         }
-        if (self.automations.inputs())
-            .chain(self.plugins.inputs())
+        if (self.automations.read(cx).page.inputs())
+            .chain(self.plugins_page(cx).inputs())
             .any(|field| field.read(cx).focus_handle(cx) == focused)
         {
             return "a screen's search".into();
         }
+        if self.just_chat.read(cx).name.read(cx).focus_handle(cx) == focused {
+            return "a chat's name".into();
+        }
         if focused == self.focus {
             return "the window's".into();
         }
-        if focused == self.panel_focus {
+        if focused == self.dock.read(cx).focus {
             return "the panel's".into();
         }
         format!(
@@ -780,7 +530,7 @@ impl Root {
             focused.tab_stop,
             live.route,
             self.sidebar.drawer,
-            self.modal_open()
+            self.modal_open(cx)
         )
     }
 }
@@ -840,16 +590,19 @@ impl Root {
         let there = match live.route {
             Route::Session { .. } => live.detail.is_some(),
             Route::Automations => self.reactions_open(),
-            _ => self.chat_stops().is_some(),
+            _ => self.chat_stops(cx).is_some(),
         };
         if !there
             || live.detail.as_ref().is_some_and(|detail| detail.viewing())
-            || self.palette.is_some()
+            || self.palette_open(cx)
             || self.menu.is_some()
-            // A list open over it has the keys, as Radix's menu keeps Tab; the usage details only show.
-            || self.popover.is_some_and(|popover| popover != Popover::Usage)
-            || self.modal_open()
-            || self.sidebar_menu_open()
+            // A list open over it has the keys, as Radix's menu keeps Tab.
+            || self.popover.is_some_and(|popover| {
+                // The rows of the repositories are buttons Tab goes through in the header that is always there.
+                popover.holds_tab() && !(popover == Popover::Repos && trial::header_stays(self))
+            })
+            || self.modal_open(cx)
+            || self.sidebar_menu_open(cx)
             || self.sidebar.drawer
             || self.panel_alone()
         {
@@ -867,6 +620,7 @@ impl Root {
         }
         super::focus_ring::moved_by_key(window, cx);
         self.reveal_focused(window, cx);
+        self.focus_came_by_key(cx);
         true
     }
 }
@@ -895,12 +649,13 @@ mod conversation_tests;
 #[cfg(all(test, target_os = "linux"))]
 mod tests {
     use gpui::{
-        Entity, FocusHandle, KeyUpEvent, Keystroke, Modifiers, MouseButton, TestAppContext, VisualTestContext, px, size,
+        App, Entity, FocusHandle, KeyUpEvent, Keystroke, Modifiers, MouseButton, TestAppContext, VisualTestContext, px,
+        size,
     };
     use serde_json::json;
 
     use super::super::dialogs::Dialog;
-    use super::super::focus_ring::drawn;
+    use super::super::focus_ring::{drawn, focus_visible};
     use super::super::parts::window_for_test;
     use super::super::tests::root_for_test;
     // The message box: in the test of the accounts by agent, Gasho's.
@@ -936,7 +691,8 @@ mod tests {
             live.machines.catalog = serde_json::from_value(json!({"repo": "r", "checkedAt": 1, "plugins": [
                 {"id": "a", "version": "1.1.0", "api": "1.0"}]}))
             .unwrap();
-            root.accounts.sync(&live.machines.list, false);
+            let list = live.machines.list.clone();
+            root.change_accounts(cx, |accounts| accounts.sync(&list, false));
             if let Some(route) = route {
                 root.go(route, cx);
             }
@@ -954,13 +710,17 @@ mod tests {
     }
 
     /// Where Tab goes among `stops` (None: elsewhere, as a field), until one of them comes again.
-    fn round(root: &Entity<Root>, cx: &mut VisualTestContext, stops: impl Fn(&Root) -> &Stops) -> Vec<Option<String>> {
+    fn round(
+        root: &Entity<Root>,
+        cx: &mut VisualTestContext,
+        stops: impl for<'a> Fn(&'a Root, &'a App) -> &'a Stops,
+    ) -> Vec<Option<String>> {
         let mut gone = Vec::new();
         let mut described = vec![cx.update(|window, cx| root.read(cx).focus_described(window, cx))];
         for _ in 0..80 {
             cx.simulate_keystrokes("tab");
             redraw(root, cx);
-            let at = cx.update(|window, cx| stops(root.read(cx)).focused_id(window).map(|id| id.to_string()));
+            let at = cx.update(|window, cx| stops(root.read(cx), cx).focused_id(window).map(|id| id.to_string()));
             if at.is_some() && gone.contains(&at) {
                 return gone;
             }
@@ -974,8 +734,13 @@ mod tests {
         gone.iter().flatten().any(|at| at == id)
     }
 
-    fn focus(root: &Entity<Root>, cx: &mut VisualTestContext, stops: impl Fn(&Root) -> &Stops, id: &'static str) {
-        let handle: FocusHandle = cx.update(|_, cx| stops(root.read(cx)).get(id, cx));
+    fn focus(
+        root: &Entity<Root>,
+        cx: &mut VisualTestContext,
+        stops: impl for<'a> Fn(&'a Root, &'a App) -> &'a Stops,
+        id: &'static str,
+    ) {
+        let handle: FocusHandle = cx.update(|_, cx| stops(root.read(cx), cx).get(id, cx));
         cx.update(|window, cx| window.focus(&handle, cx));
         redraw(root, cx);
     }
@@ -1004,27 +769,38 @@ mod tests {
         root.update(cx, |root, cx| root.toggle_accounts(cx));
         redraw(&root, cx);
         assert!(
-            cx.update(|window, cx| root.read(cx).accounts.has_focus(window, cx)),
+            cx.update(|window, cx| root.read(cx).accounts_page(cx).has_focus(window, cx)),
             "on the list's first control"
         );
-        let gone = round(&root, cx, |root| &root.accounts.stops);
+        let gone = round(&root, cx, |root, cx| &root.accounts_page(cx).stops);
         assert!(gone.iter().all(Option::is_some), "{gone:?}");
         for control in ["m1/codex/home/logout", "m1/codex/work/default", "m1/codex/work/logout"] {
             assert!(has(&gone, control), "{control} in {gone:?}");
         }
         // Back from the first, round to the last.
-        focus(&root, cx, |root| &root.accounts.stops, "m1/codex/home/logout");
+        focus(
+            &root,
+            cx,
+            |root, cx| &root.accounts_page(cx).stops,
+            "m1/codex/home/logout",
+        );
         let first = gone
             .iter()
             .position(|at| at.as_deref() == Some("m1/codex/home/logout"))
             .unwrap();
         cx.simulate_keystrokes("shift-tab");
-        let back = cx.update(|window, cx| root.read(cx).accounts.stops.focused_id(window).map(|id| id.to_string()));
+        let back = cx.update(|window, cx| {
+            root.read(cx)
+                .accounts_page(cx)
+                .stops
+                .focused_id(window)
+                .map(|id| id.to_string())
+        });
         assert_eq!(back, gone[(first + gone.len() - 1) % gone.len()]);
 
         cx.simulate_keystrokes("escape");
         redraw(&root, cx);
-        assert!(!root.read_with(cx, |root, _| root.accounts.open));
+        assert!(!root.read_with(cx, |root, cx| root.accounts_page(cx).open));
         assert!(
             cx.update(|window, _| message.is_focused(window)),
             "back on the message box"
@@ -1067,13 +843,77 @@ mod tests {
         let pressed = cx.debug_bounds(button).expect("a button of the accounts");
         cx.simulate_mouse_down(pressed.center(), MouseButton::Left, Modifiers::none());
         assert!(
-            cx.update(|window, cx| root.read(cx).accounts.has_focus(window, cx)),
+            cx.update(|window, cx| root.read(cx).accounts_page(cx).has_focus(window, cx)),
             "the press gave it the focus"
         );
         assert_eq!(rings(cx), 0, "pressed with the pointer");
 
         cx.simulate_keystrokes("tab");
         assert!(rings(cx) > 0, "Tab again");
+    }
+
+    // 4rtofl/Gasho.Epic#1906: the button that gives a logout up goes with what it is in, and Tab goes on from there with
+    // a ring, in the list beside the button and on the accounts' screen.
+    fn gives_a_logout_up_and_goes_on_by_tab(app: &mut TestAppContext, route: Option<Route>, by_key: bool) {
+        let listed = route.is_none();
+        let (root, cx) = window(app, route);
+        if listed {
+            root.update(cx, |root, cx| root.toggle_accounts(cx));
+            redraw(&root, cx);
+        }
+        root.update(cx, |root, cx| root.account_logout("m1", "codex", "work", cx));
+        redraw(&root, cx);
+        let dismiss = cx.debug_bounds("account-dismiss").expect("the logout is asked");
+        if by_key {
+            focus(&root, cx, |root, cx| &root.accounts_page(cx).stops, "m1/codex/dismiss");
+            enter(&root, cx);
+        } else {
+            cx.simulate_click(dismiss.center(), Modifiers::none());
+            cx.run_until_parked();
+            let before = drawn::times();
+            redraw(&root, cx);
+            assert_eq!(drawn::times(), before, "pressed with the pointer");
+        }
+        assert!(cx.debug_bounds("account-dismiss").is_none(), "given up");
+        for times in 1..=2 {
+            let before = drawn::times();
+            cx.simulate_keystrokes("tab");
+            cx.run_until_parked();
+            let (at, ringed) = cx.update(|window, cx| {
+                let root = root.read(cx);
+                let focus = window.focused(cx).filter(|focus| root.focus.contains(focus, window));
+                let ringed = focus.is_some_and(|focus| focus.tab_stop && focus_visible(&focus, window, cx));
+                (root.focus_described(window, cx), ringed)
+            });
+            assert!(
+                ringed,
+                "no control drawn has the focus with a ring after Tab {times}: {at}"
+            );
+            if listed {
+                assert!(at.starts_with("accounts:"), "the open list holds Tab: {at}");
+                assert!(drawn::times() > before, "the ring of {at} is drawn");
+            }
+        }
+    }
+
+    #[gpui::test]
+    fn tab_is_ringed_after_the_pointer_gave_up_a_logout_in_the_list(app: &mut TestAppContext) {
+        gives_a_logout_up_and_goes_on_by_tab(app, None, false);
+    }
+
+    #[gpui::test]
+    fn tab_is_ringed_after_a_key_gave_up_a_logout_in_the_list(app: &mut TestAppContext) {
+        gives_a_logout_up_and_goes_on_by_tab(app, None, true);
+    }
+
+    #[gpui::test]
+    fn tab_is_ringed_after_the_pointer_gave_up_a_logout_on_the_screen(app: &mut TestAppContext) {
+        gives_a_logout_up_and_goes_on_by_tab(app, Some(Route::Accounts), false);
+    }
+
+    #[gpui::test]
+    fn tab_is_ringed_after_a_key_gave_up_a_logout_on_the_screen(app: &mut TestAppContext) {
+        gives_a_logout_up_and_goes_on_by_tab(app, Some(Route::Accounts), true);
     }
 
     // Radix's menu on gasho-web, left as it was by 4rtofl/Gasho.Epic#1847.
@@ -1093,7 +933,7 @@ mod tests {
         // Low in the list, where nothing is.
         cx.simulate_click(gpui::point(add.x, px(860.)), Modifiers::none());
         redraw(&root, cx);
-        assert!(root.read_with(cx, |root, _| root.menu.is_none() && root.accounts.open));
+        assert!(root.read_with(cx, |root, cx| root.menu.is_none() && root.accounts_page(cx).open));
         let before = drawn::times();
         redraw(&root, cx);
         assert!(drawn::times() > before, "＋ has the focus back with its ring");
@@ -1103,7 +943,7 @@ mod tests {
     #[gpui::test]
     fn tab_goes_through_the_automations_controls(app: &mut TestAppContext) {
         let (root, cx) = window(app, Some(Route::Automations));
-        let gone = round(&root, cx, |root| &root.automations.stops);
+        let gone = round(&root, cx, |root, cx| &root.automations.read(cx).page.stops);
         assert!(has(&gone, "switch-m1-a1"), "{gone:?}");
     }
 
@@ -1112,16 +952,16 @@ mod tests {
     #[gpui::test]
     fn tab_goes_through_the_plugins_and_round_the_detail_alone(app: &mut TestAppContext) {
         let (root, cx) = window(app, Some(Route::Plugins));
-        let gone = round(&root, cx, |root| &root.plugins.grid.stops);
+        let gone = round(&root, cx, |root, cx| &root.plugins_page(cx).grid.stops);
         for control in ["update-all", "reload", "card-a", "card-button-a"] {
             assert!(has(&gone, control), "{control} in {gone:?}");
         }
-        focus(&root, cx, |root| &root.plugins.grid.stops, "card-a");
+        focus(&root, cx, |root, cx| &root.plugins_page(cx).grid.stops, "card-a");
         enter(&root, cx);
-        assert!(root.read_with(cx, |root, _| {
-            matches!(&root.screen, Screen::Connected(live) if matches!(&live.dialog, Some(Dialog::PluginDetail(id)) if id == "a"))
+        assert!(root.read_with(cx, |root, cx| {
+            matches!(&root.screen, Screen::Connected(live) if matches!(live.dialog(cx), Some(Dialog::PluginDetail(id)) if id == "a"))
         }));
-        let detail = root.read_with(cx, |root, _| root.plugins.grid.detail_focus.clone().unwrap());
+        let detail = root.read_with(cx, |root, cx| root.plugins_page(cx).grid.detail_focus.clone().unwrap());
         for keys in ["tab", "tab", "tab", "shift-tab", "shift-tab", "shift-tab", "shift-tab"] {
             cx.simulate_keystrokes(keys);
             redraw(&root, cx);
@@ -1136,7 +976,8 @@ mod tests {
 #[cfg(all(test, target_os = "linux"))]
 pub(super) mod session_tests {
     use gpui::{
-        Bounds, Entity, Hsla, KeyUpEvent, Keystroke, Modifiers, Pixels, TestAppContext, VisualTestContext, px, size,
+        Bounds, Entity, Focusable, Hsla, KeyUpEvent, Keystroke, Modifiers, Pixels, TestAppContext, VisualTestContext,
+        px, size,
     };
     use serde_json::{Value, json};
 
@@ -1146,7 +987,7 @@ pub(super) mod session_tests {
     use super::super::test_hub::ws_hub;
     use super::super::tests::{connect_for_test, root_for_test};
     use super::super::theme::{RING, alpha};
-    use super::super::{INPUT, PAGE_QUERY, RENAME, Root, Screen, SidePanel};
+    use super::super::{INPUT, PAGE_QUERY, Root, Screen, SidePanel};
 
     /// A window on the session s1, its conversation `entries` loaded, and what it asks (`requests`). Not `listed`, the
     /// working server does not list it: the conversation is drawn without cards, and with no message box.
@@ -1173,10 +1014,11 @@ pub(super) mod session_tests {
                 .unwrap();
                 live.machines.received = true;
             }
-            let transcript = &mut live.detail.as_mut().unwrap().transcript;
+            let mut transcript = live.detail.as_mut().unwrap().transcript_mut();
             transcript.loaded = true;
             transcript.entries = serde_json::from_value(entries).unwrap();
             transcript.revision += 1;
+            drop(transcript);
             root
         });
         root.update(cx, |root, cx| root.sync_forms(cx));
@@ -1189,7 +1031,7 @@ pub(super) mod session_tests {
     /// The window drawn again, the conversation with it: gpui keeps where a part it does not draw again was drawn.
     pub(in crate::ui) fn redraw(root: &Entity<Root>, cx: &mut VisualTestContext) {
         root.update(cx, |root, cx| {
-            root.parts.conversation.update(cx, |_, cx| cx.notify());
+            root.redraw_conversation(cx);
             cx.notify();
         });
         cx.run_until_parked();
@@ -1204,9 +1046,19 @@ pub(super) mod session_tests {
     pub(in crate::ui) fn tab(root: &Entity<Root>, cx: &mut VisualTestContext, back: bool) {
         let field = cx.update(|window, cx| {
             let root = root.read(cx);
-            [INPUT, PAGE_QUERY, RENAME]
+            [INPUT, PAGE_QUERY]
                 .into_iter()
                 .find(|&i| root.focus(i, cx).is_focused(window))
+        });
+        let chat_name = cx.update(|window, cx| {
+            root.update(cx, |root, cx| {
+                let name = root.just_chat.read(cx).name.read(cx).focus_handle(cx);
+                let focused = name.is_focused(window);
+                if focused {
+                    root.chat_name_event(&InputEvent::Tab { back }, window, cx);
+                }
+                focused
+            })
         });
         if let Some(field) = field {
             cx.update(|window, cx| {
@@ -1214,7 +1066,7 @@ pub(super) mod session_tests {
                     root.input_event(field, &InputEvent::Tab { back }, window, cx);
                 });
             });
-        } else {
+        } else if !chat_name {
             cx.simulate_keystrokes(if back { "shift-tab" } else { "tab" });
         }
         redraw(root, cx);
@@ -1240,7 +1092,7 @@ pub(super) mod session_tests {
             connect_for_test(root, &url, cx);
             // What was asked as it connected is not waited for: the conversation is as the test has it.
             if let Some(detail) = root.detail_mut() {
-                detail.loading = None;
+                detail.set_idle();
             }
         });
         next
@@ -1381,7 +1233,7 @@ pub(super) mod session_tests {
                 {"id": "b1", "kind": "shell", "title": "試験を見張る", "command": "npm test"}
             ]}]}]))
             .unwrap();
-            root.inputs[INPUT].update(cx, |input, cx| input.set_text(text, cx));
+            root.message_box(cx).update(cx, |input, cx| input.set_text(text, cx));
         });
         redraw(root, cx);
     }
@@ -1437,7 +1289,7 @@ pub(super) mod session_tests {
             assert!(box_lit(&root, cx), "the box's ring lights on {button}");
             redraw(&root, cx);
             let ringed = cx.update(|window, cx| {
-                let toolbar = &root.read(cx).toolbar_focus;
+                let toolbar = &root.read(cx).composer.read(cx).toolbar_focus;
                 let focus = if button == "toolbar:send" {
                     &toolbar.send
                 } else {
@@ -1584,6 +1436,63 @@ pub(super) mod session_tests {
         }
     }
 
+    // The message box lies over the end of a conversation shown whole, and over the last pixels of a page, and what says
+    // that the working server is offline over the box: a control hidden under them is not in view.
+    #[test]
+    fn tab_brings_the_control_it_comes_to_out_from_under_the_message_box() {
+        for (paged, online) in [(false, true), (true, true), (false, false)] {
+            let mut app = TestAppContext::single();
+            let links: String = (0..60)
+                .map(|i| format!("[頁 {i}](https://a.example/{i})\n\n"))
+                .collect();
+            let said = |uuid: &str, role: &str, text: &str| json!({"uuid": uuid, "role": role, "blocks": [{"type": "text", "text": text}]});
+            let entries = json!([
+                said("u0", "user", "調べて"),
+                said("a0", "assistant", &links),
+                said("u1", "user", "続けて"),
+                said("a1", "assistant", "終わりました。"),
+            ]);
+            let (root, cx) = session(&mut app, true, entries, json!([]));
+            if paged {
+                root.update(cx, |root, cx| {
+                    root.detail_mut().expect("the session is open").transcript_mut().turns =
+                        serde_json::from_value(json!([
+                            {"index": 0, "uuid": "u0", "prompt": "調べて", "endTs": "2026-12-13T03:10:00Z"},
+                            {"index": 2, "uuid": "u1", "prompt": "続けて", "endTs": "2026-12-13T03:40:00Z"}
+                        ]))
+                        .expect("turns");
+                    root.go_page(0, cx);
+                });
+                redraw(&root, cx);
+            }
+            assert_eq!(cx.debug_bounds("session-page").is_some(), paged);
+            root.update(cx, |root, _| {
+                let Screen::Connected(live) = &mut root.screen else {
+                    panic!("expected connected screen");
+                };
+                live.machines.list[0].connected = online;
+            });
+            redraw(&root, cx);
+            redraw(&root, cx);
+            assert_eq!(cx.debug_bounds("offline-note").is_some(), !online);
+            for _ in 0..50 {
+                tab_until(&root, cx, |at| at.starts_with("session:") && at.contains("-link-"));
+                redraw(&root, cx);
+                let id = stop_at(&root, cx);
+                let (link, _) = bounds_of(&root, cx, &id);
+                let top = cx.debug_bounds("conversation").expect("the conversation").top();
+                let over = (cx.debug_bounds("offline-note"))
+                    .or_else(|| cx.debug_bounds("composer-column"))
+                    .expect("the message box")
+                    .top();
+                assert!(
+                    link.top() >= top && link.bottom() <= over,
+                    "in pages: {paged}, online: {online}, {id}: {link:?} between {top:?} and {over:?}"
+                );
+            }
+        }
+    }
+
     // The conversation hidden behind a panel in its place, as gasho-web's on a phone: Tab does not go through it.
     #[gpui::test]
     fn tab_does_not_go_through_the_conversation_hidden_behind_a_panel_in_its_place(app: &mut TestAppContext) {
@@ -1663,6 +1572,9 @@ pub(super) mod session_tests {
         let donut = r#"{"component":"donut-chart","data":[{"label":"東","value":2},{"label":"西","value":1}]}"#;
         let text = format!("まとめです。\n\n```gasho-ui\n{tiles}\n```\n\n```gasho-ui\n{donut}\n```");
         let (root, cx) = session(app, true, reply(&text), json!([]));
+        // All of it in sight over the message box: scrolled, it has the button to the message over it too.
+        cx.simulate_resize(size(px(1400.), px(1600.)));
+        redraw(&root, cx);
         let gone = round_from_the_box(&root, cx, false);
         let keys: Vec<&str> = (gone.iter())
             .filter_map(|at| at.strip_prefix("session:")?.strip_suffix("-show-table"))
@@ -1798,75 +1710,5 @@ pub(super) mod session_tests {
         let ring: Hsla = alpha(RING(), 0x80).into();
         assert!(times > 0);
         assert_eq!((color, outline), (Some(ring), true));
-    }
-}
-
-#[cfg(all(test, target_os = "linux"))]
-mod presses_tests {
-    use std::cell::Cell;
-    use std::rc::Rc;
-
-    use gpui::{
-        Context, FocusHandle, KeyUpEvent, Keystroke, Modifiers, TestAppContext, VisualTestContext, Window, div,
-        prelude::*, px,
-    };
-
-    use super::{BUTTON_KEYS, LINK_KEYS, presses};
-
-    /// A control made by [`presses`], counting how many times it acts.
-    struct Pressed {
-        focus: FocusHandle,
-        keys: &'static [&'static str],
-        times: Rc<Cell<usize>>,
-    }
-
-    impl Render for Pressed {
-        fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
-            let times = self.times.clone();
-            let control = div().id("control").debug_selector(|| "control".into()).size(px(40.));
-            div()
-                .p_10()
-                .child(presses(control, &self.focus, self.keys, move |_, _| {
-                    times.set(times.get() + 1)
-                }))
-        }
-    }
-
-    fn press_and_let_go(cx: &mut VisualTestContext, key: &'static str) {
-        cx.simulate_keystrokes(key);
-        cx.simulate_event(KeyUpEvent {
-            keystroke: Keystroke::parse(key).unwrap(),
-        });
-        cx.run_until_parked();
-    }
-
-    // A `button` acts once as Enter or Space goes down, and not again as gpui clicks it as the key is let go; a link
-    // takes Enter alone. A click acts once. The controls of the settings and the conversation
-    // (`pressable` and `Stop::presses`) are made so.
-    #[gpui::test]
-    fn a_control_acts_once_by_each_key_it_takes_and_once_by_a_click(app: &mut TestAppContext) {
-        for (keys, by_space) in [(BUTTON_KEYS, 1), (LINK_KEYS, 0)] {
-            let times = Rc::new(Cell::new(0));
-            let (view, cx) = app.add_window_view(|_, cx| Pressed {
-                focus: cx.focus_handle(),
-                keys,
-                times: times.clone(),
-            });
-            cx.run_until_parked();
-            cx.update(|window, cx| {
-                window.activate_window();
-                let focus = view.read(cx).focus.clone();
-                window.focus(&focus, cx);
-            });
-            cx.run_until_parked();
-
-            press_and_let_go(cx, "enter");
-            assert_eq!(times.get(), 1, "Enter, {keys:?}");
-            press_and_let_go(cx, "space");
-            assert_eq!(times.get(), 1 + by_space, "Space, {keys:?}");
-            let at = cx.debug_bounds("control").expect("drawn").center();
-            cx.simulate_click(at, Modifiers::none());
-            assert_eq!(times.get(), 2 + by_space, "a click, {keys:?}");
-        }
     }
 }

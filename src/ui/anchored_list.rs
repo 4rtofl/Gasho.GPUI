@@ -110,6 +110,7 @@ pub(super) struct AnchoredList {
     scroll: ScrollHandle,
     rows: Vec<AnyElement>,
     look: Look,
+    priority: usize,
     on_out: Option<OnOut>,
 }
 
@@ -123,12 +124,20 @@ impl AnchoredList {
             scroll: scroll.clone(),
             rows,
             look: Look::AT_REST,
+            priority: 1,
             on_out: None,
         }
     }
 
     pub(super) fn look(mut self, look: Look) -> Self {
         self.look = look;
+        self
+    }
+
+    /// Where it is drawn among what is deferred, rather than with the popovers (1).
+    #[cfg(feature = "canary")]
+    pub(super) fn priority(mut self, priority: usize) -> Self {
+        self.priority = priority;
         self
     }
 
@@ -182,7 +191,8 @@ impl AnchoredList {
                     .track_scroll(&self.scroll)
                     .children(self.rows)
                     .scrollbars()
-                    .handle(&self.scroll),
+                    .handle(&self.scroll)
+                    .inside_corners(RADIUS, RADIUS, 1.),
             )
             .into_any_element()
     }
@@ -192,7 +202,7 @@ impl RenderOnce for AnchoredList {
     fn render(self, _: &mut Window, _: &mut App) -> impl IntoElement {
         canvas(
             move |button, window, cx| {
-                let (side, nearer) = (self.side, px(self.look.nearer));
+                let (side, nearer, priority) = (self.side, px(self.look.nearer), self.priority);
                 // In what is seen of the window, from whose corner its room is measured.
                 let seen = super::touch::visible(window);
                 let button = Bounds::new(button.origin - seen.origin, button.size);
@@ -212,7 +222,7 @@ impl RenderOnce for AnchoredList {
                 } else {
                     button.bottom() + GAP - nearer
                 };
-                window.defer_draw(list, point(room.left, top) + seen.origin, 1, None);
+                window.defer_draw(list, point(room.left, top) + seen.origin, priority, None);
             },
             |_, (), _, _| {},
         )
@@ -383,5 +393,16 @@ mod tests {
         cx.run_until_parked();
         let last = cx.debug_bounds("row-11").expect("the last row is drawn");
         assert!(last.bottom() <= list.bottom(), "{last:?} in {list:?}");
+    }
+
+    // 4rtofl/Gasho.Epic#1907.
+    #[test]
+    fn the_thumb_stays_inside_the_round_corners_of_the_list() {
+        use super::super::scrollbar::out_at_ends;
+
+        let mut app = TestAppContext::single();
+        let (list, _, cx) = opened(&mut app, Side::Roomier, LARGE, point(px(100.), px(800.)), 320., 12);
+        let out = out_at_ends(cx, "rows", list, RADIUS);
+        assert!(out.iter().all(|out| *out < 0.01), "{out:?}px out of {list:?}");
     }
 }

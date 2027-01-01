@@ -35,8 +35,8 @@ pub(super) fn comes_back(
 
 /// What is kept of the session `id` that may not have been sent, the oldest first.
 pub(super) fn kept(root: &Entity<Root>, id: &str, cx: &mut VisualTestContext) -> Vec<String> {
-    root.read_with(cx, |root, _| {
-        let list = root.unsent.get(&("m1".to_owned(), id.to_owned()));
+    root.read_with(cx, |root, cx| {
+        let list = root.composer.read(cx).unsent.get(&("m1".to_owned(), id.to_owned()));
         (list.into_iter().flatten()).map(|unsent| unsent.text.clone()).collect()
     })
 }
@@ -166,10 +166,10 @@ fn a_message_that_may_not_have_been_sent_is_the_session_s(app: &mut TestAppConte
     let (root, cx, sent) = embedding(app);
     let view = showing(&root, &sent, box_of("s1"), cx);
     sends(&root, &view, &sent, "view から", cx);
-    root.update(cx, |root, _| {
+    root.update(cx, |root, cx| {
         let mut sending = Sending::for_test(("m1", "s1"), "r1", "画面から");
         sending.at += 1000.;
-        root.sending_inputs.push(sending);
+        root.composer.as_mut(cx).sending_inputs.push(sending);
     });
     loses(&root, cx);
     assert_eq!(kept(&root, "s1", cx), ["view から", "画面から"]);
@@ -178,7 +178,7 @@ fn a_message_that_may_not_have_been_sent_is_the_session_s(app: &mut TestAppConte
     root.update_in(cx, |root, window, cx| root.put_back_unsent(window, cx));
     redraw(&root, cx);
     redraw(&root, cx);
-    let own = root.read_with(cx, |root, cx| root.inputs[INPUT].read(cx).text().to_owned());
+    let own = root.read_with(cx, |root, cx| root.message_box(cx).read(cx).text().to_owned());
     assert_eq!((own.as_str(), typed(&view, cx).as_str()), ("view から", ""));
     assert_eq!(told(&view, cx), Some((1, true)));
 }
@@ -293,7 +293,7 @@ fn a_message_that_may_not_have_been_sent_goes_on_as_its_session_is_cleared() {
 fn the_files_of_a_message_put_back_in_a_view_stay_for_the_session_s_box(app: &mut TestAppContext) {
     let (root, cx, sent) = embedding(app);
     let view = showing(&root, &sent, box_of("s1"), cx);
-    root.update(cx, |root, _| {
+    root.update(cx, |root, cx| {
         let mut sending = Sending::for_test(("m1", "s1"), "r1", "見て");
         let file = IncomingFile {
             name: "a.txt".into(),
@@ -304,7 +304,7 @@ fn the_files_of_a_message_put_back_in_a_view_stay_for_the_session_s_box(app: &mu
         let mut files = AttachmentQueue::default();
         files.add_incoming(vec![file], vec![], false);
         sending.attachments = files;
-        root.sending_inputs.push(sending);
+        root.composer.as_mut(cx).sending_inputs.push(sending);
     });
     loses(&root, cx);
     presses(&root, &view, "putback", cx);
@@ -312,8 +312,10 @@ fn the_files_of_a_message_put_back_in_a_view_stay_for_the_session_s_box(app: &mu
     assert_eq!(told(&view, cx), Some((1, false)));
     presses(&root, &view, "putback", cx);
     assert_eq!(typed(&view, cx), "見て", "there is no text left to put back");
-    let files = root.read_with(cx, |root, _| {
-        root.unsent[&("m1".to_owned(), "s1".to_owned())][0].attachments.names()
+    let files = root.read_with(cx, |root, cx| {
+        root.composer.read(cx).unsent[&("m1".to_owned(), "s1".to_owned())][0]
+            .attachments
+            .names()
     });
     assert_eq!(files, ["a.txt"]);
 }

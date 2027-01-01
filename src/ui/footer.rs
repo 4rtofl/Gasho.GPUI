@@ -8,11 +8,14 @@
 //! second line, which its height keeps out of sight.
 
 use crate::ui::theme::{AMBER, AMBER_400, RED_400, alpha, rgb};
+use std::borrow::Cow;
+
+use gasho_gpui::i18n::{self, grouped};
 use gasho_gpui::state::{ANTIGRAVITY, CLAUDE, MachineInfo, MachineMemory, MachineUsage, SessionInfo};
 use gasho_gpui::usage::{
-    LimitRow, LimitSource, LimitsView, Tone, agy_model_name, antigravity_rows, clamp_percent, codex_plan_name,
-    footer_rows, latest_reported, limits_view, memory_amount, memory_percent, memory_tone, now_ms, on_claude_plan,
-    relative_time, reset_label, session_limit_rows, short_reset, short_tokens, tone,
+    LimitRow, LimitSource, LimitsView, Tone, agy_model_name, antigravity_rows, clamp_percent, footer_rows,
+    latest_reported, limits_view, memory_amount, memory_percent, memory_tone, now_ms, on_claude_plan, relative_time,
+    reset_label, session_limit_rows, short_reset, short_tokens, tone,
 };
 use gpui::{
     AnyElement, Context, FontWeight, LineCap, PathBuilder, PathStyle, StrokeOptions, canvas, deferred, div, point,
@@ -48,11 +51,13 @@ pub struct Room {
 }
 
 /// What the footer is drawn for.
-pub struct FooterView {
+pub struct FooterView<'a> {
     pub popover: Option<Popover>,
     /// The window is narrow: the footer is a phone's (gasho-web's below `DESKTOP`).
     pub phone: bool,
     pub room: Room,
+    /// This device's name, as it is signed in.
+    pub device: &'a str,
 }
 
 /// The footer's height, and its words' size (`h-7 text-[11.5px]`, a phone's `h-9 text-[13px]`).
@@ -171,11 +176,15 @@ fn dot(connected: bool) -> impl IntoElement {
 
 /// "接続中 · この端末", as the footer and a phone's details say it.
 fn connection_text(connected: bool, device: &str) -> String {
-    let state = if connected { "接続中" } else { "再接続中…" };
-    if device.is_empty() {
-        state.to_owned()
+    let state = i18n::text(if connected {
+        "common-connected"
     } else {
-        format!("{state} · {device}")
+        "usage-reconnecting"
+    });
+    if device.is_empty() {
+        state.into()
+    } else {
+        i18n::in_a_row([&state, device])
     }
 }
 
@@ -189,8 +198,6 @@ fn known_usage<'a>(live: &'a Live, machine: &MachineInfo, session: &SessionInfo)
 /// model's group, as `agy usage` told them of its account (4rtofl/Gasho.Epic#1053).
 pub(super) struct Limits<'a> {
     claude: bool,
-    /// When gasho-daemon read Antigravity's, in a session of Antigravity whose account's are read.
-    agy_at: Option<f64>,
     known: Option<&'a MachineUsage>,
     view: Option<LimitsView>,
     pub(super) rows: Vec<LimitRow>,
@@ -205,7 +212,6 @@ impl<'a> Limits<'a> {
             let read = known.and_then(|k| k.antigravity.as_ref());
             return Self {
                 claude: false,
-                agy_at: read.map(|r| r.at),
                 known,
                 view: None,
                 rows: antigravity_rows(read, agy_model_name(machine, session)),
@@ -216,7 +222,6 @@ impl<'a> Limits<'a> {
         let read = known.and_then(|k| k.usage.as_ref());
         Self {
             claude,
-            agy_at: None,
             known,
             view: claude
                 .then(|| limits_view(read, latest_reported(machine, session)))
@@ -230,15 +235,14 @@ pub fn render(
     live: &Live,
     machine: &MachineInfo,
     session: &SessionInfo,
-    view: &FooterView,
+    view: &FooterView<'_>,
     cx: &Context<Root>,
 ) -> impl IntoElement + use<> {
     let now = now_ms();
     let phone = view.phone;
     let wide = |from: f32| !phone && view.room.width >= from;
-    let open = view.popover == Some(Popover::Usage);
     let connected = matches!(live.link, Link::Online);
-    let device = live.connected.me.name.clone();
+    let device = view.device.to_owned();
     let memory = machine
         .connected
         .then(|| live.machines.memory.get(&machine.id))
@@ -255,7 +259,7 @@ pub fn render(
             .px(px(6.))
             .when(!first, |b| b.border_l_1().border_color(divider()))
     };
-    let opener = |id: &'static str| {
+    let opener = |id: &'static str, target: Popover| {
         div()
             .id(id)
             .debug_selector(move || id.into())
@@ -270,8 +274,8 @@ pub fn render(
             .rounded(px(4.))
             .cursor_pointer()
             .hover_now(|b| b.bg(SURFACE_HOVER()).text_color(FOREGROUND()))
-            .when(open, |b| b.text_color(FOREGROUND()))
-            .on_click(cx.listener(|this, _, _, cx| this.toggle_popover(Popover::Usage, cx)))
+            .when(view.popover == Some(target), |b| b.text_color(FOREGROUND()))
+            .on_click(cx.listener(move |this, _, _, cx| this.toggle_popover(target, cx)))
     };
     let limit_items: Vec<AnyElement> = shown
         .iter()
@@ -325,13 +329,16 @@ pub fn render(
         .text_color(MUTED_FG())
         .map(|b| {
             if phone {
-                let mut memory_item = opener("footer-memory").child(dot(connected)).child("MEM");
+                let mut memory_item = opener("footer-memory", Popover::Memory)
+                    .child(dot(connected))
+                    .child("MEM");
                 memory_item = match memory {
                     Some(memory) => {
                         let percent = memory_percent(memory);
                         memory_item.child(percent_text(percent, tone_text(memory_tone(percent))))
                     }
-                    None => memory_item.child(if machine.connected { "–" } else { "オフライン" }),
+                    None if machine.connected => memory_item.child("–"),
+                    None => memory_item.child(i18n::text("common-offline")),
                 };
                 b.child(item(true).child(memory_item))
             } else {
@@ -343,11 +350,11 @@ pub fn render(
                             .flex()
                             .items_center()
                             .gap(px(6.))
-                            .tooltip(tooltip::text(if connected {
-                                "Gasho サーバーに接続中"
+                            .tooltip(tooltip::text(i18n::text(if connected {
+                                "usage-connected-tip"
                             } else {
-                                "Gasho サーバーに再接続しています"
-                            }))
+                                "usage-reconnecting-tip"
+                            })))
                             .child(dot(connected))
                             .child(
                                 div()
@@ -373,9 +380,9 @@ pub fn render(
                     let percent = clamp_percent(context.percent);
                     b.child(
                         item(false).child(
-                            opener("footer-context")
+                            opener("footer-context", Popover::Context)
                                 .child(ring(percent))
-                                .when(!phone, |b| b.child("コンテキスト"))
+                                .when(!phone, |b| b.child(i18n::text("usage-context")))
                                 .child(percent_text(percent, tone_text(tone(context.percent))))
                                 .when(wide(TOKENS_FROM), |b| {
                                     b.child(div().debug_selector(|| "footer-tokens".into()).child(format!(
@@ -398,7 +405,7 @@ pub fn render(
                             .border_color(divider())
                             .px(px(6.))
                             .child(
-                                opener("footer-limits").child(
+                                opener("footer-limits", Popover::Usage).child(
                                     div()
                                         .h_full()
                                         .min_w_0()
@@ -424,18 +431,18 @@ pub fn render(
                     )
                 }),
         )
-        .when(open, |b| {
-            b.child(render_details(live, machine, session, &limits, view, now, cx))
+        .when(view.popover.is_some_and(Popover::is_footer), |b| {
+            b.children(render_details(live, machine, session, &limits, view, now, cx))
         })
 }
 
 /// The working server's memory as the home screen's tile shows it: the share and the amount (`amount`), the level by
 /// color. An offline server shows no old value, and one whose gasho-daemon does not tell its memory says so.
 fn memory_item(machine: &MachineInfo, memory: Option<&MachineMemory>, amount: bool) -> impl IntoElement + use<> {
-    let name = div()
-        .max_w(px(160.))
-        .truncate()
-        .child(format!("{} メモリ", machine.name));
+    let name = div().max_w(px(160.)).truncate().child(i18n::text_with(
+        "usage-machine-memory",
+        [("machine", machine.name.as_str().into())],
+    ));
     let item = div().flex().items_center().gap(px(6.)).child(name);
     match memory {
         Some(memory) => {
@@ -451,11 +458,11 @@ fn memory_item(machine: &MachineInfo, memory: Option<&MachineMemory>, amount: bo
                     )
                 })
         }
-        None => item.child(if machine.connected {
-            "未対応"
+        None => item.child(i18n::text(if machine.connected {
+            "usage-memory-unsupported"
         } else {
-            "オフライン"
-        }),
+            "common-offline"
+        })),
     }
 }
 
@@ -490,6 +497,11 @@ pub(super) fn small(text: impl Into<gpui::SharedString>) -> gpui::Div {
     div().tw_text_xs().text_color(MUTED_FG()).child(text.into())
 }
 
+/// Where values are from, the text `id`, and how long before `now` they were told: at `at`.
+fn told(id: &str, at: f64, now: f64) -> String {
+    i18n::text_with(id, [("when", relative_time(at, now).into())])
+}
+
 /// One limit: its share, and when it starts again; dimmed, without its share, once it has.
 fn render_limit(row: &LimitRow, now: f64) -> AnyElement {
     let percent = row.shown_percent(now);
@@ -511,7 +523,7 @@ fn render_limit(row: &LimitRow, now: f64) -> AnyElement {
 /// What the details say of the limits of the Claude.ai plan, besides them (gasho-web's `UsageDetails`): a note while
 /// there are none to show or the models' are missing, and why they could not be read.
 struct Notes {
-    note: Option<&'static str>,
+    note: Option<Cow<'static, str>>,
     problem: Option<String>,
     /// Reading them again can help: the last read failed.
     reread: bool,
@@ -523,7 +535,7 @@ impl Notes {
         let outdated = machine.connected && !machine.can_read_usage;
         let error = known.and_then(|k| k.error.clone());
         let mut problem = if outdated {
-            Some("この working server の gasho-daemon は古いため、モデルごとの週の上限を読めません。".to_owned())
+            Some(i18n::text("usage-models-outdated").into())
         } else {
             error.clone()
         };
@@ -537,19 +549,17 @@ impl Notes {
         let models_note = if has_usage || problem.is_some() {
             None
         } else if known.and_then(|k| k.usage.as_ref()).is_some_and(|u| !u.available) {
-            Some("この working server の Claude Code のログインでは、モデルごとの週の上限を読めません。")
+            Some("usage-models-by-login")
         } else if reading {
-            Some("モデルごとの週の上限を読んでいます…")
+            Some("usage-reading-models")
         } else {
             None
         };
         let note = match view {
             None if problem.is_some() => None,
-            None if reading => Some("使用量の上限を読んでいます…"),
-            None => Some("使用量の上限は、Claude.ai のプランで使っているとき、最初の返答のあとに出ます。"),
-            Some(LimitsView::NoPlan) => Some(
-                "この working server の Claude Code は Claude.ai のプランで使っていないので、使用量の上限はありません。",
-            ),
+            None if reading => Some("usage-reading"),
+            None => Some("usage-none-yet"),
+            Some(LimitsView::NoPlan) => Some("usage-no-plan"),
             Some(LimitsView::Shown { .. }) => models_note,
         };
         if let Some(problem) = &mut problem
@@ -557,102 +567,118 @@ impl Notes {
             && !has_usage
             && !outdated
         {
-            problem.push_str(" モデルごとの週の上限は出せません。");
+            *problem = i18n::text_with("usage-models-not-shown", [("problem", problem.as_str().into())]);
         }
         Self {
-            note,
+            note: note.map(i18n::text),
             problem,
             reread: error.is_some() && !outdated && machine.connected,
         }
     }
 }
 
-/// The details: the context window and the plan's limits, as the usage plugin's popover showed them, over the
-/// footer's right end; on a phone, over its middle, with the connection and the memory, which its footer shows only
-/// by a dot and a share.
+/// The details for the footer item that was opened: connection and memory on a phone (`Popover::Memory`), the context
+/// window (`Popover::Context`), or the plan's limits (`Popover::Usage`), over the footer's right end (or over its
+/// middle on a phone).
 fn render_details(
     live: &Live,
     machine: &MachineInfo,
     session: &SessionInfo,
     limits: &Limits,
-    view: &FooterView,
+    view: &FooterView<'_>,
     now: f64,
     cx: &Context<Root>,
-) -> impl IntoElement + use<> {
+) -> Option<impl IntoElement + use<>> {
+    let open = view.popover?;
     let phone = view.phone;
-    let connected = matches!(live.link, Link::Online);
-    let memory = machine
-        .connected
-        .then(|| live.machines.memory.get(&machine.id))
-        .flatten()
-        .filter(|_| phone);
-    let section = |divided: bool| {
-        div()
-            .flex()
-            .flex_col()
-            .gap(px(6.))
-            .when(divided, |b| b.pt_3().border_t_1().border_color(border()))
-    };
-    let connection = phone.then(|| {
-        div()
-            .flex()
-            .items_center()
-            .gap(px(6.))
-            .tw_text_xs()
-            .text_color(MUTED_FG())
-            .child(dot(connected))
-            .child(connection_text(connected, &live.connected.me.name))
-    });
-    let memory_part = memory.map(|memory| {
-        let percent = memory_percent(memory);
-        section(false)
-            .debug_selector(|| "usage-memory".into())
-            .child(heading(
-                format!("{} のメモリ", machine.name),
-                Some(percent),
-                tone_text(memory_tone(percent)),
-            ))
-            .child(small(memory_amount(memory)))
-    });
-    let context_part = session.context.as_ref().map(|context| {
-        let percent = clamp_percent(context.percent);
-        section(memory.is_some())
-            .child(heading("コンテキスト".into(), Some(percent), FOREGROUND()))
-            .child(meter(percent, tone_bar(tone(context.percent))))
-            .child(small(format!(
-                "{} / {} トークン",
-                group_digits(context.used),
-                group_digits(context.size)
-            )))
-            .child(small(format!("最後の返答の時点（{}）", relative_time(context.at, now))))
-    });
-    let divided = session.context.is_some() || memory.is_some();
-    let offline =
-        (!machine.connected).then(|| small("working server がオフラインです。最後に受け取った値を出しています。"));
-    let limits_part = if limits.claude {
-        Some(claude_limits(machine, limits, divided, now, cx).into_any_element())
-    } else if let Some(at) = limits.agy_at.filter(|_| !limits.rows.is_empty()) {
-        Some(
-            section(divided)
-                .gap_2()
-                .children(limits.rows.iter().map(|row| render_limit(row, now)))
-                .child(small(format!("agy usage から読んだ値（{}）", relative_time(at, now))))
-                .into_any_element(),
-        )
-    } else {
-        let codex = session.codex_limits.as_ref().filter(|_| !limits.rows.is_empty());
-        codex.map(|codex| {
-            let plan = codex_plan_name(codex.plan.as_deref());
-            section(divided)
-                .gap_2()
-                .children(limits.rows.iter().map(|row| render_limit(row, now)))
-                .child(small(format!(
-                    "Codex{}から受け取った値（{}）",
-                    plan.map_or_else(String::new, |p| format!("（{p} プラン）")),
-                    relative_time(codex.at, now)
-                )))
-                .into_any_element()
-        })
+    let body: Vec<AnyElement> = match open {
+        Popover::Memory => {
+            let connected = matches!(live.link, Link::Online);
+            let mut items = vec![
+                div()
+                    .debug_selector(|| "usage-connection".into())
+                    .flex()
+                    .items_center()
+                    .gap(px(6.))
+                    .tw_text_xs()
+                    .text_color(MUTED_FG())
+                    .child(dot(connected))
+                    .child(connection_text(connected, view.device))
+                    .into_any_element(),
+            ];
+            let memory = machine
+                .connected
+                .then(|| live.machines.memory.get(&machine.id))
+                .flatten();
+            if let Some(memory) = memory {
+                let percent = memory_percent(memory);
+                items.push(
+                    div()
+                        .debug_selector(|| "usage-memory".into())
+                        .flex()
+                        .flex_col()
+                        .gap(px(6.))
+                        .child(heading(
+                            i18n::text_with("usage-memory-of", [("machine", machine.name.as_str().into())]),
+                            Some(percent),
+                            tone_text(memory_tone(percent)),
+                        ))
+                        .child(small(memory_amount(memory)))
+                        .into_any_element(),
+                );
+            }
+            items
+        }
+        Popover::Context => {
+            let context = session.context.as_ref()?;
+            let percent = clamp_percent(context.percent);
+            vec![
+                div()
+                    .debug_selector(|| "usage-context".into())
+                    .flex()
+                    .flex_col()
+                    .gap(px(6.))
+                    .child(heading(i18n::text("usage-context").into(), Some(percent), FOREGROUND()))
+                    .child(meter(percent, tone_bar(tone(context.percent))))
+                    .child(small(i18n::text_with(
+                        "usage-context-tokens",
+                        [
+                            ("used", grouped(context.used).into()),
+                            ("size", grouped(context.size).into()),
+                        ],
+                    )))
+                    .child(
+                        small(told("usage-from-reply", context.at, now))
+                            .debug_selector(|| "usage-context-source".into()),
+                    )
+                    .into_any_element(),
+            ]
+        }
+        Popover::Usage => {
+            let mut items = Vec::new();
+            if limits.claude {
+                items.push(claude_limits(machine, limits, now, cx).into_any_element());
+            } else {
+                if !limits.rows.is_empty() {
+                    items.push(
+                        div()
+                            .flex()
+                            .flex_col()
+                            .gap_2()
+                            .children(limits.rows.iter().map(|row| render_limit(row, now)))
+                            .into_any_element(),
+                    );
+                }
+                if !machine.connected {
+                    items.push(small(i18n::text("usage-offline")).into_any_element());
+                }
+            }
+            if items.is_empty() {
+                return None;
+            }
+            items
+        }
+        _ => return None,
     };
     let bottom = line(phone).0 + DETAILS_OFFSET;
     let panel = div()
@@ -677,63 +703,40 @@ fn render_details(
         .text_color(FOREGROUND())
         .occlude()
         .on_mouse_down_out(cx.listener(|this, _, _, cx| this.dismiss_popover(cx)))
-        .children(connection)
-        .children(memory_part)
-        .children(context_part)
-        .children(limits_part)
-        // The Claude.ai plan's section says it under its notes.
-        .when(!limits.claude, |b| b.children(offline));
+        .children(body);
     let bottom = px(bottom);
-    deferred(if phone {
-        div()
-            .absolute()
-            .bottom(bottom)
-            .left_0()
-            .right_0()
-            .flex()
-            .justify_center()
-            .child(panel)
-    } else {
-        div()
-            .absolute()
-            .bottom(bottom)
-            .right(px(if view.room.at_edge { DETAILS_MARGIN } else { 0. }))
-            .child(panel)
-    })
-    .with_priority(1)
+    Some(
+        deferred(if phone {
+            div()
+                .absolute()
+                .bottom(bottom)
+                .left_0()
+                .right_0()
+                .flex()
+                .justify_center()
+                .child(panel)
+        } else {
+            div()
+                .absolute()
+                .bottom(bottom)
+                .right(px(if view.room.at_edge { DETAILS_MARGIN } else { 0. }))
+                .child(panel)
+        })
+        .with_priority(1),
+    )
 }
 
-/// The limits of the Claude.ai plan in the details: those of the latest values with where they come from, then those
-/// read before them with when, and what keeps any from showing.
-fn claude_limits(
-    machine: &MachineInfo,
-    limits: &Limits,
-    divided: bool,
-    now: f64,
-    cx: &Context<Root>,
-) -> impl IntoElement + use<> {
+/// The limits of the Claude.ai plan in the details: the latest values, then those read before them, and what keeps any
+/// from showing.
+fn claude_limits(machine: &MachineInfo, limits: &Limits, now: f64, cx: &Context<Root>) -> impl IntoElement + use<> {
     let reading = limits.known.is_some_and(|k| k.reading);
     let notes = Notes::of(machine, limits.known, limits.view.as_ref());
     let (latest, older): (Vec<_>, Vec<_>) = limits.rows.iter().partition(|r| r.at.is_none());
-    let source = match &limits.view {
-        Some(LimitsView::Shown { source, at, .. }) => Some(match source {
-            LimitSource::Usage => format!("Claude.ai から読んだ値（{}）", relative_time(*at, now)),
-            LimitSource::StatusLine => format!("最後の返答の時点（{}）", relative_time(*at, now)),
-        }),
-        _ => None,
-    };
-    let older_at = older.first().and_then(|r| r.at);
     div()
         .flex()
         .flex_col()
         .gap_2()
-        .when(divided, |b| b.pt_3().border_t_1().border_color(border()))
-        .children(latest.into_iter().map(|row| render_limit(row, now)))
-        .when(older.len() < limits.rows.len() || older.is_empty(), |b| {
-            b.children(source.map(small))
-        })
-        .children(older.into_iter().map(|row| render_limit(row, now)))
-        .children(older_at.map(|at| small(format!("Claude.ai から読んだ値（{}）", relative_time(at, now)))))
+        .children(latest.into_iter().chain(older).map(|row| render_limit(row, now)))
         .children(notes.note.map(small))
         .when_some(notes.problem, |b, problem| {
             b.child(
@@ -742,7 +745,7 @@ fn claude_limits(
                     .items_start()
                     .justify_between()
                     .gap_2()
-                    .child(div().tw_text_xs().text_color(rgb(AMBER_400)).child(problem))
+                    .child(div().min_w_0().tw_text_xs().text_color(rgb(AMBER_400)).child(problem))
                     .when(notes.reread, |b| {
                         b.child(
                             div()
@@ -772,29 +775,12 @@ fn claude_limits(
                                     b.cursor_pointer()
                                         .on_click(cx.listener(|this, _, _, cx| this.reread_usage(cx)))
                                 })
-                                .child("読み直す"),
+                                .child(i18n::text("usage-read-again")),
                         )
                     }),
             )
         })
-        .when(!machine.connected, |b| {
-            b.child(small(
-                "working server がオフラインです。最後に受け取った値を出しています。",
-            ))
-        })
-}
-
-/// "64,000".
-fn group_digits(n: u64) -> String {
-    let digits = n.to_string();
-    let mut out = String::new();
-    for (i, c) in digits.chars().enumerate() {
-        if i > 0 && (digits.len() - i).is_multiple_of(3) {
-            out.push(',');
-        }
-        out.push(c);
-    }
-    out
+        .when(!machine.connected, |b| b.child(small(i18n::text("usage-offline"))))
 }
 
 #[cfg(test)]
@@ -831,7 +817,7 @@ mod notes_tests {
         let m = machine(true, true);
         let none = Notes::of(&m, None, None);
         assert_eq!(
-            none.note,
+            none.note.as_deref(),
             Some("使用量の上限は、Claude.ai のプランで使っているとき、最初の返答のあとに出ます。")
         );
         assert_eq!((none.problem, none.reread), (None, false));
@@ -840,15 +826,15 @@ mod notes_tests {
             ..MachineUsage::default()
         };
         assert_eq!(
-            Notes::of(&m, Some(&reading), None).note,
+            Notes::of(&m, Some(&reading), None).note.as_deref(),
             Some("使用量の上限を読んでいます…")
         );
         assert_eq!(
-            Notes::of(&m, Some(&reading), reported().as_ref()).note,
+            Notes::of(&m, Some(&reading), reported().as_ref()).note.as_deref(),
             Some("モデルごとの週の上限を読んでいます…")
         );
         assert_eq!(
-            Notes::of(&m, None, Some(&LimitsView::NoPlan)).note,
+            Notes::of(&m, None, Some(&LimitsView::NoPlan)).note.as_deref(),
             Some(
                 "この working server の Claude Code は Claude.ai のプランで使っていないので、使用量の上限はありません。"
             )
@@ -858,7 +844,7 @@ mod notes_tests {
             ..MachineUsage::default()
         };
         assert_eq!(
-            Notes::of(&m, Some(&unavailable), reported().as_ref()).note,
+            Notes::of(&m, Some(&unavailable), reported().as_ref()).note.as_deref(),
             Some("この working server の Claude Code のログインでは、モデルごとの週の上限を読めません。")
         );
         // What was read from Claude.ai has the models' limits.
@@ -905,7 +891,7 @@ mod footer_tests {
     use std::time::Duration;
 
     use gasho_gpui::state::MachineMemory;
-    use gpui::{Bounds, Entity, Pixels, TestAppContext, VisualTestContext, size};
+    use gpui::{Bounds, Entity, Modifiers, Pixels, TestAppContext, VisualTestContext, size};
     use serde_json::{Value, json};
 
     use super::super::parts::window_for_test;
@@ -993,6 +979,13 @@ mod footer_tests {
         cx.debug_bounds(selector)
     }
 
+    /// Clicks the center of `selector` and waits for the window to settle.
+    fn click(root: &Entity<Root>, selector: &'static str, cx: &mut VisualTestContext) {
+        let at = bounds(root, selector, cx).unwrap_or_else(|| panic!("{selector} is drawn"));
+        cx.simulate_click(at.center(), Modifiers::none());
+        cx.run_until_parked();
+    }
+
     // gasho-web's container queries on the footer: the context's tokens from 896px (`@4xl`), the memory's amount from
     // 1024px (`@5xl`), when the limits start again from 1152px (`@6xl`). The footer is the window less the sidebar.
     #[test]
@@ -1077,7 +1070,7 @@ mod footer_tests {
     }
 
     // gasho-web's phone footer (below `DESKTOP`, 768px): h-9, the memory's share in place of the connection and the
-    // memory, opening the details, which show them over the footer's middle.
+    // memory, opening the connection and memory details over the footer's middle.
     #[test]
     fn a_phone_s_footer_opens_the_details_with_the_memory() {
         let mut app = TestAppContext::single();
@@ -1086,11 +1079,12 @@ mod footer_tests {
         assert_eq!(footer.size.height, px(36.), "h-9");
         assert!(cx.debug_bounds("footer-connection").is_none());
         assert!(cx.debug_bounds("footer-memory").is_some());
-        root.update(cx, |root, cx| root.toggle_popover(Popover::Usage, cx));
+        click(&root, "footer-memory", cx);
         let details = bounds(&root, "usage-details", cx).expect("the details open");
         assert_eq!(details.size.width, px(320.));
         assert_eq!(details.left() - footer.left(), footer.right() - details.right());
         assert_eq!(details.bottom(), footer.top() - px(6.));
+        assert!(cx.debug_bounds("usage-connection").is_some());
         assert!(cx.debug_bounds("usage-memory").is_some());
     }
 
@@ -1278,5 +1272,158 @@ mod footer_tests {
         let mut app = TestAppContext::single();
         let (root, cx) = window(&mut app, 1200., json!({}), json!({}));
         root.read_with(cx, |root, _| assert!(root.usage_tick.is_some()));
+    }
+
+    // 4rtofl/Gasho.GPUI#1156 (1): Antigravity, Claude.ai and Codex usage limit details show no source/age line.
+    #[test]
+    fn usage_details_omit_source_lines_for_all_agents() {
+        // The panel has p_3() (12px) and border_1() (1px), so the last limit sits 13px above its bottom when no
+        // source/age line follows it.
+        let assert_no_trailing_line = |root: &Entity<Root>, last_limit: &'static str, cx: &mut VisualTestContext| {
+            let details = bounds(root, "usage-details", cx).expect("the details open");
+            let last = cx
+                .debug_bounds(last_limit)
+                .unwrap_or_else(|| panic!("{last_limit} is drawn"));
+            let pad = details.bottom() - last.bottom();
+            assert!(
+                (pad - px(13.)).abs() <= px(1.),
+                "{last_limit}: expected 13px bottom padding without source line, got {pad:?}"
+            );
+        };
+
+        // Antigravity
+        let mut app = TestAppContext::single();
+        let (root, cx) = agy_window(&mut app, agy_usage());
+        click(&root, "footer-limits", cx);
+        assert_no_trailing_line(&root, "usage-limit-週の上限（Gemini Models）", cx);
+
+        // Claude.ai (read from Claude.ai)
+        let mut app = TestAppContext::single();
+        let (root, cx) = window(&mut app, 1200., json!({}), usage());
+        click(&root, "footer-limits", cx);
+        assert_no_trailing_line(&root, "usage-limit-週の上限（Haiku）", cx);
+
+        // Claude.ai (newer status-line limit followed by older model limits read from Claude.ai)
+        let mut app = TestAppContext::single();
+        let status_line = json!({"limits": {"at": 2_000, "fiveHour": {"percent": 20, "resetsAt": FAR}}});
+        let older_usage = json!({"usage": {
+            "at": 1_000, "available": true,
+            "fiveHour": {"percent": 10, "resetsAt": FAR},
+            "models": [{"name": "Opus", "percent": 9, "resetsAt": FAR}],
+        }});
+        let (root, cx) = window(&mut app, 1200., status_line, older_usage);
+        click(&root, "footer-limits", cx);
+        assert_no_trailing_line(&root, "usage-limit-週の上限（Opus）", cx);
+        let latest = cx.debug_bounds("usage-limit-5時間の上限").expect("latest limit");
+        let older = cx.debug_bounds("usage-limit-週の上限（Opus）").expect("older limit");
+        let gap = older.top() - latest.bottom();
+        assert!(
+            (gap - px(8.)).abs() <= px(1.),
+            "expected gap_2 (8px) without source line between latest and older limits, got {gap:?}"
+        );
+
+        // Codex (both with and without a plan name)
+        for plan in [json!("plus"), Value::Null] {
+            let mut app = TestAppContext::single();
+            let session = json!({
+                "agent": "codex",
+                "codexLimits": {
+                    "at": 0,
+                    "plan": plan,
+                    "primary": {"percent": 20, "minutes": 300, "resetsAt": FAR},
+                    "secondary": {"percent": 40, "minutes": 10080, "resetsAt": FAR},
+                },
+            });
+            let (root, cx) = window(&mut app, 1200., session, json!({}));
+            click(&root, "footer-limits", cx);
+            assert_no_trailing_line(&root, "usage-limit-週の上限", cx);
+        }
+    }
+
+    // 4rtofl/Gasho.GPUI#1156 (2): clicking the footer's limits opens only the limits details.
+    #[test]
+    fn clicking_footer_limits_shows_only_limits_details() {
+        let mut app = TestAppContext::single();
+        let (root, cx) = window(&mut app, 1200., json!({}), usage());
+        click(&root, "footer-limits", cx);
+        assert!(bounds(&root, "usage-details", cx).is_some());
+        assert!(cx.debug_bounds("usage-limit-5時間の上限").is_some());
+        assert!(cx.debug_bounds("usage-context").is_none());
+        assert!(cx.debug_bounds("usage-memory").is_none());
+        assert!(cx.debug_bounds("usage-connection").is_none());
+    }
+
+    // 4rtofl/Gasho.GPUI#1156 (3): clicking the footer's context opens only the context details, keeping its timestamp.
+    #[test]
+    fn clicking_footer_context_shows_only_context_details() {
+        let mut app = TestAppContext::single();
+        let (root, cx) = window(&mut app, 1200., json!({}), usage());
+        click(&root, "footer-context", cx);
+        assert!(bounds(&root, "usage-details", cx).is_some());
+        assert!(cx.debug_bounds("usage-context").is_some());
+        assert!(cx.debug_bounds("usage-context-source").is_some());
+        assert!(cx.debug_bounds("usage-limit-5時間の上限").is_none());
+        assert!(cx.debug_bounds("usage-memory").is_none());
+        assert!(cx.debug_bounds("usage-connection").is_none());
+    }
+
+    // 4rtofl/Gasho.GPUI#1156 (4): clicking another footer item switches details, and clicking the same item closes it.
+    #[test]
+    fn footer_details_switch_between_items_and_toggle_off_on_second_click() {
+        let mut app = TestAppContext::single();
+        let (root, cx) = window(&mut app, 1200., json!({}), usage());
+
+        click(&root, "footer-limits", cx);
+        assert!(bounds(&root, "usage-details", cx).is_some());
+        assert!(cx.debug_bounds("usage-limit-5時間の上限").is_some());
+        assert!(cx.debug_bounds("usage-context").is_none());
+
+        click(&root, "footer-context", cx);
+        assert!(bounds(&root, "usage-details", cx).is_some());
+        assert!(cx.debug_bounds("usage-context").is_some());
+        assert!(cx.debug_bounds("usage-limit-5時間の上限").is_none());
+
+        click(&root, "footer-limits", cx);
+        assert!(bounds(&root, "usage-details", cx).is_some());
+        assert!(cx.debug_bounds("usage-limit-5時間の上限").is_some());
+        assert!(cx.debug_bounds("usage-context").is_none());
+
+        click(&root, "footer-limits", cx);
+        assert!(bounds(&root, "usage-details", cx).is_none());
+
+        click(&root, "footer-context", cx);
+        assert!(bounds(&root, "usage-details", cx).is_some());
+        click(&root, "footer-context", cx);
+        assert!(bounds(&root, "usage-details", cx).is_none());
+    }
+
+    // 4rtofl/Gasho.GPUI#1156 (5): on a phone, clicking MEM opens only connection and memory details.
+    #[test]
+    fn clicking_phone_footer_memory_shows_only_connection_and_memory() {
+        let mut app = TestAppContext::single();
+        let (root, cx) = window(&mut app, 600., json!({}), usage());
+
+        click(&root, "footer-memory", cx);
+        assert!(bounds(&root, "usage-details", cx).is_some());
+        assert!(cx.debug_bounds("usage-connection").is_some());
+        assert!(cx.debug_bounds("usage-memory").is_some());
+        assert!(cx.debug_bounds("usage-context").is_none());
+        assert!(cx.debug_bounds("usage-limit-5時間の上限").is_none());
+
+        click(&root, "footer-context", cx);
+        assert!(bounds(&root, "usage-details", cx).is_some());
+        assert!(cx.debug_bounds("usage-context").is_some());
+        assert!(cx.debug_bounds("usage-memory").is_none());
+        assert!(cx.debug_bounds("usage-connection").is_none());
+        assert!(cx.debug_bounds("usage-limit-5時間の上限").is_none());
+
+        click(&root, "footer-memory", cx);
+        assert!(bounds(&root, "usage-details", cx).is_some());
+        assert!(cx.debug_bounds("usage-connection").is_some());
+        assert!(cx.debug_bounds("usage-memory").is_some());
+        assert!(cx.debug_bounds("usage-context").is_none());
+
+        click(&root, "footer-memory", cx);
+        assert!(bounds(&root, "usage-details", cx).is_none());
     }
 }

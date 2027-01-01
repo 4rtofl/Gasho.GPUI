@@ -3,17 +3,15 @@
 # SPDX-License-Identifier: MPL-2.0
 
 # Checks the code against the design in .ael/ with AEL (https://ael.sh/, 0xff-ai/ael), without calling a model: the
-# components and the files they own, the dependencies they forbid and why, the tests bound to what they promise
-# (4rtofl/Gasho.Epic#1200). Not among main's required checks (CONTRIBUTING.md, "AEL").
+# components and the files they own, and the dependencies they forbid and why (4rtofl/Gasho.Epic#1200). Only the
+# dependencies are checked: what the app promises is left to the tests, which .ael/ does not bind
+# (4rtofl/Gasho.Epic#2052). Not among main's required checks (CONTRIBUTING.md, "AEL").
 #
 # On a pull request, the merge commit GitHub made for the run is checked against its first parent, the base it was made
 # with, and only the findings that base does not already have fail it. The base's tip of now is not used: while the run
 # waits for its turn the base moves on, and the merge commit does not have the new commits (4rtofl/Gasho.Epic#1456).
-# `--allow-spec-edit` lets a change to .ael/ be checked with the code: whether the change is accepted is decided by
-# a person, in the review of the Epic's pull request, not by this job. On main, the whole check.
-#
-# Last, whatever the check said, `ael pin` writes .ael/ael.pins again and the job uploads it as the Artifact `ael-pins`:
-# the hashes of the bound signatures and tests are made only by `ael`, which the sessions do not run on their machines.
+# `--allow-spec-edit` lets a change to .ael/ be checked with the code, and does not accept it: a change that loosens a
+# forbidden dependency is accepted by a person, in the review of the Epic's pull request. On main, the whole check.
 name: AEL
 
 on:
@@ -39,7 +37,7 @@ jobs:
     steps:
       - uses: actions/checkout@v4
         with:
-          # `ael history` and the comparison with the base read the commits.
+          # The comparison with the base reads the commits.
           fetch-depth: 0
 
       # The release's archive is used only once its SHA-256 is the one the release's SHA256SUMS gives for it.
@@ -65,30 +63,7 @@ jobs:
           # HEAD is the merge commit of the pull request: its first parent is the base, its second the branch.
           base=$(git rev-parse --verify 'HEAD^1^{commit}')
           ael check --allow-spec-edit --incremental --base "$base" --strict </dev/null
-          # The first pull request that brings .ael/ has no design at its base to compare with: there `ael diff` always
-          # fails on breaking (the `[ael] ignore` of kcl.mod counts as an added ignore pattern), so it only shows the
-          # diff, and whether the first design is accepted is decided by a person in the review of the Epic's pull
-          # request (4rtofl/Gasho.Epic#1200). Once the base has .ael/kcl.mod, a breaking change fails the job.
-          if git cat-file -e "$base:.ael/kcl.mod" 2>/dev/null; then
-            ael diff --base "$base" --fail-on-breaking HEAD </dev/null
-          else
-            echo "::notice::The base has no .ael/: ael diff is shown, not enforced"
-            ael diff --base "$base" HEAD </dev/null || true
-          fi
 
       - name: Check main
         if: github.event_name == 'push'
         run: ael check --strict </dev/null
-
-      - name: Write the pins again
-        if: always()
-        continue-on-error: true
-        run: ael pin </dev/null
-
-      - name: Upload the pins
-        if: always()
-        uses: actions/upload-artifact@v4
-        with:
-          name: ael-pins
-          path: .ael/ael.pins
-          if-no-files-found: warn

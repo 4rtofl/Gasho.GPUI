@@ -17,7 +17,10 @@ use std::time::Duration;
 
 use egpui::motion::Tween;
 use egpui::undo_toast::{UndoToast as EgpuiUndoToast, UndoToastColors, UndoToastMetrics};
-use gpui::{App, Context, IntoElement, Render, SharedString, Styled, Window, px};
+use gasho_gpui::i18n;
+use gpui::{
+    App, Context, FocusHandle, IntoElement, ParentElement, Render, SharedString, Styled, Window, div, prelude::*, px,
+};
 
 use super::dialogs::MODAL_PRIORITY;
 use super::theme::{BACKGROUND, EMERALD_400, FOREGROUND, HIGHLIGHT, MUTED_FG, RING, alpha, rgb};
@@ -37,6 +40,7 @@ pub(super) struct UndoToast {
     beside: f32,
     on_undo: Act,
     on_expire: Act,
+    focus: FocusHandle,
 }
 
 impl UndoToast {
@@ -47,6 +51,7 @@ impl UndoToast {
         duration: Duration,
         on_undo: Act,
         on_expire: Act,
+        cx: &mut Context<Self>,
     ) -> Self {
         Self {
             title: title.into(),
@@ -56,7 +61,13 @@ impl UndoToast {
             beside: 0.,
             on_undo,
             on_expire,
+            focus: cx.focus_handle().tab_stop(false),
         }
+    }
+
+    /// Whether any control inside the toast currently holds focus.
+    pub(super) fn focused(&self, window: &Window, cx: &App) -> bool {
+        self.focus.contains_focused(window, cx)
     }
 
     /// The page starts `beside` from the window's left.
@@ -77,31 +88,33 @@ impl UndoToast {
 impl Render for UndoToast {
     fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
         let (on_undo, on_expire, restored) = (self.on_undo.clone(), self.on_expire.clone(), self.restored);
-        EgpuiUndoToast::new("undo-toast")
-            .left(px(self.beside / 2.))
-            .title(self.title.clone())
-            .description("")
-            .undo_label("元に戻す")
-            .restored_message(self.restored_message.clone())
-            .restored(restored)
-            .show_close_when_restored(false)
-            .duration(self.duration)
-            .pause_on_focus(true)
-            .act_on_key_down(true)
-            .priority(MODAL_PRIORITY)
-            .metrics(metrics)
-            .colors(colors)
-            .motion(|m| {
-                m.hover = Some(Tween::TAILWIND);
-                m.restored_pop = false;
-            })
-            .on_undo(move |window, cx| on_undo(window, cx))
-            // egpui also dismisses what was restored once it has said so: the caller takes that one away itself.
-            .on_dismiss(move |window, cx| {
-                if !restored {
-                    on_expire(window, cx);
-                }
-            })
+        div().track_focus(&self.focus).child(
+            EgpuiUndoToast::new("undo-toast")
+                .left(px(self.beside / 2.))
+                .title(self.title.clone())
+                .description("")
+                .undo_label(i18n::text("app-undo"))
+                .restored_message(self.restored_message.clone())
+                .restored(restored)
+                .show_close_when_restored(false)
+                .duration(self.duration)
+                .pause_on_focus(true)
+                .act_on_key_down(true)
+                .priority(MODAL_PRIORITY)
+                .metrics(metrics)
+                .colors(colors)
+                .motion(|m| {
+                    m.hover = Some(Tween::TAILWIND);
+                    m.restored_pop = false;
+                })
+                .on_undo(move |window, cx| on_undo(window, cx))
+                // egpui also dismisses what was restored once it has said so: the caller takes that one away itself.
+                .on_dismiss(move |window, cx| {
+                    if !restored {
+                        on_expire(window, cx);
+                    }
+                }),
+        )
     }
 }
 

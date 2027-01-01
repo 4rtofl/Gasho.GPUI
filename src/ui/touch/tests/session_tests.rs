@@ -16,7 +16,19 @@ const TWO_LINES: Pixels = px(28.);
 
 /// The window of [`window`], `changes` made to s1, which switches all a session can.
 fn window_with(app: &mut TestAppContext, touch: bool, changes: Value) -> (Entity<Root>, &mut VisualTestContext) {
+    window_of(app, touch, &["plan", "goal", "orchestration"], changes)
+}
+
+/// [`window_with`], on a working server that switches `tools` besides Claude Code's own.
+fn window_of<'a>(
+    app: &'a mut TestAppContext,
+    touch: bool,
+    tools: &[&str],
+    changes: Value,
+) -> (Entity<Root>, &'a mut VisualTestContext) {
     let (root, cx) = window(app, touch, 0);
+    let own = ["model", "effort", "ultracode", "fast", "files", "background", "shell"];
+    let features = [&own[..], tools].concat();
     let mut session = json!({
         "sessionId": "s1", "managed": true, "cwd": "/r1", "status": "idle", "model": "既定（Opus 5.5）",
         "effort": "medium", "worktree": {"path": "/r1", "repo": "/r1", "branch": "s1"},
@@ -25,7 +37,7 @@ fn window_with(app: &mut TestAppContext, touch: bool, changes: Value) -> (Entity
     all.extend(changes.as_object().expect("what to change").clone());
     let machine = json!([{
         "id": "m1", "name": "box", "connected": true, "daemonVersion": "1.60.0",
-        "features": ["model", "effort", "ultracode", "fast", "files", "background", "shell"],
+        "features": features,
         "models": [{"id": "default", "name": "既定（Opus 5.5）"}, {"id": "opus", "name": "Opus 5.5"}],
         "sessions": [session],
     }]);
@@ -73,7 +85,10 @@ fn buttons(cx: &mut VisualTestContext) -> Vec<(&'static str, Bounds<Pixels>)> {
 #[test]
 fn the_buttons_under_the_message_stay_clear_of_the_one_that_sends() {
     let long = "a".repeat(MAX_INPUT - 10);
-    let full = |background: usize| json!({"effort": "xhigh", "ultracode": true, "fast": true, "background": tasks(background)});
+    let full = |background: usize| {
+        json!({"effort": "xhigh", "ultracode": true, "fast": true, "plan": true, "orchestration": true,
+            "background": tasks(background)})
+    };
     let rows = [
         ("the default model", json!({"ultracode": true}), "", 3),
         ("all lit", full(0), "", 3),
@@ -104,7 +119,8 @@ fn the_buttons_under_the_message_stay_clear_of_the_one_that_sends() {
 #[test]
 fn the_buttons_under_the_message_are_as_wide_as_before_on_a_device_not_used_by_touch() {
     let mut app = TestAppContext::single();
-    let (_, cx) = window_with(&mut app, false, json!({"ultracode": true}));
+    // Among the tools of every agent they are cut on any device (4rtofl/Gasho.GPUI#1154).
+    let (_, cx) = window_of(&mut app, false, &[], json!({"ultracode": true}));
     let narrow = laid(cx, "pick-model").size.width;
     cx.simulate_resize(size(px(600.), px(HEIGHT)));
     cx.run_until_parked();
@@ -150,7 +166,7 @@ fn what_the_message_box_holds_is_kept_over_the_keyboard() {
         let mut app = TestAppContext::single();
         let (root, cx) = window_with(&mut app, true, changes);
         root.update(cx, |root, _| {
-            let transcript = &mut root.detail_mut().expect("open").transcript;
+            let mut transcript = root.detail_mut().expect("open").transcript_mut();
             transcript.loaded = true;
             transcript.turns =
                 serde_json::from_value(json!([{"index": 0, "uuid": "e0", "prompt": "最初"}])).expect("a turn");
@@ -287,14 +303,14 @@ fn why_a_file_was_not_attached_is_read_to_its_end() {
 }
 
 /// The names over the conversation, longer than the window is wide.
-fn with_long_names(app: &mut TestAppContext, touch: bool) -> (Entity<Root>, &mut VisualTestContext) {
+fn with_long_names(app: &mut TestAppContext) -> (Entity<Root>, &mut VisualTestContext) {
     let branch = "feat/829-touch-a-branch-whose-name-is-longer-than-the-window-is";
     let url = "https://github.com/o/r";
     let changes = json!({
         "gitBranch": branch,
         "github": {"owner": "an-organization-with-a-long-name", "name": "a-repository-with-a-long-name-too", "url": url},
     });
-    let (root, cx) = window_with(app, touch, changes);
+    let (root, cx) = window_with(app, true, changes);
     root.update(cx, |root, cx| {
         if !root.header_open() {
             root.toggle_header(cx);
@@ -308,18 +324,13 @@ fn with_long_names(app: &mut TestAppContext, touch: bool) -> (Entity<Root>, &mut
 #[test]
 fn the_long_names_over_the_conversation_are_cut_and_what_is_beside_them_stays() {
     let mut app = TestAppContext::single();
-    let (_, cx) = with_long_names(&mut app, true);
-    for selector in ["meta-repo", "meta-branch-graph", "meta-branch-link", "meta-files"] {
+    let (_, cx) = with_long_names(&mut app);
+    for selector in ["meta-branch-graph", "meta-files"] {
         assert_seen(cx, selector, HEIGHT - FOOT);
     }
-    let [branch, link] = ["meta-branch-graph", "meta-branch-link"].map(|selector| laid(cx, selector));
-    assert!(branch.right() <= link.left(), "{branch:?}, over {link:?}");
-    assert_eq!(link.size, size(px(20.), px(20.)));
-
-    // 完了の条件 10.
-    let mut app = TestAppContext::single();
-    let (_, cx) = with_long_names(&mut app, false);
-    assert!(laid(cx, "meta-branch-link").right() > px(WIDTH));
+    let [branch, files] = ["meta-branch-graph", "meta-files"].map(|selector| laid(cx, selector));
+    assert!(branch.right() <= files.left(), "{branch:?}, over {files:?}");
+    assert_eq!(files.size, size(px(28.), px(28.)));
 }
 
 // 完了の条件 2: with all the form asks for, in the dialog that starts a session.
@@ -344,12 +355,13 @@ fn what_to_clone_is_typed_over_the_keyboard_in_the_dialog_that_starts_a_session(
                     unreachable!("the tests' window is connected")
                 };
                 live.machines.list = serde_json::from_value(machine).expect("a machine");
-                live.launcher = Some(Launcher {
+                let launcher = Launcher {
                     folder: ("m1".into(), Some("/r1".into())),
                     tool: Some(Tool::Clone),
                     ..Launcher::new("m1", LaunchPlacement::Modal)
-                });
-                let field = root.inputs[index].clone();
+                };
+                live.open_launcher(launcher, "", cx);
+                let field = root.field(index, cx).clone();
                 field.update(cx, |field, _| field.set_touched(true));
                 window.focus(&field.focus_handle(cx), cx);
             })

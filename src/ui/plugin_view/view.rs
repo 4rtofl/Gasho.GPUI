@@ -6,12 +6,14 @@
 //! was typed), its fields and its focus. It draws itself from them and is told what comes of its part by the host
 //! ([`super`]), which it tells what to send ([`Said`]).
 
+use std::borrow::Cow;
 use std::cell::Cell;
 use std::collections::{HashMap, HashSet};
 use std::rc::Rc;
 use std::time::Duration;
 
 use gasho_gpui::hub;
+use gasho_gpui::i18n;
 use gasho_gpui::plugin_drafts::{Owner, OwnerOf, left_of};
 use gasho_gpui::plugin_host::asset_of;
 use gasho_gpui::plugin_tree::{
@@ -19,10 +21,11 @@ use gasho_gpui::plugin_tree::{
     number_text,
 };
 use gasho_gpui::plugin_views::{
-    AddedTab, AppTries, Contributed, Events, OLD_DAEMON, Renders, STARTING, Source, ViewFor, ViewKey, ViewOpen,
-    ViewParts, added_tabs,
+    AddedTab, AppTries, Contributed, Events, Renders, Source, ViewFor, ViewKey, ViewOpen, ViewParts, added_tabs,
+    old_daemon, starting,
 };
-use gasho_gpui::state::{NOT_CONNECTED, RESULT_LOST};
+use gasho_gpui::state::{not_connected, result_lost};
+use gasho_gpui::terminal_controller::TerminalController;
 use gpui::{
     AnyElement, AnyView, App, Canvas, ClipboardItem, Context, Div, Entity, EventEmitter, FocusHandle, Focusable,
     MouseButton, MouseDownEvent, Pixels, ScrollHandle, StyleRefinement, Subscription, Task, WeakEntity, Window, canvas,
@@ -31,6 +34,7 @@ use gpui::{
 use serde_json::{Map, Value, json};
 
 use super::super::anim;
+use super::super::detail::chat_scale;
 use super::super::dialogs::{PluginAsks, PluginButtonAsk};
 use super::super::focus_ring::watch_pointer;
 use super::super::icons::icon;
@@ -45,7 +49,7 @@ use super::super::scrollbar::ScrollbarsExt;
 use super::super::tab_stops::{BUTTON_KEYS, Stops, pressable, reveal};
 use super::super::theme::*;
 use super::super::touch::{self, ScrollsDown as _};
-use super::super::{MediaEntry, Root, Screen, decoded};
+use super::super::{MediaEntry, Root, media::decoded};
 use super::embeds::{Errand, Turnover};
 use super::ends::IN_CONVERSATION;
 use super::head::Head;
@@ -76,14 +80,14 @@ const MOST_PLACES: usize = 100;
 /// The slot of the views of a plugin's settings.
 pub(super) const SETTINGS: &str = "settings";
 
-/// What a view shows while its first tree is on its way.
-const LOADING: &str = "読み込み中…";
+/// What a view shows while its first tree is on its way, by its id.
+const LOADING: &str = "common-loading";
 
-/// Over the tree of a view whose working server is away.
-const OFFLINE: &str = "working server がオフラインです。つながると、続きから使えます。";
+/// Over the tree of a view whose working server is away, by its id.
+const OFFLINE: &str = "plugins-view-offline";
 
-/// Why nothing is told to the part of such a view, in short.
-const AWAY: &str = "working server がオフラインです。";
+/// Why nothing is told to the part of such a view, in short, by its id.
+const AWAY: &str = "common-working-server-offline";
 
 /// What the part of a view that closes is not told yet; and what the person did that has no answer yet, with the drafts
 /// that go with it: each by the number of its event.
@@ -105,6 +109,8 @@ pub(super) enum Said {
     Keep,
     /// The person changed the widths of the columns of a board of it, which this device keeps too.
     Widths,
+    /// What was done to something in it failed, for this reason, and that is gone: it cannot say so itself.
+    Failed(String),
     /// Its part took these drafts, each by its key.
     DraftsSent(Vec<(String, String)>),
     /// Its text fields are others.
@@ -141,15 +147,15 @@ pub(super) enum Gone {
 impl Gone {
     /// Why nothing is known to have come of what was pressed: of what was `sent`, which may have been done, or of what
     /// was not.
-    fn why(self, sent: bool) -> &'static str {
-        match (self, sent) {
-            (Self::Hub, true) => RESULT_LOST,
-            (Self::Hub, false) => "Gasho サーバーとの接続が切れたので、送れませんでした。",
-            (Self::Machine, true) => "working server との接続が切れたので、結果が分かりません。",
-            (Self::Machine, false) => "working server との接続が切れたので、送れませんでした。",
-            (Self::Part, true) => "プラグインが止まったので、結果が分かりません。",
-            (Self::Part, false) => "プラグインが止まったので、送れませんでした。",
-        }
+    fn why(self, sent: bool) -> Cow<'static, str> {
+        i18n::text(match (self, sent) {
+            (Self::Hub, true) => return result_lost(),
+            (Self::Hub, false) => "plugins-view-hub-lost-unsent",
+            (Self::Machine, true) => "plugins-view-server-lost",
+            (Self::Machine, false) => "plugins-view-server-lost-unsent",
+            (Self::Part, true) => "plugins-view-part-lost",
+            (Self::Part, false) => "plugins-view-part-lost-unsent",
+        })
     }
 }
 
@@ -255,8 +261,11 @@ pub(in crate::ui) struct PluginView {
     knows_nothing: Option<u64>,
     /// How the session it is for was, as its part was last asked for it.
     pub(super) session: String,
-    /// Why it could not be drawn (again), or what was done in it failed: under its tree, while it has one.
+    /// Why it could not be drawn (again): under its tree, while it has one.
     pub(super) trouble: Option<String>,
+    /// The nodes that say why what was done to them failed ([`Kept::failures`]), of which the person may not have read
+    /// it: they pressed nothing since.
+    unread: Vec<String>,
     pub(super) state: Rc<ViewState>,
     /// Its text fields by their node ([`Tree::state_key`]), kept as its tree is drawn again: what is being typed, or
     /// converted by the IME, goes on.
@@ -265,6 +274,8 @@ pub(in crate::ui) struct PluginView {
     /// What it keeps to draw its tree.
     pub(super) kept: Rc<Kept>,
     pub(super) root: WeakEntity<Root>,
+    /// The terminals of the window, of which its own are.
+    pub(super) terminals: Entity<TerminalController>,
     /// It shows what is the app's own: terminals, conversations, sessions, worktrees.
     pub(super) embeds: bool,
     /// How its place holds it.
@@ -337,7 +348,7 @@ impl PluginView {
         label: String,
         item: Contributed,
         open: ViewOpen,
-        (agent, root): (hub::Agent, WeakEntity<Root>),
+        (agent, root, terminals): (hub::Agent, WeakEntity<Root>, Entity<TerminalController>),
         cx: &mut Context<Self>,
     ) -> Self {
         let kept = Rc::new(Kept::default());
@@ -372,12 +383,14 @@ impl PluginView {
             knows_nothing: None,
             session: String::new(),
             trouble: None,
+            unread: Vec::new(),
             state: Rc::default(),
             fields: HashMap::new(),
             stops: kept.stops.clone(),
             scroll,
             kept,
             root,
+            terminals,
             embeds: false,
             placed: Placed::default(),
             on_screen: Some(on_screen),
@@ -469,7 +482,7 @@ impl PluginView {
         self.kept.carried.take();
         self.close_what_waits();
         self.trouble = None;
-        self.interrupted(gone);
+        self.interrupted(gone, cx);
         cx.notify();
     }
 
@@ -494,16 +507,16 @@ impl PluginView {
     }
 
     /// Why its part is away, in short: after what could not be done for that.
-    fn why_away(&self) -> &str {
-        self.stopped.as_deref().unwrap_or(AWAY)
+    fn why_away(&self) -> Cow<'_, str> {
+        self.stopped.as_deref().map_or_else(|| i18n::text(AWAY), Cow::Borrowed)
     }
 
     /// While its part is away, what the person said yes to is not done, and the node kept by `of`, which asked, says
     /// why: whether it is. So with what only copies or opens something, as in gasho-web.
     fn yes_too_late(&mut self, of: &str, cx: &mut Context<Self>) -> bool {
         if self.away {
-            let why = format!("送れませんでした。{}", self.why_away());
-            self.failed(of, why);
+            let why = i18n::text_with("plugins-view-not-sent-why", [("why", self.why_away().into())]);
+            self.failed(of, why, cx);
             cx.notify();
         }
         self.away
@@ -513,12 +526,12 @@ impl PluginView {
     pub(super) fn cannot_tell(&self, online: bool) -> Option<String> {
         let by_app = self.parts.current() == Some(&Source::App);
         if !online && !by_app {
-            Some(NOT_CONNECTED.to_owned())
+            Some(not_connected().into())
         } else if self.parts.current().is_some() {
-            (self.away || self.lost).then(|| "画面を読み込んでいます。少し待って、もう一度押してください。".to_owned())
+            (self.away || self.lost).then(|| i18n::text("plugins-view-still-loading").into())
         } else {
             let why = self.stopped.clone().or_else(|| self.trouble.clone());
-            Some(why.unwrap_or_else(|| OFFLINE.to_owned()))
+            Some(why.unwrap_or_else(|| i18n::text(OFFLINE).into()))
         }
     }
 
@@ -548,7 +561,7 @@ impl PluginView {
         self.away &= self.parts.current().is_some();
         if !self.away {
             self.lost = false;
-            self.interrupted(Gone::Part);
+            self.interrupted(Gone::Part, cx);
             self.lose_events();
         }
         cx.notify();
@@ -656,7 +669,7 @@ impl PluginView {
             None
         };
         match (why, sending) {
-            (Some(why), _) => self.failed(&told.of, why),
+            (Some(why), _) => self.failed(&told.of, why, cx),
             (None, Some(sending)) => self.form_sent(sending, cx),
             (None, None) => {}
         }
@@ -855,9 +868,9 @@ impl PluginView {
         node.is_some_and(|node| matches!(node.part, Part::Select { .. } | Part::Checkbox { .. }))
     }
 
-    /// What was done to the node kept by `of` failed with `why`, which it says itself, or the view once it is gone; what
-    /// was picked in it is as before.
-    fn failed(&mut self, of: &str, why: String) {
+    /// What was done to the node kept by `of` failed with `why`, which it says itself, or a notice once it is gone
+    /// ([`Said::Failed`]); what was picked in it is as before.
+    fn failed(&mut self, of: &str, why: String, cx: &mut Context<Self>) {
         let (pressed, of) = (of, node_of(of));
         (self.kept.carried.borrow_mut()).take_if(|carried| carried.board == of);
         let part = (self.tree.as_ref()).and_then(|tree| Some(&tree.nodes[tree.node_of(of)?].part));
@@ -873,9 +886,25 @@ impl PluginView {
                     Rc::make_mut(&mut self.state).undo(of);
                 }
                 self.kept.failures.borrow_mut().insert(of.to_owned(), why);
+                if !self.unread.iter().any(|unread| unread == of) {
+                    self.unread.push(of.to_owned());
+                }
             }
-            None => self.trouble = Some(why),
+            None => cx.emit(Said::Failed(why)),
         }
+    }
+
+    /// Its new `tree` has no more some of the nodes that say why what was done to them failed: a notice says it for them,
+    /// unless the person went on since.
+    fn tell_failures_gone(&mut self, tree: &Tree, cx: &mut Context<Self>) {
+        let mut failures = self.kept.failures.borrow_mut();
+        self.unread.retain(|of| {
+            let there = tree.node_of(of).is_some();
+            if !there && let Some(why) = failures.remove(of) {
+                cx.emit(Said::Failed(why));
+            }
+            there
+        });
     }
 
     /// Whether the node kept by `of` is not pressed now: it was, and has no answer yet, or its part is away.
@@ -885,11 +914,11 @@ impl PluginView {
 
     /// No answer comes to what was pressed, as `gone` went: each says so where it was pressed, as when it failed. What
     /// changed waits on.
-    fn interrupted(&mut self, gone: Gone) {
+    fn interrupted(&mut self, gone: Gone, cx: &mut Context<Self>) {
         let presses = self.events.interrupted();
         self.presses_lost();
         for press in presses {
-            self.failed(&press.of, gone.why(press.sent).to_owned());
+            self.failed(&press.of, gone.why(press.sent).into(), cx);
         }
     }
 
@@ -929,7 +958,7 @@ impl PluginView {
         self.made_anew();
         self.renders.lost();
         self.kept.carried.take();
-        self.interrupted(Gone::Hub);
+        self.interrupted(Gone::Hub, cx);
         cx.notify();
     }
 
@@ -1221,6 +1250,7 @@ impl PluginView {
                 .collect(),
         );
         self.kept.return_scrolls(self.tree.as_deref(), &tree);
+        self.tell_failures_gone(&tree, cx);
         for image in self.kept.follow(&tree) {
             cx.defer(move |cx| cx.drop_image(image, None));
         }
@@ -1443,6 +1473,7 @@ impl PluginView {
         let taken = !self.away && self.events.press(of, event);
         if taken {
             self.kept.failures.borrow_mut().remove(node_of(of));
+            self.unread.clear();
             Rc::make_mut(&mut self.state).press_sent();
             self.watch(of, cx);
             cx.emit(Said::Events);
@@ -1530,7 +1561,6 @@ impl PluginView {
             label: label.to_owned(),
             danger,
             since: cx.background_executor().now(),
-            early: Rc::default(),
             over: None,
         }));
     }
@@ -1808,10 +1838,8 @@ impl PluginView {
         // One the host of plugins gave is read through gasho-hub, as the conversation's own.
         let asset = asset_of(&src).and_then(|(machine, sha256)| {
             let root = self.root.upgrade()?;
-            let Screen::Connected(live) = &root.read(cx).screen else {
-                return None;
-            };
-            let (server, device) = (live.connected.server.clone(), live.connected.device.clone());
+            let connected = root.read(cx).connection.connected()?;
+            let (server, device) = (connected.server.clone(), connected.device.clone());
             Some((
                 server,
                 device,
@@ -1825,7 +1853,7 @@ impl PluginView {
             let named: String = at.chars().take(80).collect();
             let of_view = at.get(..5).is_some_and(|start| start.eq_ignore_ascii_case("data:"));
             let read = if of_view {
-                data_image(&at).ok_or_else(|| "読めない形です".to_owned())
+                data_image(&at).ok_or_else(|| i18n::text("plugins-view-bad-image").into())
             } else if let Some((server, device, machine, plugin, sha256)) = asset {
                 (hub::fetch_plugin_asset(&agent, &server, &device, &machine, &plugin, &sha256).await)
                     .map_err(|e| e.to_string())
@@ -1833,7 +1861,7 @@ impl PluginView {
                 hub::fetch_web_image(&agent, &at).await.map_err(|e| e.to_string())
             };
             match read {
-                Ok(media) => decoded(&named, &media.mime, media.bytes, svg_renderer).1,
+                Ok(media) => decoded(&named, &media.mime, media.bytes, svg_renderer).into(),
                 Err(e) => {
                     eprintln!("画像を読めませんでした（{named}）: {e}");
                     MediaEntry::Failed
@@ -1896,7 +1924,7 @@ impl PluginView {
         };
         let (dialog, under_viewer) = (self.root.upgrade()).map_or((None, false), |root| {
             let root = root.read(cx);
-            (root.plugin_dialog(), root.viewer_shown())
+            (root.plugin_dialog(), root.viewer_shown(cx))
         });
         self.kept.shows(tree, &self.state, id, None)
             && dialog.map_or(!under_viewer, |dialog| {
@@ -2020,6 +2048,9 @@ impl PluginView {
         let columns = boards
             .filter_map(|(id, _)| Some((id, self.columns_of(tree, id)?)))
             .collect();
+        let root = self.root.upgrade();
+        let scale = (root.as_ref()).map_or(1., |root| chat_scale(root.read(cx).chat_text_size));
+        self.kept.read_at(scale);
         Some(Rc::new(Drawing {
             tree: tree.clone(),
             state: self.state.clone(),
@@ -2027,7 +2058,8 @@ impl PluginView {
             key: format!("plugin-view-{}", self.instance).into(),
             plugin: self.key.plugin.clone(),
             in_detail: self.detail().is_some(),
-            root: self.root.upgrade(),
+            scale,
+            root,
             act: Rc::new(move |act, cx: &mut App| {
                 view.update(cx, |view, cx| view.act(&of, act, cx)).ok();
             }),
@@ -2052,15 +2084,15 @@ impl PluginView {
         }
         Some(match self.stopped.as_deref() {
             None if IN_CONVERSATION.contains(&self.open.slot.as_str()) => return None,
-            None => self.waits_line(Some("wifi-off"), OFFLINE),
-            Some(STARTING) => self.waits_line(None, STARTING),
-            Some(OLD_DAEMON) => self.waits_line(Some("triangle-alert"), OLD_DAEMON),
+            None => self.waits_line(Some("wifi-off"), i18n::text(OFFLINE).into()),
+            Some(why) if why == starting() => self.waits_line(None, starting()),
+            Some(why) if why == old_daemon() => self.waits_line(Some("triangle-alert"), old_daemon()),
             Some(why) => self.trouble_line(why, cx),
         })
     }
 
     /// What is waited for, over a tree left on the screen: with `mark` where something is wrong.
-    fn waits_line(&self, mark: Option<&'static str>, said: &'static str) -> AnyElement {
+    fn waits_line(&self, mark: Option<&'static str>, said: String) -> AnyElement {
         let color = if mark.is_some() { rgb(AMBER_400) } else { MUTED_FG() };
         let instance = self.instance.clone();
         div()
@@ -2083,7 +2115,7 @@ impl PluginView {
             let stop = self.stops.stop("again", cx);
             let button = small_button(
                 format!("{}-again", self.instance).into(),
-                "もう一度".into(),
+                i18n::text("common-retry").into(),
                 None,
                 ButtonStyle::Secondary,
                 true,
@@ -2098,7 +2130,7 @@ impl PluginView {
             )
         });
         // A part that starts is waited for: nothing went wrong.
-        let color = if why == STARTING { MUTED_FG() } else { rgb(RED_400) };
+        let color = if why == starting() { MUTED_FG() } else { rgb(RED_400) };
         let instance = self.instance.clone();
         div()
             .debug_selector(move || format!("{instance}-why"))
@@ -2185,7 +2217,7 @@ impl Render for PluginView {
                 div()
                     .tw_text_sm()
                     .text_color(MUTED_FG())
-                    .child(LOADING)
+                    .child(i18n::text(LOADING))
                     .into_any_element(),
             ),
         };

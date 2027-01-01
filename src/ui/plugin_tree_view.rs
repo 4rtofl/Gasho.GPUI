@@ -36,8 +36,8 @@ use gasho_gpui::markdown::Block;
 use gasho_gpui::plugin_drafts::Columns;
 pub(super) use gasho_gpui::plugin_tree::ButtonStyle;
 use gasho_gpui::plugin_tree::{
-    Align, Dropped, Gap, Icon, NodeId, Part, Pointed, Press, SessionRef, Target, Tone, Tree, UNKNOWN_PART, ViewState,
-    WorktreeRef,
+    Align, Dropped, Gap, Icon, NodeId, Part, Pointed, Press, SessionRef, Target, Tone, Tree, ViewState, WorktreeRef,
+    unknown_part,
 };
 use gpui::{AnyElement, App, Div, Entity, Pixels, Rgba, SharedString, Window, div, prelude::*, px};
 
@@ -159,6 +159,9 @@ pub(super) struct Drawing {
     pub(super) kept: Rc<Kept>,
     /// The view's own key, for the ids of its controls.
     pub(super) key: SharedString,
+    /// How many times its standard size the text that is read has, as that of the conversation (`chat_scale`). What is
+    /// pressed or typed in keeps its own.
+    pub(super) scale: f32,
     /// The plugin it is of, and the app, for what is the app's own.
     pub(super) plugin: String,
     /// It is drawn in the detail of that plugin.
@@ -198,7 +201,7 @@ fn tone_color(tone: Tone) -> Rgba {
 }
 
 /// The color of an icon of a tone: a neutral one is muted.
-fn icon_color(tone: Tone) -> Rgba {
+pub(super) fn icon_color(tone: Tone) -> Rgba {
     match tone {
         Tone::Neutral => MUTED_FG(),
         tone => tone_color(tone),
@@ -324,6 +327,7 @@ fn marked_button(
     div()
         .id(id.clone())
         .min_w_0()
+        .max_w_full()
         .flex()
         .items_center()
         .gap(px(6.))
@@ -637,9 +641,9 @@ impl Drawing {
             Part::SessionItem(session) => self.session_item(id, session, cx),
             Part::WorktreeItem(worktree) => self.worktree_item(id, worktree, cx),
             Part::Unknown(_) => framed()
-                .tw_text_xs()
+                .tw_text_xs_by(self.scale)
                 .text_color(MUTED_FG())
-                .child(UNKNOWN_PART)
+                .child(unknown_part())
                 .into_any_element(),
         }
     }

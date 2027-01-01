@@ -5,6 +5,7 @@
 //! No wasm-plugins, in Gasho.
 
 use egpui::SidebarLook;
+use gasho_gpui::i18n;
 use gasho_gpui::plugin::{PluginAt, TileSize};
 use gasho_gpui::state::{HubToClient, MachineInfo, SessionInfo};
 use gpui::{
@@ -109,6 +110,14 @@ pub(in crate::ui) fn plugin_views_focused(_: &Root, _: &Window, _: &App) -> bool
     false
 }
 
+pub(in crate::ui) fn plugin_notice_focused(_: &Root, _: &Window, _: &App) -> bool {
+    false
+}
+
+pub(in crate::ui) fn has_plugin_notices(_: &Root) -> bool {
+    false
+}
+
 pub(in crate::ui) fn plugin_views_typed_in(_: &Root, _: &Window, _: &App) -> bool {
     false
 }
@@ -166,7 +175,10 @@ pub(in crate::ui) fn plugin_settings(_: &Live, _: &Context<Root>) -> Option<AnyE
     None
 }
 
-pub(in crate::ui) fn plugin_settings_fields(_: &Root) -> impl Iterator<Item = &Entity<TextInput>> {
+pub(in crate::ui) fn plugin_settings_fields<'a>(
+    _: &'a Root,
+    _: &'a App,
+) -> impl Iterator<Item = &'a Entity<TextInput>> {
     std::iter::empty()
 }
 
@@ -282,11 +294,11 @@ pub(in crate::ui) fn plugin_list_rows(_: &Root, _: &Live, _: &SidebarLook, _: &C
     None
 }
 
-pub(in crate::ui) fn plugin_row_id(_: &Root, _: &Live) -> Option<SharedString> {
+pub(in crate::ui) fn plugin_row_id(_: &Root, _: &Live, _: &App) -> Option<SharedString> {
     None
 }
 
-pub(in crate::ui) fn plugin_list_ids(_: &Root, _: &SortList) -> Option<Vec<String>> {
+pub(in crate::ui) fn plugin_list_ids(_: &Root, _: &SortList, _: &App) -> Option<Vec<String>> {
     None
 }
 
@@ -303,22 +315,22 @@ pub(in crate::ui) fn fold_plugin_category(_: &mut Root, _: &str, _: &mut Context
     false
 }
 
-pub(in crate::ui) fn hold_plugin_list(_: &mut Root, _on: bool) {}
+pub(in crate::ui) fn hold_plugin_list(_: &mut Root, _on: bool, _: &App) {}
 
-pub(in crate::ui) fn plugin_list_made(_: &Root, _: &Live) -> Option<u64> {
+pub(in crate::ui) fn plugin_list_made(_: &Root, _: &Live, _: &App) -> Option<u64> {
     None
 }
 
-pub(in crate::ui) fn plugin_list_notice(_: &Root, _: &Live) -> Option<SharedString> {
+pub(in crate::ui) fn plugin_list_notice(_: &Root, _: &Live, _: &App) -> Option<SharedString> {
     None
 }
 
-pub(in crate::ui) fn session_from(_: &Root, _: &Live, _step: isize) -> Option<Option<(String, String)>> {
+pub(in crate::ui) fn session_from(_: &Root, _: &Live, _step: isize, _: &App) -> Option<Option<(String, String)>> {
     None
 }
 
 /// A session removed goes to the tab beside it.
-pub(in crate::ui) fn route_after_removal(_: &Root, _machine: &str, _session_id: &str) -> Option<Route> {
+pub(in crate::ui) fn route_after_removal(_: &Root, _machine: &str, _session_id: &str, _: &App) -> Option<Route> {
     None
 }
 
@@ -328,5 +340,5 @@ pub(in crate::ui) fn hides_session_tabs(_: &Live) -> bool {
 }
 
 pub(in crate::ui) fn no_session(_: &Live, _: Option<&MachineInfo>, _: &TabSort, _: &Context<Root>) -> Vec<AnyElement> {
-    vec![super::NO_SESSION.into_any_element()]
+    vec![i18n::text(super::NO_SESSION).into_any_element()]
 }

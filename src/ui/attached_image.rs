@@ -8,7 +8,9 @@
 //! it opens again while the working server is away. Closing it leaves the conversation where it was.
 
 use crate::ui::touch::ScrollsDown as _;
+use gasho_gpui::i18n;
 use gasho_gpui::image_view::{Point, Size, View, WHEEL_LINE, changed, fit_view, movable, move_view, wheel_factor};
+use gasho_gpui::media_controller::{Media, Outcome};
 use gpui::{
     Bounds, Context, CursorStyle, FontWeight, MouseButton, MouseDownEvent, MouseMoveEvent, ObjectFit, PinchEvent,
     Pixels, RenderImage, ScrollEvent, SharedString, canvas, checkerboard, div, fill, img, prelude::*, px, rgba,
@@ -20,12 +22,8 @@ use super::dock_panel::panel_button;
 use super::focus_ring::watch_pointer;
 use super::scrollbar::ScrollbarsExt;
 use super::tab_stops::{Stops, act};
-use super::theme::{MUTED_FG, RADIUS_XL, TwText, border, overlay};
-use super::{MediaEntry, Root, Screen, enter, icons::icon, tooltip};
-
-/// What is said when the image cannot be shown (gasho-web's `AttachedImage`).
-const UNREADABLE: &str =
-    "画像を読めませんでした。ファイルが消えたか、working server につながっていない可能性があります。";
+use super::theme::{MUTED_FG, RADIUS_XL, TwText, border, overlay, rgb};
+use super::{Root, Screen, enter, icons::icon, media::ImageState, tooltip, trial, window_controls};
 
 /// The image open over the whole window, by its path on the working server.
 pub struct AttachedViewer {
@@ -37,6 +35,24 @@ pub struct AttachedViewer {
     stage: Option<Bounds<Pixels>>,
     /// Where the pointer was as the image is dragged.
     drag: Option<gpui::Point<Pixels>>,
+    /// Its frames, where it has several (the trial feature animated-images).
+    pub(super) playback: trial::Playback,
+    /// It takes the place of a file open over the window (`file_viewer.rs`), and gives it back.
+    pub(super) in_file: bool,
+}
+
+impl AttachedViewer {
+    pub(super) fn new(path: String, name: String, in_file: bool) -> Self {
+        Self {
+            path,
+            name,
+            in_file,
+            view: None,
+            stage: None,
+            drag: None,
+            playback: Default::default(),
+        }
+    }
 }
 
 /// What the viewer shows in the image's place while it has none to show: nothing while it is read (gasho-web's image is
@@ -47,13 +63,25 @@ enum StandIn {
     Cannot,
 }
 
-fn stand_in(entry: Option<&MediaEntry>, online: bool) -> Option<StandIn> {
+fn stand_in(entry: Option<&ImageState>, online: bool) -> Option<StandIn> {
     match entry {
-        Some(MediaEntry::Loaded(_)) => None,
-        Some(MediaEntry::Loading(_)) => Some(StandIn::Loading),
+        Some(Media::Done(Outcome::Loaded(_))) => None,
+        Some(Media::Reading(_)) => Some(StandIn::Loading),
         None if online => Some(StandIn::Loading),
-        None | Some(MediaEntry::Failed | MediaEntry::Unsupported(_)) => Some(StandIn::Cannot),
+        None | Some(Media::Done(Outcome::Failed | Outcome::Unsupported(_))) => Some(StandIn::Cannot),
     }
+}
+
+/// Why the image cannot be shown.
+fn why_not(entry: Option<&ImageState>) -> String {
+    let why = match entry {
+        Some(Media::Done(Outcome::Unsupported(mime))) => trial::not_drawn(mime),
+        _ => None,
+    };
+    why.map_or_else(
+        || i18n::text("conversation-viewer-unreadable").into_owned(),
+        |why| i18n::text_with("images-why", [("why", why.into())]),
+    )
 }
 
 /// The image's size and the stage's, and where the image is in the stage; none until both are known.
@@ -89,17 +117,11 @@ impl Root {
         let Some(detail) = &mut live.detail else {
             return;
         };
-        let read = online && matches!(detail.media.get(&path), None | Some(MediaEntry::Failed));
+        let read = online.then(|| detail.media.want_opened(&path)).flatten();
         detail.viewer = None;
-        detail.attached = Some(AttachedViewer {
-            path: path.clone(),
-            name,
-            view: None,
-            stage: None,
-            drag: None,
-        });
-        if read {
-            self.spawn_media(path, cx);
+        detail.attached = Some(AttachedViewer::new(path, name, false));
+        if let Some(read) = read {
+            self.read_image(read, cx);
         }
         cx.notify();
     }
@@ -108,7 +130,7 @@ impl Root {
         let detail = self.detail_ref()?;
         let viewer = detail.attached.as_ref()?;
         match detail.media.get(&viewer.path) {
-            Some(MediaEntry::Loaded(image)) => geometry(image, viewer),
+            Some(Media::Done(Outcome::Loaded(image))) => geometry(image, viewer),
             _ => None,
         }
     }
@@ -198,7 +220,7 @@ impl Root {
 /// Its backdrop and what it shows each fade in. `window`: the window's size, which the box and the margins follow; the
 /// keys come to its buttons by `stops`.
 pub(super) fn render(
-    entry: Option<&MediaEntry>,
+    entry: Option<&ImageState>,
     viewer: &AttachedViewer,
     online: bool,
     window: gpui::Size<Pixels>,
@@ -206,9 +228,11 @@ pub(super) fn render(
     cx: &Context<Root>,
 ) -> impl IntoElement + use<> {
     let image = match entry {
-        Some(MediaEntry::Loaded(image)) => Some(image.clone()),
+        Some(Media::Done(Outcome::Loaded(image))) => Some(image.clone()),
         _ => None,
     };
+    let note = image.as_ref().and_then(trial::image_note);
+    let why = why_not(entry);
     let geometry = image.as_ref().and_then(|image| geometry(image, viewer));
     // gasho-web's `sm:`, from 640px on: wider margins.
     let wide = window.width >= px(640.);
@@ -238,6 +262,12 @@ pub(super) fn render(
             .absolute()
             .size_full(),
         );
+    let controls = image.as_ref().and_then(|image| {
+        let stop = |id: &'static str| stops.stop(id, cx);
+        // The ring of the button that closes it.
+        let ring = rgba(0xffffff99);
+        trial::frame_controls(&viewer.playback, image, rgb(0xffffff), ring, viewer.in_file, stop, cx)
+    });
     let stage = match (image, stand_in(entry, online)) {
         (Some(image), _) => {
             let dragging = viewer.drag.is_some();
@@ -254,15 +284,17 @@ pub(super) fn render(
                             CursorStyle::OpenHand
                         })
                     })
-                    .child(
-                        img(image)
+                    .child(trial::played(
+                        &viewer.playback,
+                        &image,
+                        img(image.clone())
                             .absolute()
                             .left(px(view.x))
                             .top(px(view.y))
                             .w(px(natural.width * view.scale))
                             .h(px(natural.height * view.scale))
                             .object_fit(ObjectFit::Fill),
-                    )
+                    ))
                 })
                 .on_scroll(cx.listener(|this, event: &ScrollEvent, _, cx| {
                     this.zoom_attached_image(event, cx);
@@ -291,7 +323,7 @@ pub(super) fn render(
                 .text_center()
                 .tw_text_sm()
                 .text_color(MUTED_FG())
-                .child(UNREADABLE),
+                .child(trial::on_lines(div()).child(why)),
         ),
         (None, _) => stage,
     };
@@ -308,9 +340,12 @@ pub(super) fn render(
         // In the colour of the line it is in.
         let fit = panel_button("attached-viewer-fit", true)
             .debug_selector(|| "attached-viewer-fit".into())
-            .tooltip(tooltip::text("画像の全体が収まる大きさに戻す"))
+            .tooltip(tooltip::said(
+                i18n::text("conversation-viewer-fit-tip").into(),
+                viewer.in_file,
+            ))
             .child(icon("maximize", 14., MUTED_FG()))
-            .child("全体を表示");
+            .child(i18n::text("conversation-viewer-fit"));
         div()
             .flex()
             .flex_wrap()
@@ -321,6 +356,7 @@ pub(super) fn render(
             .tabular_nums()
             .text_color(MUTED_FG())
             .child(format!("{} × {} px", natural.width, natural.height))
+            .children(note.map(|note| div().debug_selector(|| "attached-viewer-pages".into()).child(note)))
             .child(
                 div()
                     .ml_auto()
@@ -330,7 +366,10 @@ pub(super) fn render(
                     .child(
                         div()
                             .id("attached-viewer-scale")
-                            .tooltip(tooltip::text("倍率"))
+                            .tooltip(tooltip::said(
+                                i18n::text("conversation-viewer-scale").into(),
+                                viewer.in_file,
+                            ))
                             .child(format!("{}%", (view.scale * 100.).round())),
                     )
                     .child(
@@ -343,7 +382,8 @@ pub(super) fn render(
     });
     let close = div()
         .id("attached-viewer-close")
-        .tooltip(tooltip::text("閉じる（Esc）"))
+        .debug_selector(|| "attached-viewer-close".into())
+        .tooltip(tooltip::said(i18n::text("common-close-esc").into(), viewer.in_file))
         .size(px(36.))
         .flex()
         .items_center()
@@ -365,11 +405,19 @@ pub(super) fn render(
                 .items_center()
                 .gap_1()
                 .px(px(if wide { 12. } else { 8. }))
+                // As the file's: it ends where the window's own buttons begin.
+                .when(viewer.in_file && window_controls::shown(), |b| {
+                    b.pr(px(window_controls::WIDTH + 8.))
+                })
+                // …and it begins past the three buttons of macOS.
+                .when(viewer.in_file && super::traffic_lights::over_window(), |b| {
+                    b.pl(px(super::traffic_lights::ROOM))
+                })
                 .py(px(6.))
                 .child(
                     div()
                         .id("attached-viewer-title")
-                        .tooltip(tooltip::text(viewer.path.clone()))
+                        .tooltip(tooltip::said(viewer.path.clone().into(), viewer.in_file))
                         .flex_1()
                         .min_w_0()
                         .truncate()
@@ -381,7 +429,7 @@ pub(super) fn render(
                 .child(
                     stops
                         .stop("close", cx)
-                        .button(close, Some(act(cx, |this, _, cx| this.close_viewer(cx))))
+                        .button(close, Some(act(cx, |this, _, cx| this.close_viewed(cx))))
                         // `focus-visible:ring-white/60`.
                         .ring_color(rgba(0xffffff99)),
                 ),
@@ -394,21 +442,36 @@ pub(super) fn render(
                 .scroll_down()
                 .px(px(if wide { 16. } else { 8. }))
                 .pb(px(if wide { 16. } else { 8. }))
-                .child(div().flex().flex_col().gap_2().child(stage).children(info))
+                .child(
+                    div()
+                        .flex()
+                        .flex_col()
+                        .gap_2()
+                        .child(stage)
+                        .children(controls)
+                        .children(info),
+                )
                 .scrollbars(),
         );
+    // By the names of the file's, what it takes the place of goes on: it does not fade in anew, the conversation seen
+    // through it.
+    let [backdrop, over, entrance] = if viewer.in_file {
+        ["file-viewer-backdrop", "file-viewer", "file-viewer-enter"]
+    } else {
+        ["attached-viewer-backdrop", "attached-viewer", "attached-viewer-enter"]
+    };
     enter::backdrop(
-        "attached-viewer-backdrop",
+        backdrop,
         super::touch::to_edges(
             div()
-                .id("attached-viewer")
+                .id(over)
                 .absolute()
                 .inset_0()
                 .occlude()
                 .flex()
                 .flex_col()
                 .text_color(rgba(0xffffffff))
-                .child(enter::fade_in("attached-viewer-enter", shown)),
+                .child(enter::fade_in(entrance, shown)),
             px(0.),
         ),
         rgba(0x000000e6),
@@ -420,6 +483,7 @@ mod tests {
     use gasho_gpui::state::MachineInfo;
     use gpui::{Image, ImageFormat, ScrollDelta, point, size};
 
+    use super::super::media::Images;
     use super::super::tests::{bmp, root_for_test};
     use super::*;
 
@@ -458,7 +522,7 @@ mod tests {
                 );
                 assert!(detail.viewing());
                 // It is read through gasho-hub, as the images Claude sent are.
-                assert!(matches!(detail.media.get(PATH), Some(MediaEntry::Loading(_))));
+                assert!(matches!(detail.media.get(PATH), Some(Media::Reading(_))));
 
                 root.close_viewer(cx);
                 let detail = root.detail_ref().unwrap();
@@ -478,21 +542,17 @@ mod tests {
                 connect(root, false);
                 root.open_attached_image(PATH.into(), "shot.png".into(), cx);
                 let detail = root.detail_ref().unwrap();
-                assert!(!detail.media.contains_key(PATH), "nothing is asked of a server away");
+                assert!(detail.media.get(PATH).is_none(), "nothing is asked of a server away");
                 assert_eq!(stand_in(detail.media.get(PATH), false), Some(StandIn::Cannot));
                 root.close_viewer(cx);
 
                 let image = Image::from_bytes(ImageFormat::Bmp, bmp(4, 3))
                     .to_image_data(cx.svg_renderer())
                     .unwrap();
-                root.detail_mut()
-                    .unwrap()
-                    .media
-                    .make_mut()
-                    .insert(PATH.into(), MediaEntry::Loaded(image));
+                root.detail_mut().unwrap().media.put(PATH, Outcome::Loaded(image));
                 root.open_attached_image(PATH.into(), "shot.png".into(), cx);
                 let detail = root.detail_ref().unwrap();
-                assert!(matches!(detail.media.get(PATH), Some(MediaEntry::Loaded(_))));
+                assert!(matches!(detail.media.get(PATH), Some(Media::Done(Outcome::Loaded(_)))));
                 assert_eq!(stand_in(detail.media.get(PATH), false), None);
             });
             cx.spawn(async |cx| cx.update(|cx| cx.quit())).detach();
@@ -503,13 +563,30 @@ mod tests {
     // is read again once gasho-hub or the working server is connected again.
     #[test]
     fn what_cannot_be_shown_says_so_and_what_is_read_shows_nothing_yet() {
-        let failed = MediaEntry::Failed;
+        let failed = Media::Done(Outcome::Failed);
         assert_eq!(stand_in(Some(&failed), true), Some(StandIn::Cannot));
         assert_eq!(stand_in(Some(&failed), false), Some(StandIn::Cannot));
-        let unsupported = MediaEntry::Unsupported("image/x-icon".into());
+        let unsupported = Media::Done(Outcome::Unsupported("image/x-icon".into()));
         assert_eq!(stand_in(Some(&unsupported), true), Some(StandIn::Cannot));
-        assert_eq!(stand_in(Some(&MediaEntry::Loading(1)), true), Some(StandIn::Loading));
+        let mut images = Images::of("m1", "s1");
+        assert!(images.want_opened(PATH).is_some());
+        assert_eq!(stand_in(images.get(PATH), true), Some(StandIn::Loading));
         assert_eq!(stand_in(None, true), Some(StandIn::Loading), "about to be read");
+        let unreadable = i18n::text("conversation-viewer-unreadable").into_owned();
+        assert_eq!(why_not(Some(&failed)), unreadable);
+        let jxl = Media::Done(Outcome::Unsupported("image/jxl".into()));
+        assert_eq!(why_not(Some(&jxl)), unreadable);
+    }
+
+    /// 完了の条件 6 and 7 of 4rtofl/Gasho.GPUI#695: Gasho says the same words of any image it does not show, and Gasho
+    /// Canary what is the matter with one it read, or does not read on this OS.
+    #[test]
+    fn an_attached_image_that_was_read_or_never_is_is_not_said_to_be_gone() {
+        for mime in ["image/tiff", "image/heic", "application/octet-stream"] {
+            let why = why_not(Some(&Media::Done(Outcome::Unsupported(mime.into()))));
+            let unreadable = i18n::text("conversation-viewer-unreadable");
+            assert_eq!(why == unreadable, cfg!(not(feature = "canary")), "{mime}: {why}");
+        }
     }
 
     #[test]
@@ -520,11 +597,7 @@ mod tests {
                 let image = Image::from_bytes(ImageFormat::Bmp, bmp(80, 60))
                     .to_image_data(cx.svg_renderer())
                     .unwrap();
-                root.detail_mut()
-                    .unwrap()
-                    .media
-                    .make_mut()
-                    .insert(PATH.into(), MediaEntry::Loaded(image));
+                root.detail_mut().unwrap().media.put(PATH, Outcome::Loaded(image));
                 root.open_attached_image(PATH.into(), "shot.png".into(), cx);
                 root.measure_attached_image(Bounds::new(point(px(100.), px(50.)), size(px(40.), px(30.))), cx);
                 let view = |root: &Root| root.attached_geometry().unwrap().2;

@@ -32,16 +32,16 @@ const plistWith = (from: string, to: string) => {
   return problems(app);
 };
 
-test("each app has the name and the bundle id of src/edition.rs", () => {
-  const edition = fs.readFileSync(path.join(ROOT, "src/edition.rs"), "utf8");
+test("each app has the name and the bundle id of crates/core/src/edition.rs", () => {
+  const edition = fs.readFileSync(path.join(ROOT, "crates/core/src/edition.rs"), "utf8");
   for (const [app, cfg] of [[GASHO, 'not(feature = "canary")'], [GASHO_CANARY, 'feature = "canary"']] as const) {
     const start = edition.indexOf(`#[cfg(${cfg})]\nmod this {`);
     assert.notEqual(start, -1, cfg);
     const mod = edition.slice(start, edition.indexOf("\n}", start));
     assert.ok(mod.includes(`pub const NAME: &str = "${app.name}";`), app.name);
     assert.ok(mod.includes(`pub const BUNDLE_ID: &str = "${app.identifier}";`), app.identifier);
-    assert.ok(mod.includes(`include_bytes!("../${app.icons}/icon-256.png")`), app.icons);
-    assert.ok(mod.includes(`include_bytes!("../${app.icons}/icon-mac-256.png")`), app.icons);
+    assert.ok(mod.includes(`include_bytes!("../../../${app.icons}/icon-256.png")`), app.icons);
+    assert.ok(mod.includes(`include_bytes!("../../../${app.icons}/icon-mac-256.png")`), app.icons);
   }
   assert.equal(GASHO_CANARY.bundle, "Gasho Canary.app");
   // 4rtofl/Gasho.GPUI#776, 6.

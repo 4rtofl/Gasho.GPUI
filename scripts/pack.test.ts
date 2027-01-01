@@ -27,7 +27,7 @@ let roots = 0;
 const CANARY = { GASHO_NATIVE_FEATURES: "canary" };
 const STABLE = {};
 
-/** A stand-in for the program of `platform` as `app` is built: it carries the app's own icon, as src/app_icon.rs has it.
+/** A stand-in for the program of `platform` as `app` is built: it carries the app's own icon, as crates/core/src/app_icon.rs has it.
  * Linux's asks each library of `needs` for the versions beside it (fake-elf.ts). */
 function programOf(platform: string, app: MacApp, needs?: Record<string, string[]>): Buffer {
   if (platform.startsWith("windows-")) {
@@ -50,7 +50,8 @@ function source(platforms = Object.keys(RELEASE_TARGETS), app?: FakeEntry[] | nu
   fs.mkdirSync(path.join(root, "src"), { recursive: true });
   for (const f of ["Cargo.toml", "Cargo.lock", "rust-toolchain.toml", "build.rs"]) fs.copyFileSync(path.join(ROOT, f), path.join(root, f));
   fs.writeFileSync(path.join(root, "src/main.rs"), "fn main() {}\n");
-  fs.cpSync(path.join(ROOT, "plugins"), path.join(root, "plugins"), { recursive: true });
+  for (const d of ["crates", "locales"]) fs.cpSync(path.join(ROOT, d), path.join(root, d), { recursive: true });
+  fs.mkdirSync(path.join(root, "vendor"));
   for (const l of LICENSES) fs.cpSync(path.join(ROOT, "assets", l), path.join(root, "assets", l));
   for (const { icons } of [GASHO, GASHO_CANARY]) fs.cpSync(path.join(ROOT, icons), path.join(root, icons), { recursive: true });
   writeVersion("1.8.0", root);
@@ -64,24 +65,24 @@ function source(platforms = Object.keys(RELEASE_TARGETS), app?: FakeEntry[] | nu
   return root;
 }
 
-test("apply writes the version of gasho-gpui only, in Cargo.toml and Cargo.lock", () => {
+test("apply writes the version of gasho-gpui, gasho-gpui-core, gasho-gpui-primitives, gasho-gpui-protocol and gasho-gpui-ui-kit only, in Cargo.toml and Cargo.lock", () => {
   const root = path.join(dir, "apply");
   fs.mkdirSync(root);
   for (const f of ["Cargo.toml", "Cargo.lock"]) fs.copyFileSync(path.join(ROOT, f), path.join(root, f));
   writeVersion("1.8.3", root);
   assert.equal(gpuiVersion(root), "1.8.3");
-  for (const [f, want] of [
-    ["Cargo.toml", 'version = "1.8.3"'],
-    ["Cargo.lock", 'version = "1.8.3"'],
-  ]) {
+  for (const f of ["Cargo.toml", "Cargo.lock"]) {
     const before = fs.readFileSync(path.join(ROOT, f), "utf8").split("\n");
     const now = fs.readFileSync(path.join(root, f), "utf8").split("\n");
     assert.equal(now.length, before.length, f);
     const changed = before.flatMap((line, i) => (line === now[i] ? [] : [i]));
-    assert.equal(changed.length, 1, `${f}: ${changed.map((i) => now[i]).join(", ")}`);
-    assert.equal(now[changed[0]], want, f);
-    if (f === "Cargo.lock") assert.equal(now[changed[0] - 1], 'name = "gasho-gpui"');
-    else assert.equal(now.slice(0, changed[0]).findLast((line) => line.startsWith("[")), "[workspace.package]");
+    assert.deepEqual(new Set(changed.map((i) => now[i])), new Set(['version = "1.8.3"']), f);
+    if (f === "Cargo.lock") {
+      assert.deepEqual(changed.map((i) => now[i - 1]), ['name = "gasho-gpui"', 'name = "gasho-gpui-core"', 'name = "gasho-gpui-primitives"', 'name = "gasho-gpui-protocol"', 'name = "gasho-gpui-ui-kit"']);
+    } else {
+      assert.equal(changed.length, 1);
+      assert.equal(now.slice(0, changed[0]).findLast((line) => line.startsWith("[")), "[workspace.package]");
+    }
   }
   const lock = fs.readFileSync(path.join(root, "Cargo.lock"), "utf8");
   // The versions Cargo.lock holds libc and mio at stay: libc 0.2.192, the least wasmtime 51 takes (^0.2.190), and
@@ -112,8 +113,13 @@ test("the version is read and written in a Cargo.toml and Cargo.lock with CRLF, 
   assert.equal(readCargoVersion(tomlNow), "1.8.3");
   assert.equal(tomlNow, toml.replace(`version = "${gpuiVersion()}"\r\n`, 'version = "1.8.3"\r\n'));
   const lockNow = writeLockVersion(lock, "1.8.3");
-  assert.equal(lockNow, lock.replace(`name = "gasho-gpui"\r\nversion = "${gpuiVersion()}"\r\n`, 'name = "gasho-gpui"\r\nversion = "1.8.3"\r\n'));
-  assert.notEqual(lockNow, lock);
+  let want = lock;
+  for (const name of ["gasho-gpui", "gasho-gpui-core", "gasho-gpui-primitives", "gasho-gpui-protocol", "gasho-gpui-ui-kit"]) {
+    const before = want;
+    want = want.replace(`name = "${name}"\r\nversion = "${gpuiVersion()}"\r\n`, `name = "${name}"\r\nversion = "1.8.3"\r\n`);
+    assert.notEqual(want, before, name);
+  }
+  assert.equal(lockNow, want);
   assert.ok(!/[^\r]\n/.test(tomlNow) && !/[^\r]\n/.test(lockNow), "a line end lost its CR");
 });
 
@@ -135,20 +141,32 @@ test("pack builds a .tar.gz for macOS and Linux, a .zip for Windows and of macOS
   }
   for (const platform of ["darwin-arm64", "linux-x64"]) {
     const listing = execFileSync("tar", ["-tvzf", path.join(out, archiveName(platform))], { encoding: "utf8" }).trim().split("\n");
-    assert.equal(listing.length, 3, listing.join("\n"));
+    assert.equal(listing.length, 1 + LICENSES.length, listing.join("\n"));
     assert.match(listing[0], /^-rwxr-xr-x .* gasho-gpui$/);
-    assert.match(listing[1], /^-rw-r--r-- .* licenses\/gen-interface-jp-OFL\.txt$/);
-    assert.match(listing[2], /^-rw-r--r-- .* licenses\/noto-emoji-OFL\.txt$/);
-    for (const l of LICENSES) {
+    for (const [i, l] of LICENSES.entries()) {
+      assert.match(listing[1 + i], /^-rw-r--r-- /);
+      assert.ok(listing[1 + i].endsWith(` ${l}`), listing[1 + i]);
       const license = execFileSync("tar", ["-xOzf", path.join(out, archiveName(platform)), l]);
       assert.deepEqual(license, fs.readFileSync(path.join(ROOT, "assets", l)));
     }
   }
   const entries = readZip(fs.readFileSync(path.join(out, "gasho-gpui-windows-x64.zip")));
-  assert.deepEqual(entries.map((e) => e.name), ["gasho-gpui.exe", "licenses/gen-interface-jp-OFL.txt", "licenses/noto-emoji-OFL.txt"]);
+  assert.deepEqual(entries.map((e) => e.name), [
+    "gasho-gpui.exe",
+    "licenses/gen-interface-jp-OFL.txt",
+    "licenses/noto-emoji-OFL.txt",
+    "licenses/foxit-fonts-BSD.txt",
+    "licenses/adobe-cmaps-BSD.txt",
+    "licenses/jpeg-encoder-IJG.txt",
+    "licenses/carlito-OFL.txt",
+    "licenses/caladea-Apache.txt",
+    "licenses/gelasio-OFL.txt",
+    "licenses/liberation-OFL.txt",
+    "licenses/selawik-OFL.txt",
+    "licenses/noto-OFL.txt",
+  ]);
   assert.deepEqual(entries[0].data, fs.readFileSync(path.join(root, "native/windows-x64/gasho-gpui.exe")));
-  assert.deepEqual(entries[1].data, fs.readFileSync(path.join(ROOT, "assets/licenses/gen-interface-jp-OFL.txt")));
-  assert.deepEqual(entries[2].data, fs.readFileSync(path.join(ROOT, "assets/licenses/noto-emoji-OFL.txt")));
+  for (const [i, l] of LICENSES.entries()) assert.deepEqual(entries[1 + i].data, fs.readFileSync(path.join(ROOT, "assets", l)));
   assert.deepEqual(check(out, root, CANARY), []);
 
   // The same programs give the same archives.
@@ -310,10 +328,29 @@ test("with GASHO_NATIVE_REQUIRED=1 (the release), pack and check-release refuse 
   }
 });
 
-test("pack refuses a program built before a built-in plugin changed", () => {
+test("a Cargo.lock without one of the app's crates is refused, and says which", () => {
+  const lock = fs.readFileSync(path.join(ROOT, "Cargo.lock"), "utf8");
+  for (const name of ["gasho-gpui", "gasho-gpui-core", "gasho-gpui-primitives", "gasho-gpui-protocol", "gasho-gpui-ui-kit"]) {
+    const without = lock.replace(`name = "${name}"\n`, 'name = "another"\n');
+    assert.throws(() => writeLockVersion(without, "1.8.3"), new RegExp(`^Error: Cargo\\.lock has no package ${name}$`));
+  }
+});
+
+test("pack refuses a program built before a crate of crates/ changed", () => {
   const root = source();
-  fs.appendFileSync(path.join(root, "plugins/just-chat/src/lib.rs"), "// changed\n");
+  const before = sourceHash(root);
+  fs.appendFileSync(path.join(root, "crates/core/src/lib.rs"), "// changed\n");
+  assert.notEqual(sourceHash(root), before);
   assert.throws(() => pack(root), /built from another source/);
+});
+
+test("pack takes a program built before the tests alone changed", () => {
+  const root = source();
+  const before = sourceHash(root);
+  for (const file of ["crates/core/tests/suite/slash.rs", "crates/primitives/tests/text_edit.rs", "crates/test-support/src/lib.rs"]) {
+    fs.appendFileSync(path.join(root, file), "// changed\n");
+    assert.equal(sourceHash(root), before, file);
+  }
 });
 
 test("a program built before apply wrote the version is refused; built after it, as both jobs of the release do, it is taken", () => {
