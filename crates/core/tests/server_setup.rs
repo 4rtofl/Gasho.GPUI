@@ -126,18 +126,31 @@ echo "$3" >>"$SETUP_DIR/codes.log"
 echo "registration code: CODE-$(wc -l <"$SETUP_DIR/codes.log" | tr -d ' ')"
 "#;
 
-/// One of `elsewhere-<machine>` is registered with another gasho-hub than the relay's.
+/// One of `elsewhere-<machine>` is registered with another gasho-hub than the relay's, and one of `breaks-<machine>` fails
+/// once it is registered, before there is a service.
 const DAEMON_INSTALL: &str = r#"[ "$1" = --server ] && [ "$3" = --name ] && [ -n "$GASHO_CODE" ] || exit 2
 echo "$MACHINE $2 $GASHO_CODE" >>"$SETUP_DIR/daemons.log"
 [ -e "$SETUP_DIR/elsewhere-$MACHINE" ] || echo "m-$MACHINE" >>"$SETUP_DIR/devices.log"
 mkdir -p "$HOME/.config/gasho"
 echo "{\"machineId\": \"m-$MACHINE\"}" >"$HOME/.config/gasho/daemon.json"
 echo "registered \"$4\" (m-$MACHINE) with $2"
+if [ -e "$SETUP_DIR/breaks-$MACHINE" ]; then echo "could not write the service" >&2; exit 1; fi
 "#;
 
-/// `systemctl` and `launchctl`, which know of no service once it is stopped. One of `goes-on-<machine>` stops none.
+/// `loginctl`, which leaves lingering of `no-linger-<machine>` to an administrator.
+const LOGINS: &str = r#"#!/usr/bin/env bash
+if [ -e "$SETUP_DIR/no-linger-$MACHINE" ]; then echo no; else echo yes; fi
+"#;
+
+/// `systemctl` and `launchctl`, which know of no service once it is stopped, nor of any on `breaks-<machine>`. One of
+/// `goes-on-<machine>` stops none.
 const SERVICES: &str = r#"#!/usr/bin/env bash
 echo "$MACHINE $(basename "$0") $*" >>"$SETUP_DIR/services.log"
+if [ "$1" = --user ] && [ -e "$SETUP_DIR/breaks-$MACHINE" ]; then
+  [ "$2" = show ] || exit 1
+  echo not-found
+  exit
+fi
 [ "$1" != print ] || [ -e "$SETUP_DIR/goes-on-$MACHINE" ] || exit 1
 [ "$1" != --user ] || [ ! -e "$SETUP_DIR/goes-on-$MACHINE" ]
 "#;
@@ -176,7 +189,7 @@ impl Lan {
         program("bin/gasho-hub", HUB);
         program("bin/uname", "#!/bin/sh\necho \"$MACHINE_OS\"\n");
         program("bin/sw_vers", "#!/bin/sh\necho 26.1\n");
-        program("bin/loginctl", "#!/bin/sh\necho yes\n");
+        program("bin/loginctl", LOGINS);
         program("bin/systemctl", SERVICES);
         program("bin/launchctl", SERVICES);
         program("hub.sh", HUB_INSTALL);
@@ -539,6 +552,72 @@ fn a_gasho_daemon_the_relay_does_not_know_is_stopped_and_not_done() {
     install.again();
     run(&mut install, &lan.ssh);
     assert!(install.is_done(), "{:?}", install.jobs());
+}
+
+// 完了の条件 16: the script goes on after the registration, and what it fails at then is not what matters.
+#[test]
+fn a_gasho_daemon_the_relay_does_not_know_is_stopped_though_the_script_failed_after_it() {
+    let lan = Lan::new(&[("build-01", ""), ("gpu-01", ""), ("nas", ""), ("studio", "os=Darwin")]);
+    for file in [
+        "elsewhere-gpu-01",
+        "no-linger-gpu-01",
+        "elsewhere-nas",
+        "breaks-nas",
+        "elsewhere-studio",
+        "breaks-studio",
+    ] {
+        fs::write(lan.dir.join(file), "").unwrap();
+    }
+    let machines = [
+        (1, place("build-01", "Ubuntu 24.04")),
+        (2, place("gpu-01", "Ubuntu 22.04")),
+        (3, place("nas", "Debian 13")),
+        (4, place("studio", "macOS 26.1")),
+    ];
+    let mut install = Install::new(machines[0].clone(), machines.to_vec());
+    run(&mut install, &lan.ssh);
+    let why = i18n::text_with("setup-relay-another", [("server", "http://build-01:7742".into())]);
+    assert_eq!(
+        failed(&install),
+        [2, 3, 4].map(|machine| (machine, Part::Daemon, why.clone()))
+    );
+    let services = lan.lines("services.log");
+    for machine in ["gpu-01", "nas", "studio"] {
+        let registration = lan.dir.join("home").join(machine).join(".config/gasho/daemon.json");
+        assert!(!registration.exists(), "{machine}");
+        assert!(services.iter().any(|line| line.starts_with(machine)), "{services:?}");
+    }
+}
+
+#[test]
+fn lingering_an_administrator_is_to_allow_is_told_and_gone_on_from() {
+    let lan = Lan::new(&[("build-01", ""), ("gpu-01", "")]);
+    let refuses = lan.dir.join("no-linger-gpu-01");
+    fs::write(&refuses, "").unwrap();
+    let machines = [
+        (1, place("build-01", "Ubuntu 24.04")),
+        (2, place("gpu-01", "Ubuntu 22.04")),
+    ];
+    let mut install = Install::new(machines[0].clone(), machines.to_vec());
+    run(&mut install, &lan.ssh);
+    let told = failed(&install);
+    assert!(
+        matches!(&told[..], [(2, Part::Daemon, why)] if why.starts_with("sudo loginctl enable-linger ")),
+        "{told:?}"
+    );
+    assert_eq!(install.registered(2), None, "it is not done");
+    assert!(lan.dir.join("home/gpu-01/.config/gasho/daemon.json").exists());
+    assert_eq!(
+        lan.lines("services.log"),
+        [""; 0],
+        "it is the relay's: nothing is stopped"
+    );
+
+    fs::remove_file(refuses).unwrap();
+    install.again();
+    run(&mut install, &lan.ssh);
+    assert!(install.is_done(), "{:?}", install.jobs());
+    assert_eq!(install.registered(2), Some("m-gpu-01"));
 }
 
 #[test]
