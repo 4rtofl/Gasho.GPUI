@@ -19,6 +19,8 @@ mod art;
 mod dialogs;
 mod flow;
 mod over;
+#[cfg(all(test, target_os = "linux"))]
+mod over_tests;
 // Where the app has its direct way to gasho-daemon (`trial/direct.rs`).
 #[cfg(all(unix, not(target_os = "android")))]
 mod quick;

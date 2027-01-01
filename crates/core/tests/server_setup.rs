@@ -11,6 +11,8 @@ use std::fs;
 use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
 use std::sync::mpsc;
+use std::thread;
+use std::time::Duration;
 
 use gasho_gpui_core::i18n;
 use gasho_gpui_core::server_setup::hosts::{self, Place};
@@ -127,7 +129,8 @@ echo "registration code: CODE-$(wc -l <"$SETUP_DIR/codes.log" | tr -d ' ')"
 "#;
 
 /// One of `elsewhere-<machine>` is registered with another gasho-hub than the relay's, and one of `breaks-<machine>` fails
-/// once it is registered, before there is a service.
+/// once it is registered, before there is a service. One of `on-trial-<machine>` waits for its new version's trial to end
+/// after that.
 const DAEMON_INSTALL: &str = r#"[ "$1" = --server ] && [ "$3" = --name ] && [ -n "$GASHO_CODE" ] || exit 2
 echo "$MACHINE $2 $GASHO_CODE" >>"$SETUP_DIR/daemons.log"
 [ -e "$SETUP_DIR/elsewhere-$MACHINE" ] || echo "m-$MACHINE" >>"$SETUP_DIR/devices.log"
@@ -135,6 +138,7 @@ mkdir -p "$HOME/.config/gasho"
 echo "{\"machineId\": \"m-$MACHINE\"}" >"$HOME/.config/gasho/daemon.json"
 echo "registered \"$4\" (m-$MACHINE) with $2"
 if [ -e "$SETUP_DIR/breaks-$MACHINE" ]; then echo "could not write the service" >&2; exit 1; fi
+while [ -e "$SETUP_DIR/on-trial-$MACHINE" ]; do sleep 0.05; done
 "#;
 
 /// `loginctl`, which leaves lingering of `no-linger-<machine>` to an administrator.
@@ -910,7 +914,7 @@ fn one_more_machine_is_registered_with_the_relay_this_app_is_on() {
         ("studio", "os=Darwin"),
     ]);
     let linux = place("gpu-01", "Ubuntu 22.04");
-    let take = |place: &Place, server: &str| install::take_in(&lan.ssh, place, server, "ABCD-EF23");
+    let take = |place: &Place, server: &str| install::take_in(&lan.ssh, place, server, "ABCD-EF23", |_| {});
     // This device, which another machine reaches at the address it sees ssh come from, at the same port.
     let here = take(&linux, "http://127.0.0.1:8742");
     let taken = |id: &str, server: &str, came: Result<(), String>| {
@@ -945,6 +949,33 @@ fn one_more_machine_is_registered_with_the_relay_this_app_is_on() {
         take(&linux, "http://192.168.1.20:7742"),
         Err(install::unreachable_relay("192.168.1.20"))
     );
+}
+
+// gasho-daemon は登録したあと、新しい版の試用の終わりを待つ。画面は、待たずに同じマシンの行と突き合わせる。
+#[test]
+fn what_a_machine_is_registered_as_is_told_before_its_install_ends() {
+    let lan = Lan::new(&[("gpu-01", "")]);
+    let on_trial = lan.dir.join("on-trial-gpu-01");
+    fs::write(&on_trial, "").unwrap();
+    let (tells, told) = mpsc::channel();
+    let ssh = lan.ssh.clone();
+    let installs = thread::spawn(move || {
+        let tell = |id: &str| tells.send(id.to_owned()).unwrap();
+        install::take_in(
+            &ssh,
+            &place("gpu-01", "Ubuntu 22.04"),
+            "http://192.168.1.20:7742",
+            "ABCD-EF23",
+            tell,
+        )
+    });
+    let id = told.recv_timeout(Duration::from_secs(10));
+    let went_on = !installs.is_finished();
+    fs::remove_file(on_trial).unwrap();
+    assert_eq!(id.as_deref(), Ok("m-gpu-01"));
+    assert!(went_on, "it was told while the install went on");
+    assert_eq!(installs.join().unwrap().unwrap().id, "m-gpu-01");
+    assert!(told.recv().is_err(), "it is told once");
 }
 
 #[test]
