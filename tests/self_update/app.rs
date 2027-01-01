@@ -53,6 +53,11 @@ fn main() -> ExitCode {
         Command::Done(code) => return code.into(),
         Command::Open(opening) => opening,
     };
+    // Where a test says alone: never this machine's own.
+    #[cfg(feature = "canary")]
+    if std::env::var_os(gasho_gpui::runlog::DIR_VAR).is_some() {
+        gasho_gpui::runlog::start();
+    }
     let place = Place::here().expect("where the program is");
     let folder = place.folder().to_owned();
     if behavior == "crash" {

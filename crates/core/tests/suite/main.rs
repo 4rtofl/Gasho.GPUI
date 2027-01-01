@@ -59,6 +59,7 @@ mod reply_visual_check;
 mod reply_visual_pace;
 mod reply_visual_scene;
 mod reply_visual_sound;
+mod run_log;
 mod same_answers;
 mod selectable_list;
 mod session;

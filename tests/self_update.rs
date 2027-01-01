@@ -931,6 +931,40 @@ fn the_version_before_updates_itself_and_the_new_one_opens_as_it_was_opened() {
     assert_eq!(installed.says(), identity(APP_ID, NEW), "{}", installed.log());
 }
 
+// 4rtofl/Gasho.GPUI#1257: the log goes on in the same folder, and has nothing of the processes in between, which say which
+// app they are and replace it (its completion condition 10).
+#[cfg(feature = "canary")]
+#[test]
+fn the_version_before_and_the_new_one_write_the_same_log_and_what_replaces_them_none() {
+    let installed = Installed::program("updates");
+    let (file, bytes) = packed(&app(APP_ID, NEW, "good"));
+    let (server, _) = releasing(&installed.place, file, bytes);
+    let logs = temp_dir("run-log");
+    let mut old = Command::new(installed.place.program());
+    old.env("GASHO_FAKE_FEED", &server.url)
+        .env("GASHO_GPUI_CONFIG", "/kept/gpui.json")
+        .env(gasho_gpui::runlog::DIR_VAR, &logs);
+    assert!(run::patiently(|| old.status()).unwrap().success());
+    installed.opened(2);
+    installed.settled();
+    let mut files: Vec<_> = names(&logs)
+        .into_iter()
+        .filter(|name| name.ends_with(".jsonl"))
+        .collect();
+    files.sort();
+    let held: String = (files.iter().map(|name| fs::read_to_string(logs.join(name)).unwrap())).collect();
+    let from: Vec<String> = held
+        .lines()
+        .map(|line| {
+            serde_json::from_str::<serde_json::Value>(line).unwrap()["from"]
+                .as_str()
+                .unwrap()
+                .into()
+        })
+        .collect();
+    assert_eq!(from, ["start", "start"], "{held}");
+}
+
 #[test]
 fn the_version_before_opens_as_it_was_opened_when_the_new_one_does_not_start() {
     let installed = Installed::program("updates");

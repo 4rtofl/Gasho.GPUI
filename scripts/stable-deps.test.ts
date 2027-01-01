@@ -78,6 +78,15 @@ test("the Gasho Canary of a page is built without them", () => {
   for (const name of WASM) assert.ok(!page.has(name), `the page links ${name}`);
 });
 
+// 4rtofl/Gasho.GPUI#1257: the run log (docs/run-log.md) is Gasho Canary's alone, in a page and on Android too.
+test("Gasho is built without gasho-log, and Gasho Canary with it everywhere", () => {
+  for (const target of ["x86_64-unknown-linux-gnu", "aarch64-apple-darwin", "x86_64-pc-windows-msvc", "wasm32-unknown-unknown", "aarch64-linux-android"]) {
+    const on = ["--filter-platform", target];
+    assert.ok(!linked(on).has("gasho-log"), `Gasho links gasho-log for ${target}`);
+    assert.ok(linked([...on, "--features", "canary"]).has("gasho-log"), `Gasho Canary for ${target}`);
+  }
+});
+
 // 4rtofl/Gasho.Epic#1730: the tests' stand-in for gasho-hub (crates/test-support) is a dev-dependency alone.
 test("no build of the app has gasho-gpui-test-support", () => {
   for (const features of [[], ["--features", "canary"]]) {
