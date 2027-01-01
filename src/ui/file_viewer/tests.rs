@@ -2346,6 +2346,7 @@ mod pages {
 
 #[cfg(target_os = "linux")]
 pub(in crate::ui) mod window {
+    use std::any::Any;
     use std::cell::{Cell, RefCell};
     use std::ffi::OsStr;
     use std::os::unix::ffi::OsStrExt as _;
@@ -2374,7 +2375,8 @@ pub(in crate::ui) mod window {
     use super::super::super::media_tests::freed_since;
     use super::super::super::parts::{painted_boxes, run_until, window_for_test};
     use super::super::super::scrollbar::thumbs_on;
-    use super::super::super::sound_output::tests::Device;
+    use super::super::super::sound_output::tests::{Device, play_on};
+    use super::super::super::sound_output::{DEVICE, Shared, Unplayed, lock};
     use super::super::super::tab_stops::session_tests::{
         self, at, press_and_let_go, round_from_the_box, session, tab, tab_to, tab_until,
     };
@@ -2392,9 +2394,7 @@ pub(in crate::ui) mod window {
     use super::super::model::read_obj;
     use super::super::model::tests::glb_sheets;
     use super::super::model_pane::ModelPane;
-    use super::super::output::DEVICE;
-    use super::super::output::tests::play_on;
-    use super::super::playback::{Shared, lock};
+    use super::super::playback::Playback;
     use super::super::reader::READER;
     use super::super::sound::TICK;
     use super::super::{
@@ -6840,7 +6840,7 @@ pub(in crate::ui) mod window {
             const { RefCell::new(None) };
     }
 
-    pub(in crate::ui::file_viewer) fn device(playback: Shared, stop: Arc<AtomicBool>) -> Result<(), String> {
+    pub(in crate::ui::file_viewer) fn device(playback: Shared, stop: Arc<AtomicBool>) -> Result<(), Unplayed> {
         PLAYED.set(Some((playback, stop)));
         Ok(())
     }
@@ -6863,7 +6863,10 @@ pub(in crate::ui) mod window {
     pub(in crate::ui::file_viewer) fn stopped() -> bool {
         PLAYED.with_borrow(|played| {
             let (playback, stop) = played.as_ref().expect("the device was given a sound");
-            stop.load(Ordering::Relaxed) && !lock(playback).playing
+            let playback = lock(playback);
+            let playback: &dyn Any = &*playback;
+            let playback = playback.downcast_ref::<Playback>().expect("a sound of the Viewer");
+            stop.load(Ordering::Relaxed) && !playback.playing
         })
     }
 
@@ -7221,7 +7224,7 @@ pub(in crate::ui) mod window {
         let hub = hub(&[("a.mp3", "ID3")]);
         let mut app = TestAppContext::single();
         let (root, cx) = with_sound(&mut app, &hub);
-        DEVICE.set(Some(|_, _| Err("音を出す機器が見つかりません。".into())));
+        DEVICE.set(Some(|_, _| Err(Unplayed::NoDevice)));
         click(&root, cx, "player-play");
         let said = "file-viewer-sound-said 再生できません。音を出す機器が見つかりません。";
         assert!(drawn(cx, said));
@@ -7234,10 +7237,13 @@ pub(in crate::ui) mod window {
         assert_eq!(hear(&root, cx, 1.1), 0.25);
 
         // The device is taken away.
-        PLAYED.with_borrow(|played| lock(&played.as_ref().unwrap().0).fail("外れました。".into()));
+        PLAYED.with_borrow(|played| lock(&played.as_ref().unwrap().0).fail(Unplayed::Failed("No such device".into())));
         hear(&root, cx, 1.);
         assert!(stopped());
-        assert!(drawn(cx, "file-viewer-sound-said 再生できません。外れました。"));
+        assert!(drawn(
+            cx,
+            "file-viewer-sound-said 再生できません。音を出す機器を使えませんでした（No such device）。"
+        ));
         assert!(drawn(cx, "player-time 0:01 / 0:10"), "it stays where it was");
         close(&root, cx);
     }
@@ -7246,7 +7252,7 @@ pub(in crate::ui) mod window {
     const WRITTEN: i32 = 161;
 
     /// A device of Linux that takes what is written first, and then stands still.
-    fn stands_still(playback: Shared, stop: Arc<AtomicBool>) -> Result<(), String> {
+    fn stands_still(playback: Shared, stop: Arc<AtomicBool>) -> Result<(), Unplayed> {
         play_on(Device::stands_still(WRITTEN, None), &playback, &stop).0
     }
 

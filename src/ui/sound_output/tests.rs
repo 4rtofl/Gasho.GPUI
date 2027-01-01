@@ -2,8 +2,9 @@
 //
 // SPDX-License-Identifier: MPL-2.0
 
-//! Condition 7 of 4rtofl/Gasho.GPUI#787 on Linux: where it has no library to play a sound with, and with a device that
-//! is another app's, is taken away or stands still, which functions of the tests stand in for alsa-lib's.
+//! Condition 7 of 4rtofl/Gasho.GPUI#787, and condition 4 of 4rtofl/Gasho.GPUI#729, on Linux: where it has no library to
+//! play a sound with, and with a device that is another app's, is taken away or stands still, which functions of the tests
+//! stand in for alsa-lib's. The Viewer's own sound is played on one that stands still in `file_viewer/tests.rs`.
 
 use std::cell::RefCell;
 use std::collections::VecDeque;
@@ -57,10 +58,10 @@ impl Device {
 }
 
 thread_local! {
-    pub(in crate::ui) static DEVICE: RefCell<Device> = RefCell::default();
+    static DEVICE: RefCell<Device> = RefCell::default();
 }
 
-pub(in crate::ui) unsafe extern "C" fn open(pcm: *mut Pcm, _: *const c_char, _: c_int, mode: c_int) -> c_int {
+unsafe extern "C" fn open(pcm: *mut Pcm, _: *const c_char, _: c_int, mode: c_int) -> c_int {
     // SAFETY: it is given the room for what is opened.
     unsafe { *pcm = null_mut() };
     DEVICE.with_borrow_mut(|device| {
@@ -69,25 +70,17 @@ pub(in crate::ui) unsafe extern "C" fn open(pcm: *mut Pcm, _: *const c_char, _: 
     })
 }
 
-pub(in crate::ui) unsafe extern "C" fn set_params(
-    _: Pcm,
-    _: c_int,
-    _: c_int,
-    _: c_uint,
-    _: c_uint,
-    _: c_int,
-    _: c_uint,
-) -> c_int {
+unsafe extern "C" fn set_params(_: Pcm, _: c_int, _: c_int, _: c_uint, _: c_uint, _: c_int, _: c_uint) -> c_int {
     0
 }
 
-pub(in crate::ui) unsafe extern "C" fn get_params(_: Pcm, held: *mut c_ulong, _: *mut c_ulong) -> c_int {
+unsafe extern "C" fn get_params(_: Pcm, held: *mut c_ulong, _: *mut c_ulong) -> c_int {
     // SAFETY: it is given the room for how many it holds.
     unsafe { *held = DEVICE.with_borrow(|device| device.holds) };
     0
 }
 
-pub(in crate::ui) unsafe extern "C" fn wait(_: Pcm, timeout: c_int) -> c_int {
+unsafe extern "C" fn wait(_: Pcm, timeout: c_int) -> c_int {
     let (ready, meanwhile) = DEVICE.with_borrow_mut(|device| {
         device.waits.push(timeout);
         let stopped = device.stop.as_ref().is_some_and(|stop| stop.load(Ordering::Relaxed));
@@ -112,7 +105,7 @@ pub(in crate::ui) unsafe extern "C" fn wait(_: Pcm, timeout: c_int) -> c_int {
     ready
 }
 
-pub(in crate::ui) unsafe extern "C" fn write(_: Pcm, from: *const c_void, frames: c_ulong) -> c_long {
+unsafe extern "C" fn write(_: Pcm, from: *const c_void, frames: c_ulong) -> c_long {
     DEVICE.with_borrow_mut(|device| {
         let taken = device.room.min(frames as usize);
         if taken == 0 {
@@ -126,7 +119,7 @@ pub(in crate::ui) unsafe extern "C" fn write(_: Pcm, from: *const c_void, frames
     })
 }
 
-pub(in crate::ui) unsafe extern "C" fn recover(_: Pcm, error: c_int, _: c_int) -> c_int {
+unsafe extern "C" fn recover(_: Pcm, error: c_int, _: c_int) -> c_int {
     if error != -libc::EPIPE {
         return error;
     }
@@ -134,17 +127,17 @@ pub(in crate::ui) unsafe extern "C" fn recover(_: Pcm, error: c_int, _: c_int) -
     0
 }
 
-pub(in crate::ui) unsafe extern "C" fn drop(_: Pcm) -> c_int {
+unsafe extern "C" fn drop(_: Pcm) -> c_int {
     DEVICE.with_borrow_mut(|device| device.ended.push("drop"));
     0
 }
 
-pub(in crate::ui) unsafe extern "C" fn close(_: Pcm) -> c_int {
+unsafe extern "C" fn close(_: Pcm) -> c_int {
     DEVICE.with_borrow_mut(|device| device.ended.push("close"));
     0
 }
 
-pub(in crate::ui) unsafe extern "C" fn said(_: c_int) -> *const c_char {
+unsafe extern "C" fn said(_: c_int) -> *const c_char {
     c"Device or resource busy".as_ptr()
 }
 
@@ -181,9 +174,8 @@ fn play(device: Device) -> (Result<(), Unplayed>, Device) {
     (played, device)
 }
 
-/// As [`play`], with how many frames the device was said to hold each time it was given more.
-fn play_steps(device: Device) -> (Result<(), Unplayed>, Device, Vec<usize>) {
-    let stop = device.stop.clone().unwrap_or_default();
+/// Plays `source` on `device` until `stop` is set, or that fails.
+pub(in crate::ui) fn play_on(device: Device, source: &Shared, stop: &AtomicBool) -> (Result<(), Unplayed>, Device) {
     DEVICE.set(device);
     let alsa = Alsa {
         open,
@@ -197,11 +189,18 @@ fn play_steps(device: Device) -> (Result<(), Unplayed>, Device, Vec<usize>) {
         said,
         sleep,
     };
+    let played = alsa.play(source, stop);
+    (played, DEVICE.take())
+}
+
+/// As [`play`], with how many frames the device was said to hold each time it was given more.
+fn play_steps(device: Device) -> (Result<(), Unplayed>, Device, Vec<usize>) {
+    let stop = device.stop.clone().unwrap_or_default();
     let steps = Arc::new(Mutex::new(Steps::default()));
     let source: Shared = steps.clone();
-    let played = alsa.play(&source, &stop);
+    let (played, device) = play_on(device, &source, &stop);
     let held = std::mem::take(&mut lock(&steps).held);
-    (played, DEVICE.take(), held)
+    (played, device, held)
 }
 
 // It may hold more than it is asked to, and what it holds is not played once it is let go.
@@ -221,6 +220,8 @@ fn what_is_played_is_told_how_much_the_device_holds() {
 fn a_computer_without_the_library_that_plays_sounds_is_told_so() {
     let why = Alsa::load(c"libgasho-no-such-library.so.2").err();
     assert_eq!(why, Some(Unplayed::NoLibrary));
+    let said = Unplayed::NoLibrary.text();
+    assert!(said.contains("ライブラリ"), "{said}");
 }
 
 #[test]
