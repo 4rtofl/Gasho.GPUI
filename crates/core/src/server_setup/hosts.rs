@@ -317,6 +317,7 @@ pub fn written(ssh: &Ssh, new: &super::machines::Written) -> Place {
             .port
             .unwrap_or(if resolved.port == 0 { PORT } else { resolved.port }),
         os: String::new(),
+        device: None,
     }
 }
 
