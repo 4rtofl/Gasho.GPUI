@@ -4,7 +4,7 @@
 
 ### The language the screens are in (src/ui/settings/language.rs).
 
-## The card in 設定 › 表示
+## 設定 › 言語
 
 language = 言語
 language-description = Gasho の画面の文字に使う言語です。会話の中身は変わりません。この端末だけの設定です。

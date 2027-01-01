@@ -415,8 +415,16 @@ pub(in crate::ui) fn text_size_says() -> SharedString {
     i18n::text("settings-text-size-description").into()
 }
 
-/// 設定 › 表示 has no languages to pick from (no display-language).
+/// The settings have no 「言語」 category (no display-language).
 pub(in crate::ui) fn language_card(_: &Page, _: &Context<Root>) -> Option<Div> {
+    None
+}
+
+pub(in crate::ui) fn language_summary(_: &Page) -> Option<String> {
+    None
+}
+
+pub(in crate::ui) fn language_summary_of(_: &Root) -> Option<String> {
     None
 }
 
