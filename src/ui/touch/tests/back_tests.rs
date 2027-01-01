@@ -12,8 +12,9 @@ use super::super::super::test_hub::ws_hub;
 use super::super::super::tests::connect_for_test;
 use super::*;
 
-/// The window of [`window`] with s1 at work and its message box typed in, on Android or not (`android`), and the next
-/// stop that gasho-hub hears of, or what [`nothing_stopped`] asks for.
+/// The window of [`window`] with s1 at work and the keys in its message box, on Android or not (`android`), and the next
+/// stop that gasho-hub hears of, or what [`nothing_stopped`] asks for. Used by touch, the box was touched, and the
+/// keyboard that came is closed again.
 fn at_work(
     app: &mut TestAppContext,
     touch: bool,
@@ -31,11 +32,18 @@ fn at_work(
         live.machines.list[0].sessions[0].status = SessionStatus::Busy;
         cx.notify();
     });
-    cx.update(|window, cx| {
-        let message_box = root.read(cx).focus(INPUT, cx);
-        window.focus(&message_box, cx);
-    });
     settle(&root, cx);
+    let message_box = root.read_with(cx, |root, cx| root.focus(INPUT, cx));
+    if touch {
+        let at = laid(cx, "message-input").center();
+        tap(cx, at);
+        see(&root, cx, KEYBOARD);
+        see(&root, cx, HEIGHT - FOOT);
+    } else {
+        cx.update(|window, cx| window.focus(&message_box, cx));
+        settle(&root, cx);
+    }
+    assert!(cx.update(|window, _| message_box.is_focused(window)));
     (root, cx, next)
 }
 
@@ -65,12 +73,6 @@ fn stopped(next: &impl Fn() -> Value) {
 fn back_pressed_again_after_it_closed_the_keyboard_leaves_the_work_alone_on_android() {
     let mut app = TestAppContext::single();
     let (root, cx, next) = at_work(&mut app, true, true);
-    see(&root, cx, KEYBOARD);
-    // Back closes the keyboard, and the message box keeps the focus.
-    see(&root, cx, HEIGHT - FOOT);
-    let message_box = input(&root, cx);
-    assert!(keyboard_up(&message_box, cx), "it is still typed in");
-
     cx.simulate_keystrokes("escape");
     settle(&root, cx);
     nothing_stopped(&root, cx, &next);
@@ -100,7 +102,7 @@ fn the_round_button_stops_the_work_on_android() {
     stopped(&next);
 }
 
-// 完了の条件 3.
+// 完了の条件 3. In a page, by the very steps that leave the work alone on Android.
 #[test]
 fn esc_in_the_message_box_stops_the_work_on_a_computer_and_in_a_page() {
     for touch in [false, true] {
