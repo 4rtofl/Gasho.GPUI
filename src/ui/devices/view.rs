@@ -8,7 +8,7 @@
 
 use gpui::{Context, Empty, Entity, Render, WeakEntity, Window, prelude::*};
 
-use super::super::{Root, Screen, input::TextInput, parts::Parts, touch, window_controls, worktree};
+use super::super::{Root, Screen, input::TextInput, parts::Parts, touch, trial, window_controls, worktree};
 use super::{Devices, cards};
 
 pub(in crate::ui) struct DevicesView {
@@ -49,7 +49,9 @@ impl Render for DevicesView {
                 };
                 let app = root.app_update(&page.stops, cx);
                 let viewport = f32::from(touch::room(window).width);
-                let screen = cards::render(live, page, &root.together, app, viewport, root.room(), over, cx);
+                let direct = trial::direct_card(root, page, over, cx);
+                page.alone.set(direct.is_some());
+                let screen = cards::render(live, page, &root.together, direct, app, viewport, root.room(), over, cx);
                 Parts::dragged_by_its_top(screen)
             })
             .unwrap_or_else(|_| Empty.into_any_element())

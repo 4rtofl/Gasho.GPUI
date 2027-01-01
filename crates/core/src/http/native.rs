@@ -15,6 +15,7 @@ use std::time::Duration;
 
 use super::worker::{self, answer};
 use super::{MAX_REDIRECTS, Request, SendError, Times, connection_cut};
+use crate::direct;
 use crate::i18n;
 
 #[derive(Clone)]
@@ -29,16 +30,15 @@ impl From<ureq::Agent> for Agent {
 impl Agent {
     /// Hands every status back, so that 401 and gasho-hub's `{"error"}` can be read.
     pub(crate) fn new(times: Times) -> Self {
-        let agent: ureq::Agent = ureq::Agent::config_builder()
+        let config = ureq::Agent::config_builder()
             .http_status_as_error(false)
             .max_redirects(MAX_REDIRECTS)
             .timeout_connect(Some(times.connect))
             .timeout_recv_response(times.response)
             .timeout_per_read(times.read)
             .timeout_global(times.total)
-            .build()
-            .into();
-        agent.into()
+            .build();
+        direct::agent(config).into()
     }
 
     pub fn config(&self) -> &ureq::config::Config {

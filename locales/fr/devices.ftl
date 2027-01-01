@@ -196,3 +196,6 @@ devices-outside-ended = { $count ->
     [one] Claude Code a été fermé dans { $count } conversation. Vous pouvez la rouvrir dans Gasho depuis les conversations passées, à gauche des onglets.
    *[other] Claude Code a été fermé dans { $count } conversations. Vous pouvez les rouvrir dans Gasho depuis les conversations passées, à gauche des onglets.
 }
+devices-direct-state = Connexion directe à gasho-daemon
+devices-direct-note = Pour utiliser les plugins et Senju, ou pour utiliser Gasho depuis d’autres appareils, associez cet appareil à un serveur Gasho.
+devices-direct-register = Associer à un serveur Gasho

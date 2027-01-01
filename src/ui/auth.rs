@@ -26,7 +26,7 @@ use super::theme::{
     border, border_hover, button, quiet_button,
 };
 use super::touch::{ScrollsDown as _, menu};
-use super::{CODE_GROUPS, NAME, Root, Screen, URL, touch};
+use super::{CODE_GROUPS, NAME, Root, Screen, URL, touch, trial};
 
 /// gasho-hub's own port on this machine: what a person running everything on one machine pairs with.
 const DEFAULT_SERVER: &str = "http://localhost:7742";
@@ -268,6 +268,7 @@ pub fn render(root: &Root, screen: &Screen, idle: bool, cx: &Context<Root>) -> A
                     pair.into_any_element()
                 }
             })
+            .children(trial::under_register(root, idle, cx))
             .child(
                 div()
                     .flex()

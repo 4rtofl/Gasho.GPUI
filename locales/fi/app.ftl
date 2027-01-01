@@ -322,6 +322,10 @@ app-page-version = gashoHostin versiot eivät täsmää (sivu: { $page }, tämä
 app-page-stopped = Sovellus pysähtyi: { $error }
 app-page-no-reason = Sivu ei kertonut syytä
 app-page-no-answer = Sivu ei vastannut
+app-direct-registers-both = Myös tämän koneen gasho-daemon rekisteröidään, ja otsikot ja asetukset säilyvät.
+app-direct-back = Käytä rekisteröimättä
+app-direct-moved = Tämän koneen gasho-daemon on rekisteröity Gasho-palvelimeen. Rekisteröi myös tämä laite, niin voit jatkaa siitä, mihin jäit.
+app-direct-not-registered = Tämän koneen gasho-daemonin rekisteröinti ei onnistunut: { $error }
 
 ## Errors of the app of Android that holds this app (src/android_host.rs)
 
