@@ -738,6 +738,7 @@ impl Machines {
             | HubToClient::PluginViewScreen { .. }
             | HubToClient::PluginViewRefresh { .. }
             | HubToClient::AutomationRun { .. }
+            | HubToClient::SetupTool { .. }
             | HubToClient::Unrecognized => return Some(message),
         }
         if self.list.version() != version {

@@ -164,3 +164,16 @@ ael.Decision("self_update_reads_releases") {
         through_the_hub = "gasho-hub がアプリのリリースを中継する口が要り、つながらないときに更新できない。"
     }
 }
+
+ael.Decision("setup_by_the_machines_ssh") {
+    title = "サーバーセットアップは、この機械の ssh で行う"
+    statement = "初めて開いたときのサーバーセットアップだけは、この機械の ssh でマシンにつなぎ、配布元の install.sh を動かして gasho-hub と gasho-daemon を入れる。SSH の接続先は gasho-hub に送らず、パスワードは引数・環境変数・ファイルに置かない。入れたあとのやりとりは、いつもどおり gasho-hub を通す。"
+    description = "SSH の接続先をアプリの中にだけ残すこと、パスワードを保存しないことは、4rtofl/Gasho.Epic#2166 で決めた。ssh を動かす形は 4rtofl/Gasho.GPUI#1236 の実装で選んだ。constraint.hub_only が決めている、gasho-hub と gasho-daemon へのつなぎ方は変えない。"
+    rationale = "gasho-hub がまだ無いので、gasho-hub を通しては入れられない。利用者の ssh を使えば、鍵・ssh-agent・~/.ssh/config がそのまま効く。窓と HTTP を知らない形にして、偽の ssh で確かめる（crates/core/tests/server_setup.rs）。"
+    governs = [ref.component("server_setup"), ref.component("ui")]
+    motivated_by = [ref.requirement("pair_and_stay_connected")]
+    rejected_alternatives = {
+        ssh_library = "SSH の実装をアプリに入れると、利用者の鍵と設定の読み方を作り直すことになり、暗号の部品の更新も抱える。"
+        password_in_environment = "環境変数や引数のパスワードは、同じ機械のほかのプロセスから見える。"
+    }
+}
