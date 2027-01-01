@@ -116,6 +116,7 @@ setup-installing-on = מתקין ב-{ $machines }
 setup-core-installing = מתקין את שרת הממסר ואת Daemon
 setup-not-installed = ההתקנה ב-{ $machine } נכשלה: { $product }
 setup-relay-unreachable = לא ניתן להתחבר ל-{ $host }. יש לבדוק את הכתובת ולוודא ששרת הממסר פועל.
+setup-relay-shut-out = שרת הממסר ב-{ $host } לא מקבל חיבורים מ-Tailscale. יש להוסיף { "\u2066GASHO_ALLOW_NETS=lan,tailscale\u2069" } לקובץ { "\u2066~/.config/gasho/hub.env\u2069" } במחשב ההוא ולהפעיל מחדש את gasho-hub.
 setup-relay-another = { $server } אינו שרת הממסר שנבחר. יש לבדוק את הכתובת.
 setup-daemon-left = לא ניתן היה לבטל את הרישום של Daemon ב-{ $machine }. יש לעצור שם את Daemon במסוף.
 setup-open = פתיחת Gasho

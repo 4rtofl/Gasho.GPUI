@@ -117,6 +117,7 @@ setup-installing-on = Instalowanie na: { $machines }
 setup-core-installing = Instalowanie serwera pośredniczącego i programu Daemon…
 setup-not-installed = Nie udało się zainstalować na { $machine }: { $product }
 setup-relay-unreachable = Nie można połączyć się z { $host }. Sprawdź adres i to, czy działa serwer pośredniczący.
+setup-relay-shut-out = Serwer pośredniczący na { $host } nie przyjmuje połączeń z Tailscale. Dodaj GASHO_ALLOW_NETS=lan,tailscale do ~/.config/gasho/hub.env na tej maszynie i uruchom ponownie gasho-hub.
 setup-relay-another = { $server } nie jest wybranym serwerem pośredniczącym. Sprawdź adres.
 setup-daemon-left = Nie udało się wyrejestrować programu Daemon na { $machine }. Zatrzymaj tam Daemon w terminalu.
 setup-open = Otwórz Gasho

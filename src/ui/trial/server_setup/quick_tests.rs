@@ -25,7 +25,7 @@ use crate::ui::connection_tests::{online, saved, to_register};
 use crate::ui::parts::{run_until, window_for_test};
 use crate::ui::reconnect::tests::end;
 use crate::ui::sidebar::heading::tests::connect_to;
-use crate::ui::test_hub::{DirectWay, HubSocket, Server, temp_dir};
+use crate::ui::test_hub::{DirectWay, HubSocket, Reply, Server, temp_dir};
 use crate::ui::tests::root_for_test;
 
 const WAIT: Duration = Duration::from_secs(5);
@@ -349,5 +349,54 @@ fn a_relay_added_later_takes_this_machine_with_what_was_set(app: &mut TestAppCon
         let app = jobs.find(|job| job.part == Part::App).unwrap();
         assert_eq!(app.state, install::State::Done);
     });
+    end(&root, cx, dir);
+}
+
+// 7: the relay is set up as the server setup does (4rtofl/Gasho.GPUI#1262), and tells the same where it takes nothing from
+// Tailscale.
+#[gpui::test]
+fn a_relay_added_later_that_takes_nothing_from_tailscale_says_what_to_write(app: &mut TestAppContext) {
+    app.update(|cx| set_motion_reduced(cx, true));
+    let dir = temp_dir("quick-tailscale");
+    let (way_server, way_sockets) = Server::start_hub(daemon);
+    let _way = DirectWay::open(&dir.join("direct.sock"), &way_server.url);
+    let relay = Server::start(|_| Reply::json(403, "forbidden"));
+    let (root, cx) = open(app, &dir);
+    let mut socket = way_sockets.recv_timeout(WAIT).unwrap();
+    socket.tell(&this_machine());
+    run_until(cx, |cx| !sessions(&root, cx).is_empty());
+    to_devices(&root, cx);
+    click(&root, "direct-servers", cx);
+
+    let setup = setup_of(&root, cx);
+    let host = "100.101.102.103";
+    setup.update(cx, |setup, cx| {
+        let build = (1, place(host, "Ubuntu 24.04"));
+        let mut install = Install::new(build.clone(), vec![build]);
+        install.start();
+        install.ended(1, Part::Relay, Ok(Outcome::Installed));
+        install.ended(1, Part::Daemon, Ok(Outcome::Registered("m-1".into())));
+        install.start();
+        setup.software = Software::new(install.workers());
+        setup.install = Some(install);
+        setup.go(Page::Software, cx);
+        let came = Ok(Outcome::Code {
+            server: relay.url.clone(),
+            code: "ABCDEF23".into(),
+        });
+        let (machine, part) = (1, Part::App);
+        setup.job_ended(Ended { machine, part, came }, cx);
+    });
+    let failed = |setup: &Setup| -> Option<String> {
+        let install = setup.install.as_ref()?;
+        install.failed().next().map(|(_, why)| why.to_owned())
+    };
+    run_until(cx, |cx| setup.read_with(cx, |setup, _| failed(setup).is_some()));
+    assert_eq!(
+        setup.read_with(cx, |setup, _| failed(setup)),
+        Some(install::shut_out(host))
+    );
+    assert!(is_drawn("setup-core-again", cx), "it can be tried again");
+    assert!(!way_server.routes().contains(&"POST /api/direct/register".to_owned()));
     end(&root, cx, dir);
 }

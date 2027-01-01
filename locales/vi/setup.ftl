@@ -112,6 +112,7 @@ setup-installing-on = Đang cài trên { $machines }
 setup-core-installing = Đang cài máy chủ chuyển tiếp và Daemon
 setup-not-installed = Không thể cài trên { $machine }: { $product }
 setup-relay-unreachable = Không thể kết nối với { $host }. Hãy kiểm tra địa chỉ và xem máy chủ chuyển tiếp có đang chạy không.
+setup-relay-shut-out = Máy chủ chuyển tiếp tại { $host } không nhận kết nối từ Tailscale. Hãy thêm GASHO_ALLOW_NETS=lan,tailscale vào ~/.config/gasho/hub.env trên máy đó, rồi khởi động lại gasho-hub.
 setup-relay-another = { $server } không phải máy chủ chuyển tiếp đã chọn. Hãy kiểm tra địa chỉ.
 setup-daemon-left = Không thể hủy đăng ký Daemon trên { $machine }. Hãy dừng Daemon trong terminal trên máy đó.
 setup-open = Mở Gasho

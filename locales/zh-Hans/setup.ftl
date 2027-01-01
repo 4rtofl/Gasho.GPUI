@@ -112,6 +112,7 @@ setup-installing-on = 正在安装到 { $machines }
 setup-core-installing = 正在安装中继服务器和 Daemon
 setup-not-installed = 无法在 { $machine } 上安装：{ $product }
 setup-relay-unreachable = 无法连接到 { $host }。请检查地址，以及中继服务器是否正在运行。
+setup-relay-shut-out = { $host } 上的中继服务器不接受来自 Tailscale 的连接。请在该机器的 ~/.config/gasho/hub.env 中写入 GASHO_ALLOW_NETS=lan,tailscale，然后重新启动 gasho-hub。
 setup-relay-another = { $server } 不是所选的中继服务器。请检查地址。
 setup-daemon-left = 无法取消 { $machine } 上 Daemon 的注册。请在该机器的终端中停止 Daemon。
 setup-open = 打开 Gasho

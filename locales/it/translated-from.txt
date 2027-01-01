@@ -2180,6 +2180,7 @@ setup-relay-best b3cd0ed8 7e422889
 setup-relay-find 23d7a5e7 a15cc245
 setup-relay-none 7d4261b4 cf140515
 setup-relay-note bd6ff9fd 687777bb
+setup-relay-shut-out 0c76bc80 7894f002
 setup-relay-unreachable fa897546 f26d231c
 setup-relay-windows 9e93d32e 03c4789e
 setup-servers 2d55f5e7 bd61b7cb

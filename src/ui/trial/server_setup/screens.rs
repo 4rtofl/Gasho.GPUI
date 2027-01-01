@@ -1005,17 +1005,7 @@ impl Setup {
         let Some(install) = self.install.as_ref().filter(|install| !install.is_done()) else {
             return div().flex_1();
         };
-        let failed: Vec<String> = (install.failed())
-            .map(|(job, why)| {
-                let part = match job.part {
-                    Part::Relay => i18n::text("setup-relay"),
-                    Part::Daemon => "Daemon".into(),
-                    // Why says it whole: where it was to register.
-                    Part::App => return why.to_owned(),
-                };
-                not_installed(&part, install.name(job.machine), why)
-            })
-            .collect();
+        let failed = core_troubles(install);
         let runs = (install.jobs().iter()).any(|job| job.state == State::Running);
         let state = div().flex_1().min_w_0().flex().items_center().gap(px(12.));
         if failed.is_empty() {
@@ -1086,6 +1076,24 @@ impl Setup {
             .child(cards(others, tools))
             .children(self.product_troubles().into_iter().map(|trouble| trouble.mt(px(12.))))
     }
+}
+
+/// What of Gasho itself failed, each with why. What kept this app from the relay is said once, and not again of the
+/// machines it kept from it too.
+pub(super) fn core_troubles(install: &Install) -> Vec<String> {
+    let of_app = (install.failed()).find_map(|(job, why)| (job.part == Part::App).then_some(why));
+    (install.failed())
+        .map(|(job, why)| {
+            let part = match job.part {
+                Part::Relay => i18n::text("setup-relay"),
+                Part::Daemon => "Daemon".into(),
+                // Why says it whole: where it was to register.
+                Part::App => return why.to_owned(),
+            };
+            let why = if of_app == Some(why) { "" } else { why };
+            not_installed(&part, install.name(job.machine), why)
+        })
+        .collect()
 }
 
 /// That `what` was not installed on `machine`, with why as the machine said it.

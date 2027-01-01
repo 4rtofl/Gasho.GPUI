@@ -116,6 +116,7 @@ setup-installing-on = Instaluje se na: { $machines }
 setup-core-installing = Instaluje se předávací server a Daemon…
 setup-not-installed = Na počítač { $machine } se nepodařilo nainstalovat: { $product }
 setup-relay-unreachable = K serveru { $host } se nelze připojit. Zkontrolujte adresu a to, zda předávací server běží.
+setup-relay-shut-out = Předávací server na { $host } nepřijímá připojení z Tailscale. Přidejte na tom počítači do ~/.config/gasho/hub.env řádek GASHO_ALLOW_NETS=lan,tailscale a restartujte gasho-hub.
 setup-relay-another = { $server } není vybraný předávací server. Zkontrolujte adresu.
 setup-daemon-left = Registraci programu Daemon na { $machine } se nepodařilo zrušit. Zastavte Daemon v tamním terminálu.
 setup-open = Otevřít Gasho

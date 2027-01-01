@@ -112,6 +112,7 @@ setup-installing-on = Menginstal di { $machines }
 setup-core-installing = Menginstal server relai dan Daemon
 setup-not-installed = Gagal menginstal di { $machine }: { $product }
 setup-relay-unreachable = Tidak dapat terhubung ke { $host }. Periksa alamatnya dan pastikan server relai berjalan.
+setup-relay-shut-out = Server relai di { $host } tidak menerima koneksi dari Tailscale. Tambahkan GASHO_ALLOW_NETS=lan,tailscale ke ~/.config/gasho/hub.env di mesin itu, lalu mulai ulang gasho-hub.
 setup-relay-another = { $server } bukan server relai yang dipilih. Periksa alamatnya.
 setup-daemon-left = Pendaftaran Daemon di { $machine } tidak dapat dibatalkan. Hentikan Daemon lewat terminal di sana.
 setup-open = Buka Gasho

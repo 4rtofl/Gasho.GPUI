@@ -112,6 +112,7 @@ setup-installing-on = { $machines } üzerine yükleniyor
 setup-core-installing = Aktarma sunucusu ve Daemon yükleniyor
 setup-not-installed = { $machine } üzerine yüklenemedi: { $product }
 setup-relay-unreachable = { $host } adresine bağlanılamıyor. Adresi ve aktarma sunucusunun çalışıp çalışmadığını denetleyin.
+setup-relay-shut-out = { $host } adresindeki aktarma sunucusu Tailscale üzerinden gelen bağlantıları kabul etmiyor. O makinedeki ~/.config/gasho/hub.env dosyasına GASHO_ALLOW_NETS=lan,tailscale ekleyin ve gasho-hub’ı yeniden başlatın.
 setup-relay-another = { $server }, seçtiğiniz aktarma sunucusu değil. Adresi denetleyin.
 setup-daemon-left = { $machine } üzerindeki Daemon kaydı kaldırılamadı. Daemon’u oradaki bir terminalde durdurun.
 setup-open = Gasho’yu aç

@@ -115,6 +115,7 @@ setup-installing-on = Εγκατάσταση σε: { $machines }
 setup-core-installing = Εγκατάσταση του διακομιστή αναμετάδοσης και του Daemon…
 setup-not-installed = Δεν ήταν δυνατή η εγκατάσταση στο { $machine }: { $product }
 setup-relay-unreachable = Δεν είναι δυνατή η σύνδεση με το { $host }. Ελέγξτε τη διεύθυνση και αν εκτελείται ο διακομιστής αναμετάδοσης.
+setup-relay-shut-out = Ο διακομιστής αναμετάδοσης στο { $host } δεν δέχεται συνδέσεις από το Tailscale. Προσθέστε GASHO_ALLOW_NETS=lan,tailscale στο ~/.config/gasho/hub.env σε εκείνο το μηχάνημα και επανεκκινήστε το gasho-hub.
 setup-relay-another = Το { $server } δεν είναι ο διακομιστής αναμετάδοσης που επιλέξατε. Ελέγξτε τη διεύθυνση.
 setup-daemon-left = Δεν ήταν δυνατή η κατάργηση της καταχώρισης του Daemon στο { $machine }. Σταματήστε εκεί το Daemon από ένα τερματικό.
 setup-open = Άνοιγμα του Gasho

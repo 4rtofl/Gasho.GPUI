@@ -112,6 +112,7 @@ setup-installing-on = Wird auf { $machines } installiert
 setup-core-installing = Relay-Server und Daemon werden installiert
 setup-not-installed = Installation auf { $machine } fehlgeschlagen: { $product }
 setup-relay-unreachable = Keine Verbindung zu { $host } möglich. Bitte die Adresse prüfen und ob der Relay-Server läuft.
+setup-relay-shut-out = Der Relay-Server auf { $host } nimmt keine Verbindungen über Tailscale an. Bitte auf diesem Rechner GASHO_ALLOW_NETS=lan,tailscale in ~/.config/gasho/hub.env eintragen und gasho-hub neu starten.
 setup-relay-another = { $server } ist nicht der gewählte Relay-Server. Bitte die Adresse prüfen.
 setup-daemon-left = Die Registrierung von Daemon auf { $machine } konnte nicht aufgehoben werden. Bitte Daemon dort in einem Terminal stoppen.
 setup-open = Gasho öffnen

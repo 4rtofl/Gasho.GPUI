@@ -115,6 +115,7 @@ setup-installing-on = { $machines } पर इंस्टॉल हो रह�
 setup-core-installing = रिले सर्वर और Daemon इंस्टॉल हो रहे हैं
 setup-not-installed = { $machine } पर इंस्टॉल नहीं हो सका: { $product }
 setup-relay-unreachable = { $host } से कनेक्ट नहीं हो पा रहा है। पता जाँचें और देखें कि रिले सर्वर चल रहा है या नहीं।
+setup-relay-shut-out = { $host } का रिले सर्वर Tailscale से कनेक्शन स्वीकार नहीं करता। उस मशीन की ~/.config/gasho/hub.env में GASHO_ALLOW_NETS=lan,tailscale लिखें और gasho-hub को रीस्टार्ट करें।
 setup-relay-another = { $server } चुना गया रिले सर्वर नहीं है। पता जाँचें।
 setup-daemon-left = { $machine } पर Daemon का रजिस्ट्रेशन हटाया नहीं जा सका। वहाँ टर्मिनल में Daemon को रोकें।
 setup-open = Gasho खोलें

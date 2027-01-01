@@ -306,7 +306,14 @@ impl Root {
             cx,
             move |agent, path| async move {
                 let known = |id: &str| install::check_registered(&ssh, &relay, id, &server).map_err(Error::Other);
-                direct::pair_if(&agent, &path, &server, &name, &code, known).await
+                let paired = direct::pair_if(&agent, &path, &server, &name, &code, known).await;
+                if matches!(paired, Err(Error::Other(_)))
+                    && hub::shuts_out(&agent, &server).await
+                    && install::is_on_tailscale(&ssh, &relay.host)
+                {
+                    return Err(Error::Other(install::shut_out(&relay.host)));
+                }
+                paired
             },
             move |this, result, cx| {
                 let why = match &result {

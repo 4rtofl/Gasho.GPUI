@@ -112,6 +112,7 @@ setup-installing-on = Memasang pada { $machines }
 setup-core-installing = Memasang pelayan geganti dan Daemon
 setup-not-installed = Tidak dapat memasang pada { $machine }: { $product }
 setup-relay-unreachable = Tidak dapat menyambung ke { $host }. Semak alamatnya dan pastikan pelayan geganti sedang berjalan.
+setup-relay-shut-out = Pelayan geganti di { $host } tidak menerima sambungan daripada Tailscale. Tambahkan GASHO_ALLOW_NETS=lan,tailscale pada ~/.config/gasho/hub.env di mesin itu, kemudian mulakan semula gasho-hub.
 setup-relay-another = { $server } bukan pelayan geganti yang dipilih. Semak alamatnya.
 setup-daemon-left = Daemon pada { $machine } tidak dapat dinyahdaftar. Hentikan Daemon melalui terminal di sana.
 setup-open = Buka Gasho

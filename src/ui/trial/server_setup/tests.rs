@@ -21,7 +21,7 @@ use crate::ui::connection_tests::{connected, hub, online, register, saved, to_re
 use crate::ui::parts::{run_until, window_for_test};
 use crate::ui::reconnect::tests::end;
 use crate::ui::sidebar::heading::tests::connect_to;
-use crate::ui::test_hub::{Server, temp_dir};
+use crate::ui::test_hub::{Reply, Server, temp_dir};
 use crate::ui::tests::{hub_event, root_for_test};
 
 const PRINT: &str = "SHA256:n4Q1dXk7uV0mZr8sYbT2LhEw9cJf3GpA6iKoRz5NvUe";
@@ -528,6 +528,64 @@ fn the_app_keeps_a_registration_the_relay_knows_alone(app: &mut TestAppContext) 
     setup.read_with(cx, |setup, _| assert_eq!(app_is(setup), Some(install::State::Done)));
     assert!(saved(&dir).device.is_some());
     end(&root, cx, dir);
+}
+
+// 4rtofl/Gasho.GPUI#1262, 完了の条件 3
+#[gpui::test]
+fn a_relay_that_takes_nothing_from_tailscale_says_what_to_write(app: &mut TestAppContext) {
+    let server = Server::start(|_| Reply::json(403, "forbidden"));
+    let (root, setup, cx, dir) = first_run(app);
+    for (host, told) in [("100.101.102.103", true), ("192.168.1.20", false)] {
+        setup.update(cx, |setup, cx| {
+            let relay = (1, place(host, "Ubuntu 24.04"));
+            let mut install = Install::new(relay.clone(), vec![relay]);
+            install.start();
+            install.ended(1, Part::Relay, Ok(Outcome::Installed));
+            install.ended(1, Part::Daemon, Ok(Outcome::Registered("m-1".into())));
+            install.start();
+            setup.install = Some(install);
+            setup.go(Page::Software, cx);
+            let came = Ok(Outcome::Code {
+                server: server.url.clone(),
+                code: "ABCDEF23".into(),
+            });
+            let (machine, part) = (1, Part::App);
+            setup.job_ended(Ended { machine, part, came }, cx);
+        });
+        let failed = |setup: &Setup| -> Option<String> {
+            let install = setup.install.as_ref()?;
+            install.failed().next().map(|(_, why)| why.to_owned())
+        };
+        run_until(cx, |cx| setup.read_with(cx, |setup, _| failed(setup).is_some()));
+        let why = setup.read_with(cx, |setup, _| failed(setup)).unwrap();
+        assert_eq!(why == install::shut_out(host), told, "{host}: {why}");
+        assert!(to_register(&root, cx));
+        assert!(is_drawn("setup-core-again", cx));
+    }
+    end(&root, cx, dir);
+}
+
+// 4rtofl/Gasho.GPUI#1262, 完了の条件 3: the same is to be done of them all.
+#[test]
+fn what_keeps_the_app_and_a_machine_out_is_said_once() {
+    let relay = (1, place("100.101.102.103", "Ubuntu 24.04"));
+    let workers = ["build", "gpu"].map(|host| place(host, "Ubuntu 24.04"));
+    let mut install = Install::new(relay, (2..).zip(workers).collect());
+    install.start();
+    install.ended(1, Part::Relay, Ok(Outcome::Installed));
+    install.start();
+    let why = install::shut_out("100.101.102.103");
+    install.app_registered(Err(why.clone()));
+    install.ended(2, Part::Daemon, Err(why.clone()));
+    install.ended(3, Part::Daemon, Err("no space left".into()));
+    assert_eq!(
+        screens::core_troubles(&install),
+        [
+            why,
+            screens::not_installed("Daemon", "build", ""),
+            screens::not_installed("Daemon", "gpu", "no space left"),
+        ]
+    );
 }
 
 // 設定 › 端末 (4rtofl/Gasho.Epic#2165): where this app added a machine it says how it is connected to, and starts its
