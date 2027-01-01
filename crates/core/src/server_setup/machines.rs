@@ -80,6 +80,13 @@ pub struct Written {
     pub port: Option<u16>,
 }
 
+impl Written {
+    fn is_at(&self, place: &Place) -> bool {
+        (place.ssh == self.host || place.host.eq_ignore_ascii_case(&self.host))
+            && self.port.is_none_or(|port| port == place.port)
+    }
+}
+
 /// What an edit came to.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Edited {
@@ -169,20 +176,58 @@ impl Machines {
         if name.is_empty() || !is_host(host) {
             return Err(Fault::NoNameOrHost);
         }
-        let port = port(at)?;
-        let same = |machine: &&Machine| {
-            let place = &machine.place;
-            (place.ssh == host || place.host.eq_ignore_ascii_case(host)) && port.is_none_or(|port| port == place.port)
-        };
-        if self.added().any(|machine| same(&machine)) {
-            return Err(Fault::Added(host.to_owned()));
-        }
-        Ok(Written {
+        let written = Written {
             name: name.to_owned(),
             host: host.to_owned(),
             user: user.map(str::to_owned),
-            port,
-        })
+            port: port(at)?,
+        };
+        if self.added().any(|machine| written.is_at(&machine.place)) {
+            return Err(Fault::Added(written.host));
+        }
+        Ok(written)
+    }
+
+    /// The machine whose gasho-daemon gasho-hub knows as `device`.
+    pub fn of_device(&self, device: &str) -> Option<&Machine> {
+        (self.list.iter()).find(|machine| machine.place.device.as_deref() == Some(device))
+    }
+
+    /// The machines at the address written.
+    pub fn at_written<'a>(&'a self, written: &'a Written) -> impl Iterator<Item = &'a Machine> {
+        self.list.iter().filter(|machine| written.is_at(&machine.place))
+    }
+
+    /// The gasho-daemon installed on a machine is registered as `device`.
+    pub fn registered(&mut self, id: u64, device: &str) {
+        for machine in &mut self.list {
+            if machine.id == id {
+                machine.place.device = Some(device.to_owned());
+            } else if machine.place.device.as_deref() == Some(device) {
+                machine.place.device = None;
+            }
+        }
+    }
+
+    /// Takes what the person wrote in place of how a machine whose gasho-daemon runs is connected to (`user@host` in
+    /// `host`): it is connected to only once it is needed again.
+    pub fn rewrite(&mut self, id: u64, name: &str, host: &str, at: &str) -> Result<(), Fault> {
+        let written = self.write(name, host, at)?;
+        let port = written.port.unwrap_or(PORT);
+        if self.at(&written.host, port).is_some_and(|other| other.id != id) {
+            return Err(Fault::Listed(written.host));
+        }
+        if let Some(Machine { place, .. }) = self.get_mut(id) {
+            if place.host != written.host {
+                // Its Host in the config leads to the address of before.
+                place.ssh.clone_from(&written.host);
+            }
+            place.name = (written.name != written.host).then_some(written.name);
+            place.host = written.host;
+            place.user = written.user.unwrap_or_default();
+            place.port = port;
+        }
+        Ok(())
     }
 
     /// Takes what the person wrote in 「接続内容を編集」 of a machine.
@@ -227,6 +272,7 @@ impl Machines {
                 let Some(machine) = self.get_mut(id) else { return id };
                 let was_added = std::mem::replace(&mut machine.added, true);
                 machine.relay_only = for_relay && !was_added;
+                place.device = machine.place.device.take();
                 machine.place = place;
                 id
             }

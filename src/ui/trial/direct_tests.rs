@@ -25,7 +25,7 @@ use super::super::reconnect::tests::{end, started, tried};
 use super::super::test_hub::{DirectWay, HubSocket, Reply, Request, Server, health, not_found, temp_dir};
 use super::super::tests::root_for_test;
 use super::super::{Root, Route, Screen, URL};
-use super::server_setup_shown;
+use super::{open_devices, server_setup_shown};
 
 const WAIT: Duration = Duration::from_secs(5);
 
@@ -149,6 +149,15 @@ fn go(root: &Entity<Root>, route: Route, cx: &mut VisualTestContext) {
     cx.run_until_parked();
 }
 
+/// 設定 › 端末, where the machines are (4rtofl/Gasho.Epic#2165).
+fn to_devices(root: &Entity<Root>, cx: &mut VisualTestContext) {
+    root.update(cx, |root, cx| {
+        open_devices(root, cx);
+        cx.notify();
+    });
+    cx.run_until_parked();
+}
+
 fn drawn(cx: &mut VisualTestContext, id: &'static str) -> bool {
     cx.debug_bounds(id).is_some()
 }
@@ -216,7 +225,7 @@ fn registering_from_the_devices_screen_goes_over_to_the_gasho_server_with_what_w
             .update(cx, |view, _| view.order = vec!["old-id//w/a".into()]);
         root.write_sidebar(cx).unwrap();
     });
-    go(&root, Route::Devices, cx);
+    to_devices(&root, cx);
     click(&root, "direct-register", cx);
     assert!(to_register(&root, cx));
     assert!(drawn(cx, "direct-back"));
@@ -242,7 +251,7 @@ fn the_form_to_register_leads_back_to_the_direct_way(app: &mut TestAppContext) {
     let machine = Machine::new();
     let (root, cx) = open(app, &machine.dir);
     let _first = machine.accept(&root, cx);
-    go(&root, Route::Devices, cx);
+    to_devices(&root, cx);
     click(&root, "direct-register", cx);
     click(&root, "direct-back", cx);
     let _second = machine.accept(&root, cx);
@@ -287,15 +296,20 @@ fn every_screen_opens_without_plugins_nor_senju(app: &mut TestAppContext) {
     }
     assert!(drawn(cx, "home"));
 
-    go(&root, Route::Devices, cx);
-    assert!(drawn(cx, "devices-card-direct") && drawn(cx, "devices-machine-old-id"));
+    to_devices(&root, cx);
+    assert!(drawn(cx, "devices-card-direct") && drawn(cx, "machine-row-old-id"));
     for of_a_gasho_server in [
-        "devices-card-hub",
-        "devices-summary",
-        "devices-heading-browsers",
-        "devices-register-machine",
-        "devices-card-menu-old-id",
+        "machine-row-hub",
+        "machines-checked",
+        "machines-add",
+        "machines-devices",
+        "machines-add-device",
     ] {
+        assert!(!drawn(cx, of_a_gasho_server), "{of_a_gasho_server}");
+    }
+    click(&root, "machine-row-old-id", cx);
+    assert!(drawn(cx, "machine-page") && drawn(cx, "machine-version-daemon"));
+    for of_a_gasho_server in ["machine-version-hub", "machine-menu-old-id", "devices-card-direct"] {
         assert!(!drawn(cx, of_a_gasho_server), "{of_a_gasho_server}");
     }
     assert!(!(machine.server.routes()).contains(&"GET /api/devices".to_owned()));
@@ -355,12 +369,13 @@ fn a_registered_app_has_its_gasho_server_s_screens(app: &mut TestAppContext) {
     let mut socket = sockets.recv_timeout(WAIT).unwrap();
     socket.tell(&snapshot("m1"));
     run_until(cx, |cx| online(&root, cx) && !sessions(&root, cx).is_empty());
-    go(&root, Route::Devices, cx);
+    to_devices(&root, cx);
     assert!(!drawn(cx, "devices-card-direct"));
     for shown in [
-        "devices-card-hub",
-        "devices-heading-browsers",
-        "devices-register-machine",
+        "machine-row-hub",
+        "machines-checked",
+        "machines-devices",
+        "machines-add-device",
     ] {
         assert!(drawn(cx, shown), "{shown}");
     }

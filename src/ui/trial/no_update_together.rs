@@ -33,6 +33,11 @@ pub(in crate::ui) fn ask_update_together(_: &mut Root, _: &Window, _: &mut Conte
 }
 
 /// An item of a card's 「…」 asks of the one update.
+#[cfg_attr(any(target_family = "wasm", target_os = "android"), allow(dead_code))]
+pub(in crate::ui) fn app_update_ask(version: String) -> UpdateAsk {
+    UpdateAsk::App(version)
+}
+
 pub(in crate::ui) fn update_ask(_: &Root, target: UpdateTarget) -> UpdateAsk {
     UpdateAsk::One(target)
 }
@@ -98,7 +103,7 @@ pub(in crate::ui) fn update_lock_line(_back: bool) -> Option<String> {
     None
 }
 
-pub(in crate::ui) fn together_text(ask: &TogetherAsk) -> (String, SharedString) {
+pub(in crate::ui) fn together_text(_: &Live, ask: &TogetherAsk) -> (String, SharedString) {
     match *ask {}
 }
 

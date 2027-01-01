@@ -24,24 +24,8 @@ together-summary-can-close = Kan oppdateres: { $names }
 
 ## The dialog that asks before the updates start
 
-together-ask-all-to = { $count ->
-    [one] Vil du oppdatere { $count } element til { $version }?
-   *[other] Vil du oppdatere { $count } elementer til { $version }?
-}
-# Where they do not all go to one version.
-together-ask-all = { $count ->
-    [one] Vil du oppdatere { $count } element?
-   *[other] Vil du oppdatere { $count } elementer?
-}
-together-ask-together = Alt oppdateres samtidig. Du kan ikke bruke Gasho før det er ferdig (1–2 minutter). Øktene fortsetter å kjøre.
-together-ask-back = Det som ikke starter som det skal, går automatisk tilbake til den forrige versjonen.
-# Only when this app is one of them.
-together-ask-app-last = Til slutt åpnes denne appen på nytt. Hvis du har tekst du ikke har sendt, blir du spurt først.
 # The last line of the dialog of one card's update.
 together-ask-lock = Du kan ikke bruke Gasho før det er ferdig.
-together-ask-senju = Vil du oppdatere gasho-senju på «{ $name }» til { $version }?
-together-ask-senju-does = Installerer { $version }, bytter til den og starter gasho-senju på nytt. Hvis det ikke går, endres ingenting.
-together-ask-senju-meanwhile = Under omstarten (noen sekunder) kan ikke øktene styre denne Senju-en.
 # Under a working server in the list, where something waits on it.
 together-ask-inputs = { $count ->
     [one] { $count } prompt venter på å bli sendt. Byttet skjer når den er sendt. Hvis den fortsatt venter etter 5 minutter, avbrytes oppdateringen av denne arbeidsserveren.
@@ -51,20 +35,10 @@ together-ask-requests = { $count ->
     [one] { $count } forespørsel om tillatelse venter. Etter omstarten kan du ikke svare på den fra Gasho, så svar på den i terminalen eller den offisielle appen.
    *[other] { $count } forespørsler om tillatelse venter. Etter omstarten kan du ikke svare på dem fra Gasho, så svar på dem i terminalen eller den offisielle appen.
 }
-# The tooltip of the versions in the list, which open the changes.
-together-ask-changes = Se endringene på GitHub
 together-ask-run = Oppdater
 
 ## The panel over the whole window while the updates run
 
-together-lock-title = { $count ->
-    [one] Oppdaterer { $count } element
-   *[other] Oppdaterer { $count } elementer
-}
-# Of one card's update. { $name }: what is updated, which ends in Latin letters…
-together-lock-title-one = Oppdaterer { $name }
-# …or does not.
-together-lock-title-one-close = Oppdaterer { $name }
 together-lock-sub = Du kan ikke bruke Gasho før det er ferdig. Øktene fortsetter å kjøre.
 together-lock-leaving = Åpner på nytt med { $version } …
 together-lock-failed = Noen kunne ikke oppdateres til { $version }

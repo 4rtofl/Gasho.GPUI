@@ -180,6 +180,7 @@ impl Root {
         {
             return;
         }
+        let devices_open = self.devices_open(cx);
         let Screen::Connected(live) = &mut self.screen else {
             return;
         };
@@ -353,8 +354,7 @@ impl Root {
                     });
                     live.remember_starting(machine, result, cx.background_executor().now());
                 }
-                let reload_devices =
-                    matches!(live.route, Route::Devices) && (snapshot || device_count != live.machines.list.len());
+                let reload_devices = devices_open && (snapshot || device_count != live.machines.list.len());
                 let panel_connected = check_panel_connection && live.panel_machine_connected();
                 let encodings_told = panel_connected && !encodings_were_taken && trial::file_encodings_taken(live);
                 if machines_changed && self.menu.as_ref().is_some_and(|open| !open.menu.target_exists(live)) {

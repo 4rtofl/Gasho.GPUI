@@ -12,6 +12,7 @@ use std::path::{Path, PathBuf};
 use serde::{Deserialize, Serialize};
 
 use super::hosts::Place;
+#[cfg(not(any(target_family = "wasm", target_os = "android")))]
 use crate::config;
 
 #[derive(Debug, Default, Serialize, Deserialize)]
@@ -33,7 +34,14 @@ pub fn load(config: &Path) -> Vec<Place> {
         .machines
 }
 
+#[cfg(not(any(target_family = "wasm", target_os = "android")))]
 pub fn save(config: &Path, machines: Vec<Place>) -> io::Result<()> {
     let json = serde_json::to_vec_pretty(&Kept { machines })?;
     config::write_for_the_user(&path(config), &json)
+}
+
+/// No machine is added where there is no ssh, and so none is kept.
+#[cfg(any(target_family = "wasm", target_os = "android"))]
+pub fn save(_config: &Path, _machines: Vec<Place>) -> io::Result<()> {
+    Ok(())
 }

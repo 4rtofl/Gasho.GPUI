@@ -189,6 +189,18 @@ struct Machine {
 }
 
 impl Machine {
+    fn new(id: u64, name: &str) -> Self {
+        Self {
+            id,
+            name: name.to_owned(),
+            tools: Vec::new(),
+            told: false,
+            wanted: HashSet::new(),
+            asked: HashSet::new(),
+            refused: Vec::new(),
+        }
+    }
+
     fn tool(&self, product: Product) -> Option<&SetupTool> {
         self.tools.iter().find(|tool| tool.id == product.id())
     }
@@ -231,18 +243,28 @@ pub struct Software {
 
 impl Software {
     pub fn new<'a>(machines: impl IntoIterator<Item = (u64, &'a str)>) -> Self {
-        let machines = machines.into_iter().map(|(id, name)| Machine {
-            id,
-            name: name.to_owned(),
-            tools: Vec::new(),
-            told: false,
-            wanted: HashSet::new(),
-            asked: HashSet::new(),
-            refused: Vec::new(),
-        });
         Self {
-            machines: machines.collect(),
+            machines: (machines.into_iter())
+                .map(|(id, name)| Machine::new(id, name))
+                .collect(),
         }
+    }
+
+    /// The machines are `machines` now: what is known of those that stay is kept.
+    pub fn follow<'a>(&mut self, machines: impl IntoIterator<Item = (u64, &'a str)>) {
+        let mut before = std::mem::take(&mut self.machines);
+        for (id, name) in machines {
+            let known = before.iter().position(|machine| machine.id == id);
+            let mut machine = known.map_or_else(|| Machine::new(id, name), |at| before.swap_remove(at));
+            name.clone_into(&mut machine.name);
+            self.machines.push(machine);
+        }
+    }
+
+    /// How far `product` is on `id`, once it has told its tools.
+    pub fn at(&self, id: u64, product: Product) -> Option<At> {
+        let machine = self.machines.iter().find(|machine| machine.id == id)?;
+        (!machine.tools.is_empty()).then(|| machine.at(product))
     }
 
     fn machine(&mut self, id: u64) -> Option<&mut Machine> {
@@ -331,8 +353,13 @@ impl Software {
     /// Asks again for what failed: its terms were agreed to before. A machine where the person was to run a command is
     /// looked at again rather ([`Self::manual`]).
     pub fn again(&mut self, product: Product) {
+        self.again_on(product, None);
+    }
+
+    /// [`Self::again`] on the machine `only` alone, where there is one.
+    pub fn again_on(&mut self, product: Product, only: Option<u64>) {
         for machine in &mut self.machines {
-            if matches!(machine.at(product), At::Failed(_)) {
+            if only.is_none_or(|only| only == machine.id) && matches!(machine.at(product), At::Failed(_)) {
                 machine.refused.retain(|(refused, _)| *refused != product);
                 machine.wanted.insert(product);
             }

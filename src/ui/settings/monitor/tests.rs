@@ -925,3 +925,25 @@ fn a_screen_reader_is_told_the_values_and_the_lines(app: &mut TestAppContext) {
         );
     }
 }
+
+/// Where the settings list it, wide and narrow: under 「端末」, before the agents' own.
+#[gpui::test]
+fn it_is_listed_under_the_machines(app: &mut TestAppContext) {
+    let (root, cx) = window(app, json!([machine("m1", "box")]));
+    for width in [1280., 320.] {
+        root.update(cx, |root, cx| root.close_settings(cx));
+        cx.simulate_resize(size(px(width), px(900.)));
+        settle(&root, cx);
+        root.update(cx, |root, cx| root.go(Route::Settings, cx));
+        settle(&root, cx);
+        let [notify, machines, monitor] =
+            ["通知", "端末", "モニタ"].map(|name| at(cx, &format!("settings-category:{name}")));
+        assert!(notify.bottom() <= machines.top(), "{width}: {notify:?} {machines:?}");
+        assert!(machines.bottom() <= monitor.top(), "{width}: {machines:?} {monitor:?}");
+        for after in ["既定", "オーケストレーション", "サイドバー"] {
+            if let Some(after) = drawn(cx, &format!("settings-category:{after}")) {
+                assert!(monitor.bottom() <= after.top(), "{width}: {monitor:?} {after:?}");
+            }
+        }
+    }
+}

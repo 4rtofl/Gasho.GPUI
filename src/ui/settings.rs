@@ -63,6 +63,8 @@ mod items;
 #[cfg(feature = "canary")]
 pub(super) mod language;
 #[cfg(feature = "canary")]
+pub(super) mod machines;
+#[cfg(feature = "canary")]
 pub(super) mod modal;
 #[cfg(feature = "canary")]
 pub(super) mod monitor;
@@ -265,6 +267,9 @@ pub(super) struct Settings {
     /// The list of the models open in 「既定」.
     #[cfg(feature = "canary")]
     picker: Option<modal::Picker>,
+    /// The machine whose page is open in 「端末」, by what runs on it.
+    #[cfg(feature = "canary")]
+    machine: Option<gasho_gpui::trial::machines::Part>,
     /// The focus of each control the keys come to.
     pub(super) stops: Stops,
     /// The conversation the size of its text is seen by, made as it is first drawn.
@@ -935,7 +940,7 @@ impl Root {
     /// The 端末 screen, at its updates (gasho-web's `go({ name: "devices", section: "updates" })`).
     pub(super) fn open_updates(&mut self, cx: &mut Context<Self>) {
         self.devices.read(cx).page.show_updates();
-        self.go(super::Route::Devices, cx);
+        trial::open_devices(self, cx);
     }
 
     fn copy_versions(&mut self, text: String, cx: &mut Context<Self>) {
@@ -957,6 +962,9 @@ impl Root {
 
 /// What the settings screen is drawn from.
 pub(super) struct Page<'a> {
+    /// What 「端末」 is drawn from, besides the settings, which are not read here.
+    #[cfg(feature = "canary")]
+    pub(super) root: &'a Root,
     pub(super) live: &'a Live,
     pub(super) size: u16,
     pub(super) notify: &'a config::Notify,
@@ -1053,6 +1061,7 @@ fn sections(page: &Page, only: Category, cx: &Context<Root>) -> Vec<Div> {
         Category::Defaults => return trial::default_sections(page, cx),
         Category::Orchestration => return trial::orchestration_cards(page, cx),
         Category::Language => return trial::language_card(page, cx).into_iter().collect(),
+        Category::Devices => return trial::machine_sections(page, cx),
         _ => {}
     }
     let mut shown = Vec::new();
@@ -4190,7 +4199,7 @@ mod screen_tests {
         });
         redraw(&root, cx);
         assert_eq!(at(cx), px(-120.), "kept while the category shows");
-        show(&root, cx, Category::About);
+        show(&root, cx, Category::Notify);
         assert_eq!(at(cx), px(0.));
     }
 

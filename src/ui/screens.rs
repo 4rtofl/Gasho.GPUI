@@ -56,6 +56,12 @@ impl SenjuOps {
             .map(|(_, policy)| *policy)
     }
 
+    /// Why the policy of `device` was not changed.
+    #[cfg(feature = "canary")]
+    pub(super) fn policy_error(&self, device: &str) -> Option<SharedString> {
+        self.policy_errors.get(device).cloned()
+    }
+
     /// Takes the answer to `request_id`, when it is to one of these: whether it was.
     pub(super) fn result(&mut self, request_id: &str, result: &CommandResult) -> bool {
         if let Some((machine, session_id, _)) = self.revoking.remove(request_id) {

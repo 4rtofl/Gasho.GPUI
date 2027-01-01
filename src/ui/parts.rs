@@ -915,6 +915,8 @@ impl Shell {
                 b.child(settings.cached(StyleRefinement::default().absolute().inset_0()))
             })
             .children(super::trial::monitor_layer(root, cx))
+            // What 「端末」 asks over them, deferred after them.
+            .children(super::trial::setup_over_view(root).map(|view| div().absolute().inset_0().child(view)))
             .child(parts.over_overlays.clone())
             // Deferred after the tabs' popover, of the same priority: gpui draws them in the order they were deferred.
             .child(deferred(parts.over_tabs_popover.clone()).with_priority(1))
@@ -3334,7 +3336,8 @@ mod tests {
         assert_eq!(root.read_with(cx, |root, _| root.notice.clone()), None);
         let action = cx.debug_bounds("protocol-action").expect("the band has its button");
         cx.simulate_click(action.center(), gpui::Modifiers::none());
-        assert_eq!(route(&root, cx), Route::Devices);
+        // In Gasho Canary it is in the settings, over the page.
+        assert!(root.read_with(cx, |root, cx| root.devices_open(cx)));
         assert!(
             root.read_with(
                 cx,
@@ -3373,6 +3376,8 @@ mod tests {
     }
 
     // gasho-web's `go({ name: "devices", section: "updates" })`, which the band's button does.
+    // Gasho Canary's 「端末」 begins with them.
+    #[cfg(not(feature = "canary"))]
     #[test]
     fn the_band_s_button_opens_the_devices_at_their_updates() {
         let mut app = TestAppContext::single();

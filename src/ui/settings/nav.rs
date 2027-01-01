@@ -55,6 +55,8 @@ pub(in crate::ui) enum Category {
     Orchestration,
     /// Gasho Canary's alone (the trial feature display-language), and after the last for the reason above.
     Language,
+    /// Gasho Canary's alone, in place of 「バージョン」 (4rtofl/Gasho.Epic#2165), and after the last for the reason above.
+    Devices,
     /// Gasho Canary's alone (the trial feature monitor), and after the last for the reason above.
     Monitor,
 }
@@ -97,6 +99,7 @@ impl Category {
             Self::Plugins => "settings-plugins-words",
             Self::Orchestration => "settings-orchestration-words",
             Self::About => "settings-versions-words",
+            Self::Devices => return trial::devices_words(),
             Self::Monitor => "settings-monitor-words",
         };
         i18n::text(id)
@@ -123,6 +126,8 @@ const GROUPS: [(Option<&str>, &[Category]); 5] = [
             Category::Display,
             Category::Language,
             Category::Notify,
+            Category::Devices,
+            Category::Monitor,
         ],
     ),
     (
@@ -131,7 +136,7 @@ const GROUPS: [(Option<&str>, &[Category]); 5] = [
     ),
     (Some("settings-agents"), &[Category::Defaults, Category::Orchestration]),
     (None, &[Category::Sidebar, Category::Plugins]),
-    (None, &[Category::About, Category::Monitor]),
+    (None, &[Category::About]),
 ];
 
 /// A category as listed.
@@ -298,7 +303,7 @@ pub(super) fn categories(
                 .join(" "),
         });
     }
-    rows.push(Row {
+    let about = Row {
         id: Category::About,
         name: i18n::text("settings-versions").into(),
         icon: "info",
@@ -306,6 +311,16 @@ pub(super) fn categories(
         value: format!("gasho-gpui {}", env!("CARGO_PKG_VERSION")),
         default: false,
         words: String::new(),
+    };
+    rows.push(if trial::DEVICES_IN_SETTINGS {
+        Row {
+            id: Category::Devices,
+            name: i18n::text("devices-title").into(),
+            icon: "key-round",
+            ..about
+        }
+    } else {
+        about
     });
     rows.extend(trial::monitor_name().map(|name| Row {
         id: Category::Monitor,
@@ -511,12 +526,14 @@ pub(super) fn query(fields: &SettingsFields, cx: &App) -> String {
 impl Root {
     pub(super) fn pick_settings_category(&mut self, category: Category, cx: &mut Context<Self>) {
         self.change_settings(cx, |settings| settings.nav.category = Some(category));
+        trial::settings_category_picked(self, cx);
         cx.notify();
     }
 
     /// From a category's sections back to the list, on a narrow window.
     pub(super) fn settings_list(&mut self, cx: &mut Context<Self>) {
         self.change_settings(cx, |settings| settings.nav.category = None);
+        trial::settings_category_picked(self, cx);
         cx.notify();
     }
 
@@ -1258,7 +1275,15 @@ mod tests {
                     // In one category with the other agents, in the settings Gasho Canary has in a dialog.
                     ("default model", Category::Claude.listed()),
                     ("headings", Category::Sidebar),
-                    ("version", Category::About),
+                    // 「バージョン」 is in 「端末」 there too.
+                    (
+                        "version",
+                        if trial::DEVICES_IN_SETTINGS {
+                            Category::Devices
+                        } else {
+                            Category::About
+                        },
+                    ),
                 ] {
                     assert!(found(query).contains(&category), "{query}: {:?}", found(query));
                 }
@@ -1363,6 +1388,8 @@ mod tests {
             .filter(|(category, _)| cfg!(feature = "canary") || !matches!(category, Category::Language))
             .filter(|(category, _)| gasho_gpui::trial::offers_agent(QWEN) || !matches!(category, Category::Qwen))
             .filter(|(category, _)| category.listed() == *category)
+            // 「端末」 has its own (`machines::tests`).
+            .filter(|(category, _)| !trial::DEVICES_IN_SETTINGS || !matches!(category, Category::About))
             .collect();
         // A card's padding is 16px on each side, and its border, which Gasho Canary's has none of, 1px.
         let beside = if trial::SETTINGS_MODAL { 32. } else { 34. };
