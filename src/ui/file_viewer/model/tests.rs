@@ -11,7 +11,7 @@ use std::sync::atomic::AtomicBool;
 use std::time::{Duration, Instant};
 
 use gasho_gpui::attachment::base64_encode;
-
+use gasho_gpui::triangles::{dot, minus};
 use gasho_gpui_test_support::is_the_picture_kept;
 use image::{DynamicImage, GrayImage, ImageFormat, Luma, Rgba, RgbaImage};
 use serde_json::{Value, json};
@@ -20,8 +20,7 @@ use super::super::formats::{Contents, Format, Reads};
 use super::draw::{Depths, Frame, View, draw};
 use super::glb::{Used, fit, number, thinned};
 use super::{
-    Glow, Hides, Look, MOST, Model, PART, PLAIN, Paint, Part, Picture, Pixels, Shape, UNPAINTED, Why, dot, has_surface,
-    minus,
+    Glow, Hides, Look, MOST, Model, PART, PLAIN, Paint, Part, Picture, Pixels, Shape, UNPAINTED, Why, has_surface,
 };
 
 const WIDTH: usize = 200;

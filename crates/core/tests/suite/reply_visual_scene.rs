@@ -13,7 +13,7 @@ use std::sync::atomic::AtomicBool;
 use g2rusl::tree::{Body, Color, Part, Press, Scene, Solid, Theme};
 use g2rusl::{Now, Tree, check};
 use gasho_gpui_core::reply_visual::cards::scene::{MOST, Made, around, beside, kind, marks, numbers, presses, view};
-use gasho_gpui_core::reply_visual::model::draw::{Camera, Frame, View, draw, draw_on, spread_colors};
+use gasho_gpui_core::reply_visual::model::draw::{Frame, View, draw, draw_on, spread_colors};
 use gasho_gpui_test_support::is_the_picture_kept;
 
 const HELIX: &str = include_str!("../../../../tests/fixtures/g2rusl/helix.g2");
@@ -113,7 +113,7 @@ fn front(scene: &Scene) -> View {
 /// The press at a place of the picture, 200 pixels wide.
 fn pressed(scene: &Scene, view: View, at: [f32; 2]) -> Option<Option<String>> {
     let made = Made::new(scene, Theme::Ink, 200.);
-    let camera = Camera::new(view, [200., 200.]);
+    let camera = view.camera([200., 200.]);
     let press = made.at(&camera, at)?;
     Some(press.map(|press| format!("{:?}", presses(scene)[press].value)))
 }
@@ -245,7 +245,7 @@ fn each_solid_is_where_and_as_large_as_it_says() {
         // Of a solid in a mirror, what is seen is its front too: as light as it is seen elsewhere.
         let once = scene(&format!("<Body scale={{-1}}>{solid}</Body>"));
         let made = Made::new(&once, Theme::Ink, 200.);
-        let camera = Camera::new(front(&once), [200., 200.]);
+        let camera = front(&once).camera([200., 200.]);
         let model = &made.model;
         let middle: [f32; 3] = from_fn(|axis| {
             let sides = || model.points.iter().map(|point| point[axis]);
@@ -309,7 +309,7 @@ fn a_body_is_turned_around_z_then_x_then_y() {
 fn a_scene_is_looked_at_as_it_says_and_as_it_was_turned() {
     let mut scene = scene(r##"<Sphere x={0} y={0} z={4} r={0.5} color="#ff0000" />"##);
     let at = |scene: &Scene, by| {
-        let camera = Camera::new(view(scene, by), [200., 200.]);
+        let camera = view(scene, by).camera([200., 200.]);
         let [x, y, _] = camera.sample([0., 0., 0.8]);
         [x, y]
     };
@@ -464,7 +464,7 @@ fn goes_through(scene: &Scene) {
             smooth: 1,
         };
         assert!(draw(&made.model, view, frame, &AtomicBool::new(false)).is_some());
-        made.at(&Camera::new(view, [64., 48.]), [32., 24.]);
+        made.at(&view.camera([64., 48.]), [32., 24.]);
         around(scene, view);
         marks(scene, view);
     }
