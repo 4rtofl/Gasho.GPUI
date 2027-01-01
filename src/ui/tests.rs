@@ -315,6 +315,7 @@ pub(super) fn root_for_test(open_machine: &str, open_session: &str, cx: &mut Con
     };
     let live = Live {
         link: Link::Online,
+        direct: false,
         machines: Machines::default(),
         reaction_records: reactions::Records::default(),
         senju: screens::SenjuOps::default(),
