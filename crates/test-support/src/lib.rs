@@ -13,6 +13,11 @@ use std::sync::mpsc::{self, Receiver, Sender};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
+#[cfg(unix)]
+mod direct;
+#[cfg(unix)]
+pub use direct::DirectWay;
+
 use tungstenite::protocol::CloseFrame;
 use tungstenite::{Message, WebSocket};
 
@@ -161,6 +166,16 @@ impl HubSocket {
         };
         self.0.close(Some(refused)).unwrap();
         // What the app sent is read, or the close would be lost with it.
+        while self.0.read().is_ok() {}
+    }
+
+    /// Closes it as gasho-daemon does its direct way once the Gasho server at `hub` has taken what it kept.
+    pub fn close_handed_over(mut self, hub: &str) {
+        let over = CloseFrame {
+            code: 4010.into(),
+            reason: hub.to_owned().into(),
+        };
+        self.0.close(Some(over)).unwrap();
         while self.0.read().is_ok() {}
     }
 

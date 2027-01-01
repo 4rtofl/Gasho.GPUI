@@ -166,3 +166,6 @@ devices-register-copy = Sao chép mã đăng ký
 ## Claude Codes started outside Gasho (src/outside.rs)
 
 devices-outside-ended = Đã thoát Claude Code trong { $count } cuộc trò chuyện. Bạn có thể mở lại trong Gasho từ các cuộc trò chuyện trước đây, ở bên trái các tab.
+devices-direct-state = Kết nối trực tiếp với gasho-daemon
+devices-direct-note = Để dùng plugin và Senju, hoặc dùng Gasho từ các thiết bị khác, hãy đăng ký với máy chủ Gasho.
+devices-direct-register = Đăng ký với máy chủ Gasho
