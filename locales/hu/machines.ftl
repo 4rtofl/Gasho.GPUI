@@ -33,6 +33,7 @@ machines-device-add = Eszköz hozzáadása
 machines-devices-none = Nincsenek regisztrált eszközök.
 machines-device-add-title = Eszköz hozzáadása
 machines-device-add-note = Nyissa meg a Gashót az új eszközön, és írja be a közvetítőszerver címét és ezt a kódot.
+machines-device-address = Cím
 machines-device-code = Regisztrációs kód
 
 ## Updating (src/ui/trial/update_together.rs)

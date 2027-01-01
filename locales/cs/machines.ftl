@@ -43,6 +43,7 @@ machines-device-add = Přidat zařízení
 machines-devices-none = Nejsou zaregistrována žádná zařízení.
 machines-device-add-title = Přidat zařízení
 machines-device-add-note = Na novém zařízení otevřete Gasho a zadejte adresu předávacího serveru a tento kód.
+machines-device-address = Adresa
 machines-device-code = Registrační kód
 
 ## Updating (src/ui/trial/update_together.rs)

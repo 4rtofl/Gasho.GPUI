@@ -33,6 +33,7 @@ machines-device-add = Tambah perangkat
 machines-devices-none = Tidak ada perangkat yang terdaftar.
 machines-device-add-title = Tambah perangkat
 machines-device-add-note = Buka Gasho di perangkat baru, lalu masukkan alamat server relai dan kode ini.
+machines-device-address = Alamat
 machines-device-code = Kode pendaftaran
 
 ## Updating (src/ui/trial/update_together.rs)

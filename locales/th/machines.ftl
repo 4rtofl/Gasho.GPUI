@@ -33,6 +33,7 @@ machines-device-add = เพิ่มอุปกรณ์
 machines-devices-none = ไม่มีอุปกรณ์ที่ลงทะเบียน
 machines-device-add-title = เพิ่มอุปกรณ์
 machines-device-add-note = เปิด Gasho ในอุปกรณ์ใหม่ แล้วป้อนที่อยู่ของเซิร์ฟเวอร์รีเลย์และรหัสนี้
+machines-device-address = ที่อยู่
 machines-device-code = รหัสลงทะเบียน
 
 ## Updating (src/ui/trial/update_together.rs)

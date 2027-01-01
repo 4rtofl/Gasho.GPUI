@@ -41,6 +41,7 @@ machines-device-add = Ajouter un appareil
 machines-devices-none = Aucun appareil n’est associé.
 machines-device-add-title = Ajouter un appareil
 machines-device-add-note = Ouvrez Gasho sur le nouvel appareil et saisissez l’adresse du serveur relais et ce code.
+machines-device-address = Adresse
 machines-device-code = Code d’association
 
 ## Updating (src/ui/trial/update_together.rs)

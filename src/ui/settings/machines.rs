@@ -33,8 +33,8 @@ use crate::ui::icons::icon;
 use crate::ui::radios::Radios;
 use crate::ui::tab_stops::{BUTTON_KEYS, act, pressable, pressable_itself};
 use crate::ui::theme::{
-    AMBER_400, BACKGROUND, DESTRUCTIVE, EMERALD_300, EMERALD_400, FOREGROUND, HIGHLIGHT, MONO, MUTED_FG, NEUTRAL_300,
-    NEUTRAL_500, PRIMARY, PRIMARY_FG, RADIUS_LG, RADIUS_XL, RED_400, SURFACE_HOVER, alpha, border, border_hover, rgb,
+    AMBER_400, BACKGROUND, DESTRUCTIVE, EMERALD_400, FOREGROUND, HIGHLIGHT, MONO, MUTED_FG, NEUTRAL_300, NEUTRAL_500,
+    PRIMARY, PRIMARY_FG, RADIUS_LG, RADIUS_XL, RED_400, SURFACE_HOVER, alpha, border, border_hover, rgb,
 };
 use crate::ui::trial::{Setup, logo, product_mark, setup_over, system_mark};
 use crate::ui::{Link, Root, Screen, ScrollFocus, focus_ring::FocusRingExt, tooltip, touch, trial};
@@ -244,7 +244,7 @@ pub(in crate::ui) fn device_note(server: &str) -> Div {
                 .flex()
                 .flex_col()
                 .gap(px(6.))
-                .child(label("setup-hub-address"))
+                .child(label("machines-device-address"))
                 .child(
                     div()
                         .debug_selector(|| "register-address".into())
@@ -309,7 +309,7 @@ fn version(from: Option<&str>, to: Option<&str>) -> Div {
         .text_size(px(12.5))
         .text_color(MUTED_FG())
         .children(from.map(str::to_owned))
-        .children(to.map(|to| div().text_color(rgb(EMERALD_300)).child(i18n::from_to(None, to))))
+        .children(to.map(|to| div().text_color(rgb(EMERALD_400)).child(i18n::from_to(None, to))))
 }
 
 /// Keeps a press on `control` from the row it is in.
@@ -343,7 +343,8 @@ impl Drawn<'_, '_> {
         let selector = id.clone();
         let (rest, over, ink): (Hsla, Hsla, Hsla) = match look {
             Look::Primary => (PRIMARY().into(), NEUTRAL_300().into(), PRIMARY_FG().into()),
-            Look::Outline | Look::Ghost => (alpha(HIGHLIGHT(), 0).into(), HIGHLIGHT().into(), FOREGROUND().into()),
+            Look::Outline => (alpha(HIGHLIGHT(), 0).into(), HIGHLIGHT().into(), FOREGROUND().into()),
+            Look::Ghost => (alpha(HIGHLIGHT(), 0).into(), HIGHLIGHT().into(), MUTED_FG().into()),
         };
         let button = div()
             .id(id.clone())
@@ -363,6 +364,8 @@ impl Drawn<'_, '_> {
             .when(look == Look::Outline, |b| b.border_1().border_color(border_hover()))
             .when(usable, |b| b.cursor_pointer())
             .when(!usable, |b| b.opacity(0.5))
+            // What leads out of the app says so after its words.
+            .when(glyph == Some("external-link"), |b| b.flex_row_reverse())
             .children(glyph.map(|glyph| icon(glyph, 15., ink)))
             .child(label.into())
             .hover_colors(HoverColors::default().bg(rest, if usable { over } else { rest }));
@@ -408,9 +411,12 @@ impl Drawn<'_, '_> {
     fn menu(&self, key: &str, menu: impl Fn() -> Menu + 'static) -> AnyElement {
         let triggers = self.devices.triggers.clone();
         let (key, opens) = (key.to_owned(), key.to_owned());
-        let button = self.icon_button(format!("machine-menu-{key}"), "ellipsis", None, move |this, _, cx| {
-            this.open_card_menu(menu(), &opens, cx)
-        });
+        let button = self.icon_button(
+            format!("machine-menu-{key}"),
+            "ellipsis-vertical",
+            None,
+            move |this, _, cx| this.open_card_menu(menu(), &opens, cx),
+        );
         div()
             .flex_none()
             .child(button)
@@ -742,26 +748,33 @@ impl Drawn<'_, '_> {
             };
             div().size(px(7.)).rounded_full().bg(color).into_any_element()
         };
-        said(div().min_w_0().truncate().child(text))
-            .debug_selector({
-                let place = place.to_owned();
-                move || format!("{place}-state-{key}")
-            })
+        let (of_dot, of_line) = (format!("{place}-dot-{key}"), format!("{place}-state-{key}"));
+        said(div().flex_none().debug_selector(move || of_dot).child(mark))
+            .debug_selector(move || of_line)
             .flex()
             .items_center()
             .gap(px(7.))
-            .child(div().flex_none().child(mark))
-            .flex_row_reverse()
-            .justify_end()
+            .child(div().min_w_0().truncate().child(text))
+    }
+
+    /// What a machine tells of its agents, or told last where it is offline.
+    fn agents_of(&self, info: &MachineInfo) -> Vec<devices_cards::AgentLine> {
+        let server = self.page.live.machines.server.as_ref().map(|s| s.version.as_str());
+        if info.connected {
+            return devices_cards::agent_lines(info, server);
+        }
+        let told = MachineInfo {
+            connected: true,
+            ..info.clone()
+        };
+        let mut lines = devices_cards::agent_lines(&told, server);
+        lines.retain(|line| line.state != AgentState::Absent);
+        lines
     }
 
     /// The marks of what is on a machine: its agents, and Senju.
     fn marks(&self, machine: &Machine) -> Vec<AnyElement> {
-        let server = self.page.live.machines.server.as_ref().map(|s| s.version.as_str());
-        let lines = self
-            .info(machine)
-            .map(|m| devices_cards::agent_lines(m, server))
-            .unwrap_or_default();
+        let lines = self.info(machine).map(|m| self.agents_of(m)).unwrap_or_default();
         let marked = |name: &'static str, mark: AnyElement| {
             div()
                 .id(name)
@@ -1022,7 +1035,14 @@ impl Drawn<'_, '_> {
     }
 
     fn other(&self, d: &DeviceInfo, divided: bool) -> Div {
-        let phone = d.name.contains("iPhone") || d.name.contains("Android");
+        let named = |of: &[&str]| of.iter().any(|name| d.name.contains(name));
+        let glyph = if named(&["iPhone", "iPad", "Android"]) {
+            "smartphone"
+        } else if named(&["Firefox", "Chrome", "Safari", "Edge"]) {
+            "globe"
+        } else {
+            "laptop"
+        };
         let (id, card) = (d.id.clone(), Some(d.id.clone()));
         div()
             .debug_selector(move || format!("machines-device-{id}"))
@@ -1034,11 +1054,14 @@ impl Drawn<'_, '_> {
             .pr(px(8.))
             .pl(px(16.))
             .when(divided, |b| b.border_t_1().border_color(border()))
-            .child(div().flex_none().w(px(26.)).flex().justify_center().child(icon(
-                if phone { "smartphone" } else { "laptop" },
-                20.,
-                NEUTRAL_300(),
-            )))
+            .child(
+                div()
+                    .flex_none()
+                    .w(px(26.))
+                    .flex()
+                    .justify_center()
+                    .child(icon(glyph, 20., NEUTRAL_300())),
+            )
             .child(
                 div()
                     .flex_1()
@@ -1226,8 +1249,7 @@ impl Drawn<'_, '_> {
     /// The agents, Git and the GitHub CLI of a machine with a gasho-daemon.
     fn software(&self, machine: &Machine) -> Option<Div> {
         let info = self.info(machine)?;
-        let server = self.page.live.machines.server.as_ref().map(|s| s.version.as_str());
-        let lines = devices_cards::agent_lines(info, server);
+        let lines = self.agents_of(info);
         let wide = modal::section_width(self.page) >= 600.;
         let faded = if machine.connected { 1. } else { 0.5 };
         let mut troubles = vec![];

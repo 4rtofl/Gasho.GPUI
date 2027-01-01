@@ -41,6 +41,7 @@ machines-device-add = Apparaat toevoegen
 machines-devices-none = Er zijn geen apparaten geregistreerd.
 machines-device-add-title = Apparaat toevoegen
 machines-device-add-note = Open Gasho op het nieuwe apparaat en voer het adres van de relayserver en deze code in.
+machines-device-address = Adres
 machines-device-code = Registratiecode
 
 ## Updating (src/ui/trial/update_together.rs)

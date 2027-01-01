@@ -33,6 +33,7 @@ machines-device-add = ডিভাইস যোগ করুন
 machines-devices-none = কোনো নিবন্ধিত ডিভাইস নেই।
 machines-device-add-title = ডিভাইস যোগ করুন
 machines-device-add-note = নতুন ডিভাইসে Gasho খুলে রিলে সার্ভারের ঠিকানা ও এই কোডটি লিখুন।
+machines-device-address = ঠিকানা
 machines-device-code = নিবন্ধন কোড
 
 ## Updating (src/ui/trial/update_together.rs)

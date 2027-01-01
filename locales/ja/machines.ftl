@@ -39,6 +39,8 @@ machines-device-add = 端末を追加する
 machines-devices-none = 登録した端末はありません。
 machines-device-add-title = 端末を追加
 machines-device-add-note = 新しい端末で Gasho を開き、中継サーバーのアドレスとこのコードを入力します。
+# The label over the address of the Gasho server.
+machines-device-address = アドレス
 machines-device-code = 登録コード
 
 ## Updating (src/ui/trial/update_together.rs)

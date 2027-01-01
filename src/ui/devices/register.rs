@@ -19,8 +19,8 @@ use super::super::{
     icons::icon,
     reading,
     theme::{
-        FOREGROUND, HIGHLIGHT, MONO, MUTED_FG, MUTED_ON_GRAY, RADIUS_LG, RADIUS_XL, RED_400, SURFACE_HOVER, TwText,
-        alpha, border, command_line, rgb,
+        FOREGROUND, HIGHLIGHT, MONO, MUTED_FG, MUTED_ON_GRAY, RADIUS_LG, RADIUS_XL, RED_400, SURFACE_HOVER,
+        SURFACE_RAISED, TwText, alpha, border, command_line, rgb,
     },
     tooltip, trial,
 };
@@ -199,7 +199,7 @@ pub(in crate::ui) fn render(
             .flex_col()
             .gap_4()
             .children((!d.tab.has_tabs()).then(|| trial::register_device_note(server)))
-            .child(code_line(code, d.copied_at, now, focus, cx))
+            .child(code_line(code, d.copied_at, now, !d.tab.has_tabs(), focus, cx))
             .children(d.tab.has_tabs().then(|| {
                 div()
                     .flex()
@@ -287,11 +287,13 @@ fn icon_button(id: &'static str) -> super::super::anim::Hovered<gpui::Stateful<D
 }
 
 /// The code and the time it has left (gasho-web's `CodeLine`): the code copies with a click, as its button does, which
-/// shows a check a while after; once it has expired, 「新しいコードを発行」.
+/// shows a check a while after; once it has expired, 「新しいコードを発行」. `boxed`, the code and its button are in a box
+/// over the time.
 fn code_line(
     code: &PairingCode,
     copied_at: Option<f64>,
     now: f64,
+    boxed: bool,
     focus: &DialogFocus,
     cx: &Context<Root>,
 ) -> impl IntoElement {
@@ -315,6 +317,17 @@ fn code_line(
                 .flex()
                 .items_center()
                 .gap_1()
+                .when(boxed, |b| {
+                    b.w_full()
+                        .justify_between()
+                        .py(px(12.))
+                        .pr(px(12.))
+                        .pl(px(18.))
+                        .rounded(px(RADIUS_XL))
+                        .border_1()
+                        .border_color(border())
+                        .bg(SURFACE_RAISED())
+                })
                 .child(pressable_button(
                     div()
                         .id("register-code")

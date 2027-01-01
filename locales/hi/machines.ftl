@@ -41,6 +41,7 @@ machines-device-add = डिवाइस जोड़ें
 machines-devices-none = कोई डिवाइस रजिस्टर नहीं है।
 machines-device-add-title = डिवाइस जोड़ें
 machines-device-add-note = नए डिवाइस पर Gasho खोलें और रिले सर्वर का पता और यह कोड डालें।
+machines-device-address = पता
 machines-device-code = रजिस्ट्रेशन कोड
 
 ## Updating (src/ui/trial/update_together.rs)

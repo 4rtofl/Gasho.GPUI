@@ -33,6 +33,7 @@ machines-device-add = Cihaz ekle
 machines-devices-none = Kayıtlı cihaz yok.
 machines-device-add-title = Cihaz ekle
 machines-device-add-note = Yeni cihazda Gasho’yu açıp aktarma sunucusunun adresini ve bu kodu girin.
+machines-device-address = Adres
 machines-device-code = Kayıt kodu
 
 ## Updating (src/ui/trial/update_together.rs)

@@ -5,7 +5,7 @@
 //! The left pane, as gasho-web's sidebar: the logo, the pages, the worktrees of all working servers (nested under the
 //! worktree they were started from, narrowed to some repositories), and the button that folds it to its icons.
 
-use crate::ui::theme::{AMBER_400, Shade, is_light, overlay, rgb, shadow};
+use crate::ui::theme::{AMBER_200, AMBER_400, Shade, is_light, overlay, rgb, shadow};
 use crate::ui::theme::{NEUTRAL_300, NEUTRAL_900, NEUTRAL_950};
 #[cfg(feature = "canary")]
 use std::borrow::Cow;
@@ -401,7 +401,17 @@ fn pages(root: &Root, live: &Live, look: &SidebarLook, cx: &Context<Root>) -> An
             .when(labelled, |b| {
                 b.child(div().flex_1().min_w_0().truncate().opacity(labels).child(label))
             })
-            .when(!collapsed, |b| b.when_some(badge, |b, badge| b.child(count(badge))))
+            .when(!collapsed, |b| {
+                // What is out for the machines, on 「設定」 in Gasho Canary, is as its category there has it.
+                let out = name == "settings";
+                b.when_some(badge, |b, badge| {
+                    b.child(if out {
+                        tinted_count(badge, alpha(AMBER_400, 0x29), AMBER_200)
+                    } else {
+                        count(badge)
+                    })
+                })
+            })
     };
     // In the order set, without those hidden in 「その他のツール」 (the trial feature `sidebar-items`).
     let items = items::items(live);

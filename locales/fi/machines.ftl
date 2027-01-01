@@ -41,6 +41,7 @@ machines-device-add = Lisää laite
 machines-devices-none = Rekisteröityjä laitteita ei ole.
 machines-device-add-title = Lisää laite
 machines-device-add-note = Avaa Gasho uudella laitteella ja anna relepalvelimen osoite ja tämä koodi.
+machines-device-address = Osoite
 machines-device-code = Rekisteröintikoodi
 
 ## Updating (src/ui/trial/update_together.rs)

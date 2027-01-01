@@ -45,6 +45,7 @@ machines-device-add = Додати пристрій
 machines-devices-none = Немає зареєстрованих пристроїв.
 machines-device-add-title = Додати пристрій
 machines-device-add-note = Відкрийте Gasho на новому пристрої та введіть адресу сервера-ретранслятора й цей код.
+machines-device-address = Адреса
 machines-device-code = Код реєстрації
 
 ## Updating (src/ui/trial/update_together.rs)

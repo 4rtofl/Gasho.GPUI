@@ -45,6 +45,7 @@ machines-device-add = Dodaj urządzenie
 machines-devices-none = Brak zarejestrowanych urządzeń.
 machines-device-add-title = Dodaj urządzenie
 machines-device-add-note = Otwórz Gasho na nowym urządzeniu i wpisz adres serwera pośredniczącego oraz ten kod.
+machines-device-address = Adres
 machines-device-code = Kod rejestracji
 
 ## Updating (src/ui/trial/update_together.rs)

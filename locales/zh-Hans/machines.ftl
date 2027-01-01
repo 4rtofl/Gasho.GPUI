@@ -33,6 +33,7 @@ machines-device-add = 添加设备
 machines-devices-none = 没有已注册的设备。
 machines-device-add-title = 添加设备
 machines-device-add-note = 在新设备上打开 Gasho，然后输入中继服务器地址和此注册码。
+machines-device-address = 地址
 machines-device-code = 注册码
 
 ## Updating (src/ui/trial/update_together.rs)

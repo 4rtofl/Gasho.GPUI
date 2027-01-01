@@ -41,6 +41,7 @@ machines-device-add = Adicionar um dispositivo
 machines-devices-none = Não há dispositivos registados.
 machines-device-add-title = Adicionar um dispositivo
 machines-device-add-note = Abra o Gasho no novo dispositivo e introduza o endereço do servidor de retransmissão e este código.
+machines-device-address = Endereço
 machines-device-code = Código de registo
 
 ## Updating (src/ui/trial/update_together.rs)

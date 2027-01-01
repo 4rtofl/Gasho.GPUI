@@ -41,6 +41,7 @@ machines-device-add = Legg til enhet
 machines-devices-none = Ingen enheter er registrert.
 machines-device-add-title = Legg til enhet
 machines-device-add-note = Åpne Gasho på den nye enheten, og skriv inn adressen til reléserveren og denne koden.
+machines-device-address = Adresse
 machines-device-code = Registreringskode
 
 ## Updating (src/ui/trial/update_together.rs)

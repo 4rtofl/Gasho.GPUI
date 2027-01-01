@@ -1087,7 +1087,7 @@ impl Render for Setup {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         self.sync_dialog(window, cx);
         if self.over.is_some() {
-            return div().child(self.host.clone());
+            return div().size_full().child(self.host.clone());
         }
         // The keys are the setup's, whatever the screen under it had them in.
         if !self.host.read(cx).is_open() && !self.focus.contains_focused(window, cx) {

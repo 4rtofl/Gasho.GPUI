@@ -22,12 +22,14 @@ pub(in crate::ui) fn logo(size: f32) -> impl IntoElement {
     img(setup_pictures::LOGO).flex_none().size(px(size))
 }
 
-/// The mark of what a machine runs: Ubuntu's, Apple's, or a server of any other kind.
+/// The mark of what a machine runs: Ubuntu's, Apple's, Windows', or a server of any other kind.
 pub(in crate::ui) fn system_mark(os: &str, size: f32) -> AnyElement {
     if os.starts_with("Ubuntu") {
         icon("mark-ubuntu", size, rgb(0xe95420)).into_any_element()
     } else if System::of(os) == System::Mac {
         icon("mark-apple", size, FOREGROUND()).into_any_element()
+    } else if os.starts_with("Windows") {
+        icon("mark-windows", size, rgb(0x1a8fe3)).into_any_element()
     } else {
         icon("server", size, MUTED_FG()).into_any_element()
     }

@@ -33,6 +33,7 @@ machines-device-add = Thêm thiết bị
 machines-devices-none = Chưa có thiết bị nào được đăng ký.
 machines-device-add-title = Thêm thiết bị
 machines-device-add-note = Mở Gasho trên thiết bị mới, rồi nhập địa chỉ máy chủ chuyển tiếp và mã này.
+machines-device-address = Địa chỉ
 machines-device-code = Mã đăng ký
 
 ## Updating (src/ui/trial/update_together.rs)

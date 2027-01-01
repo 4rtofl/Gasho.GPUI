@@ -41,6 +41,7 @@ machines-device-add = Προσθήκη συσκευής
 machines-devices-none = Δεν υπάρχουν καταχωρισμένες συσκευές.
 machines-device-add-title = Προσθήκη συσκευής
 machines-device-add-note = Ανοίξτε το Gasho στη νέα συσκευή και πληκτρολογήστε τη διεύθυνση του διακομιστή αναμετάδοσης και αυτόν τον κωδικό.
+machines-device-address = Διεύθυνση
 machines-device-code = Κωδικός καταχώρισης
 
 ## Updating (src/ui/trial/update_together.rs)

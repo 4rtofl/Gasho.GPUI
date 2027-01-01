@@ -33,6 +33,7 @@ machines-device-add = Tambah peranti
 machines-devices-none = Tiada peranti berdaftar.
 machines-device-add-title = Tambah peranti
 machines-device-add-note = Buka Gasho pada peranti baharu, kemudian masukkan alamat pelayan geganti dan kod ini.
+machines-device-address = Alamat
 machines-device-code = Kod pendaftaran
 
 ## Updating (src/ui/trial/update_together.rs)

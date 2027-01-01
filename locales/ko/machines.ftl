@@ -33,6 +33,7 @@ machines-device-add = 기기 추가
 machines-devices-none = 등록된 기기가 없습니다.
 machines-device-add-title = 기기 추가
 machines-device-add-note = 새 기기에서 Gasho를 열고 중계 서버 주소와 이 코드를 입력하세요.
+machines-device-address = 주소
 machines-device-code = 등록 코드
 
 ## Updating (src/ui/trial/update_together.rs)

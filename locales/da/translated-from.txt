@@ -1410,6 +1410,7 @@ machines-connection 98f78d2a 6f885cc5
 machines-device-add ebaa2655 4c01f2f6
 machines-device-add-note dab54fe6 2d9267fa
 machines-device-add-title 2374e33b 4c01f2f6
+machines-device-address 5bf7516f 79e5cf20
 machines-device-code bc9f908a c763b708
 machines-devices d30b0328 7ce3baac
 machines-devices-none f818a091 fcee21a8

@@ -33,6 +33,7 @@ machines-device-add = o kama jo e ilo
 machines-devices-none = sina jo ala e ilo ante.
 machines-device-add-title = o kama jo e ilo
 machines-device-add-note = o open e ilo Gasho lon ilo ante, o pana e nimi ma pi ilo lawa e nimi len ni.
+machines-device-address = nimi ma
 machines-device-code = nimi len
 
 ## Updating (src/ui/trial/update_together.rs)

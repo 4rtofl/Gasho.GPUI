@@ -47,6 +47,7 @@ machines-device-add = إضافة جهاز
 machines-devices-none = لا توجد أجهزة مسجّلة.
 machines-device-add-title = إضافة جهاز
 machines-device-add-note = افتح Gasho على الجهاز الجديد وأدخل عنوان خادم الترحيل وهذا الرمز.
+machines-device-address = العنوان
 machines-device-code = رمز التسجيل
 
 ## Updating (src/ui/trial/update_together.rs)

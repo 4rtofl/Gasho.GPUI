@@ -41,6 +41,7 @@ machines-device-add = Gerät hinzufügen
 machines-devices-none = Es sind keine Geräte registriert.
 machines-device-add-title = Gerät hinzufügen
 machines-device-add-note = Öffnen Sie Gasho auf dem neuen Gerät und geben Sie die Adresse des Relay-Servers und diesen Code ein.
+machines-device-address = Adresse
 machines-device-code = Registrierungscode
 
 ## Updating (src/ui/trial/update_together.rs)

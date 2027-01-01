@@ -43,6 +43,7 @@ machines-device-add = Adaugă un dispozitiv
 machines-devices-none = Nu există dispozitive înregistrate.
 machines-device-add-title = Adaugă un dispozitiv
 machines-device-add-note = Deschideți Gasho pe noul dispozitiv și introduceți adresa serverului de retransmisie și acest cod.
+machines-device-address = Adresă
 machines-device-code = Cod de înregistrare
 
 ## Updating (src/ui/trial/update_together.rs)

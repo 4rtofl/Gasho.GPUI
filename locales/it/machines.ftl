@@ -41,6 +41,7 @@ machines-device-add = Aggiungi un dispositivo
 machines-devices-none = Nessun dispositivo registrato.
 machines-device-add-title = Aggiungi un dispositivo
 machines-device-add-note = Apri Gasho sul nuovo dispositivo e inserisci l’indirizzo del server relay e questo codice.
+machines-device-address = Indirizzo
 machines-device-code = Codice di registrazione
 
 ## Updating (src/ui/trial/update_together.rs)

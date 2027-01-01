@@ -43,6 +43,7 @@ machines-device-add = הוספת מכשיר
 machines-devices-none = אין מכשירים רשומים.
 machines-device-add-title = הוספת מכשיר
 machines-device-add-note = יש לפתוח את Gasho במכשיר החדש ולהזין את כתובת שרת הממסר ואת הקוד הזה.
+machines-device-address = כתובת
 machines-device-code = קוד רישום
 
 ## Updating (src/ui/trial/update_together.rs)
