@@ -85,16 +85,22 @@ fn a_word_of_beta_features_is_found_in_every_folder_of_the_apps_sources() {
     fs::remove_dir_all(&root).unwrap();
 }
 
-// The app says what it takes, and nothing of Beta features.
+// The app says what it takes, and nothing of Beta features: Gasho Canary also the card it has built in
+// (4rtofl/Gasho.GPUI#1221).
 #[test]
 fn the_features_said_name_no_beta_features() {
+    let taken: &[&str] = if cfg!(feature = "canary") {
+        &["machine.sessions", "session.trustFolder"]
+    } else {
+        &["machine.sessions"]
+    };
     let said = serde_json::to_value(ClientToHub::Features {
         features: FEATURES.to_vec(),
     })
     .unwrap();
     assert_eq!(
         said,
-        serde_json::json!({"type": "features", "features": ["machine.sessions"]})
+        serde_json::json!({"type": "features", "features": taken})
     );
 }
 
