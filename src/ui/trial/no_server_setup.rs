@@ -2,7 +2,8 @@
 //
 // SPDX-License-Identifier: MPL-2.0
 
-//! No server setup, in Gasho and on the web: a device registered nowhere opens on the screen to register at, as ever.
+//! No server setup, in Gasho, on the web and on Android: a device registered nowhere opens on the screen to register at,
+//! as ever.
 
 use gasho_gpui::state::HubToClient;
 use gpui::{AnyElement, AnyView, Context};

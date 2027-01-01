@@ -49,9 +49,9 @@ mod file_viewer;
 
 pub(super) use file_viewer::*;
 
-#[cfg(all(feature = "canary", not(target_family = "wasm")))]
+#[cfg(all(feature = "canary", not(any(target_family = "wasm", target_os = "android"))))]
 mod server_setup;
-#[cfg(not(all(feature = "canary", not(target_family = "wasm"))))]
+#[cfg(not(all(feature = "canary", not(any(target_family = "wasm", target_os = "android")))))]
 #[path = "trial/no_server_setup.rs"]
 mod server_setup;
 

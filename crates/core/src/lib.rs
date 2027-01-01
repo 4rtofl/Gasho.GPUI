@@ -88,8 +88,9 @@ pub mod selectable_list;
 #[cfg(not(any(target_family = "wasm", target_os = "android")))]
 pub mod self_update;
 pub mod senju;
-// The trial feature server-setup's (docs/canary.md): Gasho Canary's alone, and not on the web, which has no ssh.
-#[cfg(all(feature = "canary", not(target_family = "wasm")))]
+// The trial feature server-setup's (docs/canary.md): Gasho Canary's alone, and neither on the web nor on
+// Android, which have no ssh.
+#[cfg(all(feature = "canary", not(any(target_family = "wasm", target_os = "android"))))]
 pub mod server_setup;
 pub mod session;
 #[cfg(feature = "canary")]

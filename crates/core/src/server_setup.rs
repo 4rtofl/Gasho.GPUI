@@ -3,8 +3,8 @@
 // SPDX-License-Identifier: MPL-2.0
 
 //! Setting Gasho up on the person's own machines over SSH, from the app opened for the first time
-//! (4rtofl/Gasho.Epic#2166): the trial feature server-setup, Gasho Canary's alone (docs/canary.md), and not on the web,
-//! which has no `ssh`.
+//! (4rtofl/Gasho.Epic#2166): the trial feature server-setup, Gasho Canary's alone (docs/canary.md), and neither on the
+//! web nor on Android, which have no `ssh`.
 //!
 //! The app runs the `ssh` of this machine ([`ssh`]), which asks what it needs of the app itself ([`askpass`]). The
 //! machines and the relay picked among them are in [`machines`], what goes on them and in what order in [`install`], and

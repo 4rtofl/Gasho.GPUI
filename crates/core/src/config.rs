@@ -364,7 +364,7 @@ pub fn save(path: &Path, config: &Config) -> io::Result<()> {
 }
 
 /// Writes `json` as [`save`] writes the settings.
-#[cfg(not(target_family = "wasm"))]
+#[cfg(not(any(target_family = "wasm", target_os = "android")))]
 pub(crate) fn write_for_the_user(path: &Path, json: &[u8]) -> io::Result<()> {
     static SEQ: AtomicU64 = AtomicU64::new(0);
     if let Some(dir) = path.parent().filter(|d| !d.as_os_str().is_empty()) {
