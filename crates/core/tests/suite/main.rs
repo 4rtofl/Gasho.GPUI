@@ -37,6 +37,7 @@ mod notice_queue;
 mod orchestration;
 mod orchestration_handoff;
 mod orchestration_settings;
+mod orchestration_trust;
 mod outside;
 mod palette;
 mod pending;
