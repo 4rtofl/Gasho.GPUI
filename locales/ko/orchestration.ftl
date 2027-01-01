@@ -119,8 +119,7 @@ orchestration-effort-range-about = 보통은 { $usual }, 어려운 작업은 { $
 
 orchestration-models = 모델의 특징
 orchestration-models-about = 오케스트레이터가 작업을 맡길 모델을 선택할 때 읽습니다. 모든 기기에 동일하게 적용됩니다.
-orchestration-models-fold = 지금 사용할 수 없는 모델 접기
-orchestration-models-show-all = 지금 사용할 수 없는 모델 { $count }개도 표시
+orchestration-models-others = 다른 모델({ $count })
 orchestration-models-none = 아직 작성된 특징이 없습니다
 orchestration-tags = 잘하는 일(쉼표로 구분)
 orchestration-tags-example = 예: 빠른 처리, 조사
