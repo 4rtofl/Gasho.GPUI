@@ -20,7 +20,7 @@ use crate::ui::icons::icon;
 use crate::ui::tab_stops::{reveal, step};
 use crate::ui::theme::{
     BACKGROUND, DESTRUCTIVE, FOREGROUND, HIGHLIGHT, MONO, NEUTRAL_300, PRIMARY, PRIMARY_FG, RADIUS_LG, RADIUS_MD,
-    RADIUS_XL, SURFACE, SURFACE_RAISED, TwShadow, alpha, border, border_hover, rgb,
+    RADIUS_XL, SURFACE, SURFACE_HOVER, SURFACE_RAISED, TwShadow, alpha, border, border_hover, rgb,
 };
 use crate::ui::touch::ScrollsDown as _;
 use crate::ui::{focus_ring, tooltip};
@@ -647,7 +647,7 @@ impl Setup {
 }
 
 /// 「＋ マシンを追加する」.
-pub(super) fn add_face(id: &'static str) -> impl StatefulInteractiveElement + Styled + IntoElement + 'static {
+fn add_face(id: &'static str) -> impl StatefulInteractiveElement + Styled + IntoElement + 'static {
     let label = div()
         .flex()
         .items_center()
@@ -785,8 +785,8 @@ impl Setup {
                 .when(does.is_none(), |b| b.opacity(0.5))
                 .when(does.is_some(), |b| b.cursor_pointer())
                 .hover_colors(HoverColors::default().bg(
-                    alpha(HIGHLIGHT(), 0),
-                    alpha(HIGHLIGHT(), if does.is_some() { 0xff } else { 0 }),
+                    alpha(SURFACE_HOVER(), 0),
+                    alpha(SURFACE_HOVER(), if does.is_some() { 0xff } else { 0 }),
                 ))
                 .child(art::system_mark(os, 18.))
                 .child(

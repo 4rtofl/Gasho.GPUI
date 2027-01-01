@@ -10,7 +10,7 @@ use gasho_gpui::server_setup::machines::{Machine, System};
 use gasho_gpui::server_setup::software::Term;
 use gpui::{ClipboardItem, Div, FontWeight, Hsla, Stateful, anchored, deferred, relative};
 
-use super::screens::{Look, add_face, at_terminal, going, named, wrong};
+use super::screens::{Look, at_terminal, going, named, wrong};
 use super::*;
 use crate::ui::accounts::spaced;
 use crate::ui::anim::{self, HoverColors, HoverColorsExt as _};
@@ -19,8 +19,8 @@ use crate::ui::dialogs::account_add::opens;
 use crate::ui::icons::icon;
 use crate::ui::stepper::{Step, StepState, stepper};
 use crate::ui::theme::{
-    BACKGROUND, FOREGROUND, HIGHLIGHT, MONO, PRIMARY, PRIMARY_FG, RADIUS_LG, RADIUS_MD, RADIUS_XL, SURFACE_RAISED,
-    TwShadow, alpha, border, border_hover,
+    BACKGROUND, FOREGROUND, HIGHLIGHT, MONO, PRIMARY, PRIMARY_FG, RADIUS_LG, RADIUS_MD, RADIUS_XL, SURFACE_HOVER,
+    SURFACE_RAISED, TwShadow, alpha, border, border_hover,
 };
 use crate::ui::tooltip;
 use crate::ui::touch::ScrollsDown as _;
@@ -560,9 +560,10 @@ impl Setup {
                 .px(px(16.))
                 .rounded(px(RADIUS_LG))
                 .cursor_pointer()
-                .hover_colors(
-                    HoverColors::default().bg(alpha(HIGHLIGHT(), if now == Some(id) { 0xff } else { 0 }), HIGHLIGHT()),
-                )
+                .hover_colors(HoverColors::default().bg(
+                    alpha(SURFACE_HOVER(), if now == Some(id) { 0xff } else { 0 }),
+                    SURFACE_HOVER(),
+                ))
                 .when(recommended == Some(id), |b| b.child(best()))
                 .child(
                     div()
@@ -574,6 +575,31 @@ impl Setup {
                 this.pick_relay(id, cx)
             })
         });
+        // Its mark and its words under those of the machines.
+        let add = div()
+            .debug_selector(|| "setup-relay-add".into())
+            .id("setup-relay-add")
+            .w_full()
+            .h(px(44.))
+            .px(px(16.))
+            .flex()
+            .items_center()
+            .gap(px(16.))
+            .rounded(px(RADIUS_LG))
+            .text_size(px(14.))
+            .font_weight(FontWeight::MEDIUM)
+            .text_color(MUTED_FG())
+            .cursor_pointer()
+            .hover_colors(HoverColors::default().bg(alpha(SURFACE_HOVER(), 0), SURFACE_HOVER()))
+            .child(
+                div()
+                    .flex_none()
+                    .w(px(22.))
+                    .flex()
+                    .justify_center()
+                    .child(icon("plus", 16., MUTED_FG())),
+            )
+            .child(i18n::text("setup-machine-add"));
         // As wide as the button it opens from, in a window with no room for the dialog too.
         let width = (f32::from(window.viewport_size().width) - 32.).min(520.) - 58.;
         div()
@@ -614,11 +640,7 @@ impl Setup {
                     .flex()
                     .border_t_1()
                     .border_color(border())
-                    .child(
-                        self.pressed("setup-relay-add", add_face("setup-relay-add"), true, cx, |this, cx| {
-                            this.open_add(true, cx)
-                        }),
-                    ),
+                    .child(self.pressed("setup-relay-add", add, true, cx, |this, cx| this.open_add(true, cx))),
             )
     }
 
