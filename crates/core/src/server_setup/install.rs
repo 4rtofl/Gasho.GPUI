@@ -34,6 +34,10 @@ const LINGER: &str = r#"if [ "$(uname -s)" = Linux ] && command -v loginctl >/de
 fi
 "#;
 
+/// Whether the machine's gasho-hub runs: install.sh would update it and start it again, which is the person's to do.
+const HUB_RUNS: &str =
+    r#"[ -x "$HOME/.local/bin/gasho-hub" ] && curl -fs -o /dev/null --max-time 5 http://127.0.0.1:7742/api/health"#;
+
 /// Has the gasho-hub about to be installed take connections from Tailscale too: by itself it takes those of the LAN alone,
 /// and it reads this as it starts. One that is there already, and what its hub.env says of it, stay as they are.
 const TAKE_TAILSCALE: &str = r#"hub_env=${GASHO_HUB_ENV:-${XDG_CONFIG_HOME:-$HOME/.config}/gasho/hub.env}
@@ -354,7 +358,8 @@ impl Work {
             Part::Relay => {
                 let tailscale = self.reached.iter().any(|host| is_on_tailscale(ssh, host));
                 let before = if tailscale { TAKE_TAILSCALE } else { "" };
-                let script = fetch_and_run("hub", before, "", "", HUB_ANSWERS);
+                let install = fetch_and_run("hub", before, "", "");
+                let script = format!("{{\nif ! {{ {HUB_RUNS}; }}; then\n{install}fi\n{LINGER}{HUB_ANSWERS}}}\n");
                 ssh.run(&self.relay.target(), &script).map(|_| Outcome::Installed)
             }
             Part::App => Ok(Outcome::Code {
@@ -405,7 +410,8 @@ impl Work {
 fn install_daemon(ssh: &Ssh, place: &Place, server: &str, code: &str) -> Result<(String, Result<(), String>), String> {
     let env = format!("GASHO_CODE={}", quote(code));
     let args = format!("--server {} --name {}", quote(server), quote(place.shown()));
-    let (said, came) = ssh.run_heard(&place.target(), &fetch_and_run("daemon", "", &env, &args, ""));
+    let script = format!("{{\n{}{LINGER}}}\n", fetch_and_run("daemon", "", &env, &args));
+    let (said, came) = ssh.run_heard(&place.target(), &script);
     match registered_id(&said) {
         Some(id) => Ok((id, came)),
         None => Err(came.err().unwrap_or_else(|| last_of(&said))),
@@ -508,16 +514,16 @@ fn quote(value: &str) -> String {
     format!("'{}'", value.replace('\'', r"'\''"))
 }
 
-/// A script that fetches the install.sh of `what`, runs `before` and then it with `env` and `args` (for sh, quoted), sees
-/// to lingering and runs `after`. The file is fetched whole before it runs: `curl … | sh` would run an empty script, and
-/// succeed, when the fetch fails. The script is in braces so that sh reads it whole before it runs any of it, and what
-/// it runs reads none of it.
-fn fetch_and_run(what: &str, before: &str, env: &str, args: &str, after: &str) -> String {
+/// The part of a script that fetches the install.sh of `what`, runs `before` and then it with `env` and `args` (for sh,
+/// quoted). The file is fetched whole before it runs: `curl … | sh` would run an empty script, and succeed, when the fetch
+/// fails. The script it goes in is in braces so that sh reads that whole before it runs any of it, and what it runs reads
+/// none of it.
+fn fetch_and_run(what: &str, before: &str, env: &str, args: &str) -> String {
     let url = format!("{RELEASES}/{what}/install.sh");
     format!(
-        "{{\nf=$(mktemp) || exit 1\ntrap 'rm -f \"$f\"' EXIT\n\
+        "f=$(mktemp) || exit 1\ntrap 'rm -f \"$f\"' EXIT\n\
          curl -fsSL '{url}' -o \"$f\" || {{ echo \"could not fetch {url}\" >&2; exit 1; }}\n\
-         {before}{env} sh \"$f\" {args} </dev/null || exit $?\n{LINGER}{after}}}\n"
+         {before}{env} sh \"$f\" {args} </dev/null || exit $?\n"
     )
 }
 
