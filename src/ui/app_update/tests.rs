@@ -11,6 +11,7 @@ use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
 
 use gasho_gpui::self_update::feed::Archive;
+use gasho_gpui::self_update::place::Package;
 use gpui::{Entity, Modifiers, TestAppContext, VisualTestContext, px, size};
 use serde_json::{Value, json};
 
@@ -405,6 +406,25 @@ fn an_app_that_cannot_replace_itself_has_the_release_to_open_and_says_how() {
     );
     let (note, _) = by_hand(ByHand::Translocated);
     assert!(note.unwrap().1.contains("アプリケーションフォルダに移して"));
+}
+
+// 4rtofl/Gasho.GPUI#1270, 8.
+#[test]
+fn an_app_a_package_manager_keeps_has_its_command_in_the_card_and_no_button() {
+    let mut app = TestAppContext::single();
+    let (root, cx) = devices(&mut app, Updates::default());
+    for package in [Package::Apt, Package::Dnf, Package::Pacman, Package::Brew] {
+        let offered = || offer(Some(How::ByHand(ByHand::Package(package))));
+        set(&root, cx, State::Quiet);
+        found(&root, cx, offered());
+        assert!(buttons(cx).is_empty(), "{package:?}");
+        assert!(drawn(cx, "app-command-0"), "{package:?}");
+        let Card { note, action, .. } = State::Offered(offered()).card(false);
+        let note = note.unwrap();
+        assert_eq!(note.text, "999.0.0 が出ています。次のコマンドで更新できます。");
+        assert_eq!(note.command, package.command(), "{package:?}");
+        assert!(note.command.is_some() && action.is_none(), "{package:?}");
+    }
 }
 
 // 完了の条件 7.
