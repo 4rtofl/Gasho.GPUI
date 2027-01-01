@@ -218,6 +218,7 @@ settings-monitor = Monitor
 settings-monitor-words = hardware monitor CPU GPU paměť disk síť zátěž využití
 settings-monitor-every = Aktualizace každé 2 sekundy
 settings-monitor-outdated = Hodnoty se zobrazí po aktualizaci gasho-daemon a serveru Gasho.
+settings-monitor-outdated-direct = Hodnoty se zobrazí po aktualizaci gasho-daemon.
 settings-monitor-behind = Když je okno za jiným oknem, aktualizace je pozastavená.
 settings-monitor-stopped = Aktualizace se zastavila.
 settings-monitor-cores = { $count ->

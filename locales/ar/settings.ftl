@@ -280,6 +280,7 @@ settings-monitor = المراقبة
 settings-monitor-words = المراقبة العتاد المعالج الذاكرة القرص الشبكة الحمل الاستخدام CPU GPU
 settings-monitor-every = تحديث كل ثانيتين
 settings-monitor-outdated = حدّث gasho-daemon وخادم Gasho لتظهر القيم هنا.
+settings-monitor-outdated-direct = حدّث gasho-daemon لتظهر القيم هنا.
 settings-monitor-behind = التحديث متوقف ما دامت النافذة خلف نافذة أخرى.
 settings-monitor-stopped = توقف التحديث.
 settings-monitor-cores = { $count ->

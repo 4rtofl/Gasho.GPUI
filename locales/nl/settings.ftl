@@ -213,6 +213,7 @@ settings-monitor = Monitor
 settings-monitor-words = hardware monitor CPU GPU geheugen schijf netwerk belasting gebruik
 settings-monitor-every = Elke 2 seconden bijgewerkt
 settings-monitor-outdated = Werk gasho-daemon en de Gasho-server bij om dit te zien.
+settings-monitor-outdated-direct = Werk gasho-daemon bij om dit te zien.
 settings-monitor-behind = Het bijwerken is gepauzeerd zolang het venster achter een ander staat.
 settings-monitor-stopped = Het bijwerken is gestopt.
 settings-monitor-cores = { $count ->

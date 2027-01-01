@@ -253,6 +253,8 @@ settings-monitor-words = ハードウェア モニター CPU GPU メモリ デ�
 # Under 「モニタ」: one of these says how the values are, where they come, and why they do not.
 settings-monitor-every = 2 秒ごとに更新
 settings-monitor-outdated = gasho-daemon と Gasho サーバーを更新すると見られます。
+# In its place where the app is connected to gasho-daemon itself, with no Gasho server.
+settings-monitor-outdated-direct = gasho-daemon を更新すると見られます。
 settings-monitor-behind = ウィンドウが後ろにあるあいだは、更新を止めています。
 settings-monitor-stopped = 更新が止まっています。
 # Under the share of the CPU in use, side by side: its cores, and its load over the last minute, such as 2.31.

@@ -213,6 +213,7 @@ settings-monitor = Overvåking
 settings-monitor-words = maskinvare overvåking monitor CPU GPU minne disk nettverk belastning bruk
 settings-monitor-every = Oppdateres hvert 2. sekund
 settings-monitor-outdated = Oppdater gasho-daemon og Gasho-serveren for å se dette.
+settings-monitor-outdated-direct = Oppdater gasho-daemon for å se dette.
 settings-monitor-behind = Oppdateringen er satt på pause mens vinduet er bak et annet.
 settings-monitor-stopped = Oppdateringen har stoppet.
 settings-monitor-cores = { $count ->

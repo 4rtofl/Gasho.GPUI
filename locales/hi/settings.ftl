@@ -201,6 +201,7 @@ settings-monitor = मॉनिटर
 settings-monitor-words = हार्डवेयर मॉनिटर CPU GPU मेमोरी डिस्क नेटवर्क लोड इस्तेमाल
 settings-monitor-every = हर 2 सेकंड में अपडेट
 settings-monitor-outdated = इसे देखने के लिए gasho-daemon और Gasho सर्वर अपडेट करें।
+settings-monitor-outdated-direct = इसे देखने के लिए gasho-daemon अपडेट करें।
 settings-monitor-behind = विंडो के पीछे रहने तक अपडेट रुका रहता है।
 settings-monitor-stopped = अपडेट रुक गया है।
 settings-monitor-cores = { $count } कोर

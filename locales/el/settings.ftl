@@ -213,6 +213,7 @@ settings-monitor = Παρακολούθηση
 settings-monitor-words = υλικό παρακολούθηση CPU GPU μνήμη δίσκος δίκτυο φόρτος χρήση
 settings-monitor-every = Ενημέρωση κάθε 2 δευτερόλεπτα
 settings-monitor-outdated = Ενημερώστε το gasho-daemon και τον διακομιστή Gasho για να εμφανίζονται οι τιμές.
+settings-monitor-outdated-direct = Ενημερώστε το gasho-daemon για να εμφανίζονται οι τιμές.
 settings-monitor-behind = Η ενημέρωση διακόπτεται όσο το παράθυρο βρίσκεται πίσω από άλλο.
 settings-monitor-stopped = Η ενημέρωση σταμάτησε.
 settings-monitor-cores = { $count ->

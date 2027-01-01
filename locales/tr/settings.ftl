@@ -198,6 +198,7 @@ settings-monitor = İzleme
 settings-monitor-words = donanım izleme monitör CPU GPU bellek disk ağ yük kullanım
 settings-monitor-every = Her 2 saniyede bir güncellenir
 settings-monitor-outdated = Görmek için gasho-daemon’u ve Gasho sunucusunu güncelleyin.
+settings-monitor-outdated-direct = Görmek için gasho-daemon’u güncelleyin.
 settings-monitor-behind = Pencere başka bir pencerenin arkasındayken güncelleme duraklatılır.
 settings-monitor-stopped = Güncelleme durdu.
 settings-monitor-cores = { $count } çekirdek

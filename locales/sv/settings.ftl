@@ -210,6 +210,7 @@ settings-monitor = Övervakning
 settings-monitor-words = maskinvara övervakning monitor CPU GPU minne disk nätverk belastning användning
 settings-monitor-every = Uppdateras varannan sekund
 settings-monitor-outdated = Uppdatera gasho-daemon och Gasho-servern för att se värdena.
+settings-monitor-outdated-direct = Uppdatera gasho-daemon för att se värdena.
 settings-monitor-behind = Uppdateringen är pausad medan fönstret ligger bakom ett annat.
 settings-monitor-stopped = Uppdateringen har stannat.
 settings-monitor-cores = { $count ->

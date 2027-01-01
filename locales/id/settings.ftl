@@ -198,6 +198,7 @@ settings-monitor = Monitor
 settings-monitor-words = perangkat keras monitor CPU GPU memori disk jaringan beban penggunaan
 settings-monitor-every = Diperbarui setiap 2 detik
 settings-monitor-outdated = Perbarui gasho-daemon dan server Gasho untuk melihatnya.
+settings-monitor-outdated-direct = Perbarui gasho-daemon untuk melihatnya.
 settings-monitor-behind = Pembaruan dijeda selama jendela berada di belakang jendela lain.
 settings-monitor-stopped = Pembaruan terhenti.
 settings-monitor-cores = { $count } core

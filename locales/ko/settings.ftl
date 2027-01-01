@@ -198,6 +198,7 @@ settings-monitor = 모니터
 settings-monitor-words = 하드웨어 모니터 CPU GPU 메모리 디스크 네트워크 부하 사용률
 settings-monitor-every = 2초마다 업데이트
 settings-monitor-outdated = gasho-daemon과 Gasho 서버를 업데이트하면 볼 수 있습니다.
+settings-monitor-outdated-direct = gasho-daemon을 업데이트하면 볼 수 있습니다.
 settings-monitor-behind = 창이 뒤에 있는 동안에는 업데이트를 멈춥니다.
 settings-monitor-stopped = 업데이트가 멈췄습니다.
 settings-monitor-cores = { $count }코어

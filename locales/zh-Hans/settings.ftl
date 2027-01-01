@@ -198,6 +198,7 @@ settings-monitor = 监视器
 settings-monitor-words = 硬件 监视器 CPU GPU 内存 磁盘 网络 负载 使用率
 settings-monitor-every = 每 2 秒更新一次
 settings-monitor-outdated = 更新 gasho-daemon 和 Gasho 服务器后即可查看。
+settings-monitor-outdated-direct = 更新 gasho-daemon 后即可查看。
 settings-monitor-behind = 窗口位于后方时，会暂停更新。
 settings-monitor-stopped = 更新已停止。
 settings-monitor-cores = { $count } 核

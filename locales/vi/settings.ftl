@@ -198,6 +198,7 @@ settings-monitor = Giám sát
 settings-monitor-words = phần cứng giám sát CPU GPU bộ nhớ ổ đĩa mạng tải mức sử dụng
 settings-monitor-every = Cập nhật mỗi 2 giây
 settings-monitor-outdated = Hãy cập nhật gasho-daemon và máy chủ Gasho để xem.
+settings-monitor-outdated-direct = Hãy cập nhật gasho-daemon để xem.
 settings-monitor-behind = Tạm dừng cập nhật khi cửa sổ nằm sau cửa sổ khác.
 settings-monitor-stopped = Đã ngừng cập nhật.
 settings-monitor-cores = { $count } nhân

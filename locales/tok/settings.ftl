@@ -249,6 +249,7 @@ settings-monitor = lukin ilo
 settings-monitor-words = lukin ilo CPU GPU sona ilo poki linja pali mute kepeken
 settings-monitor-every = 2 s ale la mi lukin sin
 settings-monitor-outdated = sina sin e ilo gasho-daemon e ilo lawa Gasho la sina ken lukin.
+settings-monitor-outdated-direct = sina sin e ilo gasho-daemon la sina ken lukin.
 settings-monitor-behind = lipu Gasho li lon monsi la mi lukin ala.
 settings-monitor-stopped = nanpa sin li kama ala.
 settings-monitor-cores = wan lawa { $count }

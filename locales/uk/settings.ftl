@@ -223,6 +223,7 @@ settings-monitor = Монітор
 settings-monitor-words = обладнання монітор CPU GPU процесор пам’ять диск мережа навантаження використання
 settings-monitor-every = Оновлюється кожні 2 секунди
 settings-monitor-outdated = Оновіть gasho-daemon і сервер Gasho, щоб побачити значення.
+settings-monitor-outdated-direct = Оновіть gasho-daemon, щоб побачити значення.
 settings-monitor-behind = Поки вікно позаду іншого, оновлення призупинено.
 settings-monitor-stopped = Оновлення зупинилося.
 settings-monitor-cores = { $count ->

@@ -1957,6 +1957,7 @@ settings-monitor-load 055cf336 81eff38e
 settings-monitor-network ed0eb7bd b5f96c04
 settings-monitor-no-gpu cb892271 f4a8c791
 settings-monitor-outdated bb0daf61 7c7e42dd
+settings-monitor-outdated-direct d7a6e1a4 cd489cd6
 settings-monitor-read 099f949f cc4a0a80
 settings-monitor-received d7feea0b 032bfda3
 settings-monitor-sent fae60eb6 295092d8

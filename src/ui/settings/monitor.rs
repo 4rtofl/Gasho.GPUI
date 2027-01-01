@@ -5,7 +5,8 @@
 //! 設定 › モニタ (the trial feature monitor, 4rtofl/Gasho.Epic#2234, Gasho Canary's alone): how much of the processor, the
 //! memory, the GPUs, the disks and the network of a working server is in use, and how that went over the last five
 //! minutes. gasho-daemon reads it only while a screen watches it: gasho-hub is told which one is watched, and that none
-//! is as soon as this is not shown.
+//! is as soon as this is not shown. gasho-daemon itself is told the same where the app is connected to it, with no
+//! gasho-hub between ([`gasho_gpui::direct`]).
 //!
 //! A value comes every two seconds. What shows it is a view of its own, which a value is told to and [`Root`] is not: the
 //! dialog of the settings leaves it its place ([`MonitorView::place`]), and [`Shell`] draws it there, over the dialog
@@ -18,6 +19,7 @@ use std::collections::HashMap;
 use std::rc::Rc;
 use std::time::Duration;
 
+use gasho_gpui::direct::is_direct;
 use gasho_gpui::i18n;
 use gasho_gpui::state::{HubToClient, MachineInfo};
 use gasho_gpui::trial::monitor::{
@@ -147,8 +149,9 @@ impl MonitorView {
         }
     }
 
-    /// What is said of `machine`, and whether its values are those of now.
-    fn says(&self, in_front: bool, live: &Live, machine: &MachineInfo) -> (Cow<'static, str>, bool) {
+    /// What is said of `machine`, and whether its values are those of now. `direct`: it is gasho-daemon that the app is
+    /// connected to, with no Gasho server to be updated.
+    fn says(&self, in_front: bool, direct: bool, live: &Live, machine: &MachineInfo) -> (Cow<'static, str>, bool) {
         let old = self.histories.contains_key(&machine.id);
         let id = if !matches!(live.link, Link::Online) {
             "common-not-connected"
@@ -159,7 +162,11 @@ impl MonitorView {
                 "common-working-server-offline"
             }
         } else if !machine.can_monitor {
-            "settings-monitor-outdated"
+            if direct {
+                "settings-monitor-outdated-direct"
+            } else {
+                "settings-monitor-outdated"
+            }
         } else if !in_front || !self.seen {
             "settings-monitor-behind"
         } else {
@@ -282,8 +289,9 @@ fn draw(root: &Root, view: &MonitorView, cx: &Context<Root>) -> AnyElement {
         .machine
         .as_ref()
         .and_then(|id| machines.iter().find(|m| m.id == *id));
+    let direct = (root.connection.connected()).is_some_and(|connected| is_direct(&connected.server));
     let (says, fresh) = match machine {
-        Some(machine) => view.says(root.window_active, live, machine),
+        Some(machine) => view.says(root.window_active, direct, live, machine),
         None => (i18n::text("home-machines-none"), false),
     };
     let room = view.spot.get().map_or(0., |place| f32::from(place.bounds.size.width));

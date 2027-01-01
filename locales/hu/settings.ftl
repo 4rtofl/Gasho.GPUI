@@ -198,6 +198,7 @@ settings-monitor = Figyelő
 settings-monitor-words = hardver figyelő monitor CPU GPU memória lemez hálózat terhelés használat
 settings-monitor-every = 2 másodpercenként frissül
 settings-monitor-outdated = A megtekintéséhez frissítse a gasho-daemont és a Gasho-szervert.
+settings-monitor-outdated-direct = A megtekintéséhez frissítse a gasho-daemont.
 settings-monitor-behind = A frissítés szünetel, amíg az ablak egy másik mögött van.
 settings-monitor-stopped = A frissítés leállt.
 settings-monitor-cores = { $count } mag

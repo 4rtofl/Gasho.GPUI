@@ -270,6 +270,7 @@ settings-monitor = ניטור
 settings-monitor-words = חומרה ניטור מעבד זיכרון דיסק רשת עומס שימוש CPU GPU
 settings-monitor-every = מתעדכן כל 2 שניות
 settings-monitor-outdated = אחרי עדכון של gasho-daemon ושל שרת Gasho הערכים יופיעו כאן.
+settings-monitor-outdated-direct = אחרי עדכון של gasho-daemon הערכים יופיעו כאן.
 settings-monitor-behind = העדכון מושהה כל עוד החלון נמצא מאחורי חלון אחר.
 settings-monitor-stopped = העדכון נעצר.
 settings-monitor-cores = { $count ->

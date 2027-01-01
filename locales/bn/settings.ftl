@@ -198,6 +198,7 @@ settings-monitor = মনিটর
 settings-monitor-words = হার্ডওয়্যার মনিটর CPU GPU মেমোরি ডিস্ক নেটওয়ার্ক লোড ব্যবহার
 settings-monitor-every = প্রতি 2 সেকেন্ডে আপডেট হয়
 settings-monitor-outdated = এটি দেখতে gasho-daemon ও Gasho সার্ভার আপডেট করুন।
+settings-monitor-outdated-direct = এটি দেখতে gasho-daemon আপডেট করুন।
 settings-monitor-behind = উইন্ডোটি পেছনে থাকা অবস্থায় আপডেট থামানো থাকে।
 settings-monitor-stopped = আপডেট থেমে গেছে।
 settings-monitor-cores = { $count }টি কোর

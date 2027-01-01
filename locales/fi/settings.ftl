@@ -213,6 +213,7 @@ settings-monitor = Valvonta
 settings-monitor-words = laitteisto valvonta CPU GPU muisti levy verkko kuorma käyttö
 settings-monitor-every = Päivittyy 2 sekunnin välein
 settings-monitor-outdated = Arvot näkyvät, kun gasho-daemon ja Gasho-palvelin on päivitetty.
+settings-monitor-outdated-direct = Arvot näkyvät, kun gasho-daemon on päivitetty.
 settings-monitor-behind = Päivitys on keskeytetty, kun ikkuna on toisen takana.
 settings-monitor-stopped = Päivitys on pysähtynyt.
 settings-monitor-cores = { $count ->

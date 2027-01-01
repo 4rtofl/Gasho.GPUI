@@ -198,6 +198,7 @@ settings-monitor = Monitor
 settings-monitor-words = perkakasan monitor CPU GPU memori cakera rangkaian beban penggunaan
 settings-monitor-every = Dikemas kini setiap 2 saat
 settings-monitor-outdated = Kemas kini gasho-daemon dan pelayan Gasho untuk melihatnya.
+settings-monitor-outdated-direct = Kemas kini gasho-daemon untuk melihatnya.
 settings-monitor-behind = Kemas kini dijeda selagi tetingkap berada di belakang tetingkap lain.
 settings-monitor-stopped = Kemas kini telah terhenti.
 settings-monitor-cores = { $count } teras
