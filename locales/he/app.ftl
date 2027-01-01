@@ -375,5 +375,5 @@ app-page-no-reason = הדף לא ציין סיבה
 app-page-no-answer = הדף לא ענה
 app-direct-registers-both = גם gasho-daemon במחשב הזה יירשם, והכותרות וההגדרות יישמרו.
 app-direct-back = שימוש בלי רישום
-app-direct-moved = gasho-daemon במחשב הזה נרשם בשרת Gasho. אחרי רישום המכשיר הזה אפשר להמשיך מאותו מקום.
+app-direct-moved = בשרת Gasho נרשם gasho-daemon שבמחשב הזה. אחרי רישום המכשיר הזה אפשר להמשיך מאותו מקום.
 app-direct-not-registered = הרישום של gasho-daemon במחשב הזה נכשל: { $error }
