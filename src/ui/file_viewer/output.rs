@@ -22,7 +22,7 @@ mod system;
 #[cfg(not(target_os = "linux"))]
 use system::play;
 #[cfg(all(test, target_os = "linux"))]
-mod tests;
+pub(super) mod tests;
 
 /// The ids of what is said where there is no device, and of one another app keeps for itself.
 const NO_DEVICE: &str = "viewer-sound-no-device";

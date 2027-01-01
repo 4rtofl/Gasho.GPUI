@@ -30,7 +30,7 @@ const ACCESS_RW_INTERLEAVED: c_int = 3;
 const LATENCY: c_uint = 80_000;
 
 /// `snd_pcm_t *`.
-type Pcm = *mut c_void;
+pub(super) type Pcm = *mut c_void;
 type Open = unsafe extern "C" fn(*mut Pcm, *const c_char, c_int, c_int) -> c_int;
 type Nonblock = unsafe extern "C" fn(Pcm, c_int) -> c_int;
 type SetParams = unsafe extern "C" fn(Pcm, c_int, c_int, c_uint, c_uint, c_int, c_uint) -> c_int;
@@ -42,15 +42,15 @@ type Said = unsafe extern "C" fn(c_int) -> *const c_char;
 
 /// The functions of alsa-lib a sound is played with.
 pub(super) struct Alsa {
-    open: Open,
-    nonblock: Nonblock,
-    set_params: SetParams,
-    get_params: GetParams,
-    write: Write,
-    recover: Recover,
-    drop: End,
-    close: End,
-    said: Said,
+    pub(super) open: Open,
+    pub(super) nonblock: Nonblock,
+    pub(super) set_params: SetParams,
+    pub(super) get_params: GetParams,
+    pub(super) write: Write,
+    pub(super) recover: Recover,
+    pub(super) drop: End,
+    pub(super) close: End,
+    pub(super) said: Said,
 }
 
 impl Alsa {
@@ -92,8 +92,26 @@ impl Alsa {
         }
     }
 
+    /// Plays `playback` until `stop` is set, or the device fails.
+    pub(super) fn play(&self, playback: &Shared, stop: &AtomicBool) -> Result<(), String> {
+        let mut pcm: Pcm = null_mut();
+        // Without `NONBLOCK`, one that plays for one app at a time would be waited for until the other lets it go.
+        // SAFETY: the name is a C string, and `pcm` has the room for what is opened.
+        let opened = unsafe { (self.open)(&mut pcm, c"default".as_ptr(), STREAM_PLAYBACK, NONBLOCK) };
+        if opened < 0 {
+            return Err(self.why(opened));
+        }
+        let played = self.play_on(pcm, playback, stop);
+        // SAFETY: the device is open, and is not used after.
+        unsafe {
+            (self.drop)(pcm);
+            (self.close)(pcm);
+        }
+        played
+    }
+
     /// Plays `playback` on `pcm`, which is open, until `stop` is set. What it writes waits for the device.
-    fn play(&self, pcm: Pcm, playback: &Shared, stop: &AtomicBool) -> Result<(), String> {
+    fn play_on(&self, pcm: Pcm, playback: &Shared, stop: &AtomicBool) -> Result<(), String> {
         // SAFETY: the device is open.
         let failed = unsafe { (self.nonblock)(pcm, 0) };
         if failed < 0 {
@@ -143,19 +161,5 @@ impl Alsa {
 
 /// Plays `playback` until `stop` is set, or the device fails.
 pub(super) fn play(playback: &Shared, stop: &Arc<AtomicBool>) -> Result<(), String> {
-    let alsa = Alsa::load(LIBRARY)?;
-    let mut pcm: Pcm = null_mut();
-    // Without `NONBLOCK`, one that plays for one app at a time would be waited for until the other lets it go.
-    // SAFETY: the name is a C string, and `pcm` has the room for what is opened.
-    let opened = unsafe { (alsa.open)(&mut pcm, c"default".as_ptr(), STREAM_PLAYBACK, NONBLOCK) };
-    if opened < 0 {
-        return Err(alsa.why(opened));
-    }
-    let played = alsa.play(pcm, playback, stop);
-    // SAFETY: the device is open, and is not used after.
-    unsafe {
-        (alsa.drop)(pcm);
-        (alsa.close)(pcm);
-    }
-    played
+    Alsa::load(LIBRARY)?.play(playback, stop)
 }

@@ -2357,6 +2357,7 @@ pub(in crate::ui) mod window {
     use std::time::{Duration, Instant};
 
     use gasho_gpui::attachment::base64_encode;
+    use gasho_gpui::i18n;
     use gasho_gpui::state::{MachineInfo, TranscriptBlock, TranscriptEntry, TranscriptRole};
     use gpui::{
         Bounds, ClipboardItem, Entity, EntityInputHandler as _, ExternalPaths, FileDropEvent, Focusable, KeyDownEvent,
@@ -2373,6 +2374,7 @@ pub(in crate::ui) mod window {
     use super::super::super::media_tests::freed_since;
     use super::super::super::parts::{painted_boxes, run_until, window_for_test};
     use super::super::super::scrollbar::thumbs_on;
+    use super::super::super::sound_output::tests::Device;
     use super::super::super::tab_stops::session_tests::{
         self, at, press_and_let_go, round_from_the_box, session, tab, tab_to, tab_until,
     };
@@ -2391,6 +2393,7 @@ pub(in crate::ui) mod window {
     use super::super::model::tests::glb_sheets;
     use super::super::model_pane::ModelPane;
     use super::super::output::DEVICE;
+    use super::super::output::tests::play_on;
     use super::super::playback::{Shared, lock};
     use super::super::reader::READER;
     use super::super::sound::TICK;
@@ -7236,6 +7239,69 @@ pub(in crate::ui) mod window {
         assert!(stopped());
         assert!(drawn(cx, "file-viewer-sound-said 再生できません。外れました。"));
         assert!(drawn(cx, "player-time 0:01 / 0:10"), "it stays where it was");
+        close(&root, cx);
+    }
+
+    /// The frames of the sound of ten seconds that are written to a device of Linux at a time.
+    const WRITTEN: i32 = 161;
+
+    /// A device of Linux that takes what is written first, and then stands still.
+    fn stands_still(playback: Shared, stop: Arc<AtomicBool>) -> Result<(), String> {
+        play_on(Device::stands_still(WRITTEN, None), &playback, &stop).0
+    }
+
+    // Condition 4 of #1244.
+    #[test]
+    fn a_sound_paused_as_its_device_stands_still_waits_for_it_no_more() {
+        let hub = hub(&[("a.mp3", "ID3")]);
+        let mut app = TestAppContext::single();
+        let (root, cx) = with_sound(&mut app, &hub);
+        click(&root, cx, "player-play");
+        let (playback, stop) = PLAYED.with_borrow(Clone::clone).expect("the device was given a sound");
+        let (paused, mut pausing) = (root.clone(), cx.clone());
+        let pause = move || click(&paused, &mut pausing, "player-play");
+        let device = Device::stands_still(WRITTEN, Some(Box::new(pause)));
+        let (played, device) = play_on(device, &playback, &stop);
+        assert!(stopped());
+        assert_eq!(played, Ok(()));
+        assert_eq!(
+            device.waits.len(),
+            2,
+            "one it had room at, and the one it was paused in"
+        );
+        assert_eq!(device.ended, ["drop", "close"]);
+        redraw(&root, cx);
+        assert!(drawn(cx, "player-time 0:00 / 0:10") && drawn(cx, "file-viewer-wave"));
+        close(&root, cx);
+    }
+
+    // Condition 5 of #1244. How long it is waited for is tried in `sound_output/tests.rs`.
+    #[test]
+    fn a_sound_whose_device_stands_still_says_so() {
+        let hub = hub(&[("a.mp3", "ID3")]);
+        let mut app = TestAppContext::single();
+        let (root, cx) = with_sound(&mut app, &hub);
+        DEVICE.set(Some(stands_still));
+        click(&root, cx, "player-play");
+        assert!(drawn(
+            cx,
+            "file-viewer-sound-said 再生できません。音を出す機器が応えません。"
+        ));
+        assert!(drawn(cx, "player-time 0:00 / 0:10"));
+
+        // In the language picked since, too.
+        i18n::use_language_on_this_thread(&i18n::ENGLISH);
+        redraw(&root, cx);
+        assert!(drawn(
+            cx,
+            "file-viewer-sound-said Can’t play the sound. The audio output device isn’t responding."
+        ));
+        i18n::use_language_on_this_thread(&i18n::JAPANESE);
+
+        // Once it answers, it plays.
+        DEVICE.set(Some(device));
+        click(&root, cx, "player-play");
+        assert_eq!(hear(&root, cx, 1.1), 0.25);
         close(&root, cx);
     }
 

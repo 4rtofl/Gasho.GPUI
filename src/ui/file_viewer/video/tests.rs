@@ -2764,6 +2764,14 @@ mod window {
             cx,
             "file-viewer-video-said 音を出せません。音を出す機器が見つかりません。"
         ));
+        // In the language picked since, too.
+        i18n::use_language_on_this_thread(&i18n::ENGLISH);
+        redraw(&root, cx);
+        assert!(drawn(
+            cx,
+            "file-viewer-video-said Can’t play the sound. No audio output device was found."
+        ));
+        i18n::use_language_on_this_thread(&i18n::JAPANESE);
         hear(&root, cx, 1.2);
         assert!(drawn(cx, "player-time 0:01 / 0:03"));
         assert_eq!(shown(&root, cx), "green");

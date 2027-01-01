@@ -18,7 +18,7 @@ mod system;
 #[cfg(not(any(target_os = "linux", target_family = "wasm")))]
 use system::play;
 #[cfg(all(test, target_os = "linux"))]
-mod tests;
+pub(super) mod tests;
 
 /// Why a sound is not played: by its kind, as the language changes while the app runs.
 #[cfg_attr(not(target_os = "linux"), allow(dead_code))]

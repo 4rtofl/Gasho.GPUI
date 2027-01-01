@@ -21,7 +21,7 @@ const NONBLOCK: c_int = 1;
 
 /// The device of a test, and what was asked of it.
 #[derive(Default)]
-struct Device {
+pub(in crate::ui) struct Device {
     is_busy: bool,
     /// How many frames it holds, whatever it is asked to.
     holds: c_ulong,
@@ -31,23 +31,36 @@ struct Device {
     rooms: VecDeque<c_int>,
     /// Told once there are no more of `rooms`. A device without it never has room again.
     stop: Option<Arc<AtomicBool>>,
+    /// What is done, once, while it is waited for after the last of `rooms`.
+    meanwhile: Option<Box<dyn FnOnce()>>,
     room: usize,
     mode: Option<c_int>,
     /// How long each wait was let be, in milliseconds.
-    waits: Vec<c_int>,
+    pub(in crate::ui) waits: Vec<c_int>,
     waits_once_stopped: usize,
     /// How long was slept, a time each.
     slept: Vec<Duration>,
     heard: Vec<f32>,
     recovered: usize,
-    ended: Vec<&'static str>,
+    pub(in crate::ui) ended: Vec<&'static str>,
+}
+
+impl Device {
+    /// One that takes `first` frames, and then stands still: `meanwhile` is done as it is waited for.
+    pub(in crate::ui) fn stands_still(first: c_int, meanwhile: Option<Box<dyn FnOnce()>>) -> Self {
+        Self {
+            rooms: [first].into(),
+            meanwhile,
+            ..Self::default()
+        }
+    }
 }
 
 thread_local! {
-    static DEVICE: RefCell<Device> = RefCell::default();
+    pub(in crate::ui) static DEVICE: RefCell<Device> = RefCell::default();
 }
 
-unsafe extern "C" fn open(pcm: *mut Pcm, _: *const c_char, _: c_int, mode: c_int) -> c_int {
+pub(in crate::ui) unsafe extern "C" fn open(pcm: *mut Pcm, _: *const c_char, _: c_int, mode: c_int) -> c_int {
     // SAFETY: it is given the room for what is opened.
     unsafe { *pcm = null_mut() };
     DEVICE.with_borrow_mut(|device| {
@@ -56,38 +69,50 @@ unsafe extern "C" fn open(pcm: *mut Pcm, _: *const c_char, _: c_int, mode: c_int
     })
 }
 
-unsafe extern "C" fn set_params(_: Pcm, _: c_int, _: c_int, _: c_uint, _: c_uint, _: c_int, _: c_uint) -> c_int {
+pub(in crate::ui) unsafe extern "C" fn set_params(
+    _: Pcm,
+    _: c_int,
+    _: c_int,
+    _: c_uint,
+    _: c_uint,
+    _: c_int,
+    _: c_uint,
+) -> c_int {
     0
 }
 
-unsafe extern "C" fn get_params(_: Pcm, held: *mut c_ulong, _: *mut c_ulong) -> c_int {
+pub(in crate::ui) unsafe extern "C" fn get_params(_: Pcm, held: *mut c_ulong, _: *mut c_ulong) -> c_int {
     // SAFETY: it is given the room for how many it holds.
     unsafe { *held = DEVICE.with_borrow(|device| device.holds) };
     0
 }
 
-unsafe extern "C" fn wait(_: Pcm, timeout: c_int) -> c_int {
-    DEVICE.with_borrow_mut(|device| {
+pub(in crate::ui) unsafe extern "C" fn wait(_: Pcm, timeout: c_int) -> c_int {
+    let (ready, meanwhile) = DEVICE.with_borrow_mut(|device| {
         device.waits.push(timeout);
         let stopped = device.stop.as_ref().is_some_and(|stop| stop.load(Ordering::Relaxed));
         device.waits_once_stopped += usize::from(stopped);
         if device.takes_nothing > 0 {
             device.takes_nothing -= 1;
             device.room = 0;
-            return 1;
+            return (1, None);
         }
         let Some(room) = device.rooms.pop_front() else {
             if let Some(stop) = &device.stop {
                 stop.store(true, Ordering::Relaxed);
             }
-            return 0;
+            return (0, device.meanwhile.take());
         };
         device.room = usize::try_from(room).unwrap_or(0);
-        room.min(1)
-    })
+        (room.min(1), None)
+    });
+    if let Some(meanwhile) = meanwhile {
+        meanwhile();
+    }
+    ready
 }
 
-unsafe extern "C" fn write(_: Pcm, from: *const c_void, frames: c_ulong) -> c_long {
+pub(in crate::ui) unsafe extern "C" fn write(_: Pcm, from: *const c_void, frames: c_ulong) -> c_long {
     DEVICE.with_borrow_mut(|device| {
         let taken = device.room.min(frames as usize);
         if taken == 0 {
@@ -101,7 +126,7 @@ unsafe extern "C" fn write(_: Pcm, from: *const c_void, frames: c_ulong) -> c_lo
     })
 }
 
-unsafe extern "C" fn recover(_: Pcm, error: c_int, _: c_int) -> c_int {
+pub(in crate::ui) unsafe extern "C" fn recover(_: Pcm, error: c_int, _: c_int) -> c_int {
     if error != -libc::EPIPE {
         return error;
     }
@@ -109,17 +134,17 @@ unsafe extern "C" fn recover(_: Pcm, error: c_int, _: c_int) -> c_int {
     0
 }
 
-unsafe extern "C" fn drop(_: Pcm) -> c_int {
+pub(in crate::ui) unsafe extern "C" fn drop(_: Pcm) -> c_int {
     DEVICE.with_borrow_mut(|device| device.ended.push("drop"));
     0
 }
 
-unsafe extern "C" fn close(_: Pcm) -> c_int {
+pub(in crate::ui) unsafe extern "C" fn close(_: Pcm) -> c_int {
     DEVICE.with_borrow_mut(|device| device.ended.push("close"));
     0
 }
 
-unsafe extern "C" fn said(_: c_int) -> *const c_char {
+pub(in crate::ui) unsafe extern "C" fn said(_: c_int) -> *const c_char {
     c"Device or resource busy".as_ptr()
 }
 
