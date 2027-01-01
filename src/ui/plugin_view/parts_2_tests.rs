@@ -18,6 +18,7 @@ use super::super::{MediaEntry, Root};
 use super::PluginView;
 use super::part_tests::{click, event, part, showing, shows, text};
 use super::tests::{control, draws, in_bubble, kept_by, opened, place, place_wide, says, window, written};
+use super::typing_tests::fails;
 
 /// A tree of revision 2 of `nodes`, the last of them its root.
 fn of(nodes: &[Value]) -> Value {
@@ -914,4 +915,78 @@ fn why_a_press_failed_is_said_by_what_was_pressed() {
     click(&root, one, cx);
     assert_eq!(control(&view, "button", "two", cx), two);
     assert_eq!(event(&root, &sent, cx).0, "one");
+}
+
+/// What the notices say, each with whether it is of an error.
+fn notices(root: &Entity<Root>, cx: &mut VisualTestContext) -> Vec<(String, bool)> {
+    root.update(cx, |root, _| {
+        root.live_mut().unwrap().plugin_views.notices.said_for_test()
+    })
+}
+
+/// 4rtofl/Gasho.GPUI#1182: a press failed, and what was pressed goes with the next tree: a notice says why.
+#[gpui::test]
+fn why_a_press_failed_is_said_by_a_notice_as_what_was_pressed_goes(app: &mut TestAppContext) {
+    let (root, cx, sent) = window(app);
+    let with = |keys: &[&str]| {
+        let mut nodes: Vec<Value> = keys.iter().map(|key| button(key)).collect();
+        nodes.push(stack("all", "stretch", &(0..keys.len()).collect::<Vec<_>>()));
+        of(&nodes)
+    };
+    let view = showing(&root, &sent, with(&["one", "two"]), cx);
+    let one = control(&view, "button", "one", cx);
+    click(&root, one, cx);
+    fails(&root, &sent().unwrap(), "できません", cx);
+    // It says so itself while it is there, drawn again too.
+    shows(&root, &view, &sent, with(&["one", "two"]), cx);
+    assert_eq!(notices(&root, cx), []);
+    let of_one = kept_by(&view, "one", cx);
+    view.read_with(cx, |view, _| {
+        assert_eq!(
+            view.kept.failures.borrow().get(&of_one).map(String::as_str),
+            Some("できません")
+        );
+    });
+
+    shows(&root, &view, &sent, with(&["two"]), cx);
+    let said = [("p：できません".to_owned(), true)];
+    assert_eq!(notices(&root, cx), said);
+    // Once.
+    shows(&root, &view, &sent, with(&["two"]), cx);
+    assert_eq!(notices(&root, cx), said);
+}
+
+/// 4rtofl/Gasho.GPUI#1182: what was pressed is gone before its press fails: a notice says why, and the view does not too.
+#[gpui::test]
+fn why_a_press_failed_is_said_by_a_notice_once_what_was_pressed_is_gone(app: &mut TestAppContext) {
+    let (root, cx, sent) = window(app);
+    let view = showing(&root, &sent, of(&[button("one")]), cx);
+    let one = control(&view, "button", "one", cx);
+    click(&root, one, cx);
+    let wire = sent().unwrap();
+    shows(&root, &view, &sent, of(&[button("two")]), cx);
+    fails(&root, &wire, "できません", cx);
+    let said = [("p：できません".to_owned(), true)];
+    assert_eq!(notices(&root, cx), said);
+    view.read_with(cx, |view, _| assert_eq!(view.trouble, None));
+    shows(&root, &view, &sent, of(&[button("two")]), cx);
+    assert_eq!(notices(&root, cx), said);
+}
+
+/// 4rtofl/Gasho.GPUI#1182: why a press failed was said by what was pressed, and the person went on: it is not said again
+/// as that goes.
+#[gpui::test]
+fn why_a_press_failed_is_not_said_again_once_the_person_went_on(app: &mut TestAppContext) {
+    let (root, cx, sent) = window(app);
+    let both = of(&[button("one"), button("two"), stack("all", "stretch", &[0, 1])]);
+    let view = showing(&root, &sent, both, cx);
+    let one = control(&view, "button", "one", cx);
+    click(&root, one, cx);
+    fails(&root, &sent().unwrap(), "できません", cx);
+    let two = control(&view, "button", "two", cx);
+    click(&root, two, cx);
+    assert_eq!(event(&root, &sent, cx).0, "two");
+    draws(&root, &sent().unwrap(), of(&[button("two")]), cx);
+    redraw(&root, cx);
+    assert_eq!(notices(&root, cx), []);
 }

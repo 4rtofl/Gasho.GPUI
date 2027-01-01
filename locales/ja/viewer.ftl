@@ -44,6 +44,68 @@ viewer-timed-out = ファイルを開けませんでした。30 秒たっても�
 # The Viewer was closed meanwhile.
 viewer-given-up = ファイルを読むのをやめました。
 
+## A 3D model
+
+# Why it is not shown.
+viewer-model-broken = ファイルが壊れているので、開けませんでした。
+viewer-model-empty = 3D の形（面）が入っていないので、表示できません。
+viewer-model-too-fine = 形が細かすぎるので、表示できません。
+viewer-model-too-complex = 形が複雑すぎるので、表示できません。
+viewer-model-version = glTF { $version } のファイルは表示できません（表示できるのは 2 です）。
+# { $name }: an extension of glTF, such as KHR_draco_mesh_compression.
+viewer-model-needs = { $name } を使うファイルには対応していないので、表示できません。
+viewer-model-elsewhere = 中身の一部が別のファイルにあるので、表示できません。
+# Under the box: how large the model is, in no unit the file tells, or in meters.
+viewer-model-size = 縦 { $depth } × 横 { $width } × 高さ { $height }
+viewer-model-size-meters = 縦 { $depth } × 横 { $width } × 高さ { $height } m
+# { $up }: the axis, y or z.
+viewer-model-size-tip = このファイルには、長さの単位も上の向きも書かれていない。3D プリントのソフトの多くは、単位を mm と読む。上の向きは { $up } として表示している
+viewer-model-size-meters-tip = glTF の決まりで、長さを m と読んでいる。ソフトによっては、mm の数のまま書き出している
+viewer-model-triangles = 三角形 { $count } 個
+viewer-model-pictures-missing = 読めない絵柄は、色だけで表示しています。
+# The buttons that turn the model to be seen from the front, from above and from the right.
+viewer-model-front = 正面
+viewer-model-front-tip = 正面の向きと、全体が収まる大きさに戻す
+viewer-model-top = 上
+viewer-model-top-tip = 上から見る向きにして、全体が収まる大きさに戻す
+viewer-model-side = 横
+viewer-model-side-tip = 右から見る向きにして、全体が収まる大きさに戻す
+# Of one of these buttons that cannot be pressed.
+viewer-model-flat-tip = 厚みの無い形なので、この向きからは見えない
+
+## A font: what it says of itself, and its characters shown at several sizes
+
+# { $name }: in Japanese. { $english }: in English.
+viewer-font-name = { $name }（{ $english }）
+viewer-font-no-name = 名前の記載なし
+viewer-font-weight = 太さ
+# Of a font that can be given any weight between two. { $shown }: the one its characters are shown in.
+viewer-font-weights = { $min }〜{ $max }（見本は { $shown }）
+# { $style }: what the font calls it, such as Bold. { $weight }: a number, such as 700.
+viewer-font-style = { $style }（{ $weight }）
+viewer-font-maker = 作った人
+viewer-font-makers = { $designer }・{ $manufacturer }
+viewer-font-license = ライセンス
+# Of who made it, or its license, which the font does not say.
+viewer-font-not-said = 記載なし
+# In the empty field of the text it is shown with.
+viewer-font-field = 見本にする文を入力
+# { $kinds }: some of the four below, with the separator between them.
+viewer-font-absent = { $kinds }は、このフォントに入っていません。
+viewer-font-separator = ・
+# Of the alphabet, from A to Z.
+viewer-font-letters = 英字
+viewer-font-digits = 数字
+viewer-font-hiragana = ひらがな
+viewer-font-kanji = 漢字
+viewer-font-missing = □ は、このフォントに無い文字です。
+viewer-font-colored = 色や画像で描く字は、正しく表示できません。
+viewer-font-broken = ファイルを開けませんでした。壊れているか、フォントのファイルではありません。
+viewer-font-only-images = 字の形が画像で入っているフォントは、表示できません。
+viewer-font-too-detailed = 字の形が細かすぎるので、表示できません。
+# Of the text typed in the field.
+viewer-font-text-too-long = 字の形が細かいので、この長さの文は表示できません。文を短くすると表示できます。
+
 ## Of an electronic book
 
 viewer-book-broken = ファイルを開けませんでした。壊れているか、EPUB のファイルではありません。
@@ -122,6 +184,33 @@ viewer-mermaid-broken-at = Mermaid の文法が間違っています（{ $line }
 # In place of what is in the file.
 viewer-mermaid-too-large = 大きすぎるので、中身は表示しません。Mermaid の図を表示できるのは、1MB までです。
 
+## A Jupyter Notebook drawn as its cells (notebook.rs, notebook_pane.rs)
+
+# Over its text.
+viewer-notebook-not-one = Jupyter Notebook の形になっていません。テキストで表示しています。
+viewer-notebook-not-one-large = Jupyter Notebook の形になっていません。テキストで表示できるのは、1MB までです。
+viewer-notebook-old = 古い形式（nbformat 3 以前）の Jupyter Notebook なので、セルに分けて表示できません。テキストで表示しています。
+viewer-notebook-old-large = 古い形式（nbformat 3 以前）の Jupyter Notebook なので、セルに分けて表示できません。テキストで表示できるのは、1MB までです。
+viewer-notebook-empty = セルがありません。
+# Under the last cell drawn.
+viewer-notebook-more-cells = 大きいので、残りの { $count } 個のセルは表示していません。
+# In place of a cell, or of a result of its code.
+viewer-notebook-large-cell = 大きいので、このセルは表示していません。
+viewer-notebook-more-results = 多いので、残りの { $count } 個の結果は表示していません。
+viewer-notebook-more-lines = 長いので、残りの { $count } 行は表示していません。
+# Over its source. The same with “-pictures”: over its source too, with the pictures in it drawn under that.
+viewer-notebook-html-cell = このセルは HTML なので、ここでは表示できません。
+viewer-notebook-html-cell-pictures = このセルは HTML なので、ここでは画像だけを表示します。
+viewer-notebook-html-attachment = この添付は HTML なので、ここでは表示できません。
+viewer-notebook-html-attachment-pictures = この添付は HTML なので、ここでは画像だけを表示します。
+viewer-notebook-html-result = この結果は HTML なので、ここでは表示できません。
+viewer-notebook-html-result-pictures = この結果は HTML なので、ここでは画像だけを表示します。
+# { $type }: its MIME type, such as image/tiff.
+viewer-notebook-attachment-not-shown = この添付（{ $type }）は、ここでは表示できません。
+viewer-notebook-result-not-shown = この結果（{ $type }）は、ここでは表示できません。
+viewer-notebook-picture-too-large = 画像が大きすぎるので、表示できません。
+viewer-notebook-picture-not-read = 画像を表示できませんでした。
+
 ## The buttons of an image of several frames, here, in the conversation and in the file panel
 ## (src/ui/animated_image.rs)
 
@@ -193,6 +282,44 @@ viewer-image-too-large = 画像が大きすぎるので、表示しません。
 # Why it was not saved.
 viewer-inner-save-timed-out = 10 分たっても終わらないので、止めました。
 viewer-inner-save-stopped = ファイルを取り出す処理が、途中で止まりました。
+
+## A video
+
+# In the conversation, over its first picture. { $name }: its file's.
+viewer-video-press = { $name }（押すと再生）
+viewer-full-screen = 全画面
+viewer-full-screen-leave = 全画面をやめる
+viewer-video-broken = この動画は再生できません。ファイルが壊れているか、対応していない形式です。
+viewer-video-no-picture = このファイルには、映像がありません。
+# { $what }: a codec's name, such as HEVC, here and below.
+viewer-video-codec = この動画は再生できません。{ $what } の映像には対応していません。
+viewer-video-codec-in-webm = この動画は再生できません。webm の中の { $what } の映像には対応していません。
+# On Linux.
+viewer-video-h264-not-here = この動画は再生できません。この OS では、H.264 の映像を再生できません。別のアプリでは、開けることがあります。
+viewer-video-h264-no-media-foundation = この動画は再生できません。この Windows には、H.264 の映像を再生する機能（Media Foundation）がありません。
+# { $what }: the number of macOS's error.
+viewer-video-h264-refused = この動画は再生できません。macOS が、この H.264 の映像を再生できません（{ $what }）。
+viewer-video-timed-out = 30 秒たっても動画を読み終わらないので、止めました。
+viewer-video-reader-stopped = 動画を読み取る処理が、途中で止まりました。
+
+## A video that plays without its sound
+
+# { $why }: one of the texts of the device under 「A sound」.
+viewer-video-silent = 音を出せません。{ $why }
+viewer-video-sound-codec = 音は出ません。{ $what } の音には対応していません。
+viewer-video-sound-unknown = 音は出ません。この形式の音には対応していません。
+viewer-video-sound-aac = 音は出ません。この種類の AAC の音には対応していません。
+viewer-video-sound-aac-channels = 音は出ません。3 チャンネル以上の AAC の音には対応していません。
+viewer-video-sound-not-aac = 音は出ません。AAC でない音には対応していません。
+viewer-video-sound-opus = 音は出ません。この Opus の音には対応していません。
+viewer-video-sound-opus-channels = 音は出ません。3 チャンネル以上の Opus の音には対応していません。
+viewer-video-sound-vorbis = 音は出ません。この Vorbis の音には対応していません。
+viewer-video-sound-in-webm = 音は出ません。Opus でも Vorbis でもない音には対応していません。
+
+## A part of a video's file that could not be read from the Gasho server (src/hub.rs)
+
+viewer-part-whole = Gasho サーバーが、ファイルを途中から読ませませんでした
+viewer-part-changed = ファイルが、読んでいる間に変わりました
 
 ## The pages of a PDF, and why they are not shown
 

@@ -28,6 +28,52 @@ viewer-reader-stopped = Nem sikerült megnyitni a fájlt. A tartalmat beolvasó 
 viewer-timed-out = Nem sikerült megnyitni a fájlt. A beolvasás 30 másodperc alatt sem fejeződött be, ezért leállt.
 viewer-given-up = A fájl beolvasása leállt.
 
+## A 3D model
+
+viewer-model-broken = Nem sikerült megnyitni a fájlt, mert sérült.
+viewer-model-empty = Nem jeleníthető meg, mert a fájlban nincs 3D-felület.
+viewer-model-too-fine = Nem jeleníthető meg, mert a modell túl részletes.
+viewer-model-too-complex = Nem jeleníthető meg, mert a modell túl összetett.
+viewer-model-version = A glTF { $version } fájlok nem jeleníthetők meg. Csak a 2-es verzió támogatott.
+viewer-model-needs = Nem jeleníthető meg, mert a fájl nem támogatott bővítményt használ: { $name }.
+viewer-model-elsewhere = Nem jeleníthető meg, mert a tartalom egy része másik fájlban van.
+viewer-model-size = Mélység { $depth } × szélesség { $width } × magasság { $height }
+viewer-model-size-meters = Mélység { $depth } × szélesség { $width } × magasság { $height } m
+viewer-model-size-tip = A fájl nem adja meg a hosszak mértékegységét, és azt sem, merre van a felfelé. A legtöbb 3D-nyomtató szoftver mm-ként olvassa őket. A modellen a felfelé mutató tengely: { $up }.
+viewer-model-size-meters-tip = A hosszak méterben értendők, ahogy a glTF előírja. Egyes szoftverek átváltás nélkül, mm-ben exportálják őket.
+viewer-model-triangles = Háromszögek: { $count }
+viewer-model-pictures-missing = A nem olvasható textúrák egyszínű felületként jelennek meg.
+viewer-model-front = Elöl
+viewer-model-front-tip = Nézet elölről, a teljes modellel
+viewer-model-top = Felül
+viewer-model-top-tip = Nézet felülről, a teljes modellel
+viewer-model-side = Oldalt
+viewer-model-side-tip = Nézet jobbról, a teljes modellel
+viewer-model-flat-tip = A modell lapos, erről az oldalról nem látszik
+
+viewer-font-name = { $name } ({ $english })
+viewer-font-no-name = Nincs megadva név
+viewer-font-weight = Vastagság
+viewer-font-weights = { $min }–{ $max } (a mintában: { $shown })
+viewer-font-style = { $style } ({ $weight })
+viewer-font-maker = Készítő
+viewer-font-makers = { $designer }, { $manufacturer }
+viewer-font-license = Licenc
+viewer-font-not-said = Nincs megadva
+viewer-font-field = Írjon be egy mintaszöveget
+viewer-font-absent = Ebből a betűtípusból hiányzik: { $kinds }.
+viewer-font-separator = { ", " }
+viewer-font-letters = latin betűk
+viewer-font-digits = számjegyek
+viewer-font-hiragana = hiragana
+viewer-font-kanji = kandzsi
+viewer-font-missing = A □ olyan karaktert jelöl, amely nincs meg ebben a betűtípusban.
+viewer-font-colored = A színesen vagy képként rajzolt karakterek nem jeleníthetők meg helyesen.
+viewer-font-broken = Nem sikerült megnyitni a fájlt. Sérült, vagy nem betűtípusfájl.
+viewer-font-only-images = Azok a betűtípusok, amelyeknek a karakterei képek, nem jeleníthetők meg.
+viewer-font-too-detailed = A betűtípus nem jeleníthető meg, mert a karakterei túl részletesek.
+viewer-font-text-too-long = Ilyen hosszú szöveg nem jeleníthető meg, mert a betűtípus karakterei részletesek. Próbálkozzon rövidebb szöveggel.
+
 viewer-book-broken = Nem sikerült megnyitni a fájlt. Sérült, vagy nem EPUB-fájl.
 viewer-book-drm = Ez az e-könyv nem nyitható meg, mert a másolást megakadályozó DRM védi.
 viewer-book-no-chapter = A szöveg nem jeleníthető meg, mert ennek a fejezetnek a fájlja nem olvasható.
@@ -80,6 +126,34 @@ viewer-mermaid-not-yet = A diagram nem rajzolható meg, mert még nem támogatot
 viewer-mermaid-broken = Hibás a Mermaid szintaxisa. Szövegként jelenik meg.
 viewer-mermaid-broken-at = Hibás a Mermaid szintaxisa a(z) { $line }. sorban. Szövegként jelenik meg.
 viewer-mermaid-too-large = A fájl túl nagy, ezért a tartalma nem jelenik meg. A Mermaid-diagram legfeljebb 1 MB lehet.
+viewer-notebook-not-one = Ez nem érvényes Jupyter Notebook. A fájl szövegként jelenik meg.
+viewer-notebook-not-one-large = Ez nem érvényes Jupyter Notebook. Szövegként csak legfeljebb 1 MB-os fájl jeleníthető meg.
+viewer-notebook-old = Ez a Jupyter Notebook régi formátumú (nbformat 3 vagy korábbi), ezért nem jeleníthető meg cellákként. A fájl szövegként jelenik meg.
+viewer-notebook-old-large = Ez a Jupyter Notebook régi formátumú (nbformat 3 vagy korábbi), ezért nem jeleníthető meg cellákként. Szövegként csak legfeljebb 1 MB-os fájl jeleníthető meg.
+viewer-notebook-empty = Ebben a jegyzetfüzetben nincsenek cellák.
+viewer-notebook-more-cells = { $count ->
+    [one] A jegyzetfüzet nagy, ezért további { $count } cella nem jelenik meg.
+   *[other] A jegyzetfüzet nagy, ezért további { $count } cella nem jelenik meg.
+}
+viewer-notebook-large-cell = Ez a cella túl nagy, ezért nem jelenik meg.
+viewer-notebook-more-results = { $count ->
+    [one] Túl sok az eredmény, ezért további { $count } nem jelenik meg.
+   *[other] Túl sok az eredmény, ezért további { $count } nem jelenik meg.
+}
+viewer-notebook-more-lines = { $count ->
+    [one] A szöveg túl hosszú, ezért további { $count } sor nem jelenik meg.
+   *[other] A szöveg túl hosszú, ezért további { $count } sor nem jelenik meg.
+}
+viewer-notebook-html-cell = Ez a cella HTML, ezért itt nem jeleníthető meg.
+viewer-notebook-html-cell-pictures = Ez a cella HTML, ezért itt csak a képei láthatók.
+viewer-notebook-html-attachment = Ez a melléklet HTML, ezért itt nem jeleníthető meg.
+viewer-notebook-html-attachment-pictures = Ez a melléklet HTML, ezért itt csak a képei láthatók.
+viewer-notebook-html-result = Ez az eredmény HTML, ezért itt nem jeleníthető meg.
+viewer-notebook-html-result-pictures = Ez az eredmény HTML, ezért itt csak a képei láthatók.
+viewer-notebook-attachment-not-shown = Ez a melléklet ({ $type }) itt nem jeleníthető meg.
+viewer-notebook-result-not-shown = Ez az eredmény ({ $type }) itt nem jeleníthető meg.
+viewer-notebook-picture-too-large = A kép túl nagy a megjelenítéshez.
+viewer-notebook-picture-not-read = Nem sikerült megjeleníteni a képet.
 viewer-frames-play = Lejátszás
 viewer-frames-stop = Leállítás
 viewer-frame-previous = Előző képkocka
@@ -124,6 +198,30 @@ viewer-image-broken = Nem sikerült megjeleníteni a képet. Lehet, hogy sérül
 viewer-image-too-large = A kép túl nagy, ezért nem jelenik meg.
 viewer-inner-save-timed-out = A mentés 10 perc alatt sem fejeződött be, ezért leállt.
 viewer-inner-save-stopped = A fájlt kicsomagoló folyamat menet közben leállt.
+viewer-video-press = { $name } (nyomja meg a lejátszáshoz)
+viewer-full-screen = Teljes képernyő
+viewer-full-screen-leave = Kilépés a teljes képernyőből
+viewer-video-broken = Ez a videó nem játszható le. A fájl sérült, vagy a formátuma nem támogatott.
+viewer-video-no-picture = Ebben a fájlban nincs videó.
+viewer-video-codec = Ez a videó nem játszható le. Nem támogatott videó: { $what }.
+viewer-video-codec-in-webm = Ez a videó nem játszható le. A webm fájlban lévő { $what } videó nem támogatott.
+viewer-video-h264-not-here = Ez a videó nem játszható le. Ezen az operációs rendszeren nem játszható le H.264 videó. Lehet, hogy egy másik alkalmazás meg tudja nyitni.
+viewer-video-h264-no-media-foundation = Ez a videó nem játszható le. Ebből a Windowsból hiányzik a H.264 videót lejátszó funkció (Media Foundation).
+viewer-video-h264-refused = Ez a videó nem játszható le. A macOS nem tudja lejátszani a benne lévő H.264 videót ({ $what }).
+viewer-video-timed-out = A videó beolvasása 30 másodperc alatt sem fejeződött be, ezért leállt.
+viewer-video-reader-stopped = A videót beolvasó folyamat menet közben leállt.
+viewer-video-silent = A hang nem játszható le. { $why }
+viewer-video-sound-codec = Nincs hang. Nem támogatott hang: { $what }.
+viewer-video-sound-unknown = Nincs hang. Az ilyen formátumú hang nem támogatott.
+viewer-video-sound-aac = Nincs hang. Az ilyen típusú AAC hang nem támogatott.
+viewer-video-sound-aac-channels = Nincs hang. A 3 vagy több csatornás AAC hang nem támogatott.
+viewer-video-sound-not-aac = Nincs hang. Csak az AAC hang támogatott.
+viewer-video-sound-opus = Nincs hang. Ez az Opus hang nem támogatott.
+viewer-video-sound-opus-channels = Nincs hang. A 3 vagy több csatornás Opus hang nem támogatott.
+viewer-video-sound-vorbis = Nincs hang. Ez az Vorbis hang nem támogatott.
+viewer-video-sound-in-webm = Nincs hang. Csak az Opus és a Vorbis hang támogatott.
+viewer-part-whole = A Gasho-szerver nem engedte a fájlt a közepétől olvasni
+viewer-part-changed = A fájl olvasás közben megváltozott
 viewer-pdf-broken = Nem sikerült megnyitni a fájlt. Nem olvasható PDF-ként, lehet, hogy sérült.
 viewer-pdf-locked = Nem nyitható meg, mert jelszóval védett.
 viewer-pdf-unknown-lock = Ez a PDF nem nyitható meg, mert a titkosítási módja nem támogatott.

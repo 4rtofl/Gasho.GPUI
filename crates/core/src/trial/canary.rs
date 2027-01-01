@@ -8,8 +8,8 @@ use crate::i18n::{self, Language};
 use crate::state::{ANTIGRAVITY, CODEX, MachineInfo, QWEN};
 
 /// orchestration (4rtofl/Gasho.Epic#1941): the tabs of a worktree leave out the subtasks beside their orchestrator, whose
-/// conversation shows them. The tab of one open over the whole window goes right after its orchestrator's
-/// (4rtofl/Gasho.Epic#2072).
+/// conversation shows them. The tabs of those at work (4rtofl/Gasho.Epic#2083) and of one open over the whole window
+/// (4rtofl/Gasho.Epic#2072) go right after its orchestrator's.
 pub use super::orchestration::subtasks::{in_tabs, orchestrator_beside};
 
 /// chat-attachments (4rtofl/Gasho.Epic#1002): a chat's box (Just Chat) attaches files as a session's does
@@ -90,6 +90,10 @@ pub const MODEL_CATALOG: bool = true;
 /// links, and the pointer resting on one opens its card, where gasho-daemon reads GitHub
 /// ([`crate::state::MachineInfo::can_read_github_refs`], [`crate::github_refs::cards_for`]).
 pub const GITHUB_REF_CARDS: bool = true;
+
+/// more-images (4rtofl/Gasho.Epic#1272): the files shown as images besides those of [`crate::image_view`], by their
+/// extension, in the file panel, sent by Claude and attached by the user.
+pub const MORE_IMAGES: [&str; 5] = ["ico", "tif", "tiff", "heic", "heif"];
 
 /// display-language (4rtofl/Gasho.Epic#1286, 4rtofl/Gasho.Epic#1310, 4rtofl/Gasho.Epic#1291): the languages the screens can be in, picked in
 /// 設定 › 表示, in the order of their own names, the Latin letters first. The web has all but [`NOT_ON_WEB`].

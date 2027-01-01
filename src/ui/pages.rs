@@ -105,7 +105,7 @@ pub(super) fn render_worktree(
                 cx,
             ))
         })
-        .when(machine.is_some(), |b| b.child(parts.tabs()))
+        .when(machine.is_some(), |b| b.child(parts.tabs(session_tabs::ROW)))
         .child(under_tabs(
             div()
                 .id("worktree-page")
@@ -253,10 +253,17 @@ fn worktree_place(entry: &WorktreeEntry) -> String {
 }
 
 /// A band above the page that says `text`, something that went wrong or is to be seen to.
-fn warning_band(id: &'static str, text: impl Into<SharedString>, narrow: bool) -> InlineNotice {
+fn warning_band(
+    id: &'static str,
+    text: impl Into<SharedString>,
+    narrow: bool,
+    stops: &Stops,
+    cx: &App,
+) -> InlineNotice {
     InlineNotice::band(id, text)
         .warning()
         .narrow(narrow)
+        .keyed(stops, cx)
         // Atop the page's column, it ends where the window's buttons begin.
         .when(window_controls::shown(), |b| b.room(px(window_controls::WIDTH)))
         .when_some(past_traffic_lights(narrow), InlineNotice::starts_at)
@@ -293,9 +300,10 @@ pub(super) fn render_protocol(
     mismatch: ProtocolMismatch,
     route: &Route,
     narrow: bool,
+    stops: &Stops,
     cx: &Context<Root>,
 ) -> impl IntoElement + use<> {
-    let band = warning_band("protocol", protocol_text(mismatch), narrow).wraps();
+    let band = warning_band("protocol", protocol_text(mismatch), narrow, stops, cx).wraps();
     match mismatch {
         ProtocolMismatch::HubTooOld(_) => band.when(*route != Route::Devices, |b| {
             b.action(
@@ -324,18 +332,29 @@ fn list_unread_text(received: bool, beside: bool) -> String {
 
 /// The band that tells the list gasho-hub sent could not be read, until one is or the connection ends. Its button opens
 /// this app's releases alone: without the list, the 端末 screen does not know what to update gasho-hub from.
-pub(super) fn render_list_unread(live: &Live, narrow: bool) -> impl IntoElement + use<> {
+pub(super) fn render_list_unread(live: &Live, narrow: bool, stops: &Stops, cx: &App) -> impl IntoElement + use<> {
     let beside = live.protocol.is_some();
-    warning_band("list-unread", list_unread_text(live.machines.received, beside), narrow)
-        .wraps()
-        .when(!beside, to_releases)
+    warning_band(
+        "list-unread",
+        list_unread_text(live.machines.received, beside),
+        narrow,
+        stops,
+        cx,
+    )
+    .wraps()
+    .when(!beside, to_releases)
 }
 
 /// What happened after the screen it belonged to went away, or a request that failed, until it is closed: one at a
 /// time, as gasho-web's `showNotice`. One with something to do next has a button that does it.
-pub(super) fn render_notice(notice: SharedString, narrow: bool, cx: &Context<Root>) -> impl IntoElement + use<> {
+pub(super) fn render_notice(
+    notice: SharedString,
+    narrow: bool,
+    stops: &Stops,
+    cx: &Context<Root>,
+) -> impl IntoElement + use<> {
     let gone = notice.as_ref() == device_gone();
-    warning_band("notice", notice, narrow)
+    warning_band("notice", notice, narrow, stops, cx)
         .when(gone, |b| {
             b.action(
                 i18n::text("devices-reload"),
@@ -350,8 +369,13 @@ pub(super) fn render_notice(notice: SharedString, narrow: bool, cx: &Context<Roo
 
 /// The band that tells Just Chat does not run on the working server its chats start on (`text`), until it does. Its
 /// button opens the plugins, where it is seen to.
-pub(super) fn render_chat_stopped(text: String, narrow: bool, cx: &Context<Root>) -> impl IntoElement + use<> {
-    warning_band("chat-stopped", text, narrow).action(
+pub(super) fn render_chat_stopped(
+    text: String,
+    narrow: bool,
+    stops: &Stops,
+    cx: &Context<Root>,
+) -> impl IntoElement + use<> {
+    warning_band("chat-stopped", text, narrow, stops, cx).action(
         i18n::text("chat-open-plugins"),
         on_press(cx, |root, cx| root.go(Route::Plugins, cx)),
     )
@@ -585,5 +609,168 @@ mod not_shown_tests {
             live.remember_starting("m1", &started, now);
         });
         assert_eq!(shown(&root, cx), [false, false, true, false], "offline");
+    }
+
+    #[test]
+    fn inline_notice_banner_is_reachable_by_tab_keeps_focus_on_redraw_and_closes_on_enter() {
+        let mut app = TestAppContext::single();
+        let (root, cx) = window(&mut app, true, json!([]));
+        root.update(cx, |root, cx| {
+            root.notice = Some("接続に問題がありました".into());
+            cx.notify();
+        });
+        cx.run_until_parked();
+        assert!(
+            cx.debug_bounds("notice-close").is_some(),
+            "banner close button is drawn"
+        );
+
+        let mut reached = false;
+        for _ in 0..40 {
+            cx.simulate_keystrokes("tab");
+            cx.run_until_parked();
+            if cx.update(|window, cx| root.read(cx).banner_stops.focused(window)) {
+                reached = true;
+                break;
+            }
+        }
+        assert!(reached, "Tab must reach the inline notice banner close button");
+        let focused_before = cx.update(|window, cx| window.focused(cx));
+        root.update(cx, |_, cx| cx.notify());
+        cx.run_until_parked();
+        assert_eq!(
+            cx.update(|window, cx| window.focused(cx)),
+            focused_before,
+            "redraw must not steal focus from the inline notice banner"
+        );
+
+        cx.simulate_keystrokes("enter");
+        cx.run_until_parked();
+        assert!(
+            root.read_with(cx, |root, _| root.notice.is_none()),
+            "Enter closes the banner"
+        );
+        assert!(
+            !cx.update(|window, cx| root.read(cx).banner_focused(window)),
+            "closed banner must not keep focus protection"
+        );
+        assert_ne!(
+            cx.update(|window, cx| window.focused(cx)),
+            focused_before,
+            "focus returns from the closed banner button"
+        );
+
+        // On Home with only a warning banner, forward Tab reaches the banner across multiple cycles.
+        root.update(cx, |root, cx| {
+            root.go(Route::Home, cx);
+            root.notice = Some("ホームの上の案内".into());
+            cx.notify();
+        });
+        cx.run_until_parked();
+        let mut visits = 0;
+        let mut was_on_banner = false;
+        for _ in 0..120 {
+            cx.simulate_keystrokes("tab");
+            cx.run_until_parked();
+            let on_banner = cx.update(|window, cx| root.read(cx).banner_focused(window));
+            if on_banner && !was_on_banner {
+                visits += 1;
+                if visits >= 2 {
+                    break;
+                }
+            }
+            was_on_banner = on_banner;
+        }
+        assert!(
+            visits >= 2,
+            "forward Tab on Home must revisit the warning banner on every cycle (visited {visits})"
+        );
+
+        // When a banner stays visible but its focused action button disappears (e.g., HubTooOld after opening Devices),
+        // focus protection must drop so the stale handle is not kept focused.
+        root.update(cx, |root, cx| {
+            root.notice = None;
+            if let Screen::Connected(live) = &mut root.screen {
+                live.protocol = Some(ProtocolMismatch::HubTooOld(1));
+            }
+            cx.notify();
+        });
+        cx.run_until_parked();
+        assert!(
+            cx.debug_bounds("protocol-action").is_some(),
+            "protocol-action button is drawn outside Devices"
+        );
+        let mut on_protocol_action = false;
+        for _ in 0..80 {
+            cx.simulate_keystrokes("tab");
+            cx.run_until_parked();
+            if cx.update(|window, cx| {
+                root.read(cx).banner_stops.focused_id(window).as_deref() == Some("protocol-action")
+            }) {
+                on_protocol_action = true;
+                break;
+            }
+        }
+        assert!(on_protocol_action, "Tab must reach protocol-action");
+        let protocol_handle = cx.update(|window, cx| window.focused(cx));
+        cx.simulate_keystrokes("enter");
+        cx.run_until_parked();
+        assert!(
+            root.read_with(
+                cx,
+                |root, _| matches!(&root.screen, Screen::Connected(live) if live.route == Route::Devices)
+            ),
+            "Enter on protocol-action navigates to Devices"
+        );
+        assert!(
+            !cx.update(|window, cx| root.read(cx).banner_focused(window)),
+            "disappeared protocol-action must not keep focus protection on Devices"
+        );
+        assert_ne!(
+            cx.update(|window, cx| window.focused(cx)),
+            protocol_handle,
+            "stale protocol-action handle must not stay focused after navigation"
+        );
+    }
+
+    #[test]
+    fn undo_toast_keeps_focus_across_root_redraws() {
+        let mut app = TestAppContext::single();
+        let (root, cx) = window(&mut app, true, json!([]));
+        root.update(cx, |root, cx| {
+            root.go(Route::Plugins, cx);
+            let toast = cx.new(|cx| {
+                super::super::undo_toast::UndoToast::new(
+                    "削除しました",
+                    "戻しました",
+                    Duration::from_secs(10),
+                    std::rc::Rc::new(|_, _| {}),
+                    std::rc::Rc::new(|_, _| {}),
+                    cx,
+                )
+            });
+            root.change_plugins(cx, |page| page.grid.removal.toast = Some(toast));
+            cx.notify();
+        });
+        cx.run_until_parked();
+
+        let mut reached = false;
+        for _ in 0..60 {
+            cx.simulate_keystrokes("tab");
+            cx.run_until_parked();
+            if cx.update(|window, cx| root.read(cx).undo_toast_focused(window, cx)) {
+                reached = true;
+                break;
+            }
+        }
+        assert!(reached, "Tab must reach UndoToast");
+        let focused_before = cx.update(|window, cx| window.focused(cx));
+        root.update(cx, |_, cx| cx.notify());
+        cx.run_until_parked();
+        assert_eq!(
+            cx.update(|window, cx| window.focused(cx)),
+            focused_before,
+            "redraw must not steal focus from UndoToast"
+        );
     }
 }

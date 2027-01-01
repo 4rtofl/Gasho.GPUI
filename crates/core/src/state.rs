@@ -17,6 +17,7 @@ use serde::Deserialize;
 use web_time::Instant;
 
 use crate::i18n;
+use crate::image_view::is_more_image;
 use crate::plugin::{PluginCatalog, PluginInfo};
 use crate::version::version_key;
 use crate::worktree::{self, WorktreeEntry};
@@ -104,6 +105,22 @@ pub struct AgentStateLine {
     pub state: String,
     /// What to run on the working server to log in, when the agent needs it.
     pub login: Option<&'static str>,
+}
+
+/// What of a file Claude sent asks more than what gasho-daemon tells: the images this app shows.
+pub trait SentImage {
+    /// Whether it is shown as an image. gasho-daemon lists as files those not every screen draws.
+    fn is_image(&self) -> bool;
+}
+
+impl SentImage for SentFile {
+    fn is_image(&self) -> bool {
+        match self.kind {
+            SentFileKind::Image => true,
+            SentFileKind::Video => false,
+            SentFileKind::File => is_more_image(&self.path),
+        }
+    }
 }
 
 /// What of a working server's agents asks more than what it tells: which this app offers, the versions, the texts.
@@ -221,6 +238,8 @@ pub struct Machines {
     stale: Vec<String>,
     /// The working servers asked for again, until `machine` or a snapshot brings them: asked once.
     asked_again: HashSet<String>,
+    /// What the working servers are asked of the worktrees kept, by what [`Self::apply`] takes in.
+    pub checks: worktree::Checks,
     /// The tokens per day by machine id, once `token.days` has come.
     pub token_days: Option<HashMap<String, Vec<TokenDay>>>,
     /// Whether a working server has told its days.
@@ -433,9 +452,25 @@ impl Machines {
             })
     }
 
+    /// The connection to gasho-hub is lost, or begins anew: the list stays until the next snapshot, and what was asked
+    /// has no answer to use.
+    pub fn connection_lost(&mut self) {
+        self.checks = worktree::Checks::default();
+    }
+
     /// Takes `message` in, when it tells of the machines or what gasho-hub tells besides them: the others are given
     /// back, to be read by what they are for.
     pub fn apply(&mut self, message: HubToClient) -> Option<HubToClient> {
+        if let HubToClient::CommandResult {
+            machine,
+            request_id,
+            result,
+        } = &message
+            && self.checks.answered(machine, request_id, result)
+        {
+            return None;
+        }
+        let version = self.list.version();
         match message {
             HubToClient::Snapshot {
                 machines,
@@ -480,6 +515,7 @@ impl Machines {
                 self.sent = sent_at;
                 self.trim_sent();
                 self.asked_again.clear();
+                self.checks = worktree::Checks::begin();
             }
             HubToClient::Senju { devices } => self.senju = Some(devices),
             HubToClient::Machine { machine } => {
@@ -503,6 +539,7 @@ impl Machines {
                     days.remove(&id);
                 }
             }
+            HubToClient::WorktreeRemoved { machine } => self.checks.removed(&machine),
             HubToClient::MachineMemory { machine, memory } => match memory {
                 Some(memory) => _ = self.memory.insert(machine, memory),
                 None => _ = self.memory.remove(&machine),
@@ -608,6 +645,9 @@ impl Machines {
             | HubToClient::AutomationRun { .. }
             | HubToClient::Unrecognized => return Some(message),
         }
+        if self.list.version() != version {
+            self.checks.follow(&self.list, self.list.kept(), &self.asked_again);
+        }
         None
     }
 
@@ -655,6 +695,7 @@ impl Machines {
         });
         if rebuilt.is_none() && self.asked_again.insert(machine.to_owned()) {
             self.stale.push(machine.to_owned());
+            self.checks.missed(machine);
         }
     }
 

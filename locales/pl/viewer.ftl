@@ -28,6 +28,52 @@ viewer-reader-stopped = Nie udało się otworzyć pliku. Proces odczytujący zaw
 viewer-timed-out = Nie udało się otworzyć pliku. Zawartości nie odczytano w ciągu 30 sekund, więc odczyt przerwano.
 viewer-given-up = Odczyt pliku przerwano.
 
+## A 3D model
+
+viewer-model-broken = Nie udało się otworzyć pliku, bo jest uszkodzony.
+viewer-model-empty = Nie można wyświetlić, bo plik nie zawiera powierzchni 3D.
+viewer-model-too-fine = Nie można wyświetlić, bo model jest zbyt szczegółowy.
+viewer-model-too-complex = Nie można wyświetlić, bo model jest zbyt złożony.
+viewer-model-version = Nie można wyświetlić plików glTF { $version }. Obsługiwana jest tylko wersja 2.
+viewer-model-needs = Nie można wyświetlić, bo plik używa nieobsługiwanego rozszerzenia { $name }.
+viewer-model-elsewhere = Nie można wyświetlić, bo część zawartości jest w innym pliku.
+viewer-model-size = Głębokość { $depth } × szerokość { $width } × wysokość { $height }
+viewer-model-size-meters = Głębokość { $depth } × szerokość { $width } × wysokość { $height } m
+viewer-model-size-tip = Plik nie podaje jednostki długości ani tego, gdzie jest góra. Większość programów do druku 3D odczytuje długości w mm. Model jest wyświetlany z osią { $up } w górę.
+viewer-model-size-meters-tip = Długości są odczytywane w metrach, jak określa glTF. Niektóre programy eksportują je w mm bez przeliczania.
+viewer-model-triangles = Trójkąty: { $count }
+viewer-model-pictures-missing = Tekstury, których nie można odczytać, są wyświetlane jako jednolite kolory.
+viewer-model-front = Przód
+viewer-model-front-tip = Pokaż z przodu, z całym modelem w widoku
+viewer-model-top = Góra
+viewer-model-top-tip = Pokaż z góry, z całym modelem w widoku
+viewer-model-side = Bok
+viewer-model-side-tip = Pokaż z prawej, z całym modelem w widoku
+viewer-model-flat-tip = Model jest płaski i z tej strony go nie widać
+
+viewer-font-name = { $name } ({ $english })
+viewer-font-no-name = Nie podano nazwy
+viewer-font-weight = Grubość
+viewer-font-weights = { $min }–{ $max } (pokazano: { $shown })
+viewer-font-style = { $style } ({ $weight })
+viewer-font-maker = Autor
+viewer-font-makers = { $designer }, { $manufacturer }
+viewer-font-license = Licencja
+viewer-font-not-said = Nie podano
+viewer-font-field = Wpisz przykładowy tekst
+viewer-font-absent = Brak w tej czcionce: { $kinds }.
+viewer-font-separator = { ", " }
+viewer-font-letters = litery łacińskie
+viewer-font-digits = cyfry
+viewer-font-hiragana = hiragana
+viewer-font-kanji = kanji
+viewer-font-missing = □ oznacza znak, którego nie ma w tej czcionce.
+viewer-font-colored = Znaków rysowanych w kolorze lub jako obrazy nie można wyświetlić poprawnie.
+viewer-font-broken = Nie udało się otworzyć pliku. Jest uszkodzony albo nie jest plikiem czcionki.
+viewer-font-only-images = Nie można wyświetlić czcionek, których znaki są obrazami.
+viewer-font-too-detailed = Nie można wyświetlić tej czcionki, bo kształty jej znaków są zbyt szczegółowe.
+viewer-font-text-too-long = Nie można wyświetlić tak długiego tekstu, bo kształty znaków czcionki są szczegółowe. Spróbuj z krótszym tekstem.
+
 viewer-book-broken = Nie udało się otworzyć pliku. Jest uszkodzony albo nie jest plikiem EPUB.
 viewer-book-drm = Nie można otworzyć tego e-booka, bo jest chroniony przez DRM, który uniemożliwia kopiowanie.
 viewer-book-no-chapter = Nie można wyświetlić tekstu, bo pliku tego rozdziału nie da się odczytać.
@@ -80,6 +126,40 @@ viewer-mermaid-not-yet = Nie można narysować diagramu, bo używa składni, kt�
 viewer-mermaid-broken = Błędna składnia Mermaid. Diagram jest wyświetlany jako tekst.
 viewer-mermaid-broken-at = Błędna składnia Mermaid w wierszu { $line }. Diagram jest wyświetlany jako tekst.
 viewer-mermaid-too-large = Plik jest zbyt duży, więc jego zawartość nie jest wyświetlana. Diagram Mermaid może mieć do 1 MB.
+viewer-notebook-not-one = To nie jest poprawny Jupyter Notebook. Plik jest wyświetlany jako tekst.
+viewer-notebook-not-one-large = To nie jest poprawny Jupyter Notebook. Jako tekst można wyświetlić tylko pliki do 1 MB.
+viewer-notebook-old = Ten Jupyter Notebook ma stary format (nbformat 3 lub starszy), więc nie można go wyświetlić w komórkach. Plik jest wyświetlany jako tekst.
+viewer-notebook-old-large = Ten Jupyter Notebook ma stary format (nbformat 3 lub starszy), więc nie można go wyświetlić w komórkach. Jako tekst można wyświetlić tylko pliki do 1 MB.
+viewer-notebook-empty = Ten notatnik nie ma komórek.
+viewer-notebook-more-cells = { $count ->
+    [one] Notatnik jest duży, więc nie widać jeszcze { $count } komórki.
+    [few] Notatnik jest duży, więc nie widać jeszcze { $count } komórek.
+    [many] Notatnik jest duży, więc nie widać jeszcze { $count } komórek.
+   *[other] Notatnik jest duży, więc nie widać jeszcze { $count } komórki.
+}
+viewer-notebook-large-cell = Ta komórka jest za duża, więc nie jest wyświetlana.
+viewer-notebook-more-results = { $count ->
+    [one] Wyników jest za dużo, więc nie widać jeszcze { $count } wyniku.
+    [few] Wyników jest za dużo, więc nie widać jeszcze { $count } wyników.
+    [many] Wyników jest za dużo, więc nie widać jeszcze { $count } wyników.
+   *[other] Wyników jest za dużo, więc nie widać jeszcze { $count } wyniku.
+}
+viewer-notebook-more-lines = { $count ->
+    [one] Tekst jest za długi, więc nie widać jeszcze { $count } wiersza.
+    [few] Tekst jest za długi, więc nie widać jeszcze { $count } wierszy.
+    [many] Tekst jest za długi, więc nie widać jeszcze { $count } wierszy.
+   *[other] Tekst jest za długi, więc nie widać jeszcze { $count } wiersza.
+}
+viewer-notebook-html-cell = Ta komórka to HTML, więc nie można tego tutaj wyświetlić.
+viewer-notebook-html-cell-pictures = Ta komórka to HTML, więc tutaj widać tylko obrazy.
+viewer-notebook-html-attachment = Ten załącznik to HTML, więc nie można tego tutaj wyświetlić.
+viewer-notebook-html-attachment-pictures = Ten załącznik to HTML, więc tutaj widać tylko obrazy.
+viewer-notebook-html-result = Ten wynik to HTML, więc nie można tego tutaj wyświetlić.
+viewer-notebook-html-result-pictures = Ten wynik to HTML, więc tutaj widać tylko obrazy.
+viewer-notebook-attachment-not-shown = Tego załącznika ({ $type }) nie można tutaj wyświetlić.
+viewer-notebook-result-not-shown = Tego wyniku ({ $type }) nie można tutaj wyświetlić.
+viewer-notebook-picture-too-large = Obraz jest za duży, aby go wyświetlić.
+viewer-notebook-picture-not-read = Nie udało się wyświetlić obrazu.
 viewer-frames-play = Odtwórz
 viewer-frames-stop = Zatrzymaj
 viewer-frame-previous = Poprzednia klatka
@@ -124,6 +204,30 @@ viewer-image-broken = Nie udało się wyświetlić obrazu. Może być uszkodzony
 viewer-image-too-large = Obraz jest zbyt duży, więc nie jest wyświetlany.
 viewer-inner-save-timed-out = Zapisywanie nie skończyło się w ciągu 10 minut, więc je przerwano.
 viewer-inner-save-stopped = Proces wypakowujący plik zatrzymał się w trakcie.
+viewer-video-press = { $name } (naciśnij, aby odtworzyć)
+viewer-full-screen = Pełny ekran
+viewer-full-screen-leave = Zamknij pełny ekran
+viewer-video-broken = Nie można odtworzyć tego filmu. Plik jest uszkodzony lub jego format nie jest obsługiwany.
+viewer-video-no-picture = W tym pliku nie ma obrazu wideo.
+viewer-video-codec = Nie można odtworzyć tego filmu. Wideo { $what } nie jest obsługiwane.
+viewer-video-codec-in-webm = Nie można odtworzyć tego filmu. Wideo { $what } w pliku webm nie jest obsługiwane.
+viewer-video-h264-not-here = Nie można odtworzyć tego filmu. W tym systemie nie można odtwarzać wideo H.264. Być może otworzy je inna aplikacja.
+viewer-video-h264-no-media-foundation = Nie można odtworzyć tego filmu. W tym systemie Windows brakuje funkcji odtwarzającej wideo H.264 (Media Foundation).
+viewer-video-h264-refused = Nie można odtworzyć tego filmu. macOS nie może odtworzyć zawartego w nim wideo H.264 ({ $what }).
+viewer-video-timed-out = Filmu nie odczytano w ciągu 30 sekund, więc odczyt przerwano.
+viewer-video-reader-stopped = Proces odczytujący film zatrzymał się w trakcie.
+viewer-video-silent = Nie można odtworzyć dźwięku. { $why }
+viewer-video-sound-codec = Brak dźwięku. Dźwięk { $what } nie jest obsługiwany.
+viewer-video-sound-unknown = Brak dźwięku. Dźwięk w tym formacie nie jest obsługiwany.
+viewer-video-sound-aac = Brak dźwięku. Ten rodzaj dźwięku AAC nie jest obsługiwany.
+viewer-video-sound-aac-channels = Brak dźwięku. Dźwięk AAC z 3 lub większą liczbą kanałów nie jest obsługiwany.
+viewer-video-sound-not-aac = Brak dźwięku. Dźwięk inny niż AAC nie jest obsługiwany.
+viewer-video-sound-opus = Brak dźwięku. Ten dźwięk Opus nie jest obsługiwany.
+viewer-video-sound-opus-channels = Brak dźwięku. Dźwięk Opus z 3 lub większą liczbą kanałów nie jest obsługiwany.
+viewer-video-sound-vorbis = Brak dźwięku. Ten dźwięk Vorbis nie jest obsługiwany.
+viewer-video-sound-in-webm = Brak dźwięku. Dźwięk inny niż Opus i Vorbis nie jest obsługiwany.
+viewer-part-whole = Serwer Gasho nie pozwolił czytać pliku od środka
+viewer-part-changed = Plik zmienił się podczas odczytu
 viewer-pdf-broken = Nie udało się otworzyć pliku. Nie da się go odczytać jako PDF i może być uszkodzony.
 viewer-pdf-locked = Nie można otworzyć, bo plik jest chroniony hasłem.
 viewer-pdf-unknown-lock = Nie można otworzyć tego pliku PDF, bo jego sposób szyfrowania nie jest obsługiwany.

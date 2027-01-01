@@ -56,6 +56,7 @@ use super::tab_stops::{Stop, act};
 use super::theme::*;
 use super::trial::{self, ConversationEnds};
 use super::{Detail, INPUT, Live, PAGE_QUERY, Pending, PendingState, Root, Route, Screen};
+use reply_end::{Covered, ReplyEnd};
 
 /// The most entries read at once to reach a page far back, as gasho-web reads them.
 const MAX_PAGE: u64 = 500;
@@ -103,6 +104,8 @@ pub(super) struct Paging {
     drawn: RefCell<Option<(usize, Instant)>>,
     /// The page's scroll: where Tab brings the control of the conversation it comes to into view.
     pub(super) scroll: ScrollHandle,
+    /// Where the reply of the page shown ends, and the page's way there.
+    pub(super) reply_end: ReplyEnd,
     list_scroll: ScrollHandle,
     /// When it last moved to the latest page.
     moved_at: Option<Instant>,
@@ -210,6 +213,7 @@ impl Sheet {
     }
 }
 
+mod reply_end;
 pub(super) mod view;
 
 /// The page of an instruction just sent from the pages while Claude was stopped: the newest page, until the turn it
@@ -565,6 +569,15 @@ impl Live {
         turns::page_parts(entries, &turns[i].uuid, typed.is_some())
             .prompt
             .is_some()
+    }
+
+    /// Whether the page shown is one before the latest: the way back to that ([`latest_pill`]) is over its end.
+    pub(super) fn before_latest_page(&self) -> bool {
+        let (Some(pages), Some(detail)) = (self.pages(), self.detail.as_ref()) else {
+            return false;
+        };
+        let count = pages.turns.len();
+        detail.paging.current(count) + 1 < count
     }
 
     /// What the message box shows for the pages: on the pages of a session started from Gasho.
@@ -1179,8 +1192,8 @@ impl Root {
 const PAGE_END: f32 = 32.;
 /// The pill back to the latest page (`min-h-9`), and its room above the message box (`mb-2`).
 const PILL_HEIGHT: f32 = 36.;
-const PILL_GAP: f32 = 8.;
-const PILL_ROOM: f32 = PILL_HEIGHT + PILL_GAP;
+pub(super) const PILL_GAP: f32 = 8.;
+pub(super) const PILL_ROOM: f32 = PILL_HEIGHT + PILL_GAP;
 
 /// The conversation a turn at a time, with the ticks, the list and the pill over the message box. `cards`: the answers
 /// are in cards of Claude's replies. `wide`: the window is at least 640px wide
@@ -1275,7 +1288,8 @@ pub(super) fn render(
     // The pages go on under the message box's top corners ([`detail::under_composer`]), and under the pill while it
     // shows: their end has the room of both below it, to stop where it stops above the box.
     let under_box = detail::under_composer(live);
-    let under = under_box + if pill.is_some() { PILL_ROOM } else { 0. };
+    let under_pill = if pill.is_some() { PILL_ROOM } else { 0. };
+    let under = under_box + under_pill;
     let hold = trial::hold_text(detail, "page", Some(&paging.scroll), px(under_box));
     div()
         .relative()
@@ -1283,9 +1297,18 @@ pub(super) fn render(
         .min_h_0()
         .flex()
         .flex_col()
-        // Before the page: its prepaint scrolls the page before the page is placed in the frame.
+        // Before the page: their prepaint scrolls the page before the page is placed in the frame.
+        .child(detail::glide_frames(
+            paging.reply_end.glide.clone(),
+            paging.scroll.clone(),
+        ))
         .child(detail.text_picks.autoscroll_frames(paging.scroll.clone()))
         .children(hold)
+        .children(super::trial::hold_under_videos(
+            detail,
+            Some(turns.get(cur).map_or_else(String::new, |turn| turn.uuid.clone())),
+            &paging.scroll,
+        ))
         .child(
             div()
                 .id("session-page")
@@ -1304,6 +1327,7 @@ pub(super) fn render(
                         .pt(px(24. + covered))
                         .pb(px(PAGE_END + under))
                         .child(body)
+                        .child(paging.reply_end.mark())
                         .children(end),
                 ))
                 .scrollbars()
@@ -1311,6 +1335,16 @@ pub(super) fn render(
                 .beside_content(),
         )
         // After the page, which is laid out by then.
+        .child(paging.reply_end.measure(
+            cur,
+            &paging.scroll,
+            Covered {
+                top: covered,
+                bottom: under_box,
+                pill: under_pill,
+            },
+            cx,
+        ))
         .children(super::trial::follow_page_ends(
             ends,
             turns.last().filter(|_| latest).map(|turn| turn.uuid.clone()),
@@ -2190,6 +2224,7 @@ fn page_card(
     let subtasks = trial::used_subtasks(&card, &drawn, cx);
     [
         Some(reply_card::render(&card, body, &drawn, cx)),
+        Some(detail.paging.reply_end.mark().into_any_element()),
         subtasks,
         skills,
         link,

@@ -6,12 +6,12 @@
 //! the next in the order they are drawn, round from the last to the first, and Enter (and Space, for a button) presses
 //! the one they are at, which is ringed while the keys brought them there.
 
-use gpui::{App, Context, FocusHandle, Keystroke, Window};
+use gpui::{App, Context, FocusHandle, Focusable, Keystroke, Window};
 
 pub(super) use gasho_gpui_ui_kit::tab_stops::*;
 
 use super::dialogs::Dialog;
-use super::{History, Popover, Root, Route, Screen, trial};
+use super::{Detail, History, Popover, Root, Route, Screen, trial};
 
 /// The id of the stop around the buttons at the right of a chat's name, on the Chat page.
 pub(super) const CHAT_ACTIONS: &str = "chat-actions";
@@ -55,7 +55,19 @@ impl Root {
         step(m.shift, window, cx);
         super::focus_ring::moved_by_key(window, cx);
         self.reveal_focused(window, cx);
+        self.focus_came_by_key(cx);
         true
+    }
+
+    /// Has the conversation drawn whole where it was drawn without its rows out of view: the keys may have come into it, and
+    /// go on through all of its controls.
+    fn focus_came_by_key(&self, cx: &mut App) {
+        if self
+            .detail_ref()
+            .is_some_and(|detail| detail.text_picks.drawn_in_part().is_some())
+        {
+            self.redraw_conversation(cx);
+        }
     }
 
     /// Whether a menu of the sidebar's is open, which holds Tab as Radix's do.
@@ -102,7 +114,7 @@ impl Root {
         }
         let history = history.filter(|_| !accounts && detail.is_none() && viewed.is_none());
         let held = round_until(back, window, cx, |window, cx| match (viewed, &detail, history) {
-            (Some(viewed), ..) => viewed.viewer_stops.focused(window),
+            (Some(viewed), ..) => viewed.viewer_stops.focused(window) || self.file_field_focused(window, cx),
             (None, Some(detail), _) => detail.contains_focused(window, cx),
             (None, None, Some(history)) => history.control_focused(window, cx),
             (None, None, None) => self.accounts_page(cx).has_focus(window, cx),
@@ -123,12 +135,57 @@ impl Root {
         true
     }
 
+    /// Whether a control of a currently visible top warning banner holds focus.
+    pub(super) fn banner_focused(&self, window: &Window) -> bool {
+        let Screen::Connected(live) = &self.screen else {
+            return false;
+        };
+        let Some(id) = self.banner_stops.focused_id(window) else {
+            return false;
+        };
+        match id.as_str() {
+            "protocol-action" => match live.protocol {
+                Some(gasho_gpui::hub::ProtocolMismatch::HubTooOld(_)) => live.route != Route::Devices,
+                Some(gasho_gpui::hub::ProtocolMismatch::HubTooNew(_)) => true,
+                None => false,
+            },
+            "list-unread-action" => live.list_unread && live.protocol.is_none(),
+            "notice-action" => self.notice.as_deref() == Some(super::devices::device_gone().as_ref()),
+            "notice-close" => self.notice.is_some(),
+            "chat-stopped-action" => super::just_chat::stopped(live).is_some(),
+            _ => false,
+        }
+    }
+
+    /// Whether a control of the plugin removal `UndoToast` currently holds focus.
+    pub(super) fn undo_toast_focused(&self, window: &Window, cx: &App) -> bool {
+        self.plugins_page(cx)
+            .grid
+            .removal
+            .toast
+            .as_ref()
+            .is_some_and(|toast| toast.read(cx).focused(window, cx))
+    }
+
+    /// Whether the keys are in the field of the file open in the Viewer.
+    pub(super) fn file_field_focused(&self, window: &Window, cx: &App) -> bool {
+        self.detail_ref().is_some_and(Detail::viewing)
+            && trial::file_field(self, cx).is_some_and(|field| field.read(cx).focus_handle(cx).is_focused(window))
+    }
+
     /// Whether the focus is on a control of the sidebar, the accounts' list, the past conversations', a plugin's detail,
     /// an image open over the window or the screen shown, which the render leaves where it is: a control that is no
     /// longer drawn keeps the focus, so those of a screen left count for none.
     pub(super) fn screen_control_focused(&self, window: &Window, cx: &App) -> bool {
         let Screen::Connected(live) = &self.screen else {
-            return matches!(self.screen, Screen::Pair | Screen::Retry) && self.auth_stops.focused(window);
+            // Of the screen shown alone: what is answered before the window is drawn again goes from the one to connect
+            // again from to the one to register at with nothing drawn between, its button still with the focus.
+            let its: &[&str] = match self.screen {
+                Screen::Pair => &["pair", "show-server"],
+                Screen::Retry => &["retry", "to-pair"],
+                Screen::Connecting | Screen::Connected(_) => &[],
+            };
+            return (self.auth_stops.focused_id(window)).is_some_and(|id| its.contains(&&*id));
         };
         let grid = &self.plugins_page(cx).grid;
         let plugin_detail = matches!(live.dialog(cx), Some(Dialog::PluginDetail(_)));
@@ -142,6 +199,7 @@ impl Root {
             })
         };
         (self.accounts_page(cx).open && self.accounts_page(cx).has_focus(window, cx))
+            || self.banner_focused(window)
             || (!self.sidebar.narrow && self.sidebar_view.read(cx).stops.focused(window))
             // The button that opens the drawer, which gives the keys back as it does.
             || (self.sidebar.narrow
@@ -339,8 +397,6 @@ impl Root {
 #[cfg(all(test, target_os = "linux"))]
 impl Root {
     pub(super) fn focus_described(&self, window: &Window, cx: &App) -> String {
-        use gpui::Focusable;
-
         let Some(focused) = window.focused(cx) else {
             return "none".into();
         };
@@ -394,6 +450,9 @@ impl Root {
                 if let Some(id) = stops.focused_id(window) {
                     return format!("{name}:{id}");
                 }
+            }
+            if self.file_field_focused(window, cx) {
+                return "viewer:field".into();
             }
             // What to change in a plan, or why a screen is refused, being written.
             let written = (detail.forms.iter().filter(|form| form.question.is_none()))
@@ -561,6 +620,7 @@ impl Root {
         }
         super::focus_ring::moved_by_key(window, cx);
         self.reveal_focused(window, cx);
+        self.focus_came_by_key(cx);
         true
     }
 }
@@ -595,7 +655,7 @@ mod tests {
     use serde_json::json;
 
     use super::super::dialogs::Dialog;
-    use super::super::focus_ring::drawn;
+    use super::super::focus_ring::{drawn, focus_visible};
     use super::super::parts::window_for_test;
     use super::super::tests::root_for_test;
     // The message box: in the test of the accounts by agent, Gasho's.
@@ -790,6 +850,70 @@ mod tests {
 
         cx.simulate_keystrokes("tab");
         assert!(rings(cx) > 0, "Tab again");
+    }
+
+    // 4rtofl/Gasho.Epic#1906: the button that gives a logout up goes with what it is in, and Tab goes on from there with
+    // a ring, in the list beside the button and on the accounts' screen.
+    fn gives_a_logout_up_and_goes_on_by_tab(app: &mut TestAppContext, route: Option<Route>, by_key: bool) {
+        let listed = route.is_none();
+        let (root, cx) = window(app, route);
+        if listed {
+            root.update(cx, |root, cx| root.toggle_accounts(cx));
+            redraw(&root, cx);
+        }
+        root.update(cx, |root, cx| root.account_logout("m1", "codex", "work", cx));
+        redraw(&root, cx);
+        let dismiss = cx.debug_bounds("account-dismiss").expect("the logout is asked");
+        if by_key {
+            focus(&root, cx, |root, cx| &root.accounts_page(cx).stops, "m1/codex/dismiss");
+            enter(&root, cx);
+        } else {
+            cx.simulate_click(dismiss.center(), Modifiers::none());
+            cx.run_until_parked();
+            let before = drawn::times();
+            redraw(&root, cx);
+            assert_eq!(drawn::times(), before, "pressed with the pointer");
+        }
+        assert!(cx.debug_bounds("account-dismiss").is_none(), "given up");
+        for times in 1..=2 {
+            let before = drawn::times();
+            cx.simulate_keystrokes("tab");
+            cx.run_until_parked();
+            let (at, ringed) = cx.update(|window, cx| {
+                let root = root.read(cx);
+                let focus = window.focused(cx).filter(|focus| root.focus.contains(focus, window));
+                let ringed = focus.is_some_and(|focus| focus.tab_stop && focus_visible(&focus, window, cx));
+                (root.focus_described(window, cx), ringed)
+            });
+            assert!(
+                ringed,
+                "no control drawn has the focus with a ring after Tab {times}: {at}"
+            );
+            if listed {
+                assert!(at.starts_with("accounts:"), "the open list holds Tab: {at}");
+                assert!(drawn::times() > before, "the ring of {at} is drawn");
+            }
+        }
+    }
+
+    #[gpui::test]
+    fn tab_is_ringed_after_the_pointer_gave_up_a_logout_in_the_list(app: &mut TestAppContext) {
+        gives_a_logout_up_and_goes_on_by_tab(app, None, false);
+    }
+
+    #[gpui::test]
+    fn tab_is_ringed_after_a_key_gave_up_a_logout_in_the_list(app: &mut TestAppContext) {
+        gives_a_logout_up_and_goes_on_by_tab(app, None, true);
+    }
+
+    #[gpui::test]
+    fn tab_is_ringed_after_the_pointer_gave_up_a_logout_on_the_screen(app: &mut TestAppContext) {
+        gives_a_logout_up_and_goes_on_by_tab(app, Some(Route::Accounts), false);
+    }
+
+    #[gpui::test]
+    fn tab_is_ringed_after_a_key_gave_up_a_logout_on_the_screen(app: &mut TestAppContext) {
+        gives_a_logout_up_and_goes_on_by_tab(app, Some(Route::Accounts), true);
     }
 
     // Radix's menu on gasho-web, left as it was by 4rtofl/Gasho.Epic#1847.

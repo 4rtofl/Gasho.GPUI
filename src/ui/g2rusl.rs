@@ -14,7 +14,8 @@
 //! - [`controls`]: those that set a value; [`send`]: the buttons that send.
 //! - [`says`]: why a card could not send or go on, in words.
 //! - [`picture`]: drawings and plots, drawn over the conversation so that their frames do not draw it again.
-//! - [`sound`] and [`scene`]: what stands for those for now.
+//! - [`sound`]: the button of a sound, and [`player`] what plays it.
+//! - [`scene`]: what stands for a solid for now.
 //! - [`live`]: what a card shows of now.
 
 mod aside;
@@ -23,6 +24,7 @@ mod controls;
 mod live;
 mod parts;
 mod picture;
+mod player;
 mod pull;
 mod says;
 mod scene;
@@ -364,6 +366,7 @@ fn frame(md: &Md, reply: &Reply, key: &str, card: &Rc<Card>, path: &Path) -> Any
 /// how wide the card is.
 fn clock(ui: &Ui) -> AnyElement {
     let (card, root) = (ui.card.clone(), ui.reply.cx.weak_entity());
+    card.root.replace(Some(root.clone()));
     let id = SharedString::from(format!("{}-g2-clock", ui.key));
     let shown_at = SharedString::from(format!("{}-g2-shown", ui.key));
     let over = Motion::new(id, Animation::new(STILL), move |_| {

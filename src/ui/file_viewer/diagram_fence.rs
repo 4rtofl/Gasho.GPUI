@@ -482,6 +482,16 @@ pub(in crate::ui) fn render(session: Session, block: &CodeBlock, writing: bool, 
     Some(block.into_any_element())
 }
 
+/// What `make` makes, a text that keeps what is read of it where it is by itself (`notebook_pane.rs`): the text that is
+/// held next ([`hold`]) is not moved by the diagrams in it.
+pub(super) fn apart<T>(detail: &Detail, make: impl FnOnce() -> T) -> T {
+    let laid = &detail.file_viewing.fences.laid;
+    let others = laid.take();
+    let made = make();
+    laid.replace(others);
+    made
+}
+
 /// The panel is about to draw `blocks`, which `text` of the file at `path` says.
 pub(in crate::ui) fn panel_drawn(detail: &Detail, path: &str, text: &str, blocks: &[Block]) {
     let fences = &detail.file_viewing.fences;

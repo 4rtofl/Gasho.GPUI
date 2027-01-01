@@ -19,8 +19,8 @@ use gasho_gpui::reply_visual;
 use gasho_gpui::session_ui_state::{self, InPlace, TopRow, TranscriptInput, TranscriptTop};
 pub(super) use gasho_gpui::session_ui_state::{UnsentView, offline_said};
 use gasho_gpui::state::{
-    MachineInfo, SentFile, SentFileKind, SentFiles, SessionInfo, SessionStatus, SkillInfo, Transcript, TranscriptBlock,
-    TranscriptEntry, TranscriptRole,
+    MachineInfo, SentFile, SentFileKind, SentFiles, SentImage as _, SessionInfo, SessionStatus, SkillInfo, Transcript,
+    TranscriptBlock, TranscriptEntry, TranscriptRole,
 };
 use gasho_gpui::store::conversation::Page;
 use gasho_gpui::transcript_group::{self, Call, CallState, Item, Part, ShellOutput};
@@ -61,12 +61,15 @@ use super::scrollbar::{Scrollbars, ScrollbarsExt, THICKNESS};
 use super::tab_stops::{BUTTON_KEYS, LINK_KEYS, Stop, Stops, act};
 use super::theme::*;
 use super::tooltip;
-use super::trial::{OpenFile, opens_file};
+use super::trial::{OpenFile, hold_under_videos, opens_file, sent_video};
+use rows_in_view::LeftOut;
+
 use super::{
     Detail, Live, OutsideBanner, Pending, Popover, Root, SidePanel, Viewer, composer, footer, reply_card,
     session_pages, session_tabs, trial,
 };
 
+pub(super) mod rows_in_view;
 pub(super) mod view;
 
 /// The width of the transcript's column and of the message box (`max-w-3xl`).
@@ -651,6 +654,10 @@ pub struct TranscriptLook<'a> {
     pub(super) ends: super::trial::ConversationEnds,
     /// How much of its top is under the header, in px: what it holds starts under that.
     pub(super) covered: f32,
+    /// The rows left out of the transcript, while it is drawn in part.
+    pub(super) in_part: Option<rows_in_view::InPart>,
+    /// Whether it is ever drawn so.
+    pub(super) by_rows: bool,
 }
 
 /// framer-motion's `{ duration: 0.16 }`, by which the pill of the instructions sent and the way to the latest come and
@@ -961,6 +968,19 @@ fn behind_composer() -> impl IntoElement {
     .bottom_0()
 }
 
+/// How the files in the conversation `detail` are shown where it is drawn as `view`.
+fn files_drawn(live: &Live, detail: &Detail, view: &TranscriptLook<'_>) -> Files {
+    let Transcript {
+        machine, session_id, ..
+    } = detail.transcript();
+    Files {
+        narrow: view.narrow,
+        wide: view.wide,
+        window_height: view.window_height,
+        ..Files::of_session(live, live.machines.session(machine, session_id))
+    }
+}
+
 /// The transcript, or the page of its turns where it has them.
 pub(super) fn render_transcript_area(
     live: &Live,
@@ -969,16 +989,8 @@ pub(super) fn render_transcript_area(
     clock: &Clock,
     cx: &Context<Root>,
 ) -> AnyElement {
-    let Transcript {
-        machine, session_id, ..
-    } = detail.transcript();
-    let session = live.machines.session(machine, session_id);
-    let files = Files {
-        narrow: view.narrow,
-        wide: view.wide,
-        window_height: view.window_height,
-        ..Files::of_session(live, session)
-    };
+    detail.text_picks.by_rows(view.by_rows);
+    let files = files_drawn(live, detail, view);
     let scale = chat_scale(view.chat_text_size);
     match live.pages().filter(|_| view.pages) {
         Some(pages) => {
@@ -1046,6 +1058,21 @@ impl Glide {
         }
     }
 
+    /// The same, as what is above parts of the transcript takes more room or less: it is now `put`, and what was at an
+    /// offset is at that `moved` tells.
+    #[cfg(all(feature = "canary", not(target_family = "wasm")))]
+    pub(super) fn moved(self, put: Pixels, moved: impl Fn(Pixels) -> Pixels) -> Self {
+        let to = moved(self.to);
+        // From where it would have come here by now.
+        let left = self.to - self.put;
+        let from = if left == px(0.) {
+            put
+        } else {
+            to - (to - put) * ((self.to - self.from) / left)
+        };
+        Self { from, to, put, ..self }
+    }
+
     /// Where it has the transcript at `now`, and whether it goes on after.
     fn at(&self, now: Instant) -> (Pixels, bool) {
         let elapsed = now.saturating_duration_since(self.start);
@@ -1100,7 +1127,7 @@ fn glide_on(glide: &Cell<Option<Glide>>, scroll: &ScrollHandle, now: Instant) ->
 }
 
 /// Moves the transcript along its glide at each frame while it glides, before the transcript is placed in the frame.
-fn glide_frames(glide: Rc<Cell<Option<Glide>>>, scroll: ScrollHandle) -> impl IntoElement {
+pub(super) fn glide_frames(glide: Rc<Cell<Option<Glide>>>, scroll: ScrollHandle) -> impl IntoElement {
     gpui::canvas(
         move |_, window, cx| {
             if glide_on(&glide, &scroll, cx.background_executor().now()) {
@@ -1218,6 +1245,157 @@ fn anchor_after_prepend(
     })
 }
 
+/// What the rows of the conversation are made with, whichever of them are.
+struct RowLook {
+    rows: Rc<Rows>,
+    files: Files,
+    /// The items from this one on are of the latest turn, whose figures are as `live_turn` says.
+    live_from: usize,
+    live_turn: VisualTurn,
+    cards: Option<reply_card::CardsOf>,
+    layer: Option<Slots>,
+    wide: bool,
+    scale: f32,
+    /// The time the conversation was drawn at, for the rows made after it.
+    clock: Clock,
+}
+
+/// The turn of the card of `items`, which answers the entry `prompt`.
+fn card_turn<'a>(
+    detail: &'a Detail,
+    look: &RowLook,
+    prompt: Option<usize>,
+    items: &'a [Item],
+    latest: bool,
+) -> reply_card::Turn<'a> {
+    let transcript = detail.transcript();
+    let first = prompt.or_else(|| items.first().map(Item::entry)).unwrap_or(0);
+    reply_card::Turn {
+        key: (transcript.start + first as u64).to_string(),
+        of: reply_card::Of::Items(items),
+        entries: &transcript.entries,
+        start: transcript.start,
+        prompt: prompt.map(|p| &transcript.entries[p]),
+        latest,
+        at_work: look.files.at_work,
+        label: None,
+        timestamp: None,
+        title: None,
+        carried: None,
+        waiting: None,
+    }
+}
+
+/// The row `index` of the conversation, in its column. `ends`: what the plugins put at the end of the latest reply's
+/// card, for that.
+fn make_row(
+    detail: &Detail,
+    look: &RowLook,
+    ends: Option<&super::trial::ConversationEnds>,
+    clock: &Clock,
+    index: usize,
+    cx: &Context<Root>,
+) -> gpui::Div {
+    #[cfg(all(test, target_os = "linux"))]
+    rows_in_view::MADE.set(rows_in_view::MADE.get() + 1);
+    let transcript = detail.transcript();
+    let entries = &transcript.entries;
+    let (rows, items) = (&look.rows.rows, &look.rows.items);
+    let (files, scale) = (look.files, look.scale);
+    let item_row = |item: &Item, files: Files| {
+        render_item(
+            item,
+            transcript.start + item.entry() as u64,
+            entries,
+            transcript.start,
+            clock,
+            detail,
+            files,
+            look.layer.as_ref(),
+            scale,
+            cx,
+        )
+    };
+    column(match (&rows[index], &look.cards) {
+        (
+            Row::Card {
+                prompt,
+                items: range,
+                latest,
+            },
+            Some(cards),
+        ) => {
+            let turn_items = &items[range.clone()];
+            let first = prompt.or_else(|| turn_items.first().map(Item::entry)).unwrap_or(0);
+            let start = transcript.start + first as u64;
+            let files = Files {
+                visual_turn: detail
+                    .transcript_cache
+                    .visual_turn(VisualScope::Card(start), *latest && files.at_work),
+                ..files
+            };
+            let mut turn = card_turn(detail, look, *prompt, turn_items, *latest);
+            // The latest turn goes on with the steps of the turns before it (`useCarried`): those of the
+            // last of them, as far as they are loaded.
+            if index + 1 == rows.len() && turn.shows_working(cards) {
+                let before: Vec<&Range<usize>> = (rows[..index].iter().rev())
+                    .filter_map(|row| match row {
+                        Row::Card { items, .. } => Some(items),
+                        Row::Item(_) => None,
+                    })
+                    .take(reply_card::CARRIED)
+                    .collect();
+                turn.carried = reply_card::carried(
+                    (before.into_iter().rev()).map(|range| {
+                        (
+                            reply_turns::reply_steps(&items[range.clone()], entries, true),
+                            &entries[..],
+                        )
+                    }),
+                    &[&entries[..]],
+                );
+            }
+            // While the agent works on it, the rows that are not steps, as rows of the conversation
+            // (`WorkingTurn`); in its card, those under its activity (`InCard`).
+            let (body, files) = if turn.shows_working(cards) {
+                (reply_turns::working_body(turn_items, entries), files)
+            } else {
+                (
+                    reply_turns::activity_body(turn_items, entries),
+                    Files { in_card: true, ..files },
+                )
+            };
+            let body = body.into_iter().map(|i| item_row(&turn_items[i], files)).collect();
+            let drawn = reply_card::Drawn {
+                cards,
+                state: &detail.reply_cards,
+                wide: look.wide,
+                layer: look.layer.as_ref(),
+                scale,
+                clock,
+                detail,
+                files,
+                pages: None,
+                ends,
+            };
+            reply_card::render(&turn, body, &drawn, cx)
+        }
+        (Row::Item(i), _) => item_row(
+            &items[*i],
+            Files {
+                visual_turn: if *i >= look.live_from {
+                    look.live_turn
+                } else {
+                    VisualTurn::Past
+                },
+                ..files
+            },
+        ),
+        // Not laid out in cards without them.
+        (Row::Card { .. }, None) => div().into_any_element(),
+    })
+}
+
 fn render_transcript(
     detail: &Detail,
     view: &TranscriptLook<'_>,
@@ -1229,6 +1407,7 @@ fn render_transcript(
 ) -> impl IntoElement + use<> {
     let pending = view.pending;
     let transcript = detail.transcript();
+    detail.forget_cut_short(files.online);
     let anchor = detail
         .prepend_anchor
         .take()
@@ -1303,27 +1482,28 @@ fn render_transcript(
     };
     let grouped = detail.transcript_cache.rows(transcript, layout);
     let items = &grouped.items;
-    // Where the latest turn starts, after the last instruction sent (gasho-web's `latestTurnFrom`): its replies may
-    // still be being written while the agent works.
-    let live_from = items
-        .iter()
-        .rposition(|item| sent_entry(item, entries))
-        .map_or(0, |i| i + 1);
-    let live_turn = detail.transcript_cache.visual_turn(VisualScope::Rows, files.at_work);
-    let item_row = |item: &Item, files: Files| {
-        render_item(
-            item,
-            transcript.start + item.entry() as u64,
-            entries,
-            transcript.start,
-            clock,
-            detail,
-            files,
-            view.layer,
-            scale,
-            cx,
-        )
+    let look = RowLook {
+        // Where the latest turn starts, after the last instruction sent (gasho-web's `latestTurnFrom`): its replies may
+        // still be being written while the agent works.
+        live_from: items
+            .iter()
+            .rposition(|item| sent_entry(item, entries))
+            .map_or(0, |i| i + 1),
+        live_turn: detail.transcript_cache.visual_turn(VisualScope::Rows, files.at_work),
+        rows: grouped.clone(),
+        files,
+        cards: view.cards.clone(),
+        layer: view.layer.cloned(),
+        wide: view.wide,
+        scale,
+        clock: Clock::new(clock.now),
     };
+    let measured = (detail.row_heights.measures()).then(|| rows_in_view::told_apart(detail, &look));
+    let makes = Rc::new(rows_in_view::Makes {
+        root: cx.weak_entity(),
+        look,
+        text_after: Cell::new(false),
+    });
     let prefetches = detail.can_load_older() && detail.not_read(Page::Older).is_none();
     let rows = div()
         .when(prefetches, |view| {
@@ -1352,94 +1532,17 @@ fn render_transcript(
         // Its space at the top and the bottom is in its rows: on the scroll box itself, it would keep it from shrinking
         // under the permission requests.
         .child(column(div().pt(px(16. + view.covered)).child(top)))
-        .children(grouped.rows.iter().enumerate().map(|(index, row)| {
-            let row = column(match (row, &view.cards) {
-                (
-                    Row::Card {
-                        prompt,
-                        items: range,
-                        latest,
-                    },
-                    Some(cards),
-                ) => {
-                    let turn_items = &items[range.clone()];
-                    let first = prompt.or_else(|| turn_items.first().map(Item::entry)).unwrap_or(0);
-                    let start = transcript.start + first as u64;
-                    let files = Files {
-                        visual_turn: detail
-                            .transcript_cache
-                            .visual_turn(VisualScope::Card(start), *latest && files.at_work),
-                        ..files
-                    };
-                    let mut turn = reply_card::Turn {
-                        key: start.to_string(),
-                        of: reply_card::Of::Items(turn_items),
-                        entries,
-                        start: transcript.start,
-                        prompt: prompt.map(|p| &entries[p]),
-                        latest: *latest,
-                        at_work: files.at_work,
-                        label: None,
-                        timestamp: None,
-                        title: None,
-                        carried: None,
-                        waiting: None,
-                    };
-                    // The latest turn goes on with the steps of the turns before it (`useCarried`): those of the
-                    // last of them, as far as they are loaded.
-                    if index + 1 == grouped.rows.len() && turn.shows_working(cards) {
-                        let before: Vec<&Range<usize>> = (grouped.rows[..index].iter().rev())
-                            .filter_map(|row| match row {
-                                Row::Card { items, .. } => Some(items),
-                                Row::Item(_) => None,
-                            })
-                            .take(reply_card::CARRIED)
-                            .collect();
-                        turn.carried = reply_card::carried(
-                            (before.into_iter().rev()).map(|range| {
-                                (
-                                    reply_turns::reply_steps(&items[range.clone()], entries, true),
-                                    &entries[..],
-                                )
-                            }),
-                            &[&entries[..]],
-                        );
-                    }
-                    // While the agent works on it, the rows that are not steps, as rows of the conversation
-                    // (`WorkingTurn`); in its card, those under its activity (`InCard`).
-                    let (body, files) = if turn.shows_working(cards) {
-                        (reply_turns::working_body(turn_items, entries), files)
-                    } else {
-                        (
-                            reply_turns::activity_body(turn_items, entries),
-                            Files { in_card: true, ..files },
-                        )
-                    };
-                    let body = body.into_iter().map(|i| item_row(&turn_items[i], files)).collect();
-                    let drawn = reply_card::Drawn {
-                        cards,
-                        state: &detail.reply_cards,
-                        wide: view.wide,
-                        layer: view.layer,
-                        scale,
-                        clock,
-                        detail,
-                        files,
-                        pages: None,
-                        ends: Some(&view.ends),
-                    };
-                    reply_card::render(&turn, body, &drawn, cx)
+        .children((0..grouped.rows.len()).map(|index| {
+            if let Some((height, text)) = view.in_part.as_ref().and_then(|part| part.left_out(index)) {
+                return LeftOut {
+                    row: index,
+                    height,
+                    text,
+                    makes: makes.clone(),
                 }
-                (Row::Item(i), _) => item_row(
-                    &items[*i],
-                    Files {
-                        visual_turn: if *i >= live_from { live_turn } else { VisualTurn::Past },
-                        ..files
-                    },
-                ),
-                // Not laid out in cards without them.
-                (Row::Card { .. }, None) => div().into_any_element(),
-            });
+                .into_any_element();
+            }
+            let row = make_row(detail, &makes.look, Some(&view.ends), clock, index, cx);
             if let Some((anchor_index, _, layout)) = &anchor
                 && index == *anchor_index
             {
@@ -1504,7 +1607,9 @@ fn render_transcript(
         .child(glide_frames(detail.glide.clone(), detail.scroll.clone()))
         .child(detail.text_picks.autoscroll_frames(detail.scroll.clone()))
         .children(hold)
+        .children(hold_under_videos(detail, None, &detail.scroll))
         .child(rows)
+        .child((detail.row_heights).placed(detail.scroll.clone(), detail.text_picks.clone(), measured))
         .child(render_sent_prompts(
             grouped.sent.clone(),
             clock,
@@ -2596,9 +2701,14 @@ pub(super) fn user_text(
                     .children(sent.into_iter().enumerate().map(|(j, file)| {
                         let id = format!("attachment-{key}-{j}");
                         let stop = detail.stops.stop(id.clone(), cx);
-                        match attachment_shown(file.name, detail.media.get(file.path), files) {
+                        let never = never_said(file.path, detail);
+                        let shown = match never {
+                            Some(_) => AttachmentShown::Chip,
+                            None => attachment_shown(file.name, detail.media.get(file.path), files),
+                        };
+                        match shown {
                             AttachmentShown::Chip => {
-                                attachment_chip((&id, &stop), file.path, file.name, files.online, scale, cx)
+                                attachment_chip((&id, &stop), file.path, file.name, never, files.online, scale, cx)
                                     .into_any_element()
                             }
                             shown => attachment_thumbnail((&id, &stop), file.path, file.name, shown, cx),
@@ -2643,13 +2753,21 @@ fn attachment_thumbnail(
     cx: &Context<Root>,
 ) -> AnyElement {
     let open = open_attachment(path, name);
+    let note = match &shown {
+        AttachmentShown::Picture(image) => trial::image_note(image),
+        _ => None,
+    };
+    let tip = match note {
+        Some(note) => i18n::text_with("images-attached-tip", [("file", path.into()), ("note", note.into())]),
+        None => press_to("conversation-press-to-show", path),
+    };
     stop.presses(
         div().id(SharedString::from(id.to_owned())),
         BUTTON_KEYS,
         act(cx, move |this, _, cx| open(this, cx)),
     )
     .debug_selector(|| "attachment-thumbnail".into())
-    .tooltip(tooltip::text(press_to("conversation-press-to-show", path)))
+    .tooltip(tooltip::text(tip))
     // A flex box, for the picture to be as high as it: in a block, gpui sizes an image by its own shape.
     .flex()
     .flex_none()
@@ -2695,11 +2813,12 @@ fn open_attachment(path: &str, name: &str) -> impl Fn(&mut Root, &mut Context<Ro
 
 /// A file the user sent, by its name (gasho-web's `AttachmentChip`). An image opens over the whole window, to be zoomed,
 /// while the working server is connected (`online`); the other files do nothing, but where a trial feature opens them
-/// ([`super::trial::opens_file`]).
+/// ([`super::trial::opens_file`]). `never` is why this app draws no image of its format.
 fn attachment_chip(
     (id, stop): (&str, &Stop),
     path: &str,
     name: &str,
+    never: Option<String>,
     online: bool,
     scale: f32,
     cx: &Context<Root>,
@@ -2712,6 +2831,11 @@ fn attachment_chip(
         opens_file(path, name)
     };
     let opens = open.is_some();
+    let said = match never {
+        _ if !opens => path.to_owned(),
+        Some(why) => i18n::text_with("images-named-why", [("name", path.into()), ("why", why.into())]),
+        None => press_to("conversation-press-to-show", path),
+    };
     // A `<button>` while it opens the file: the keys come to it.
     div()
         .id(SharedString::from(id.to_owned()))
@@ -2720,11 +2844,7 @@ fn attachment_chip(
                 .cursor_pointer()
         })
         .debug_selector(|| "attachment-chip".into())
-        .tooltip(tooltip::text(if opens {
-            press_to("conversation-press-to-show", path)
-        } else {
-            path.to_owned()
-        }))
+        .tooltip(tooltip::text(said))
         .flex()
         .flex_none()
         .max_w_full()
@@ -3005,7 +3125,8 @@ fn render_compaction(
                     .text_color(alpha(FOREGROUND(), 0xcc))
                     .child(summary)
                     .scrollbars()
-                    .handle(&scroll),
+                    .handle(&scroll)
+                    .inside_corners(RADIUS_MD, RADIUS_MD, 1.),
             )
         })
         .into_any_element()
@@ -3260,6 +3381,11 @@ fn orphan_result(
     )
 }
 
+/// The key of the fold of the tool calls from the block `block` of the entry `first` on.
+fn tools_key(first: u64, block: usize) -> String {
+    format!("tools-{first}-{block}")
+}
+
 /// Tool calls in a row: how many, with the latest while it is closed, opening on a timeline of them.
 #[allow(clippy::too_many_arguments)]
 fn tools_fold(
@@ -3274,7 +3400,7 @@ fn tools_fold(
     cx: &Context<Root>,
 ) -> impl IntoElement + use<> {
     let first = calls.first().map_or(0, |c| start + c.at.entry as u64);
-    let key = format!("tools-{first}-{}", calls.first().map_or(0, |c| c.at.block));
+    let key = tools_key(first, calls.first().map_or(0, |c| c.at.block));
     let open = detail.toggled.contains(&key);
     let latest = calls.last().map(|c| CallShown::of(c, entries, files.skills));
     let toggle = key.clone();
@@ -3683,7 +3809,7 @@ pub(super) fn markdown_body(
     picks: &TextPicks,
     cx: &Context<Root>,
 ) -> AnyElement {
-    markdown_in(key, blocks, detail, scale, picks, None, false, cx)
+    markdown_in(key, blocks, detail, scale, picks, (&detail.stops, None), false, cx)
 }
 
 /// As [`markdown_body`], in the Viewer, where `within` scrolls it.
@@ -3696,7 +3822,29 @@ pub(super) fn markdown_body_on_viewer(
     within: &ScrollHandle,
     cx: &Context<Root>,
 ) -> AnyElement {
-    markdown_in(key, blocks, detail, 1., picks, Some(within), false, cx)
+    markdown_in(
+        key,
+        blocks,
+        detail,
+        1.,
+        picks,
+        (&detail.viewer_stops, Some(within)),
+        false,
+        cx,
+    )
+}
+
+/// As [`markdown_body`], its links and its code among `stops`, which what draws it brings into view.
+#[cfg(all(feature = "canary", not(target_family = "wasm")))]
+pub(super) fn markdown_body_among(
+    key: &str,
+    blocks: &[Block],
+    detail: &Detail,
+    picks: &TextPicks,
+    stops: &Stops,
+    cx: &Context<Root>,
+) -> AnyElement {
+    markdown_in(key, blocks, detail, 1., picks, (stops, None), false, cx)
 }
 
 /// What a book has, drawn as [`markdown_body_on_viewer`] draws Markdown, its text `scale` times as large.
@@ -3710,7 +3858,16 @@ pub(super) fn book_body_on_viewer(
     within: &ScrollHandle,
     cx: &Context<Root>,
 ) -> AnyElement {
-    markdown_in(key, blocks, detail, scale, picks, Some(within), true, cx)
+    markdown_in(
+        key,
+        blocks,
+        detail,
+        scale,
+        picks,
+        (&detail.viewer_stops, Some(within)),
+        true,
+        cx,
+    )
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -3720,7 +3877,7 @@ fn markdown_in(
     detail: &Detail,
     scale: f32,
     picks: &TextPicks,
-    on_viewer: Option<&ScrollHandle>,
+    (stops, within): (&Stops, Option<&ScrollHandle>),
     of_book: bool,
     cx: &Context<Root>,
 ) -> AnyElement {
@@ -3732,7 +3889,7 @@ fn markdown_in(
         &Md {
             scale,
             look: Look::Text,
-            stops: on_viewer.map_or(&detail.stops, |_| &detail.viewer_stops),
+            stops,
             copied: detail.copied.as_deref(),
             copy_code: copies_code(cx),
             code: &code,
@@ -3742,7 +3899,7 @@ fn markdown_in(
             pictures: None,
             layer: None,
             picks,
-            on_viewer,
+            on_viewer: within,
             of_book,
             plugin: None,
             cx,
@@ -3810,10 +3967,10 @@ pub(super) fn reply_body(
 
 /// How the files of a SendUserFile call are shown (gasho-web's `sentFilesLayout`): `shown`, the images drawn as they are
 /// (none when Claude offered them as files, `attach`); `listed`, the others by their names; `viewable`, the images the
-/// viewer goes through, in the order Claude sent them. GPUI does not play a video: it is listed, to save, where
-/// gasho-web plays it in the conversation and in the viewer.
+/// viewer goes through, in the order Claude sent them. A video is listed, to save, where gasho-web plays it in the
+/// conversation and in the viewer; [`sent_video`] shows it where a trial feature plays it.
 fn sent_layout(sent: &SentFiles) -> (Vec<&SentFile>, Vec<&SentFile>, Vec<String>) {
-    let images = sent.files.iter().filter(|f| f.kind == SentFileKind::Image);
+    let images = sent.files.iter().filter(|f| f.is_image());
     let shown: Vec<_> = if sent.attach { vec![] } else { images.clone().collect() };
     let listed = sent
         .files
@@ -3831,6 +3988,18 @@ fn not_readable(media: bool, files: bool) -> Cow<'static, str> {
         (true, false) => "conversation-media-offline",
         _ => "conversation-files-offline",
     })
+}
+
+/// What of `sent` cannot be done while the working server is offline: its images are shown but for `never`, which are of
+/// formats this app does not draw.
+fn lost_offline(sent: &SentFiles, never: &[&SentFile]) -> Option<Cow<'static, str>> {
+    // An image gasho-daemon lists as a file is one to save where it is offered as that.
+    let to_save = |f: &SentFile| {
+        (f.kind == SentFileKind::File && (sent.attach || !f.is_image())) || never.iter().any(|n| std::ptr::eq(*n, f))
+    };
+    let media = !sent.attach && sent.files.iter().any(|f| !to_save(f));
+    let files = sent.files.iter().any(to_save);
+    (media || files).then(|| not_readable(media, files))
 }
 
 /// An image the person sent, which the conversation does not show: said so (gasho-web's `image` block).
@@ -3863,15 +4032,32 @@ pub(super) fn render_sent(
     let layer = layer.filter(|_| !files.turning);
     let online = files.online;
     let (shown, listed, viewable) = sent_layout(sent);
-    let media = !sent.attach && sent.files.iter().any(|f| f.kind != SentFileKind::File);
-    let downloadable = sent.files.iter().any(|f| f.kind == SentFileKind::File);
+    let entry = |f: &SentFile| detail.media.get(f.path.as_str());
+    // Those of a format this app does not draw are listed to be saved, under why.
+    let (never, shown): (Vec<_>, Vec<_>) = (shown.into_iter()).partition(|f| never_said(&f.path, detail).is_some());
+    let said = if online {
+        all_never_said(&never, detail)
+    } else {
+        lost_offline(sent, &never).into_iter().map(Cow::into_owned).collect()
+    };
+    let unread = |f: &SentFile| {
+        let failed = matches!(entry(f), Some(Media::Done(Outcome::Failed | Outcome::Unsupported(_))));
+        trial::saved_unread(f) && (failed || never_said(&f.path, detail).is_some())
+    };
+    // By its place among the files sent: one may come among those shown, or listed, only once it was read.
+    let place = |file: &SentFile| {
+        sent.files
+            .iter()
+            .position(|f| std::ptr::eq(f, file))
+            .unwrap_or_default()
+    };
     let opens = !trial::Conversation::now().in_panel();
     let open = |path: &str| {
         let at = viewable.iter().position(|v| v == path).filter(|_| opens);
         at.map(|i| (viewable.clone(), i))
     };
-    let picture = |i: usize, file: &SentFile, cell: bool| {
-        let id = format!("{key}-{i}");
+    let picture = |file: &SentFile, cell: bool| {
+        let id = format!("{key}-{}", place(file));
         sent_picture(
             (&id, &detail.stops.stop(format!("picture-{id}"), cx)),
             &file.path,
@@ -3884,24 +4070,74 @@ pub(super) fn render_sent(
             cx,
         )
     };
-    let chips: Vec<&SentFile> = if online { listed } else { sent.files.iter().collect() };
+    let mut chips: Vec<&SentFile> = if online {
+        listed
+            .into_iter()
+            .chain(never)
+            .chain(shown.iter().copied().filter(|f| unread(f)))
+            .collect()
+    } else {
+        sent.files.iter().collect()
+    };
+    // By its place among them all: a video that turns out not to be played goes from its picture to the names, and takes
+    // the keys there from no other.
+    let id = |file: &SentFile| format!("{key}-file-{}", place(file));
+    let chip = |file: &SentFile| {
+        let save = || ChipPress::Save {
+            saving: detail
+                .saving_file
+                .as_ref()
+                .map(|(_, p)| p.as_str() == file.path.as_str()),
+        };
+        let press = if !online || !opens {
+            None
+        } else if file.is_image() && !unread(file) {
+            open(&file.path).map(ChipPress::Open)
+        } else if file.is_image() {
+            Some(save())
+        } else {
+            Some(match opens_file(&file.path, file_name(&file.path)) {
+                Some(open) => ChipPress::File(open),
+                None => save(),
+            })
+        };
+        let id = id(file);
+        let stop = detail.stops.stop(id.clone(), cx);
+        file_chip((&id, &stop), file, press, scale, cx)
+    };
+    let chip_row = || div().flex().flex_wrap().gap(px(6.));
+    let mut videos = Vec::new();
+    // Where nothing opens, a video is only named, as the other files.
+    if !sent.attach && opens {
+        chips.retain(|file| {
+            let video = (file.kind == SentFileKind::Video)
+                .then(|| {
+                    let height = online.then(|| slot_height(false, files.narrow));
+                    let named = || chip_row().child(chip(file)).into_any_element();
+                    sent_video(detail, &id(file), &file.path, height, scale, named, cx)
+                })
+                .flatten();
+            let listed = video.is_none();
+            videos.extend(video);
+            listed
+        });
+    }
     div()
         .flex()
         .flex_col()
         .gap_2()
-        .when(!online && (media || downloadable), |b| {
-            b.child(
-                div()
-                    .flex()
-                    .items_center()
-                    .gap(px(6.))
-                    .tw_text_xs_by(scale)
-                    .text_color(MUTED_FG())
-                    .child(icon("image-off", 14., MUTED_FG()))
-                    .child(not_readable(media, downloadable)),
-            )
-        })
-        .when(online && shown.len() == 1, |b| b.child(picture(0, shown[0], false)))
+        .children(said.into_iter().map(|said| {
+            div()
+                .debug_selector(|| "sent-said".into())
+                .flex()
+                .items_center()
+                .gap(px(6.))
+                .tw_text_xs_by(scale)
+                .text_color(MUTED_FG())
+                .child(icon("image-off", 14., MUTED_FG()))
+                .child(trial::on_lines(div()).child(said))
+        }))
+        .when(online && shown.len() == 1, |b| b.child(picture(shown[0], false)))
         .when(online && shown.len() > 1, |b| {
             b.child(
                 div()
@@ -3909,34 +4145,12 @@ pub(super) fn render_sent(
                     .grid()
                     .grid_cols(if files.narrow { 2 } else { 3 })
                     .gap_2()
-                    .children(shown.iter().enumerate().map(|(i, f)| picture(i, f, true))),
+                    .children(shown.iter().map(|f| picture(f, true))),
             )
         })
+        .children(videos)
         .when(!chips.is_empty(), |b| {
-            b.child(
-                div()
-                    .flex()
-                    .flex_wrap()
-                    .gap(px(6.))
-                    .children(chips.iter().enumerate().map(|(i, file)| {
-                        let press = match file.kind {
-                            _ if !online || !opens => None,
-                            SentFileKind::Image => open(&file.path).map(ChipPress::Open),
-                            _ => Some(match opens_file(&file.path, file_name(&file.path)) {
-                                Some(open) => ChipPress::File(open),
-                                None => ChipPress::Save {
-                                    saving: detail
-                                        .saving_file
-                                        .as_ref()
-                                        .map(|(_, p)| p.as_str() == file.path.as_str()),
-                                },
-                            }),
-                        };
-                        let id = format!("{key}-file-{i}");
-                        let stop = detail.stops.stop(id.clone(), cx);
-                        file_chip((&id, &stop), file, press, scale, cx)
-                    })),
-            )
+            b.child(chip_row().children(chips.iter().map(|file| chip(file))))
         })
         .when_some(sent.caption.clone().filter(|c| !c.trim().is_empty()), |b, caption| {
             b.child(
@@ -3983,9 +4197,9 @@ fn file_chip(
     cx: &Context<Root>,
 ) -> impl IntoElement + use<> {
     let kind_icon = match file.kind {
-        SentFileKind::Image => "image",
         SentFileKind::Video => "film",
-        SentFileKind::File => "file-text",
+        _ if file.is_image() => "image",
+        _ => "file-text",
     };
     let saving = matches!(press, Some(ChipPress::Save { saving: Some(true) }));
     let pressed = matches!(
@@ -4111,10 +4325,7 @@ fn sent_picture(
                             BUTTON_KEYS,
                             act(cx, move |this, _, cx| this.open_viewer(paths.clone(), index, cx)),
                         )
-                        .tooltip(tooltip::text(press_to(
-                            "conversation-press-to-enlarge",
-                            file_name(path),
-                        )))
+                        .tooltip(tooltip::text(sent_tip(path, &image)))
                         .cursor_pointer(),
                     None => b.tooltip(tooltip::text(file_name(path).to_owned())),
                 })
@@ -4173,11 +4384,14 @@ fn sent_picture(
                 .into_any_element()
         }
         Some(Media::Done(Outcome::Unsupported(mime))) => {
-            let said = i18n::around(
-                "conversation-image-unsupported",
-                "name",
-                [("type", type_said(mime).into())],
-            );
+            let said = match trial::not_drawn(mime) {
+                Some(why) => i18n::around("images-named-why", "name", [("why", why.into())]),
+                None => i18n::around(
+                    "conversation-image-unsupported",
+                    "name",
+                    [("type", type_said(mime).into())],
+                ),
+            };
             unavailable(id, path, said, cell, narrow, scale)
         }
         Some(Media::Done(Outcome::Failed)) => {
@@ -4185,6 +4399,42 @@ fn sent_picture(
             unavailable(id, path, said, cell, narrow, scale)
         }
     }
+}
+
+/// The tooltip of `image`, the one at `path` that Claude sent: what there is to say of it ([`trial::image_note`]), and
+/// what a press of it does.
+fn sent_tip(path: &str, image: &Arc<gpui::RenderImage>) -> String {
+    let name = file_name(path);
+    match trial::image_note(image) {
+        Some(note) => i18n::text_with("images-sent-tip", [("file", name.into()), ("note", note.into())]),
+        None => press_to("conversation-press-to-enlarge", name),
+    }
+}
+
+/// Why this app draws no image of the format the file at `path` is named as, unless it was read to be of another.
+fn never_said(path: &str, detail: &Detail) -> Option<String> {
+    match trial::never_drawn(path).filter(|_| !detail.misnamed.contains(path))? {
+        Outcome::Unsupported(mime) => Some(not_drawn(&mime)),
+        _ => None,
+    }
+}
+
+/// Why none of `files` is drawn: once for those of the same format.
+fn all_never_said(files: &[&SentFile], detail: &Detail) -> Vec<String> {
+    let said = files.iter().filter_map(|f| never_said(&f.path, detail));
+    let mut said: Vec<_> = said.collect();
+    said.sort();
+    said.dedup();
+    let sentence = |why: String| i18n::text_with("images-why", [("why", why.into())]);
+    said.into_iter().map(sentence).collect()
+}
+
+/// Says that an image of type `mime` is not drawn.
+pub(super) fn not_drawn(mime: &str) -> String {
+    trial::not_drawn(mime).map_or_else(
+        || i18n::text_with("conversation-viewer-unsupported", [("type", type_said(mime).into())]),
+        Cow::into_owned,
+    )
 }
 
 /// An image's type in words, when the working server did not say it.
@@ -4345,7 +4595,7 @@ pub fn render_viewer(detail: &Detail, viewer: &Viewer, online: bool, cx: &Contex
             .text_center()
             .tw_text_sm()
             .text_color(rgba(0xffffffb3))
-            .child(text)
+            .child(trial::on_lines(div()).child(text))
     };
     let stage = match (detail.media.get(&path), viewer.stage) {
         (Some(Media::Done(Outcome::Loaded(image))), Some(bounds)) => {
@@ -4392,13 +4642,12 @@ pub fn render_viewer(detail: &Detail, viewer: &Viewer, online: bool, cx: &Contex
         (Some(Media::Done(Outcome::Failed)), _) => stage
             .child(said(i18n::text("conversation-viewer-missing").into()))
             .into_any_element(),
-        (Some(Media::Done(Outcome::Unsupported(mime))), _) => stage
-            .child(said(i18n::text_with(
-                "conversation-viewer-unsupported",
-                [("type", type_said(mime).into())],
-            )))
-            .into_any_element(),
+        (Some(Media::Done(Outcome::Unsupported(mime))), _) => stage.child(said(not_drawn(mime))).into_any_element(),
         _ => stage.into_any_element(),
+    };
+    let note = match detail.media.get(&path) {
+        Some(Media::Done(Outcome::Loaded(image))) => trial::image_note(image),
+        _ => None,
     };
     // In the middle of the window, over the image whether it fits or scrolls (gasho-web's `fixed top-1/2`).
     let side = |id: &'static str, stop: &'static str, name: &'static str, by: isize, title: Cow<'static, str>| {
@@ -4448,6 +4697,18 @@ pub fn render_viewer(detail: &Detail, viewer: &Viewer, online: bool, cx: &Contex
                             .tabular_nums()
                             .text_color(rgba(0xffffff99))
                             .child(format!("{} / {}", viewer.index + 1, viewer.paths.len())),
+                    )
+                })
+                .when_some(note, |b, note| {
+                    b.child(
+                        div()
+                            .debug_selector(|| "viewer-pages".into())
+                            .flex_none()
+                            .px_1()
+                            .tw_text_xs()
+                            .tabular_nums()
+                            .text_color(rgba(0xffffff99))
+                            .child(note),
                     )
                 })
                 .when(!path.is_empty() && online, |b| {
@@ -4526,7 +4787,7 @@ mod sent_tests {
         files.iter().map(|f| f.path.clone()).collect()
     }
 
-    // As gasho-web's `sentFilesLayout`, but for a video, which GPUI does not play: it is listed with the files.
+    // As gasho-web's `sentFilesLayout`, but for a video, which is listed with the files.
     #[test]
     fn the_images_are_shown_and_the_rest_listed_unless_they_are_offered_as_files() {
         let shown = sent(false);
@@ -4555,6 +4816,27 @@ mod sent_tests {
             not_readable(false, true),
             "working server がオフラインのため、ファイルを保存できません。"
         );
+    }
+
+    /// A TIFF, which gasho-daemon lists as a file, is one to save where Claude offers it as that; and in Gasho.
+    #[test]
+    fn a_tiff_offered_as_a_file_is_said_not_to_be_saved_offline() {
+        let said = |kind: &str, attach: bool| {
+            let files = serde_json::json!({"files": [{"path": "/a.tiff", "kind": kind}], "attach": attach});
+            lost_offline(&serde_json::from_value(files).expect("files sent"), &[])
+        };
+        assert_eq!(said("file", true), Some(not_readable(false, true)));
+        assert_eq!(said("image", true), None);
+        let shown = cfg!(feature = "canary");
+        assert_eq!(said("file", false), Some(not_readable(shown, !shown)));
+        // One this app draws none of is saved, whatever gasho-daemon lists it as.
+        let sent =
+            serde_json::json!({"files": [{"path": "/a.avif", "kind": "image"}, {"path": "/b.png", "kind": "image"}]});
+        let sent: SentFiles = serde_json::from_value(sent).expect("files sent");
+        let never = [&sent.files[0], &sent.files[1]];
+        assert_eq!(lost_offline(&sent, &never), Some(not_readable(false, true)));
+        assert_eq!(lost_offline(&sent, &never[..1]), Some(not_readable(true, true)));
+        assert_eq!(lost_offline(&sent, &[]), Some(not_readable(true, false)));
     }
 
     // As gasho-web's `max-h-full max-w-full` with a border of 1px: never enlarged, shrunk to fit with its proportions.
@@ -4909,6 +5191,30 @@ mod motion_tests {
         assert_eq!(glide.get(), None);
     }
 
+    #[cfg(all(feature = "canary", not(target_family = "wasm")))]
+    #[test]
+    fn a_glide_goes_on_from_where_it_is_as_what_is_on_its_way_takes_less_room() {
+        let scroll = ScrollHandle::new();
+        scroll.set_offset(point(px(0.), px(-100.)));
+        let start = Instant::now();
+        let glide = Cell::new(Some(Glide::new(px(-100.), px(-500.), start)));
+        assert!(glide_on(&glide, &scroll, start + 160 * MS));
+        let y = scroll.offset().y;
+        assert!(px(-400.) < y && y < px(-200.), "{y:?}");
+        glide.set(glide.get().map(|glide| {
+            // 50px less, 400px down.
+            glide.moved(y, |y| if y < px(-400.) { y + px(50.) } else { y })
+        }));
+        assert!(glide_on(&glide, &scroll, start + 160 * MS));
+        assert!(
+            (scroll.offset().y - y).abs() < px(0.1),
+            "{:?}, not {y:?}",
+            scroll.offset().y
+        );
+        assert!(!glide_on(&glide, &scroll, start + 400 * MS));
+        assert_eq!(scroll.offset().y, px(-450.));
+    }
+
     #[test]
     fn the_pill_comes_in_once_the_conversation_is_on_screen_and_goes_saying_what_it_said() {
         let said = |text: &str| Some(SharedString::from(text.to_owned()));
@@ -5116,6 +5422,191 @@ pub(super) mod layer_tests {
         cx.simulate_click(point(picture.right() + px(40.), picture.center().y), Modifiers::none());
         redraw(&root, cx);
         assert_eq!(viewer(&root, cx), None, "pressed beside it, it closes");
+    }
+
+    /// 完了の条件 1, 3 and 7 of 4rtofl/Gasho.GPUI#695, for the files Claude sends and the user attaches: gasho-daemon
+    /// lists a TIFF and a HEIC as files.
+    #[cfg(feature = "canary")]
+    #[test]
+    fn gasho_canary_shows_a_tiff_claude_sent_as_an_image_and_one_not_drawn_as_a_file_to_save_too() {
+        const TIFF: &[u8] = include_bytes!("../../tests/fixtures/images/two-pages.tiff");
+        let mut cx = TestAppContext::single();
+        let (root, cx) = window_for_test(&mut cx, |cx| root_for_test("m1", "s1", cx));
+        cx.simulate_resize(size(px(1400.), px(900.)));
+        // As an older gasho-daemon tells its type.
+        let entry = cx.update(|_, cx| trial::read_image("application/octet-stream", TIFF, &cx.svg_renderer()));
+        let entry = entry.expect("a TIFF");
+        root.update(cx, |root, _| {
+            sending(root, true, &[("/repo/a.tiff", "file")], vec![("/repo/a.tiff", entry)]);
+        });
+        redraw(&root, cx);
+        assert!(cx.debug_bounds("sent-slot").is_some());
+        assert!(cx.debug_bounds("sent-file-chip").is_none());
+        root.update(cx, |root, cx| root.open_viewer(vec!["/repo/a.tiff".into()], 0, cx));
+        redraw(&root, cx);
+        assert!(cx.debug_bounds("viewer-pages").is_some());
+        root.update(cx, |root, cx| {
+            root.close_viewer(cx);
+            root.open_attached_image("/repo/a.tiff".into(), "a.tiff".into(), cx);
+        });
+        for _ in 0..2 {
+            redraw(&root, cx);
+        }
+        assert!(cx.debug_bounds("attached-viewer-pages").is_some());
+
+        root.update(cx, |root, cx| {
+            root.close_viewer(cx);
+            let heic = Outcome::Unsupported("image/heic".into());
+            sending(root, true, &[("/repo/b.heic", "file")], vec![("/repo/b.heic", heic)]);
+        });
+        redraw(&root, cx);
+        assert!(cx.debug_bounds("sent-slot").is_none());
+        assert!(cx.debug_bounds("sent-file-chip").is_some(), "it is still saved");
+        assert!(cx.debug_bounds("sent-said").is_some(), "why it is not shown is said");
+        // Of several, why is said once, and not in a cell for each.
+        let paths = ["/repo/b.heic", "/repo/c.HEIF", "/repo/d.heic"];
+        root.update(cx, |root, _| {
+            sending(root, true, &paths.map(|path| (path, "file")), vec![])
+        });
+        redraw(&root, cx);
+        assert!(cx.debug_bounds("sent-grid").is_none());
+        let heics = paths.map(|path| serde_json::from_value(serde_json::json!({"path": path, "kind": "file"})));
+        let heics: [SentFile; 3] = heics.map(|heic| heic.expect("a file sent"));
+        let said = root.read_with(cx, |root, _| {
+            all_never_said(&heics.each_ref(), root.detail_ref().unwrap()).len()
+        });
+        assert_eq!(said, 1);
+        assert!(not_drawn("image/heic").contains("この OS では表示できません"));
+        // So is an AVIF, which gasho-daemon lists as an image.
+        root.update(cx, |root, _| {
+            let avif = Outcome::Unsupported("image/avif".into());
+            sending(root, true, &[("/repo/c.avif", "image")], vec![("/repo/c.avif", avif)]);
+        });
+        redraw(&root, cx);
+        assert!(cx.debug_bounds("sent-file-chip").is_some(), "it can be saved");
+        assert_eq!(not_drawn("image/jxl"), "この形式は表示できません（image/jxl）");
+    }
+
+    /// 完了の条件 3 of 4rtofl/Gasho.GPUI#695, for a picture in the conversation.
+    #[cfg(feature = "canary")]
+    #[test]
+    fn gasho_canary_says_which_page_a_picture_in_the_conversation_is() {
+        const TIFF: &[u8] = include_bytes!("../../tests/fixtures/images/two-pages.tiff");
+        let mut cx = TestAppContext::single();
+        let (_, cx) = window_for_test(&mut cx, |cx| root_for_test("m1", "s1", cx));
+        let entry = cx.update(|_, cx| trial::read_image("image/tiff", TIFF, &cx.svg_renderer()));
+        let (Some(Outcome::Loaded(pages)), Outcome::Loaded(one)) = (entry, picture(4, 3, cx)) else {
+            panic!("not read")
+        };
+        assert_eq!(
+            sent_tip("/repo/a.tiff", &pages),
+            "a.tiff（1 / 2 ページ。押すと大きく表示）"
+        );
+        assert_eq!(sent_tip("/repo/b.png", &one), "b.png（押すと大きく表示）");
+    }
+
+    /// 完了の条件 7 of 4rtofl/Gasho.GPUI#695, on this OS (Linux): why a HEIC is not drawn is said before it is read, so that
+    /// nothing moves as the answer comes, and one offered as a file is saved as it is pressed.
+    #[cfg(feature = "canary")]
+    #[test]
+    fn gasho_canary_says_at_once_that_it_draws_no_heic_here_and_saves_one_as_it_is_pressed() {
+        let mut cx = TestAppContext::single();
+        let (root, cx) = window_for_test(&mut cx, |cx| root_for_test("m1", "s1", cx));
+        for reading in [false, true] {
+            root.update(cx, |root, _| {
+                sending(root, true, &[("/repo/b.heic", "file")], vec![]);
+                if reading {
+                    let read = root.detail_mut().unwrap().media.want_opened("/repo/b.heic");
+                    assert!(read.is_some());
+                }
+            });
+            redraw(&root, cx);
+            assert!(cx.debug_bounds("sent-slot").is_none());
+            assert!(cx.debug_bounds("sent-file-chip").is_some() && cx.debug_bounds("sent-said").is_some());
+        }
+        root.update(cx, |root, _| {
+            root.detail_mut().unwrap().media.forget("/repo/b.heic");
+            let mut transcript = root.detail_mut().unwrap().transcript_mut();
+            for block in transcript.entries.iter_mut().flat_map(|entry| &mut entry.blocks) {
+                if let TranscriptBlock::ToolUse { sent: Some(sent), .. } = block {
+                    sent.attach = true;
+                }
+            }
+            transcript.revision += 1;
+        });
+        redraw(&root, cx);
+        assert!(cx.debug_bounds("sent-slot").is_none());
+        let chip = cx.debug_bounds("sent-file-chip").expect("the chip is drawn");
+        cx.simulate_click(chip.center(), Modifiers::none());
+        redraw(&root, cx);
+        assert!(cx.did_prompt_for_new_path(), "where to save it is asked");
+    }
+
+    /// A photo made a JPEG on its way that keeps the name of a HEIC: once it is read, it is a picture as any other, also as
+    /// it is read again, and what is said of one that is broken is not that it is a HEIC.
+    #[cfg(feature = "canary")]
+    #[test]
+    fn gasho_canary_draws_a_jpeg_named_as_a_heic() {
+        const PATH: &str = "/home/me/gasho/attachments/s1/20261210T123456-1-a.heic";
+        let mut cx = TestAppContext::single();
+        let (root, cx) = window_for_test(&mut cx, |cx| root_for_test("m1", "s1", cx));
+        let files = [(PATH, "file"), ("/repo/b.png", "image")];
+        let media = vec![("/repo/b.png", picture(4, 3, cx))];
+        root.update(cx, |root, _| {
+            sending(root, true, &files, media);
+            // The user sent it too.
+            let mut transcript = root.detail_mut().unwrap().transcript_mut();
+            transcript.entries.push(TranscriptEntry {
+                uuid: "u".into(),
+                role: TranscriptRole::User,
+                blocks: [TranscriptBlock::Text {
+                    text: format!("見て\n@{PATH}"),
+                    cards: Vec::new(),
+                }]
+                .into(),
+                ..TranscriptEntry::default()
+            });
+            transcript.revision += 1;
+        });
+        // Whether it is a picture, or its place, beside the other one; else it is a file to save.
+        let read = |entry, cx: &mut VisualTestContext| {
+            root.update(cx, |root, cx| {
+                let media = &mut root.detail_mut().unwrap().media;
+                media.forget(PATH);
+                let asked = media.want_opened(PATH).expect("to be read");
+                if let Some(entry) = entry {
+                    root.media_came(&asked, entry, cx);
+                }
+            });
+            redraw(&root, cx);
+            let (grid, said) = (cx.debug_bounds("sent-grid"), cx.debug_bounds("sent-said"));
+            assert_ne!(grid.is_some(), said.is_some());
+            let failed = root.read_with(cx, |root, _| {
+                let entry = root.detail_ref().unwrap().media.get(PATH);
+                matches!(entry, Some(Media::Done(Outcome::Failed | Outcome::Unsupported(_))))
+            });
+            let chip = cx.debug_bounds("attachment-chip").is_some();
+            assert_eq!(chip, failed || said.is_some());
+            grid.is_some()
+        };
+        assert!(!read(None, cx) && !read(Some(Outcome::Failed), cx));
+        let drawn = picture(4, 3, cx);
+        assert!(read(Some(drawn), cx) && read(None, cx) && read(Some(Outcome::Failed), cx));
+        // One sent in its place that is a HEIC.
+        assert!(!read(Some(Outcome::Unsupported("image/heic".into())), cx) && !read(None, cx));
+        assert!(read(Some(Outcome::Unsupported("image/jpeg".into())), cx));
+    }
+
+    /// 完了の条件 8 of 4rtofl/Gasho.GPUI#695.
+    #[cfg(not(feature = "canary"))]
+    #[test]
+    fn gasho_lists_a_tiff_claude_sent_as_a_file_to_save() {
+        let mut cx = TestAppContext::single();
+        let (root, cx) = window_for_test(&mut cx, |cx| root_for_test("m1", "s1", cx));
+        root.update(cx, |root, _| sending(root, true, &[("/repo/a.tiff", "file")], vec![]));
+        redraw(&root, cx);
+        assert!(cx.debug_bounds("sent-slot").is_none());
+        assert!(cx.debug_bounds("sent-file-chip").is_some());
     }
 
     // As gasho-web's `sentFilesLayout`: an image Claude offered as a file is read once the viewer shows it.

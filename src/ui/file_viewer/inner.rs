@@ -226,6 +226,8 @@ impl Root {
                 Stage::Reading,
                 Self::read_inner_image(file.clone(), path.clone(), mime, stop.clone(), cx),
             ),
+            // It is played from the parts of it a server gives, and is on none by itself.
+            (None, Ok(format)) if format.is_video() => (Stage::Said(i18n::text(NOT_SHOWN).into()), Task::ready(())),
             (None, Ok(format)) => (
                 Stage::Reading,
                 Self::read_inner_file(file.clone(), format, stop.clone(), cx),

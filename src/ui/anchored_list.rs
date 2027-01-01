@@ -191,7 +191,8 @@ impl AnchoredList {
                     .track_scroll(&self.scroll)
                     .children(self.rows)
                     .scrollbars()
-                    .handle(&self.scroll),
+                    .handle(&self.scroll)
+                    .inside_corners(RADIUS, RADIUS, 1.),
             )
             .into_any_element()
     }
@@ -392,5 +393,16 @@ mod tests {
         cx.run_until_parked();
         let last = cx.debug_bounds("row-11").expect("the last row is drawn");
         assert!(last.bottom() <= list.bottom(), "{last:?} in {list:?}");
+    }
+
+    // 4rtofl/Gasho.Epic#1907.
+    #[test]
+    fn the_thumb_stays_inside_the_round_corners_of_the_list() {
+        use super::super::scrollbar::out_at_ends;
+
+        let mut app = TestAppContext::single();
+        let (list, _, cx) = opened(&mut app, Side::Roomier, LARGE, point(px(100.), px(800.)), 320., 12);
+        let out = out_at_ends(cx, "rows", list, RADIUS);
+        assert!(out.iter().all(|out| *out < 0.01), "{out:?}px out of {list:?}");
     }
 }

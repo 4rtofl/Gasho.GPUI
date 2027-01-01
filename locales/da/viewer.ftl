@@ -28,6 +28,52 @@ viewer-reader-stopped = Kunne ikke åbne filen. Processen, der læser indholdet,
 viewer-timed-out = Kunne ikke åbne filen. Indholdet var ikke læst efter 30 sekunder, så læsningen blev stoppet.
 viewer-given-up = Læsningen af filen blev stoppet.
 
+## A 3D model
+
+viewer-model-broken = Kunne ikke åbne filen, fordi den er beskadiget.
+viewer-model-empty = Kan ikke vises, fordi filen ikke indeholder 3D-flader.
+viewer-model-too-fine = Kan ikke vises, fordi modellen er for detaljeret.
+viewer-model-too-complex = Kan ikke vises, fordi modellen er for kompleks.
+viewer-model-version = Kan ikke vise glTF { $version }-filer. Kun version 2 understøttes.
+viewer-model-needs = Kan ikke vises, fordi filen bruger { $name }, som ikke understøttes.
+viewer-model-elsewhere = Kan ikke vises, fordi en del af indholdet ligger i en anden fil.
+viewer-model-size = Dybde { $depth } × bredde { $width } × højde { $height }
+viewer-model-size-meters = Dybde { $depth } × bredde { $width } × højde { $height } m
+viewer-model-size-tip = Filen angiver hverken længdernes enhed, eller hvad der er op. De fleste 3D-printprogrammer læser dem som mm. Modellen vises med { $up } opad.
+viewer-model-size-meters-tip = Længder læses som meter, som glTF foreskriver. Nogle programmer eksporterer dem i mm uden at omregne.
+viewer-model-triangles = Trekanter: { $count }
+viewer-model-pictures-missing = Teksturer, der ikke kan læses, vises som ensfarvede flader.
+viewer-model-front = Forfra
+viewer-model-front-tip = Se forfra med hele modellen synlig
+viewer-model-top = Oppefra
+viewer-model-top-tip = Se oppefra med hele modellen synlig
+viewer-model-side = Fra siden
+viewer-model-side-tip = Se fra højre med hele modellen synlig
+viewer-model-flat-tip = Modellen er flad og kan ikke ses fra denne side
+
+viewer-font-name = { $name } ({ $english })
+viewer-font-no-name = Intet navn angivet
+viewer-font-weight = Vægt
+viewer-font-weights = { $min }–{ $max } (vist med { $shown })
+viewer-font-style = { $style } ({ $weight })
+viewer-font-maker = Lavet af
+viewer-font-makers = { $designer }, { $manufacturer }
+viewer-font-license = Licens
+viewer-font-not-said = Ikke angivet
+viewer-font-field = Skriv en prøvetekst
+viewer-font-absent = Findes ikke i denne skrifttype: { $kinds }.
+viewer-font-separator = { ", " }
+viewer-font-letters = latinske bogstaver
+viewer-font-digits = tal
+viewer-font-hiragana = hiragana
+viewer-font-kanji = kanji
+viewer-font-missing = □ står for et tegn, som skrifttypen ikke har.
+viewer-font-colored = Tegn, der er tegnet i farver eller som billeder, kan ikke vises korrekt.
+viewer-font-broken = Kunne ikke åbne filen. Den er beskadiget eller er ikke en skrifttypefil.
+viewer-font-only-images = Kan ikke vise skrifttyper, hvis tegn er billeder.
+viewer-font-too-detailed = Kan ikke vise skrifttypen, fordi dens tegn er for detaljerede.
+viewer-font-text-too-long = Kan ikke vise så lang en tekst, fordi skrifttypens tegn er detaljerede. Prøv en kortere tekst.
+
 viewer-book-broken = Kunne ikke åbne filen. Den er beskadiget eller er ikke en EPUB-fil.
 viewer-book-drm = E-bogen kan ikke åbnes, fordi den er beskyttet med DRM, som forhindrer kopiering.
 viewer-book-no-chapter = Kan ikke vise teksten, fordi kapitlets fil ikke kan læses.
@@ -80,6 +126,34 @@ viewer-mermaid-not-yet = Diagrammet kan ikke tegnes, fordi det bruger syntaks, d
 viewer-mermaid-broken = Mermaid-syntaksen er forkert. Vises som tekst.
 viewer-mermaid-broken-at = Mermaid-syntaksen er forkert på linje { $line }. Vises som tekst.
 viewer-mermaid-too-large = Filen er for stor, så indholdet vises ikke. Et Mermaid-diagram må højst fylde 1 MB.
+viewer-notebook-not-one = Dette er ikke en gyldig Jupyter Notebook. Filen vises som tekst.
+viewer-notebook-not-one-large = Dette er ikke en gyldig Jupyter Notebook. Kun filer på op til 1 MB kan vises som tekst.
+viewer-notebook-old = Denne Jupyter Notebook er i et gammelt format (nbformat 3 eller ældre), så den kan ikke vises som celler. Filen vises som tekst.
+viewer-notebook-old-large = Denne Jupyter Notebook er i et gammelt format (nbformat 3 eller ældre), så den kan ikke vises som celler. Kun filer på op til 1 MB kan vises som tekst.
+viewer-notebook-empty = Denne notebook har ingen celler.
+viewer-notebook-more-cells = { $count ->
+    [one] Notebooken er stor, så { $count } celle mere vises ikke.
+   *[other] Notebooken er stor, så { $count } celler mere vises ikke.
+}
+viewer-notebook-large-cell = Denne celle er for stor, så den vises ikke.
+viewer-notebook-more-results = { $count ->
+    [one] Der er for mange resultater, så { $count } resultat mere vises ikke.
+   *[other] Der er for mange resultater, så { $count } resultater mere vises ikke.
+}
+viewer-notebook-more-lines = { $count ->
+    [one] Teksten er for lang, så { $count } linje mere vises ikke.
+   *[other] Teksten er for lang, så { $count } linjer mere vises ikke.
+}
+viewer-notebook-html-cell = Denne celle er HTML og kan ikke vises her.
+viewer-notebook-html-cell-pictures = Denne celle er HTML, så kun billederne vises her.
+viewer-notebook-html-attachment = Denne vedhæftede fil er HTML og kan ikke vises her.
+viewer-notebook-html-attachment-pictures = Denne vedhæftede fil er HTML, så kun billederne vises her.
+viewer-notebook-html-result = Dette resultat er HTML og kan ikke vises her.
+viewer-notebook-html-result-pictures = Dette resultat er HTML, så kun billederne vises her.
+viewer-notebook-attachment-not-shown = Denne vedhæftede fil ({ $type }) kan ikke vises her.
+viewer-notebook-result-not-shown = Dette resultat ({ $type }) kan ikke vises her.
+viewer-notebook-picture-too-large = Billedet er for stort til at blive vist.
+viewer-notebook-picture-not-read = Kunne ikke vise billedet.
 viewer-frames-play = Afspil
 viewer-frames-stop = Stop
 viewer-frame-previous = Forrige billede
@@ -124,6 +198,30 @@ viewer-image-broken = Kunne ikke vise billedet. Det er måske beskadiget.
 viewer-image-too-large = Billedet er for stort, så det vises ikke.
 viewer-inner-save-timed-out = Filen var ikke gemt efter 10 minutter, så det blev stoppet.
 viewer-inner-save-stopped = Processen, der pakker filen ud, stoppede undervejs.
+viewer-video-press = { $name } (tryk for at afspille)
+viewer-full-screen = Fuld skærm
+viewer-full-screen-leave = Afslut fuld skærm
+viewer-video-broken = Videoen kan ikke afspilles. Filen er beskadiget, eller formatet understøttes ikke.
+viewer-video-no-picture = Der er ingen video i filen.
+viewer-video-codec = Videoen kan ikke afspilles. { $what }-video understøttes ikke.
+viewer-video-codec-in-webm = Videoen kan ikke afspilles. { $what }-video i en webm-fil understøttes ikke.
+viewer-video-h264-not-here = Videoen kan ikke afspilles. H.264-video kan ikke afspilles på dette OS. En anden app kan måske åbne den.
+viewer-video-h264-no-media-foundation = Videoen kan ikke afspilles. Denne Windows mangler funktionen, der afspiller H.264-video (Media Foundation).
+viewer-video-h264-refused = Videoen kan ikke afspilles. macOS kan ikke afspille dens H.264-video ({ $what }).
+viewer-video-timed-out = Videoen var ikke læst efter 30 sekunder, så læsningen blev stoppet.
+viewer-video-reader-stopped = Processen, der læser videoen, stoppede undervejs.
+viewer-video-silent = Kan ikke afspille lyden. { $why }
+viewer-video-sound-codec = Der er ingen lyd. { $what }-lyd understøttes ikke.
+viewer-video-sound-unknown = Der er ingen lyd. Lyd i dette format understøttes ikke.
+viewer-video-sound-aac = Der er ingen lyd. Denne type AAC-lyd understøttes ikke.
+viewer-video-sound-aac-channels = Der er ingen lyd. AAC-lyd med 3 eller flere kanaler understøttes ikke.
+viewer-video-sound-not-aac = Der er ingen lyd. Anden lyd end AAC understøttes ikke.
+viewer-video-sound-opus = Der er ingen lyd. Denne Opus-lyd understøttes ikke.
+viewer-video-sound-opus-channels = Der er ingen lyd. Opus-lyd med 3 eller flere kanaler understøttes ikke.
+viewer-video-sound-vorbis = Der er ingen lyd. Denne Vorbis-lyd understøttes ikke.
+viewer-video-sound-in-webm = Der er ingen lyd. Anden lyd end Opus og Vorbis understøttes ikke.
+viewer-part-whole = Gasho-serveren tillod ikke at læse filen fra midten
+viewer-part-changed = Filen blev ændret under læsningen
 viewer-pdf-broken = Kunne ikke åbne filen. Den kan ikke læses som PDF og er måske beskadiget.
 viewer-pdf-locked = Kan ikke åbnes, fordi filen er beskyttet med en adgangskode.
 viewer-pdf-unknown-lock = Denne PDF kan ikke åbnes, fordi dens kryptering ikke understøttes.

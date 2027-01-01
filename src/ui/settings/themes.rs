@@ -205,12 +205,14 @@ pub(in crate::ui) fn is_theme(entry: &PluginEntry) -> bool {
     entry.info.is_some_and(|info| info.manifest.theme.is_some()) || entry.genre.as_deref() == Some("theme")
 }
 
-/// `status`, what a theme plugin's card says of it, with where themes are picked: after what stands in the plugin's way,
-/// and before the rest, as a card shows the first alone.
-pub(in crate::ui) fn plugin_status(mut status: Vec<(String, Tone)>) -> Vec<(String, Tone)> {
+/// `status`, what the card of the theme plugin `entry` says of it, with where themes are picked: after what stands in the
+/// plugin's way, and before the rest, as a card shows the first alone. That the catalog no longer lists a theme the app
+/// has does not stand in its way.
+pub(in crate::ui) fn plugin_status(entry: &PluginEntry, mut status: Vec<(String, Tone)>) -> Vec<(String, Tone)> {
+    let unlisted = entry.catalog.is_none() && BuiltinTheme::of_id(&entry.id).is_some();
     let at = status
         .iter()
-        .position(|(_, tone)| *tone == Tone::Muted)
+        .position(|(_, tone)| *tone == Tone::Muted || unlisted && *tone == Tone::Warning)
         .unwrap_or(status.len());
     status.insert(at, (i18n::text(PLUGIN_NOTE).into(), Tone::Muted));
     status

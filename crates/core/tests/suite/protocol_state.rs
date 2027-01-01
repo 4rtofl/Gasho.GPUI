@@ -125,6 +125,10 @@ fn each_message_is_read_with_the_fields_it_needs_and_those_it_may_lack() {
     );
     reads::<HubToClient>(r#"{"type": "machine.removed", "id": "id"}"#, ["type id", "", ""]);
     reads::<HubToClient>(
+        r#"{"type": "worktree.removed", "machine": "machine"}"#,
+        ["type machine", "", ""],
+    );
+    reads::<HubToClient>(
         r#"{"type": "machine.memory", "machine": "machine", "memory": {"total": 1.5}}"#,
         ["type machine", "", ""],
     );
@@ -260,7 +264,8 @@ fn each_part_of_a_message_is_read_with_the_fields_it_needs_and_those_it_may_lack
             "worktreeNames": {"k": "worktreeNames"}, "worktreeHeadings": {"k": "worktreeHeadings"},
             "models": [{"id": "id"}], "modelsAt": 1.5, "modelCatalog": [{"value": "value"}],
             "claudeSubscriptionType": "claudeSubscriptionType", "features": ["features"], "canEnd": true,
-            "canCancelInput": true, "canTerminal": true, "canRemoveWorktree": true, "canListSkills": true,
+            "canCancelInput": true, "canTerminal": true, "canRemoveWorktree": true, "canCheckWorktrees": true,
+            "canListSkills": true,
             "canReadUsage": true, "agents": {"k": {"status": "status"}}, "canManageAccounts": true,
             "accounts": {"claude": {"accounts": [{"id": "id", "status": "status", "default": true}]}},
             "canPickAccount": true, "canPickCodexAccount": true, "canManageAntigravityAccounts": true,
@@ -589,7 +594,7 @@ fn each_part_of_a_message_is_read_with_the_fields_it_needs_and_those_it_may_lack
             "automationRuns": [{"id": "r", "name": "n", "at": 1, "event": {"kind": "manual", "at": 1}}],
             "automationId": "automationId", "scheduledId": "scheduledId", "cloneable": [{"owner": "owner",
             "name": "name"}], "githubRefs": [{"owner": "owner", "repo": "repo", "number": 7}],
-            "githubError": "gh-missing"}"#,
+            "githubError": "gh-missing", "gone": ["gone"]}"#,
         ["ok", "queued", "warning automationId scheduledId"],
     );
     reads::<GitHubRefKey>(
@@ -1642,6 +1647,14 @@ fn each_message_is_sent_with_its_fields_and_without_those_not_given() {
             pushed: None,
         },
         r#"{"type":"worktree.remove","requestId":"requestId","machine":"machine","path":"path"}"#,
+    );
+    sends(
+        &ClientToHub::WorktreeCheck {
+            request_id: "requestId".into(),
+            machine: "machine".into(),
+            paths: vec!["paths".into()],
+        },
+        r#"{"type":"worktree.check","requestId":"requestId","machine":"machine","paths":["paths"]}"#,
     );
     sends(
         &ClientToHub::SessionEnd {

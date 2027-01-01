@@ -173,7 +173,10 @@ impl Root {
             // The table in the file panel copies the cell picked in it.
             None
         } else {
-            self.picked_text(cx)
+            let files = &self.dock.read(cx).files;
+            // Shown as its text, a notebook has nothing picked that is seen.
+            let drawn = || files.view.picked_text(cx).filter(|_| !files.source);
+            self.picked_text(cx).or_else(drawn)
         };
         match picked {
             Some(text) => cx.write_to_clipboard(ClipboardItem::new_string(text)),
@@ -342,7 +345,9 @@ impl Root {
         }
         let viewing = !self.modal_open(cx) && self.viewing();
         if viewing {
-            self.close_viewed(cx);
+            if !trial::leave_full_screen(self, cx) {
+                self.close_viewed(cx);
+            }
             return true;
         }
         if self.accounts_page(cx).open {

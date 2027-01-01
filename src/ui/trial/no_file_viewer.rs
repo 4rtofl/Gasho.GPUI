@@ -5,9 +5,10 @@
 //! No file-viewer: in Gasho, and in Gasho Canary on the web, where the app can start no process to read a file with.
 
 use gasho_gpui::markdown::Block;
+use gasho_gpui::state::TranscriptBlock;
 use gpui::{
-    AnyElement, App, Context, Entity, FocusHandle, InteractiveElement, Keystroke, Pixels, ScrollHandle, SharedString,
-    Size, Window,
+    AnyElement, App, Canvas, Context, Entity, FocusHandle, InteractiveElement, Keystroke, Pixels, ScrollHandle,
+    SharedString, Size, WeakEntity, Window,
 };
 
 use super::super::dock_panel::DockView;
@@ -54,6 +55,45 @@ pub(in crate::ui) fn close_file(_: &mut Detail) {}
 pub(in crate::ui) fn show_viewed_source(_: &mut Root, _source: bool, _: &mut Context<Root>) {}
 
 pub(in crate::ui) fn back_in_file(_: &mut Detail) -> Option<FocusHandle> {
+    None
+}
+
+pub(in crate::ui) fn leave_full_screen(_: &mut Root, _: &mut Context<Root>) -> bool {
+    false
+}
+
+pub(in crate::ui) fn takes_full_screen(_: &Root, _: &App) -> bool {
+    false
+}
+
+pub(in crate::ui) fn video_has_window() -> bool {
+    false
+}
+
+/// …a video Claude sent is listed with the other files…
+pub(in crate::ui) fn read_covers(_: &mut Root, _: &mut Context<Root>) {}
+
+pub(in crate::ui) fn forget_failed_covers(_: &mut Detail) {}
+
+pub(in crate::ui) fn read_videos<'a>(_: &'a Detail, _: &'a TranscriptBlock) -> impl Iterator<Item = &'a str> {
+    std::iter::empty()
+}
+
+pub(in crate::ui) fn forget_cover(_: &mut Detail, _path: &str) {}
+
+pub(in crate::ui) fn sent_video(
+    _: &Detail,
+    _id: &str,
+    _path: &str,
+    _height: Option<f32>,
+    _scale: f32,
+    _named: impl FnOnce() -> AnyElement,
+    _: &Context<Root>,
+) -> Option<AnyElement> {
+    None
+}
+
+pub(in crate::ui) fn hold_under_videos(_: &Detail, _: Option<String>, _: &ScrollHandle) -> Option<Canvas<()>> {
     None
 }
 
@@ -132,6 +172,7 @@ impl PanelView {
         _text: Option<&SharedString>,
         _: &Stops,
         _: &ScrollHandle,
+        _: &WeakEntity<Root>,
         _: &mut Context<DockView>,
     ) {
     }
@@ -151,4 +192,10 @@ impl PanelView {
     pub(in crate::ui) fn said(&self, _path: &str) -> Option<AnyElement> {
         None
     }
+
+    pub(in crate::ui) fn picked_text(&self, _: &App) -> Option<String> {
+        None
+    }
+
+    pub(in crate::ui) fn let_go(&self, _: &mut App) {}
 }

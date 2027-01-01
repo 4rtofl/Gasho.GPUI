@@ -146,6 +146,8 @@ struct Buttons {
     before: HashMap<String, ScrollFocus>,
     /// In the order Tab reaches them, by the tile they are in ([`HEADER`] for those above the tiles).
     order: HashMap<&'static str, Vec<ScrollFocus>>,
+    /// Tiles in [`FOCUSED_TILES`] whose interactive card focus handle was mounted in the last draw.
+    cards: HashSet<&'static str>,
 }
 
 /// Where the buttons above the tiles are kept in [`Buttons::order`].
@@ -156,6 +158,15 @@ impl Buttons {
     fn redraw(&mut self) {
         self.before = std::mem::take(&mut self.focus);
         self.order.clear();
+        self.cards.clear();
+    }
+
+    fn mark_card(&mut self, tile: &'static str) {
+        self.cards.insert(tile);
+    }
+
+    fn has_card(&self, tile: &str) -> bool {
+        self.cards.contains(tile)
     }
 
     /// The focus of the button `key` in `tile`, which Tab reaches after the ones drawn before it in `tile`.
@@ -229,12 +240,13 @@ impl TileOrder {
 
     /// Whether one of the home's controls has the focus: its button putting the tiles back, a tile or its handle.
     pub(super) fn focused(&self, window: &Window) -> bool {
+        let buttons = self.buttons.borrow();
         self.reset.handle.is_focused(window)
             || self
                 .focus
                 .values()
-                .chain(self.cards.values())
-                .chain(self.buttons.borrow().focus.values())
+                .chain(self.cards.iter().filter(|(id, _)| buttons.has_card(id)).map(|(_, f)| f))
+                .chain(buttons.focus.values())
                 .any(|focus| focus.handle.is_focused(window))
     }
 }
@@ -494,6 +506,7 @@ fn render_home(
     let reduced = anim::motion_reduced(cx);
     let keyed = kept.keyed(window, cx);
     let trend_card = |id: &'static str, label: &str, icon, format, trend: TrendTile| {
+        buttons.borrow_mut().mark_card(id);
         stat_card(
             StatCard {
                 id,
@@ -607,6 +620,7 @@ fn render_home(
         tipped_tile(("calendar-days", HEATMAP_TITLE), heatmap_tip)
             .debug_selector(|| format!("home-titled-{}", i18n::text(HEATMAP_TITLE)))
             .child(render_heatmap(state.heatmap, |days, end| {
+                buttons.borrow_mut().mark_card(HEATMAP);
                 activity_heatmap(days, end, kept.cards[HEATMAP].clone(), reduced)
             }))
             .into_any_element(),
@@ -1185,7 +1199,7 @@ impl Root {
                 buttons
                     .of(id)
                     .iter()
-                    .chain(tiles.cards.get(id))
+                    .chain(tiles.cards.get(id).filter(|_| buttons.has_card(id)))
                     .chain([&tiles.focus[id]])
             }))
             .cloned()
@@ -1196,14 +1210,92 @@ impl Root {
         } else {
             stops[0].clone()
         };
+        let items = super::trial::item_tile_stops(self, cx);
+        let enter_notices = |this: &Self, back: bool, window: &mut Window, cx: &mut App| -> bool {
+            if !super::trial::has_plugin_notices(this) {
+                return false;
+            }
+            let prev = window.focused(cx);
+            window.focus(&this.focus, cx);
+            if tab_stops::round_until(back, window, cx, |window, cx| {
+                super::trial::plugin_notice_focused(this, window, cx)
+            }) {
+                focus_ring::moved_by_key(window, cx);
+                return true;
+            }
+            if let Some(prev) = prev {
+                window.focus(&prev, cx);
+            }
+            false
+        };
+        let has_banner = self.notice.is_some()
+            || matches!(
+                &self.screen,
+                Screen::Connected(live)
+                    if live.protocol.is_some()
+                        || live.list_unread
+                        || super::just_chat::stopped(live).is_some()
+            );
+        let enter_banner = |this: &Self, back: bool, window: &mut Window, cx: &mut App| -> bool {
+            if !has_banner {
+                return false;
+            }
+            let prev = window.focused(cx);
+            window.focus(&this.focus, cx);
+            if tab_stops::round_until(back, window, cx, |window, _| this.banner_focused(window)) {
+                focus_ring::moved_by_key(window, cx);
+                return true;
+            }
+            if let Some(prev) = prev {
+                window.focus(&prev, cx);
+            }
+            false
+        };
+
+        if super::trial::plugin_notice_focused(self, window, cx) {
+            tab_stops::step(m.shift, window, cx);
+            if !super::trial::plugin_notice_focused(self, window, cx) {
+                if m.shift {
+                    self.tab_to_home_stop(&edge, true, window, cx);
+                } else if let Some(item) = items.first() {
+                    window.focus(item, cx);
+                } else if !enter_banner(self, false, window, cx) && !stack.focus_first(window, cx) {
+                    self.tab_to_home_stop(&edge, false, window, cx);
+                }
+            }
+            focus_ring::moved_by_key(window, cx);
+            return true;
+        }
+        if self.banner_focused(window) {
+            tab_stops::step(m.shift, window, cx);
+            if !self.banner_focused(window) {
+                if m.shift {
+                    if let Some(item) = items.last() {
+                        window.focus(item, cx);
+                    } else if !enter_notices(self, true, window, cx) {
+                        self.tab_to_home_stop(&edge, true, window, cx);
+                    }
+                } else if !stack.focus_first(window, cx) {
+                    self.tab_to_home_stop(&edge, false, window, cx);
+                }
+            }
+            focus_ring::moved_by_key(window, cx);
+            return true;
+        }
+
         // The sidebar's items come before the home's own, where they are tiles the keys come to: Tab goes from the last
         // of them on to the home, and past the home's last tile, or back from its first control, round to them.
-        let items = super::trial::item_tile_stops(self, cx);
         let on_item = items.iter().position(|focus| focus.is_focused(window));
         if let Some(at) = on_item {
             let next = if m.shift { at.checked_sub(1) } else { Some(at + 1) };
             if let Some(focus) = next.and_then(|i| items.get(i)) {
                 window.focus(focus, cx);
+                return true;
+            }
+            if m.shift && enter_notices(self, true, window, cx) {
+                return true;
+            }
+            if !m.shift && enter_banner(self, false, window, cx) {
                 return true;
             }
         }
@@ -1217,9 +1309,16 @@ impl Root {
             // the tiles.
             tab_stops::step(m.shift, window, cx);
             if !in_stack.contains_focused(window, cx) {
-                match round.filter(|_| m.shift) {
-                    Some(item) => window.focus(item, cx),
-                    None => self.tab_to_home_stop(&edge, m.shift, window, cx),
+                if m.shift {
+                    if !enter_banner(self, true, window, cx) {
+                        match round {
+                            Some(item) => window.focus(item, cx),
+                            None if enter_notices(self, true, window, cx) => {}
+                            None => self.tab_to_home_stop(&edge, m.shift, window, cx),
+                        }
+                    }
+                } else {
+                    self.tab_to_home_stop(&edge, m.shift, window, cx);
                 }
             }
             focus_ring::moved_by_key(window, cx);
@@ -1235,8 +1334,14 @@ impl Root {
             window.focus(&self.focus, cx);
             left_tiles = true;
         }
+        if left_tiles && !m.shift && enter_notices(self, false, window, cx) {
+            return true;
+        }
         if let Some(item) = round.filter(|_| !m.shift) {
             window.focus(item, cx);
+            return true;
+        }
+        if !m.shift && enter_banner(self, false, window, cx) {
             return true;
         }
 
@@ -1248,8 +1353,12 @@ impl Root {
             left_tiles && stack.focus_last(window, cx)
         };
         if !entered {
+            if m.shift && left_tiles && enter_banner(self, true, window, cx) {
+                return true;
+            }
             match round.filter(|_| left_tiles) {
                 Some(item) => window.focus(item, cx),
+                None if m.shift && left_tiles && enter_notices(self, true, window, cx) => {}
                 None => self.tab_to_home_stop(&edge, m.shift, window, cx),
             }
         }
@@ -1745,11 +1854,13 @@ fn render_operations(rows: Vec<OperationLine>, buttons: &RefCell<Buttons>, cx: &
             .child(i18n::text("home-operations-none"))
             .into_any_element();
     }
-    // An operation's row: its icon, its words and what is under them; one that opens its session when pressed. A call
-    // in an open row is a little tighter, its words wrapped rather than cut, for what came of it is at their end.
+    // An operation's row: its icon, its words and what is under them; one that opens its session when pressed. Its words
+    // are wrapped, where gasho-web cuts them: what it was done to is at their end, and a phone has no
+    // tooltip to tell it. A call in an open row is a little tighter.
     let line = |id: SharedString, name: &'static str, text: String, under: String, call: bool| {
         div()
-            .id(id)
+            .id(id.clone())
+            .debug_selector(move || id.to_string())
             .flex()
             .items_start()
             .gap(px(10.))
@@ -1761,14 +1872,8 @@ fn render_operations(rows: Vec<OperationLine>, buttons: &RefCell<Buttons>, cx: &
                 div()
                     .flex_1()
                     .min_w_0()
-                    .child(
-                        div()
-                            .when(!call, |b| b.truncate())
-                            .tw_text_sm()
-                            .text_color(FOREGROUND())
-                            .child(text),
-                    )
-                    .child(div().truncate().tw_text_xs().text_color(MUTED_ON_GRAY()).child(under)),
+                    .child(div().tw_text_sm().text_color(FOREGROUND()).child(text))
+                    .child(div().tw_text_xs().text_color(MUTED_ON_GRAY()).child(under)),
             )
     };
     let opening = |row: gpui::Stateful<gpui::Div>, key: String, opens: Option<SessionPlace>| match opens {
@@ -3054,6 +3159,48 @@ mod home_window_tests {
         near(after.left() - long.right(), 8.);
         near(after.size.width, f32::from(time.size.width));
         assert!(after.right() <= read.left(), "{after:?}, then {read:?}");
+    }
+
+    // 4rtofl/Gasho.Epic#2016: what was done to folders whose paths start alike is told apart, on a phone too, where
+    // nothing is under a pointer. Pressed, such a row opens nothing.
+    #[test]
+    fn a_latest_operation_is_told_in_full_however_narrow_its_tile_is() {
+        let removed = ["feat-12-cart", "fix-15-login", "feat-20-search"]
+            .map(|branch| format!("GitHub Implement：worktree を削除：/home/t/work/shop-worktrees/acme/{branch}"));
+        for width in [1500., 390.] {
+            let written = std::sync::Arc::new(Written::default());
+            let mut app = TestAppContext::build_with_text_system(gpui::TestDispatcher::new(0), None, written.clone());
+            let (root, cx) = home(&mut app, true);
+            cx.simulate_resize(size(px(width), px(4000.)));
+            root.update(cx, |root, cx| {
+                let Screen::Connected(live) = &mut root.screen else {
+                    panic!("expected connected screen");
+                };
+                live.machines.operations = (removed.iter())
+                    .map(|summary| MachineHookEvent {
+                        machine: "m1".into(),
+                        event: "Gasho:plugin.call".into(),
+                        at: now() - 60_000.,
+                        summary: Some(summary.clone()),
+                        ..Default::default()
+                    })
+                    .collect();
+                cx.notify();
+            });
+            cx.run_until_parked();
+            for text in &removed {
+                assert!(written.drew(text), "{text} is listed, {width} wide");
+                assert!(!written.cut(text), "{text} is cut, {width} wide");
+            }
+            let tile = cx.debug_bounds("home-tile-operations").expect("the tile is drawn");
+            for row in ["operation-0", "operation-1", "operation-2"] {
+                let row = cx.debug_bounds(row).expect("the operation is drawn");
+                assert!(
+                    row.left() >= tile.left() && row.right() <= tile.right() && row.bottom() <= tile.bottom(),
+                    "{row:?} in {tile:?}"
+                );
+            }
+        }
     }
 
     // The operations of screens are senju's, Gasho Canary's.

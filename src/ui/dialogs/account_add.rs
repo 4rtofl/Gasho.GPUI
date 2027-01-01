@@ -24,7 +24,7 @@ use super::super::icons::icon;
 use super::super::input::{InputEvent, Placeholder, TextInput};
 use super::super::stepper::{self, Step, StepState};
 use super::super::theme::*;
-use super::{Control, Dialog, DialogFocus, Root, Screen, Stop, lost, pressable_button, primary, secondary};
+use super::{Control, Dialog, DialogFocus, Root, Screen, Stop, lost, pressable_button, primary, secondary, sent_field};
 
 /// How long the answers are waited for (gasho-web's `LOGIN_START_WAIT_MS`, `LOGIN_CODE_WAIT_MS`, `ACCOUNT_WAIT_MS`).
 const START_WAIT: Duration = Duration::from_secs(25);
@@ -49,7 +49,7 @@ pub enum AddField {
 impl AddField {
     pub(in crate::ui) const ALL: [Self; 6] = [Self::Code, Self::Name, Self::Url, Self::Model, Self::Tokens, Self::Key];
     /// An API connection's form, in the order Tab goes through it.
-    const API: [Self; 5] = [Self::Name, Self::Url, Self::Model, Self::Tokens, Self::Key];
+    pub(super) const API: [Self; 5] = [Self::Name, Self::Url, Self::Model, Self::Tokens, Self::Key];
 }
 
 /// The fields of the dialog, by [`AddField`]: the accounts' ([`super::super::accounts::AccountsView`]), which the dialog
@@ -321,7 +321,7 @@ impl AccountAdd {
             stops.push(control(Control::Confirm, true));
             return stops;
         }
-        let fields = self.fields().iter().map(|&field| (Stop::AccountAdd(field), true));
+        let fields = self.fields().iter().map(|&field| (Stop::AccountAdd(field), free));
         if self.api() {
             stops.extend(fields);
             stops.push(control(Control::AccountKeyShown, true));
@@ -826,8 +826,8 @@ fn render_api(d: &AccountAdd, inputs: &AddFields, online: bool, focus: &DialogFo
         .flex()
         .flex_col()
         .gap_3()
-        .child(field(i18n::text("common-name"), None, inputs.name.clone()))
-        .child(field("URL", None, inputs.url.clone()))
+        .child(field(i18n::text("common-name"), None, sent_field(&inputs.name, busy)))
+        .child(field("URL", None, sent_field(&inputs.url, busy)))
         .child(
             div()
                 .flex()
@@ -835,18 +835,18 @@ fn render_api(d: &AccountAdd, inputs: &AddFields, online: bool, focus: &DialogFo
                 .child(div().flex_1().min_w_0().child(field(
                     i18n::text("accounts-api-model"),
                     None,
-                    inputs.model.clone(),
+                    sent_field(&inputs.model, busy),
                 )))
                 .child(div().w(px(128.)).flex_none().child(field(
                     i18n::text("accounts-api-context"),
                     None,
-                    inputs.tokens.clone(),
+                    sent_field(&inputs.tokens, busy),
                 ))),
         )
         .child(field(
             i18n::text("accounts-api-key"),
             Some(i18n::text("accounts-api-key-note").into()),
-            div().relative().child(inputs.key.clone()).child(eye),
+            div().relative().child(sent_field(&inputs.key, busy)).child(eye),
         ))
         .when_some(d.api_error.clone(), |b, error| {
             b.child(div().tw_text_xs().text_color(rgb(RED_400)).child(error))
@@ -930,14 +930,14 @@ impl Root {
         }
     }
 
-    /// The fields the dialog shows, while nothing is open over it.
+    /// The fields the dialog shows, while nothing is open over it and the form is not being sent.
     pub(in crate::ui) fn account_add_fields<'a>(
         &self,
         cx: &'a App,
     ) -> impl Iterator<Item = &'a Entity<TextInput>> + use<'a> {
         let open = match &self.screen {
             Screen::Connected(live) if !self.palette_open(cx) => match live.dialog(cx) {
-                Some(Dialog::AccountAdd(d, fields)) => Some((d.fields(), fields)),
+                Some(Dialog::AccountAdd(d, fields)) if !d.busy() => Some((d.fields(), fields)),
                 _ => None,
             },
             _ => None,

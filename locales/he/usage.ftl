@@ -73,11 +73,6 @@ usage-memory-of = הזיכרון של { $machine }
 usage-context-tokens = { $used } מתוך { $size } טוקנים
 # Where the values above are from: { $when } is how long ago, such as time-minutes-ago.
 usage-from-reply = נכון לתשובה האחרונה ({ $when })
-usage-from-claude = נקרא מ-Claude.ai ({ $when })
-usage-from-agy = נקרא מ-agy usage ({ $when })
-usage-from-codex = התקבל מ-Codex ({ $when })
-# { $plan }: the plan's name, such as Plus.
-usage-from-codex-plan = התקבל מ-Codex, מסלול { $plan } ({ $when })
 usage-offline = שרת העבודה לא מחובר. מוצגים הערכים האחרונים שהתקבלו.
 usage-reading = קורא את מגבלות השימוש…
 usage-reading-models = קורא את המגבלה השבועית של כל מודל…

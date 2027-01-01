@@ -27,6 +27,7 @@ tabs-background = { $count ->
 tabs-order-not-saved = Kunde inte spara flikarnas ordning. { $error }
 tabs-not-pinned = Kunde inte fästa fliken.
 tabs-not-unpinned = Kunde inte lossa fliken.
+tabs-reaction = Reaction
 
 ## The past conversations, under the button before the tabs
 

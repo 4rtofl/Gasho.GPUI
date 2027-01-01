@@ -48,6 +48,7 @@ use super::anim::{
 };
 use super::conversation_pick::{Kind, TextPicks};
 use super::detail::{BoxView, COLUMN, FADE, RISE, SlashView, offline_over_box, render_markdown};
+use super::dialogs::sent_field;
 use super::focus_ring::{FocusRingExt, Ringed, watch_pointer};
 use super::fonts::mono_text;
 use super::icons::icon;
@@ -92,11 +93,20 @@ pub fn render(
 ) -> impl IntoElement + use<> {
     detail.card_picks.forget_drawn();
     let message = input.clone();
-    // The pages have their own way to the latest (the pill over the ticks).
     let pages = view.page_query.as_ref().and_then(|_| live.composer_pages());
-    let near_end = detail.near_end() || pages.is_some();
     // Not over the message box while the latest turn shows it.
     let paged = view.page_query.is_some() && live.shown_turns().is_some();
+    // The pages have their own way to the latest (the pill over the ticks): theirs is to the end of the page's reply.
+    let (away, go): (bool, fn(&mut Root, &mut Context<Root>)) = if paged {
+        (detail.paging.reply_end.is_far(), Root::scroll_to_reply_end)
+    } else {
+        (!detail.near_end(), Root::scroll_to_latest)
+    };
+    let up = if paged && live.before_latest_page() {
+        session_pages::PILL_ROOM + session_pages::PILL_GAP
+    } else {
+        12.
+    };
     // Just Chat's box is gasho-web's MessageInput.
     let chat = live
         .open_session()
@@ -225,7 +235,9 @@ pub fn render(
             .children(prompt::column())
             .child(detail.over.stop(BOX_PLACE, cx).mark(BOX_PLACE.into()))
             .child(to_latest(
-                !near_end && !prompt::fills(),
+                away && !prompt::fills(),
+                up,
+                go,
                 &detail.over.stop("to-latest", cx),
                 cx,
             ))
@@ -256,8 +268,15 @@ fn render_note(note: String) -> impl IntoElement {
 /// The way to the latest message (最新の発言へ), over the message box while the conversation is not scrolled to its
 /// end: it comes in growing from 80% and rising 6px, and goes so (`transcript.tsx`). gpui scales no div: the button and
 /// its arrow grow about their middle. Drawn while it is hidden as well, for it to come in from there: it takes no
-/// pointer then.
-fn to_latest(shown: bool, stop: &Stop, cx: &Context<Root>) -> impl IntoElement + use<> {
+/// pointer then. A press does `go`: on a page, it goes to the end of its reply ([`Root::scroll_to_reply_end`]). It is
+/// `up` over the box, in px.
+fn to_latest(
+    shown: bool,
+    up: f32,
+    go: fn(&mut Root, &mut Context<Root>),
+    stop: &Stop,
+    cx: &Context<Root>,
+) -> impl IntoElement + use<> {
     let risen = if shown { 1. } else { 0. };
     let arrow =
         icon("arrow-down", 20., NEUTRAL_100()).with_transition("to-latest-arrow", risen, RISE, |arrow, risen| {
@@ -283,7 +302,7 @@ fn to_latest(shown: bool, stop: &Stop, cx: &Context<Root>) -> impl IntoElement +
         .when(shown, |b| b.cursor_pointer())
         .child(arrow);
     let button = stop
-        .button(button, shown.then(|| act(cx, |this, _, cx| this.scroll_to_latest(cx))))
+        .button(button, shown.then(|| act(cx, move |this, _, cx| go(this, cx))))
         .button_outline()
         .with_transition("to-latest-rise", risen, RISE, |button, risen| {
             let (scale, below) = to_latest_risen(risen);
@@ -294,7 +313,7 @@ fn to_latest(shown: bool, stop: &Stop, cx: &Context<Root>) -> impl IntoElement +
         .bottom_full()
         .left_0()
         .right_0()
-        .mb_3()
+        .mb(px(up))
         .flex()
         .justify_center()
         .child(
@@ -1521,7 +1540,7 @@ fn render_question(
                     .focus_ring(Some(&focus))
                     .ring_color(overlay(0x4d)),
             )
-            .child(div().flex_1().min_w_0().max_h(px(160.)).child(field))
+            .child(sent_field(&field, held).flex_1().min_w_0().max_h(px(160.)))
     });
     // `preview`: of the option chosen of a question that takes one.
     let preview = (!multi).then(|| draft.picked(q)).and_then(|picked| match picked {
@@ -1724,7 +1743,7 @@ fn render_screen(
             .px_3()
             .pt(px(10.))
             .pb(px(10.))
-            .children(field)
+            .children(field.map(|field| sent_field(&field, held)))
             .child(
                 div()
                     .flex()
@@ -1872,7 +1891,8 @@ fn render_plan(
                 .bg(well(0x33))
                 .child(plan)
                 .scrollbars()
-                .handle(&plan_scroll),
+                .handle(&plan_scroll)
+                .inside_corners(RADIUS_LG, RADIUS_LG, 1.),
         )
         .map(|b| {
             if revising {
@@ -1884,7 +1904,7 @@ fn render_plan(
                         .px_3()
                         .pt(px(10.))
                         .pb(px(10.))
-                        .children(feedback)
+                        .children(feedback.map(|field| sent_field(&field, held)))
                         .child(
                             div()
                                 .flex()
@@ -5283,5 +5303,7 @@ mod handoff_tests;
 mod panel_tests;
 #[cfg(all(test, target_os = "linux"))]
 mod press_tests;
+#[cfg(all(test, target_os = "linux"))]
+mod reply_end_tests;
 #[cfg(all(test, target_os = "linux"))]
 mod view_tests;

@@ -28,6 +28,52 @@ viewer-reader-stopped = Nu s-a putut deschide fișierul. Procesul care citește 
 viewer-timed-out = Nu s-a putut deschide fișierul. Conținutul nu a fost citit nici după 30 de secunde, așa că citirea a fost oprită.
 viewer-given-up = Citirea fișierului a fost oprită.
 
+## A 3D model
+
+viewer-model-broken = Nu s-a putut deschide fișierul, pentru că este deteriorat.
+viewer-model-empty = Nu se poate afișa, pentru că fișierul nu conține suprafețe 3D.
+viewer-model-too-fine = Nu se poate afișa, pentru că modelul este prea detaliat.
+viewer-model-too-complex = Nu se poate afișa, pentru că modelul este prea complex.
+viewer-model-version = Fișierele glTF { $version } nu pot fi afișate. Este acceptată doar versiunea 2.
+viewer-model-needs = Nu se poate afișa, pentru că fișierul folosește { $name }, care nu este acceptat.
+viewer-model-elsewhere = Nu se poate afișa, pentru că o parte din conținut se află în alt fișier.
+viewer-model-size = Adâncime { $depth } × lățime { $width } × înălțime { $height }
+viewer-model-size-meters = Adâncime { $depth } × lățime { $width } × înălțime { $height } m
+viewer-model-size-tip = Fișierul nu precizează unitatea lungimilor și nici care parte este în sus. Majoritatea programelor de imprimare 3D le citesc în mm. Modelul este afișat cu { $up } în sus.
+viewer-model-size-meters-tip = Lungimile sunt citite în metri, așa cum prevede glTF. Unele programe le exportă în mm fără să le convertească.
+viewer-model-triangles = Triunghiuri: { $count }
+viewer-model-pictures-missing = Texturile care nu pot fi citite sunt afișate în culori simple.
+viewer-model-front = Față
+viewer-model-front-tip = Vedere din față, cu tot modelul vizibil
+viewer-model-top = Sus
+viewer-model-top-tip = Vedere de sus, cu tot modelul vizibil
+viewer-model-side = Lateral
+viewer-model-side-tip = Vedere din dreapta, cu tot modelul vizibil
+viewer-model-flat-tip = Modelul este plat și nu se vede din această parte
+
+viewer-font-name = { $name } ({ $english })
+viewer-font-no-name = Nume nespecificat
+viewer-font-weight = Grosime
+viewer-font-weights = { $min }–{ $max } (afișat cu { $shown })
+viewer-font-style = { $style } ({ $weight })
+viewer-font-maker = Creat de
+viewer-font-makers = { $designer }, { $manufacturer }
+viewer-font-license = Licență
+viewer-font-not-said = Nespecificat
+viewer-font-field = Scrieți un text de probă
+viewer-font-absent = Nu există în acest font: { $kinds }.
+viewer-font-separator = { ", " }
+viewer-font-letters = litere latine
+viewer-font-digits = cifre
+viewer-font-hiragana = hiragana
+viewer-font-kanji = kanji
+viewer-font-missing = □ marchează un caracter care lipsește din acest font.
+viewer-font-colored = Caracterele desenate în culori sau ca imagini nu pot fi afișate corect.
+viewer-font-broken = Nu s-a putut deschide fișierul. Este deteriorat sau nu este un fișier de font.
+viewer-font-only-images = Fonturile ale căror caractere sunt imagini nu pot fi afișate.
+viewer-font-too-detailed = Fontul nu poate fi afișat, pentru că are caractere prea detaliate.
+viewer-font-text-too-long = Un text atât de lung nu poate fi afișat, pentru că fontul are caractere detaliate. Încercați un text mai scurt.
+
 viewer-book-broken = Nu s-a putut deschide fișierul. Este deteriorat sau nu este un fișier EPUB.
 viewer-book-drm = Această carte electronică nu se poate deschide, pentru că este protejată prin DRM, care împiedică copierea.
 viewer-book-no-chapter = Textul nu poate fi afișat, pentru că fișierul acestui capitol nu poate fi citit.
@@ -80,6 +126,37 @@ viewer-mermaid-not-yet = Diagrama nu poate fi desenată, pentru că folosește o
 viewer-mermaid-broken = Sintaxa Mermaid e greșită. Diagrama este afișată ca text.
 viewer-mermaid-broken-at = Sintaxa Mermaid e greșită la linia { $line }. Diagrama este afișată ca text.
 viewer-mermaid-too-large = Fișierul este prea mare, așa că nu i se afișează conținutul. O diagramă Mermaid poate avea cel mult 1 MB.
+viewer-notebook-not-one = Acesta nu este un Jupyter Notebook valid. Fișierul este afișat ca text.
+viewer-notebook-not-one-large = Acesta nu este un Jupyter Notebook valid. Doar fișierele de până la 1 MB pot fi afișate ca text.
+viewer-notebook-old = Acest Jupyter Notebook este într-un format vechi (nbformat 3 sau anterior), deci nu poate fi afișat pe celule. Fișierul este afișat ca text.
+viewer-notebook-old-large = Acest Jupyter Notebook este într-un format vechi (nbformat 3 sau anterior), deci nu poate fi afișat pe celule. Doar fișierele de până la 1 MB pot fi afișate ca text.
+viewer-notebook-empty = Acest notebook nu are celule.
+viewer-notebook-more-cells = { $count ->
+    [one] Notebookul este mare, așa că încă { $count } celulă nu este afișată.
+    [few] Notebookul este mare, așa că încă { $count } celule nu sunt afișate.
+   *[other] Notebookul este mare, așa că încă { $count } de celule nu sunt afișate.
+}
+viewer-notebook-large-cell = Această celulă este prea mare, deci nu este afișată.
+viewer-notebook-more-results = { $count ->
+    [one] Sunt prea multe rezultate, așa că încă { $count } rezultat nu este afișat.
+    [few] Sunt prea multe rezultate, așa că încă { $count } rezultate nu sunt afișate.
+   *[other] Sunt prea multe rezultate, așa că încă { $count } de rezultate nu sunt afișate.
+}
+viewer-notebook-more-lines = { $count ->
+    [one] Textul este prea lung, așa că încă { $count } linie nu este afișată.
+    [few] Textul este prea lung, așa că încă { $count } linii nu sunt afișate.
+   *[other] Textul este prea lung, așa că încă { $count } de linii nu sunt afișate.
+}
+viewer-notebook-html-cell = Această celulă este HTML, deci conținutul nu poate fi afișat aici.
+viewer-notebook-html-cell-pictures = Această celulă este HTML, așa că aici sunt afișate doar imaginile.
+viewer-notebook-html-attachment = Acest atașament este HTML, deci conținutul nu poate fi afișat aici.
+viewer-notebook-html-attachment-pictures = Acest atașament este HTML, așa că aici sunt afișate doar imaginile.
+viewer-notebook-html-result = Acest rezultat este HTML, deci conținutul nu poate fi afișat aici.
+viewer-notebook-html-result-pictures = Acest rezultat este HTML, așa că aici sunt afișate doar imaginile.
+viewer-notebook-attachment-not-shown = Acest atașament ({ $type }) nu poate fi afișat aici.
+viewer-notebook-result-not-shown = Acest rezultat ({ $type }) nu poate fi afișat aici.
+viewer-notebook-picture-too-large = Imaginea este prea mare pentru a fi afișată.
+viewer-notebook-picture-not-read = Nu s-a putut afișa imaginea.
 viewer-frames-play = Redă
 viewer-frames-stop = Oprește
 viewer-frame-previous = Cadrul anterior
@@ -124,6 +201,30 @@ viewer-image-broken = Imaginea nu a putut fi afișată. Poate fi deteriorată.
 viewer-image-too-large = Imaginea este prea mare, așa că nu este afișată.
 viewer-inner-save-timed-out = Salvarea nu s-a terminat nici după 10 minute, așa că a fost oprită.
 viewer-inner-save-stopped = Procesul care extrage fișierul s-a oprit pe parcurs.
+viewer-video-press = { $name } (apăsați pentru redare)
+viewer-full-screen = Ecran complet
+viewer-full-screen-leave = Ieși din ecranul complet
+viewer-video-broken = Acest videoclip nu poate fi redat. Fișierul este deteriorat sau formatul nu este acceptat.
+viewer-video-no-picture = Acest fișier nu conține imagini video.
+viewer-video-codec = Acest videoclip nu poate fi redat. Formatul video { $what } nu este acceptat.
+viewer-video-codec-in-webm = Acest videoclip nu poate fi redat. Formatul video { $what } într-un fișier webm nu este acceptat.
+viewer-video-h264-not-here = Acest videoclip nu poate fi redat. Pe acest sistem de operare nu se poate reda video H.264. Este posibil ca altă aplicație să îl poată deschide.
+viewer-video-h264-no-media-foundation = Acest videoclip nu poate fi redat. Acestui Windows îi lipsește funcția care redă video H.264 (Media Foundation).
+viewer-video-h264-refused = Acest videoclip nu poate fi redat. macOS nu poate reda imaginile video H.264 din fișier ({ $what }).
+viewer-video-timed-out = Videoclipul nu a fost citit nici după 30 de secunde, așa că citirea a fost oprită.
+viewer-video-reader-stopped = Procesul care citește videoclipul s-a oprit la jumătate.
+viewer-video-silent = Sunetul nu poate fi redat. { $why }
+viewer-video-sound-codec = Fără sunet. Sunetul { $what } nu este acceptat.
+viewer-video-sound-unknown = Fără sunet. Sunetul în acest format nu este acceptat.
+viewer-video-sound-aac = Fără sunet. Acest tip de sunet AAC nu este acceptat.
+viewer-video-sound-aac-channels = Fără sunet. Sunetul AAC cu 3 sau mai multe canale nu este acceptat.
+viewer-video-sound-not-aac = Fără sunet. Este acceptat doar sunetul AAC.
+viewer-video-sound-opus = Fără sunet. Acest sunet Opus nu este acceptat.
+viewer-video-sound-opus-channels = Fără sunet. Sunetul Opus cu 3 sau mai multe canale nu este acceptat.
+viewer-video-sound-vorbis = Fără sunet. Acest sunet Vorbis nu este acceptat.
+viewer-video-sound-in-webm = Fără sunet. Este acceptat doar sunetul Opus și Vorbis.
+viewer-part-whole = Serverul Gasho nu a permis citirea fișierului de la mijloc
+viewer-part-changed = Fișierul s-a schimbat în timpul citirii
 viewer-pdf-broken = Nu s-a putut deschide fișierul. Nu poate fi citit ca PDF și poate fi deteriorat.
 viewer-pdf-locked = Nu se poate deschide, pentru că este protejat cu parolă.
 viewer-pdf-unknown-lock = Acest PDF nu se poate deschide, pentru că modul lui de criptare nu este acceptat.

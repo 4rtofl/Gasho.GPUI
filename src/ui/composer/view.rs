@@ -233,7 +233,7 @@ impl Root {
 
     /// The room of the conversation of the session's screen, or that of a Reaction itself, and the message box.
     fn conversation_and_box(&self, live: &Live, detail: &Detail, window: &Window, cx: &Context<Self>) -> AnyElement {
-        let wide = super::super::touch::room(window).width >= gpui::px(super::super::reply_card::WIDE);
+        let wide = self.laid_out_in(window).width >= gpui::px(super::super::reply_card::WIDE);
         let reaction = live.route == Route::Automations;
         // The lists show while the box has the focus: a click elsewhere puts them away until it is back.
         let typing = !detail.left_box && self.focus(INPUT, cx).is_focused(window);

@@ -229,6 +229,101 @@ fn answers_the_part_asked_for_of_a_sound_and_that_a_broken_one_is_refused() {
     }
 }
 
+/// The app, started to read `video` as the app that shows it does, a message at a time (`video/messages.rs`).
+struct Player {
+    app: Child,
+    video: &'static [u8],
+}
+
+impl Player {
+    fn start(video: &'static [u8]) -> Self {
+        let app = Command::new(env!("CARGO_BIN_EXE_gasho-gpui"))
+            .args(["--read-file", "video", GIB, &video.len().to_string()])
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .spawn()
+            .unwrap();
+        Self { app, video }
+    }
+
+    fn ask(&mut self, message: &Value, bytes: &[u8]) {
+        let json = message.to_string();
+        let mut input = self.app.stdin.as_ref().unwrap();
+        for length in [json.len(), bytes.len()] {
+            input.write_all(&(length as u32).to_be_bytes()).unwrap();
+        }
+        input.write_all(json.as_bytes()).unwrap();
+        input.write_all(bytes).unwrap();
+    }
+
+    /// Its next answer and the bytes that go with it, once it has those of the file it asks for before.
+    fn answer(&mut self) -> (Value, Vec<u8>) {
+        loop {
+            let output = self.app.stdout.as_mut().unwrap();
+            let [json, bytes] = [(); 2].map(|()| {
+                let mut length = [0; 4];
+                output.read_exact(&mut length).unwrap();
+                vec![0; u32::from_be_bytes(length) as usize]
+            });
+            let [json, bytes] = [json, bytes].map(|mut part| {
+                output.read_exact(&mut part).unwrap();
+                part
+            });
+            let answer: Value = serde_json::from_slice(&json).unwrap();
+            let Some(asked) = answer.get("read") else {
+                return (answer, bytes);
+            };
+            let [from, length] = ["from", "length"].map(|key| asked[key].as_u64().unwrap() as usize);
+            let part = &self.video[from..from + length];
+            self.ask(&json!("bytes"), part);
+        }
+    }
+
+    /// The Viewer closes: it ends by itself.
+    fn close(mut self) {
+        drop(self.app.stdin.take());
+        assert!(self.app.wait().unwrap().success());
+    }
+}
+
+// Conditions 1, 2 and 6 of 4rtofl/Gasho.GPUI#742; what is read is tried in `src/ui/file_viewer/video/tests.rs`.
+#[test]
+fn answers_the_pictures_and_the_sound_asked_for_of_a_video_and_that_a_broken_one_is_refused() {
+    let webm = include_bytes!("fixtures/video/opus.webm");
+    for video in [&webm[..], include_bytes!("fixtures/video/colors.mp4")] {
+        let mut player = Player::start(video);
+        let (facts, _) = player.answer();
+        // Where nothing decodes H.264, which is then said.
+        if video.len() != webm.len() && !cfg!(target_os = "macos") && facts.get("refused").is_some() {
+            assert!(facts["refused"]["id"].as_str().unwrap().contains("h264"), "{facts}");
+            player.close();
+            continue;
+        }
+        assert_eq!(facts["facts"]["rate"], 48_000, "{facts}");
+        for (go_to, at) in [(json!(1.5), 1.5), (json!(null), 1.6)] {
+            player.ask(
+                &json!({"picture": {"goTo": go_to, "late": 0., "within": [160, 120]}}),
+                &[],
+            );
+            let (shown, planes) = player.answer();
+            let told = shown["picture"]["at"].as_f64().unwrap();
+            assert!((told - at).abs() < 0.01, "{shown}");
+            assert_eq!(planes.len(), 160 * 120 * 3 / 2, "{shown}");
+        }
+        player.ask(&json!({"sound": 0}), &[]);
+        let (answer, sound) = player.answer();
+        assert_eq!(answer, "sound");
+        assert_eq!(sound.len(), 65_536 * 4);
+        assert!(sound.iter().any(|&byte| byte != 0));
+        player.close();
+    }
+
+    let mut player = Player::start(&webm[..60]);
+    let (answer, _) = player.answer();
+    assert!(answer["refused"]["id"].is_string(), "{answer}");
+    player.close();
+}
+
 #[test]
 fn answers_where_the_values_of_a_json_and_of_each_line_of_a_jsonl_are() {
     for (format, text, answer) in [
@@ -448,6 +543,51 @@ fn a_very_large_diagram_is_answered_in_time() {
 }
 
 #[test]
+fn answers_the_cells_of_a_notebook() {
+    let text = r#"{"cells":[{"cell_type":"code","execution_count":3,"source":"1","outputs":[]}]}"#;
+    let read = read(&["notebook", GIB, "0"], text.as_bytes());
+    assert!(read.status.success(), "{read:?}");
+    let answer: serde_json::Value = serde_json::from_slice(&read.stdout).unwrap();
+    assert_eq!(
+        answer,
+        serde_json::json!({"notebook": {
+            "text": text,
+            "language": "text",
+            "cells": [{"kind": {"code": {"number": 3}}, "source": "1", "outputs": []}],
+            "leftOut": 0,
+        }})
+    );
+}
+
+#[test]
+fn answers_a_font_in_each_format_and_the_text_typed_after_it_and_why_another_is_refused() {
+    for file in [
+        &include_bytes!("fixtures/font/sample.ttf")[..],
+        include_bytes!("fixtures/font/sample.otf"),
+        include_bytes!("fixtures/font/sample.woff2"),
+    ] {
+        for (typed, lines) in [("", 5), ("B漢", 1)] {
+            let read = read(
+                &["font", GIB, &typed.len().to_string()],
+                &[file, typed.as_bytes()].concat(),
+            );
+            assert!(read.status.success(), "{read:?}");
+            let answer: serde_json::Value = serde_json::from_slice(&read.stdout).unwrap();
+            assert_eq!(answer["font"]["name"], "ガショー見本 Bold");
+            assert_eq!(answer["font"]["english"], "Gasho Sample Bold");
+            assert_eq!(answer["font"]["specimen"]["lines"].as_array().unwrap().len(), lines);
+        }
+        let read = read(&["font", GIB, "0"], &file[..file.len() / 2]);
+        assert!(read.status.success(), "{read:?}");
+        assert!(
+            String::from_utf8(read.stdout)
+                .unwrap()
+                .starts_with(r#"{"refused":"viewer-font-"#)
+        );
+    }
+}
+
+#[test]
 fn answers_the_sheet_asked_for_of_a_workbook_and_why_another_is_refused() {
     for book in [
         &include_bytes!("fixtures/excel/book.xlsx")[..],
@@ -538,6 +678,40 @@ fn a_file_that_takes_more_memory_than_it_may_ends_the_process() {
     let read = read(&["text", "4194304", "0"], &text);
     assert!(!read.status.success(), "{:?}", read.status);
     assert!(read.stdout.len() < text.len());
+}
+
+// 4rtofl/Gasho.GPUI#732, condition 5: the largest model there is to be, whose triangles have no corner in common.
+#[test]
+fn answers_a_model_of_a_million_triangles_within_the_memory_and_the_answer_it_may() {
+    let mut stl = vec![0; 80];
+    stl.extend(1_000_000u32.to_le_bytes());
+    for at in 0..1_000_000 {
+        let (x, y) = ((at % 1000) as f32, (at / 1000) as f32);
+        let corners = [[x, y, 0.], [x + 0.5, y, 0.], [x, y + 0.5, 1.]];
+        stl.extend([0; 12]);
+        stl.extend(corners.iter().flatten().flat_map(|side| side.to_le_bytes()));
+        stl.extend([0; 2]);
+    }
+    let read = read(&["stl", GIB, "0"], &stl);
+    assert!(read.status.success(), "{:?}", read.status);
+    let answer: serde_json::Value = serde_json::from_slice(&read.stdout).unwrap();
+    let model = &answer["model"];
+    // Each of its 3,000,000 corners and of its triangles is 12 bytes, 16 as base64.
+    for (list, count) in [("points", 3_000_000), ("triangles", 1_000_000)] {
+        assert_eq!(model[list].as_str().map(str::len), Some(count * 16), "{list}");
+    }
+    // What is taken of it (`MAX_ANSWER`).
+    assert!(read.stdout.len() <= 64 * 1024 * 1024, "{}", read.stdout.len());
+}
+
+// #732, condition 6.
+#[test]
+fn answers_why_a_broken_model_is_not_read() {
+    for format in ["stl", "glb"] {
+        let read = read(&[format, GIB, "0"], b"glTF");
+        assert!(read.status.success(), "{read:?}");
+        assert_eq!(String::from_utf8(read.stdout).unwrap(), r#"{"declined":"broken"}"#);
+    }
 }
 
 #[test]

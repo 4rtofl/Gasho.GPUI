@@ -199,7 +199,9 @@ impl Root {
             return false;
         }
         self.close_model_picker(window, cx);
-        round_until(back, window, cx, |window, cx| self.settings_focused(window, cx));
+        round_until(back, window, cx, |window, cx| {
+            self.settings_focused(window, cx) || super::super::trial::plugin_notice_focused(self, window, cx)
+        });
         let stops = &self.settings_page(cx).stops;
         let field = || stops.holding(&window.focused(cx)?, window);
         if let Some(stop) = stops.focused_stop(window).or_else(field) {
@@ -452,7 +454,7 @@ fn categories(page: &Page, rows: &[Row], at: Option<Category>, cx: &Context<Root
                                                 .pb_1()
                                                 .tw_text_xs()
                                                 .text_color(MUTED_FG())
-                                                .child(title)
+                                                .child(i18n::text(title))
                                         }))
                                         .children(
                                             rows.into_iter().map(|row| category(row, at == Some(row.id), page, cx)),

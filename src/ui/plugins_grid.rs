@@ -203,7 +203,7 @@ impl Root {
             self.grid_send_removal(&waiting, cx);
         }
         let (undo, expire) = (cx.weak_entity(), cx.weak_entity());
-        let toast = cx.new(|_| {
+        let toast = cx.new(|cx| {
             UndoToast::new(
                 i18n::text_with("plugins-removed", [("name", name.into())]),
                 i18n::text_with("plugins-restored", [("name", name.into())]),
@@ -214,6 +214,7 @@ impl Root {
                 Rc::new(move |_, cx| {
                     expire.update(cx, |this, cx| this.grid_expire(cx)).ok();
                 }),
+                cx,
             )
         });
         self.change_plugins(cx, |page| {
@@ -1453,6 +1454,82 @@ mod tests {
         }
         assert_eq!(status("off"), [picked, "無効にしています。"]);
         assert_eq!(status("a"), Vec::<String>::new());
+    }
+
+    // 4rtofl/Gasho.GPUI#1216: the card, which shows the first alone, says of a plugin Gasho took in that it can be removed,
+    // and not that the catalog no longer lists it; that is still said of any other. In Gasho and in Gasho Canary alike.
+    #[gpui::test]
+    fn the_card_of_a_plugin_gasho_took_in_says_to_remove_it_and_not_that_the_catalog_lacks_it(
+        app: &mut TestAppContext,
+    ) {
+        let (root, cx) = window(app);
+        let absorbed = ["image-preview", "pondering", "better-worktree-list", "worktree-status"];
+        install_unlisted(
+            &root,
+            cx,
+            &absorbed.map(|id| json!({"id": id, "enabled": true, "manifest": {"name": id}})),
+        );
+        for id in absorbed {
+            assert_eq!(
+                status_texts(&root, cx, id),
+                ["Gasho の本体に取り込みました。外してください。"],
+                "{id}"
+            );
+        }
+        let counted = root.update(cx, |root, _| super::super::plugins::not_in_catalog_count(live(root)));
+        assert_eq!(counted, absorbed.len(), "the sidebar's badge still counts them");
+        install_unlisted(
+            &root,
+            cx,
+            &[json!({"id": "gone", "enabled": true, "manifest": {"name": "gone"}})],
+        );
+        assert_eq!(status_texts(&root, cx, "gone"), ["GashoPlugins の一覧にありません。"]);
+    }
+
+    // 4rtofl/Gasho.GPUI#1216: the themes the app has are picked in the settings of Gasho Canary, which the card of their
+    // plugin says first once the catalog no longer lists it. Gasho has no themes to pick from, and any other theme is
+    // only not in the catalog.
+    #[gpui::test]
+    fn the_card_of_a_theme_plugin_gone_from_the_catalog_says_where_themes_are_picked(app: &mut TestAppContext) {
+        let (root, cx) = window(app);
+        let gone = "GashoPlugins の一覧にありません。";
+        for id in ["ayu-dark", "vscode-dark-2026", "mono"] {
+            install_unlisted(
+                &root,
+                cx,
+                &[json!({"id": id, "enabled": true, "hash": "h", "manifest": {
+                    "name": id, "version": "1.0.0", "theme": {"background": "#10141c"}}})],
+            );
+            let first = if cfg!(feature = "canary") && id != "mono" {
+                "テーマは設定の「表示」で選べます。"
+            } else {
+                gone
+            };
+            let texts = status_texts(&root, cx, id);
+            assert_eq!(texts.first().map(String::as_str), Some(first), "{id}");
+            assert!(texts.iter().any(|text| text == gone), "{id}: the detail says it too");
+        }
+    }
+
+    /// gasho-hub has `plugins`, none of which the catalog lists.
+    fn install_unlisted(root: &Entity<Root>, cx: &mut VisualTestContext, plugins: &[serde_json::Value]) {
+        root.update(cx, |root, _| {
+            live(root).machines.plugins = serde_json::from_value(json!(plugins)).unwrap();
+        });
+    }
+
+    /// What is to know of the plugin `id`: its card shows the first, its detail them all.
+    fn status_texts(root: &Entity<Root>, cx: &mut VisualTestContext, id: &str) -> Vec<String> {
+        root.read_with(cx, |root, cx| {
+            let Screen::Connected(live) = &root.screen else {
+                panic!("expected connected screen");
+            };
+            let machines = &live.machines;
+            let entries = plugin::plugin_entries(&machines.plugins, machines.catalog.as_ref(), &HashSet::new());
+            let entry = entries.iter().find(|e| e.id == id).unwrap();
+            let status = card_state(entry, live, root.plugins_page(cx)).status;
+            status.into_iter().map(|(text, _)| text).collect()
+        })
     }
 
     fn live(root: &mut Root) -> &mut Live {

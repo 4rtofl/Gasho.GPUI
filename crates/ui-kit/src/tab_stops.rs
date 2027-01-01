@@ -191,6 +191,18 @@ impl Stops {
         stop.clone()
     }
 
+    /// The ids of the controls drawn so far.
+    #[cfg(all(feature = "canary", not(target_family = "wasm")))]
+    pub fn ids(&self) -> Vec<SharedString> {
+        self.0.borrow().keys().cloned().collect()
+    }
+
+    /// Forgets the controls whose ids are `gone`: a text that is no more had them.
+    #[cfg(all(feature = "canary", not(target_family = "wasm")))]
+    pub fn forget(&self, gone: impl Fn(&str) -> bool) {
+        self.0.borrow_mut().retain(|id, _| !gone(id));
+    }
+
     /// The control `id`, which `across` scrolls into view sideways, and `within`, which that is in, up and down.
     pub fn stop_across(
         &self,

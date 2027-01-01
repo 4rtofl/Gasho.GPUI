@@ -772,6 +772,8 @@ pub(in crate::ui) fn transcript(
         wide,
         ends: Default::default(),
         covered: 0.,
+        in_part: None,
+        by_rows: false,
     };
     let transcript = detail::render_transcript_area(live, detail, &transcript, &Clock::new(now_ms()), cx);
     // Its pages go on under the message box's top corners, which takes the pointer there.

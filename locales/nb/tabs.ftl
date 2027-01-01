@@ -27,6 +27,7 @@ tabs-background = { $count ->
 tabs-order-not-saved = Kunne ikke lagre rekkefølgen på fanene. { $error }
 tabs-not-pinned = Kunne ikke feste fanen.
 tabs-not-unpinned = Kunne ikke løsne fanen.
+tabs-reaction = Reaction
 
 ## The past conversations, under the button before the tabs
 
