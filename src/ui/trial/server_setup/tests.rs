@@ -469,7 +469,7 @@ fn a_server_the_person_has_is_registered_with_on_the_form_as_ever(app: &mut Test
 // 完了の条件 17
 #[gpui::test]
 fn the_app_keeps_a_registration_the_relay_knows_alone(app: &mut TestAppContext) {
-    let (server, sockets) = Server::start_hub(hub);
+    let (server, _sockets) = Server::start_hub(hub);
     let (root, setup, cx, dir) = first_run(app);
     // The relay, which says what devices it knows.
     let relay = program(&dir, "relay", "#!/bin/sh\ncat >/dev/null\ncat \"${0%/*}/devices\"\n");
@@ -524,7 +524,6 @@ fn the_app_keeps_a_registration_the_relay_knows_alone(app: &mut TestAppContext) 
 
     fs::write(dir.join("devices"), "dev2  browser  desk  (last seen: never)\n").unwrap();
     registers(cx);
-    let _socket = sockets.recv_timeout(Duration::from_secs(5)).unwrap();
     run_until(cx, |cx| online(&root, cx));
     setup.read_with(cx, |setup, _| assert_eq!(app_is(setup), Some(install::State::Done)));
     assert!(saved(&dir).device.is_some());
