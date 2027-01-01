@@ -206,3 +206,6 @@ devices-outside-ended = { $count ->
     [many] Claude Code завершён в { $count } беседах. Их можно снова открыть в Gasho из прошлых бесед слева от вкладок.
    *[other] Claude Code завершён в { $count } беседах. Их можно снова открыть в Gasho из прошлых бесед слева от вкладок.
 }
+devices-direct-state = Прямое подключение к gasho-daemon
+devices-direct-note = Чтобы пользоваться плагинами и Senju или открывать Gasho на других устройствах, зарегистрируйтесь на сервере Gasho.
+devices-direct-register = Зарегистрировать на сервере Gasho

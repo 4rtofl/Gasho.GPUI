@@ -322,6 +322,10 @@ app-page-version = De versies van gashoHost komen niet overeen (pagina: { $page 
 app-page-stopped = De app is gestopt: { $error }
 app-page-no-reason = De pagina gaf geen reden op
 app-page-no-answer = De pagina gaf geen antwoord
+app-direct-registers-both = gasho-daemon op deze machine wordt ook geregistreerd; je koppen en instellingen blijven behouden.
+app-direct-back = Zonder registratie gebruiken
+app-direct-moved = gasho-daemon op deze machine is geregistreerd bij een Gasho-server. Registreer ook dit apparaat om verder te gaan waar je was.
+app-direct-not-registered = Registreren van gasho-daemon op deze machine mislukt: { $error }
 
 ## Errors of the app of Android that holds this app (src/android_host.rs)
 

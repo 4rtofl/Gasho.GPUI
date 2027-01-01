@@ -2001,7 +2001,9 @@ impl Root {
             return;
         };
         self.written_belongs_to(&server, cx);
-        self.set_value(URL, &server, cx);
+        if !gasho_gpui::direct::is_direct(&server) {
+            self.set_value(URL, &server, cx);
+        }
         self.devices_reset(cx);
         self.plugins_reset(cx);
         self.settings_reset(cx);

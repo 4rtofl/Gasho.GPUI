@@ -313,6 +313,10 @@ app-page-version = Phiên bản của gashoHost không khớp (trang: { $page },
 app-page-stopped = Ứng dụng đã dừng: { $error }
 app-page-no-reason = Trang không cho biết lý do
 app-page-no-answer = Trang không phản hồi
+app-direct-registers-both = gasho-daemon trên máy này cũng được đăng ký cùng lúc; các đề mục và cài đặt được giữ nguyên.
+app-direct-back = Dùng mà không đăng ký
+app-direct-moved = gasho-daemon trên máy này đã được đăng ký với một máy chủ Gasho. Hãy đăng ký cả thiết bị này để tiếp tục từ chỗ đang dở.
+app-direct-not-registered = Không thể đăng ký gasho-daemon trên máy này: { $error }
 
 ## Errors of the app of Android that holds this app (src/android_host.rs)
 

@@ -193,3 +193,6 @@ devices-outside-ended = { $count ->
     [one] Claude Code wurde in { $count } Unterhaltung beendet. Sie können sie in Gasho über die früheren Unterhaltungen links neben den Tabs wieder öffnen.
    *[other] Claude Code wurde in { $count } Unterhaltungen beendet. Sie können sie in Gasho über die früheren Unterhaltungen links neben den Tabs wieder öffnen.
 }
+devices-direct-state = Direkt mit gasho-daemon verbunden
+devices-direct-note = Für Plugins und Senju oder die Nutzung von Gasho auf anderen Geräten ist die Registrierung bei einem Gasho-Server nötig.
+devices-direct-register = Bei einem Gasho-Server registrieren

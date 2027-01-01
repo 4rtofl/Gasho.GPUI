@@ -16,6 +16,8 @@ mod config;
 mod connection_controller;
 mod dashboard;
 mod devices_cards;
+#[cfg(all(feature = "canary", unix))]
+mod direct;
 mod edition;
 mod emoji;
 mod file_editor;
