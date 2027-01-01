@@ -8,7 +8,7 @@ use std::borrow::Cow;
 use std::path::PathBuf;
 
 use gasho_gpui::config;
-use gasho_gpui::i18n::{ENGLISH, JAPANESE, in_use, use_language_on_this_thread};
+use gasho_gpui::i18n::{ENGLISH, JAPANESE, TOKI_PONA, in_use, use_language_on_this_thread};
 use gasho_gpui::state::TranscriptBlock;
 use gpui::{Entity, Focusable, LayoutDirection, Modifiers, SharedString, TestAppContext, VisualTestContext, size};
 use serde_json::json;
@@ -37,6 +37,16 @@ const IN_ENGLISH: [&str; 7] = [
     "The text of the conversation on the session screen, and the text you read on plugin screens. The message box and buttons stay the same. This setting is for this device only.",
     "Search languages",
     "The login button sometimes can’t be pressed. Find out why and fix it",
+];
+
+const IN_TOKI_PONA: [&str; 7] = [
+    "lukin",
+    "sitelen toki 14px",
+    "Gasho (nanpa wan)",
+    "suli pi sitelen toki",
+    "ni li suli pi sitelen toki lon tenpo pali, li suli pi sitelen lon ilo sin. sitelen pi poki sitelen en nena li ante ala. nasin ni li lon ilo ni taso.",
+    "o alasa e nasin toki",
+    "tenpo la mi ken ala luka e nena pi kama insa. o alasa e tan. o pona e ona",
 ];
 
 /// 「表示」 in a window of its own, in Japanese, and the file its settings are kept in.
@@ -116,6 +126,18 @@ fn the_display_settings_are_in_the_language_picked_once_the_button_is_pressed(ap
     press(&root, cx, "language-use");
     assert_eq!(said(&root, cx), IN_JAPANESE);
     assert_eq!(width(cx), japanese);
+}
+
+// 4rtofl/Gasho.Epic#1311
+#[gpui::test]
+fn the_display_settings_are_in_toki_pona_once_it_is_picked(app: &mut TestAppContext) {
+    let (root, path, cx) = display(app);
+    press(&root, cx, "language-tok");
+    press(&root, cx, "language-use");
+    assert_eq!(in_use(), &TOKI_PONA);
+    assert_eq!(said(&root, cx), IN_TOKI_PONA);
+    let saved = config::load(&path).unwrap();
+    assert_eq!(language_at_start(saved.as_ref(), Some("ja-JP")), &TOKI_PONA);
 }
 
 // 4rtofl/Gasho.Epic#1310.
@@ -206,7 +228,8 @@ fn the_thirty_languages_are_listed_in_the_order_of_their_names(app: &mut TestApp
         listed(cx),
         [
             "os", "id", "ms", "cs", "da", "de", "en", "es", "fr", "it", "hu", "nl", "nb", "pl", "pt-BR", "pt-PT", "ro",
-            "fi", "sv", "vi", "tr", "el", "ru", "uk", "he", "ar", "hi", "bn", "th", "ko", "ja", "zh-Hans", "zh-Hant",
+            "fi", "sv", "vi", "tok", "tr", "el", "ru", "uk", "he", "ar", "hi", "bn", "th", "ko", "ja", "zh-Hans",
+            "zh-Hant",
         ]
     );
 }

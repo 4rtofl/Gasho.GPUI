@@ -44,6 +44,7 @@ language-name-ro = 루마니아어
 language-name-fi = 핀란드어
 language-name-sv = 스웨덴어
 language-name-vi = 베트남어
+language-name-tok = 토키 포나
 language-name-tr = 튀르키예어
 language-name-el = 그리스어
 language-name-ru = 러시아어

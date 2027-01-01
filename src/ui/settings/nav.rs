@@ -1112,6 +1112,7 @@ mod tests {
                     "Language",
                     "English",
                     "日本語",
+                    "toki pona",
                 ] {
                     assert_eq!(in_display(query), cfg!(feature = "canary"), "{query}");
                 }
