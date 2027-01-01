@@ -426,3 +426,40 @@ fn what_is_beside_a_gasho_daemon_is_known(app: &mut TestAppContext) {
         assert!(root.registered_beside("m2", cx).is_empty());
     });
 }
+
+#[gpui::test]
+fn c11_a_row_stands_as_the_prototype_has_it(app: &mut TestAppContext) {
+    let mut told = two();
+    told["list"][1]["connected"] = json!(false);
+    told["list"][1]["agents"] = json!({"claude": {"status": "available", "version": "2.1.380"}});
+    told["list"][0]["agents"] = json!({});
+    let (root, cx, _sent) = opened(app, &told, NEW);
+    for row in ["m1", "m2"] {
+        let (name, state) = (
+            at(cx, &format!("machine-name-{row}")),
+            at(cx, &format!("machine-state-{row}")),
+        );
+        assert!(name.bottom() <= state.top(), "how it stands is under its name");
+        let dot = at(cx, &format!("machine-dot-{row}"));
+        assert_eq!(name.left(), dot.left(), "and from where the name is");
+    }
+    assert!(
+        drawn(cx, "machine-mark-Claude Code").is_some(),
+        "what an offline machine had is told still"
+    );
+    press(&root, cx, "machine-row-m2");
+    let (version, dot) = (at(cx, "software-version-claude"), at(cx, "machine-page-dot-m2"));
+    assert!(version.size.width > px(0.) && dot.left() < at(cx, "machine-page").center().x);
+    assert!(drawn(cx, "software-stands-claude").is_some());
+}
+
+#[gpui::test]
+fn the_dialog_to_add_a_machine_is_in_the_middle_of_the_window(app: &mut TestAppContext) {
+    let (root, cx, _sent) = opened(app, &two(), NEW);
+    press(&root, cx, "machines-add");
+    redraw(&root, cx);
+    let (panel, add) = (at(cx, "modal-panel"), at(cx, "setup-add"));
+    assert!(panel.size.height > px(200.), "{panel:?}");
+    assert!((panel.center().y - px(800.)).abs() < px(2.), "{panel:?}");
+    assert!(add.bottom() <= panel.bottom(), "{add:?} in {panel:?}");
+}
