@@ -2311,6 +2311,8 @@ pub struct Root {
     code: Option<Entity<OTPInput>>,
     /// Where the keys go while no field has them: the shortcuts are read from them here.
     focus: FocusHandle,
+    /// Whether Esc is the button back of Android, which gpui-mobile tells of as that key.
+    esc_is_back: bool,
     /// The items the tests put in the "＋" menu ([`Root::plus_items`]).
     #[cfg(test)]
     plus_for_test: Vec<plus_menu::PlusItem>,
@@ -2668,6 +2670,7 @@ impl Root {
             inputs,
             code: Some(code),
             focus: cx.focus_handle(),
+            esc_is_back: cfg!(target_os = "android"),
             composer,
             #[cfg(test)]
             plus_for_test: Vec::new(),
@@ -9239,6 +9242,7 @@ mod tests {
             inputs,
             code: None,
             focus: cx.focus_handle(),
+            esc_is_back: cfg!(target_os = "android"),
             composer,
             plus_for_test: Vec::new(),
             sidebar: SidebarState::restore(&config::Sidebar::default()),

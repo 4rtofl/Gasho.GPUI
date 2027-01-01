@@ -36,6 +36,7 @@ use super::super::{
 use super::device::by_touch;
 use super::{asked_for_test, set_for_test};
 
+mod back_tests;
 mod chart_tests;
 mod field_tests;
 mod list_tests;
