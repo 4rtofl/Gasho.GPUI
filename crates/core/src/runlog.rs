@@ -14,7 +14,7 @@
 use std::sync::{LazyLock, Mutex, PoisonError};
 
 pub use gasho_log::Level;
-use gasho_log::Redactor;
+use gasho_log::{Redactor, without_quoted};
 
 use crate::edition::APP_ID;
 use crate::ws::Event;
@@ -107,17 +107,14 @@ pub fn lost(why: &str) {
 }
 
 /// Writes where and why the app panicked, for the hook of a page and of Android: on a computer gasho-log has its own.
-#[cfg(any(target_family = "wasm", target_os = "android"))]
+/// The text that std quotes where it could not be cut is left out, as there: it may be a conversation's.
 pub fn panicked(info: &std::panic::PanicHookInfo) {
     let place = info.location().map_or_else(|| "?".into(), ToString::to_string);
     let payload = info.payload();
     let why = payload.downcast_ref::<&str>().copied();
     let why = why.or_else(|| payload.downcast_ref::<String>().map(String::as_str));
-    write(
-        Level::Error,
-        "panic",
-        &format!("panicked at {place}: {}", why.unwrap_or("?")),
-    );
+    let why = without_quoted(why.unwrap_or("?"));
+    write(Level::Error, "panic", &format!("panicked at {place}: {why}"));
 }
 
 /// Writes what a crate told by the crate `log`, if it is a warning or an error: what is less may hold anything. So may
