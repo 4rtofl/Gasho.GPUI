@@ -57,7 +57,7 @@ pub(in crate::ui) struct ComingRow {
 }
 
 /// Runs what waits for ssh on a thread of its own: none where that thread is gone.
-async fn on_thread<T: Send + 'static>(work: impl FnOnce() -> T + Send + 'static) -> Option<T> {
+pub(super) async fn on_thread<T: Send + 'static>(work: impl FnOnce() -> T + Send + 'static) -> Option<T> {
     let (tells, told) = async_channel::bounded(1);
     aside(move || {
         tells.try_send(work()).ok();

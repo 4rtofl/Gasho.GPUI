@@ -19,13 +19,13 @@ use super::ssh::Ssh;
 use crate::i18n;
 
 /// Where Gasho's releases are.
-const RELEASES: &str = "https://gasho.4rtofl.org";
+pub(super) const RELEASES: &str = "https://gasho.4rtofl.org";
 /// The port gasho-hub listens on.
 pub const HUB_PORT: u16 = 7742;
 
 /// Turns on lingering for the user where it may: without it, the services end as the ssh connection does. Where only an
 /// administrator may, it fails with what they are to run.
-const LINGER: &str = r#"if [ "$(uname -s)" = Linux ] && command -v loginctl >/dev/null 2>&1; then
+pub(super) const LINGER: &str = r#"if [ "$(uname -s)" = Linux ] && command -v loginctl >/dev/null 2>&1; then
   u=$(id -un)
   if [ "$(loginctl show-user "$u" -p Linger --value 2>/dev/null)" != yes ]; then
     loginctl enable-linger "$u" >/dev/null 2>&1
@@ -44,7 +44,7 @@ done
 "#;
 
 /// Stopped or not, the gasho-daemon runs after this. launchd may have let the agent go, and is then given it again.
-const START_AGAIN: &str = r#"{
+pub(super) const START_AGAIN: &str = r#"{
 if [ "$(uname -s)" = Darwin ]; then
   user="gui/$(id -u)"
   launchctl kickstart -k "$user/local.gasho.daemon" 2>/dev/null ||

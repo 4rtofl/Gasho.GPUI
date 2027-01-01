@@ -10,12 +10,21 @@
 //! from the Gasho server, and sends what it asks for. It never reads the [`Root`] while that is changed, and the other way
 //! round: what one tells the other goes through the functions here.
 //!
+//! The quick setup (4rtofl/Gasho.Epic#2167) is for this machine alone ([`quick`]): nothing goes over SSH, and the app is
+//! registered nowhere.
+//!
 //! 設定 › 端末 (4rtofl/Gasho.Epic#2165) has one of its own ([`over`]), whose dialogs alone are drawn, over the settings.
 
 mod art;
 mod dialogs;
 mod flow;
 mod over;
+// Where the app has its direct way to gasho-daemon (`trial/direct.rs`).
+#[cfg(all(unix, not(target_os = "android")))]
+mod quick;
+#[cfg(not(all(unix, not(target_os = "android"))))]
+#[path = "server_setup/no_quick.rs"]
+mod quick;
 #[cfg(all(test, target_os = "linux"))]
 mod quick_tests;
 mod screens;
@@ -32,8 +41,7 @@ pub(in crate::ui) use art::{logo, product_mark, system_mark};
 pub(in crate::ui) use over::*;
 pub(in crate::ui) use screens::{at_terminal, not_installed};
 
-use gasho_gpui::config;
-use gasho_gpui::connection_controller::Step;
+use gasho_gpui::connection_controller::{Phase, Step};
 use gasho_gpui::hub::{self, Error};
 use gasho_gpui::i18n;
 use gasho_gpui::server_setup::hosts::{self, Place};
@@ -42,8 +50,8 @@ use gasho_gpui::server_setup::kept;
 use gasho_gpui::server_setup::machines::Machines;
 use gasho_gpui::server_setup::software::{Product, Software, Terms};
 use gasho_gpui::server_setup::ssh::{Answer, Running, Ssh};
-use gasho_gpui::session;
 use gasho_gpui::state::{AccountLogin, ClientToHub, CommandResult, HubToClient, MachineInfo};
+use gasho_gpui::{config, direct};
 use gasho_gpui_ui_kit::modal::{Modal, ModalHost, ModalStop};
 use gpui::{
     AnyElement, AnyView, App, Context, DismissEvent, Entity, EventEmitter, FocusHandle, Focusable, Pixels, Render,
@@ -54,6 +62,7 @@ use super::super::input::{InputEvent, Placeholder, TextInput};
 use super::super::tab_stops::{Stop, Stops, focusable};
 use super::super::theme::{MUTED_FG, TwText as _};
 use super::super::{Link, NAME, Root, Screen, URL, touch};
+use super::register_from_direct;
 
 /// What the [`Root`] keeps of the setup.
 #[derive(Default)]
@@ -63,25 +72,103 @@ pub(in crate::ui) struct ServerSetup {
     aside: bool,
     /// The one of 設定 › 端末, from the first time the settings open.
     over: Option<Entity<Setup>>,
+    /// What waits for the direct way to be left.
+    then: Option<Then>,
 }
 
-/// Opens the setup where the device has neither a registration nor settings: one that had them is to register again. Where
-/// gasho-daemon's direct way is open, the app is connected on it, and does not come to this.
+/// What the setup registers the app with, once it is off the direct way.
+enum Then {
+    /// A Gasho server the person has, at the form to register at.
+    Beside(String),
+    /// The gasho-hub at `server`, by the `code` it was had to make.
+    Relay {
+        server: String,
+        relay: Place,
+        code: String,
+        ssh: Ssh,
+    },
+}
+
+impl ServerSetup {
+    /// The setup is over.
+    fn close(&mut self) {
+        self.view = None;
+        self.aside = false;
+    }
+}
+
+/// Opens the setup where the device has neither a registration nor settings: one that had them is to register again, unless
+/// it was on the direct way of a gasho-daemon that stopped. Where the way is open, the app is connected on it, and does not
+/// come to this.
 pub(in crate::ui) fn open_server_setup(root: &mut Root, cx: &mut Context<Root>) {
+    // It asked for the direct way, which was not open after all.
+    if let Some(setup) = root.setup.view.clone() {
+        return setup.update(cx, |setup, cx| setup.own_not_connected(cx));
+    }
     let Ok(config) = root.path.clone() else {
         return;
     };
     // Neither the web nor Android has an ssh.
     let has_ssh = !cfg!(any(target_family = "wasm", target_os = "android"));
-    if !has_ssh || touch::on() || !matches!(config::load(&config), Ok(None)) {
+    if !has_ssh || touch::on() {
+        return;
+    }
+    let is_new = match config::load(&config) {
+        Ok(None) => true,
+        Ok(Some(saved)) if saved.device.is_none() => false,
+        _ => return,
+    };
+    let stopped = quick::is_stopped(&config);
+    if !is_new && !stopped {
         return;
     }
     let of = cx.weak_entity();
-    root.setup = ServerSetup {
-        view: Some(cx.new(|cx| Setup::new(of, config, None, cx))),
-        ..ServerSetup::default()
-    };
+    let view = cx.new(|cx| {
+        let mut setup = Setup::new(of, config, None, cx);
+        if stopped {
+            setup.quick.show_stopped();
+        }
+        setup
+    });
+    root.setup.view = Some(view);
+    root.setup.aside = false;
     cx.notify();
+}
+
+/// Opens the server setup from the app on its direct way, at the machines: it leads back to the app.
+pub(in crate::ui) fn open_setup_from_app(root: &mut Root, cx: &mut Context<Root>) {
+    let Ok(config) = root.path.clone() else {
+        return;
+    };
+    let of = cx.weak_entity();
+    let view = cx.new(|cx| {
+        let mut setup = Setup::new(of, config, None, cx);
+        setup.from_app = true;
+        setup.go(Page::Machines, cx);
+        setup
+    });
+    root.setup.view = Some(view);
+    root.setup.aside = false;
+    cx.notify();
+}
+
+/// The app is signed out, or could not be: what waited for it goes on.
+pub(in crate::ui) fn server_setup_signed_out(root: &mut Root, cx: &mut Context<Root>) {
+    let Some(then) = root.setup.then.take() else {
+        return;
+    };
+    let out = matches!(root.connection.controller.phase(), Phase::SignedOut { .. });
+    match then {
+        Then::Beside(server) if out => root.register_beside_setup(&server, cx),
+        Then::Relay {
+            server,
+            relay,
+            code,
+            ssh,
+        } if out => root.register_by_setup(server, relay, code, ssh, cx),
+        Then::Beside(_) => {}
+        Then::Relay { .. } => root.tell_setup_registered(Err(i18n::text("common-not-registered").into()), cx),
+    }
 }
 
 /// Whether the setup is what the window shows.
@@ -164,10 +251,14 @@ pub(in crate::ui) fn server_setup_follow(root: &mut Root, cx: &mut Context<Root>
     let Screen::Connected(live) = &root.screen else {
         return;
     };
-    if root.setup.aside {
-        // Registered with the server the person had.
-        root.setup = ServerSetup::default();
-        return;
+    let on_direct = (root.connection.connected()).is_some_and(|connected| direct::is_direct(&connected.server));
+    // Registered with the server the person had, or back with a gasho-daemon that had stopped.
+    if (root.setup.aside && !on_direct) || setup.read(cx).quick.ends_connected() {
+        root.setup.close();
+        return cx.notify();
+    }
+    if std::mem::take(&mut root.setup.aside) {
+        cx.notify();
     }
     let online = matches!(live.link, Link::Online);
     let machines: Vec<MachineInfo> = live.machines.list.iter().cloned().collect();
@@ -175,9 +266,37 @@ pub(in crate::ui) fn server_setup_follow(root: &mut Root, cx: &mut Context<Root>
 }
 
 impl Root {
+    /// Leaves the direct way the app is on for `then`, which is given back where it is on none.
+    fn leave_direct_for(&mut self, then: Then, cx: &mut Context<Self>) -> Option<Then> {
+        let on_direct = (self.connection.connected()).is_some_and(|connected| direct::is_direct(&connected.server));
+        if !on_direct || self.task.is_some() {
+            return Some(then);
+        }
+        self.setup.then = Some(then);
+        register_from_direct(self, cx);
+        None
+    }
+
     /// Registers this app with the gasho-hub at `server` on `relay`, by the `code` the setup had it make. The
     /// registration is kept once the relay, asked over `ssh`, knows it.
+    ///
+    /// Where the app is on its direct way, this machine is registered with it.
     fn register_by_setup(&mut self, server: String, relay: Place, code: String, ssh: Ssh, cx: &mut Context<Self>) {
+        let then = Then::Relay {
+            server,
+            relay,
+            code,
+            ssh,
+        };
+        let Some(Then::Relay {
+            server,
+            relay,
+            code,
+            ssh,
+        }) = self.leave_direct_for(then, cx)
+        else {
+            return;
+        };
         let step = match self.task {
             None => self.connection.controller.register(),
             Some(_) => None,
@@ -192,7 +311,7 @@ impl Root {
             cx,
             move |agent, path| async move {
                 let known = |id: &str| install::check_registered(&ssh, &relay, id, &server).map_err(Error::Other);
-                session::pair_if(&agent, &path, &server, &name, &code, known).await
+                direct::pair_if(&agent, &path, &server, &name, &code, known).await
             },
             move |this, result, cx| {
                 let why = match &result {
@@ -219,6 +338,9 @@ impl Root {
 
     /// 「次へ」 of 「中継サーバーに接続」: the form to register at opens with that server.
     fn register_beside_setup(&mut self, server: &str, cx: &mut Context<Self>) {
+        if self.leave_direct_for(Then::Beside(server.to_owned()), cx).is_none() {
+            return;
+        }
         self.set_value(URL, server, cx);
         self.message = None;
         self.show_server = false;
@@ -395,6 +517,10 @@ pub(in crate::ui) struct Setup {
     root: WeakEntity<Root>,
     /// Where its dialogs are drawn over 設定 › 端末, and nothing else of it: what that waits for.
     over: Option<Over>,
+    /// It was opened from the app on its direct way, and leads back to it.
+    from_app: bool,
+    /// This machine alone.
+    quick: quick::Quick,
     /// The app's settings, beside which the machines are kept.
     config: PathBuf,
     ssh: Ssh,
@@ -475,6 +601,8 @@ impl Setup {
         Self {
             root,
             over: is_over.then(Over::default),
+            from_app: false,
+            quick: quick::Quick::new(&config),
             machines: Machines::new(kept::load(&config)),
             config,
             ssh: Ssh::new(me),
@@ -596,10 +724,25 @@ impl Setup {
     fn open_gasho(&mut self, cx: &mut Context<Self>) {
         self.root
             .update(cx, |root, cx| {
-                root.setup = ServerSetup::default();
+                root.setup.close();
                 cx.notify();
             })
             .ok();
+    }
+
+    /// 「戻る」 from what was opened from the app: it goes on as it was, on its direct way.
+    fn back_to_app(&mut self, cx: &mut Context<Self>) {
+        let root = self.root.clone();
+        cx.defer(move |cx| {
+            root.update(cx, |root, cx| {
+                root.setup.close();
+                if matches!(root.connection.controller.phase(), Phase::SignedOut { .. }) {
+                    root.back_to_direct(cx);
+                }
+                cx.notify();
+            })
+            .ok();
+        });
     }
 
     /// Sends what was asked for, once whoever tells this something is done: it may be the [`Root`], which sends it. What

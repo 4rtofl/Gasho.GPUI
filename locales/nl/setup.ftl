@@ -9,9 +9,14 @@
 setup-start = Aan de slag
 setup-method = Manier van configureren
 setup-method-note = Je kunt de serverconfiguratie op elk moment starten.
+setup-quick = Snelle configuratie
+setup-quick-note-mac = Configureert Gasho op deze Mac.
+setup-quick-note-pc = Configureert Gasho op deze pc.
 setup-servers = Serverconfiguratie
 setup-servers-note = Maakt via SSH verbinding met je servers en configureert Gasho erop.
 setup-have-server = Heb je al een Gasho-server?
+setup-daemon-stopped = Daemon is niet actief
+setup-daemon-not-ready = Daemon kon niet worden voorbereid.
 setup-back = Terug naar configuratie
 
 ## The machines
@@ -113,6 +118,15 @@ setup-relay-unreachable = Kan geen verbinding maken met { $host }. Controleer he
 setup-relay-another = { $server } is niet de gekozen relayserver. Controleer het adres.
 setup-daemon-left = Kan de registratie van Daemon op { $machine } niet intrekken. Stop Daemon daar in een terminal.
 setup-open = Gasho openen
+setup-quick-title-mac = Gasho op deze Mac
+setup-quick-title-pc = Gasho op deze pc
+setup-quick-installing-mac = Installeren op deze Mac…
+setup-quick-installing-pc = Installeren op deze pc…
+setup-quick-agent = Een agent installeren
+setup-quick-failed = { $count ->
+    [one] { $count } onderdeel kon niet worden geïnstalleerd
+   *[other] { $count } onderdelen konden niet worden geïnstalleerd
+}
 
 ## The terms agreed to before a product is installed
 
@@ -128,6 +142,7 @@ setup-agree = Akkoord en installeren
 ## Logging in, and Git
 
 setup-login-title = Inloggen bij { $product } op { $machine }
+setup-quick-login = Inloggen bij { $product }
 setup-login-next = Daarna log je in op { $machines }.
 setup-git-title = Git instellen
 setup-git-note = Deze naam en dit e-mailadres worden in je commits vastgelegd.

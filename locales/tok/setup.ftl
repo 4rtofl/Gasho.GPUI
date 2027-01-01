@@ -9,9 +9,14 @@
 setup-start = o open
 setup-method = nasin open
 setup-method-note = tenpo ale la sina ken open e ilo pali.
+setup-quick = open lili
+setup-quick-note-mac = mi pana e ilo Gasho lon ilo Mac ni.
+setup-quick-note-pc = mi pana e ilo Gasho lon ilo PC ni.
 setup-servers = open pi ilo pali
 setup-servers-note = mi linja tawa ilo pali sina kepeken SSH, li pana e ilo Gasho lon ona.
 setup-have-server = sina jo ala jo e ilo lawa Gasho?
+setup-daemon-stopped = ilo Daemon li pali ala
+setup-daemon-not-ready = mi ken ala open e ilo Daemon.
 setup-back = o tawa monsi tawa open
 
 ## The machines
@@ -110,6 +115,12 @@ setup-relay-unreachable = mi ken ala linja tawa { $host }. o lukin e nimi ma ona
 setup-relay-another = { $server } li ilo lawa ante. sina wile ala e ona. o lukin e nimi ma ona.
 setup-daemon-left = mi ken ala weka e nimi pi ilo Daemon lon { $machine }. o pini e pali pi ilo Daemon lon ilo sitelen ona.
 setup-open = o open e ilo Gasho
+setup-quick-title-mac = ilo Gasho lon ilo Mac ni
+setup-quick-title-pc = ilo Gasho lon ilo PC ni
+setup-quick-installing-mac = mi kama jo lon ilo Mac ni…
+setup-quick-installing-pc = mi kama jo lon ilo PC ni…
+setup-quick-agent = o kama jo e jan ilo
+setup-quick-failed = mi ken ala kama jo e ijo { $count }
 
 ## The terms agreed to before a product is installed
 
@@ -125,6 +136,7 @@ setup-agree = lipu li pona, o kama jo
 ## Logging in, and Git
 
 setup-login-title = { $machine } la o kama insa lon { $product }
+setup-quick-login = o kama insa lon { $product }
 setup-login-next = tenpo kama la o kama insa lon { $machines }.
 setup-git-title = o pana e nimi tawa ilo Git
 setup-git-note = nimi ni en nimi pi lipu toki ni li lon ante awen sina.

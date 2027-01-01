@@ -9,9 +9,14 @@
 setup-start = Aloita
 setup-method = Käyttöönottotapa
 setup-method-note = Voit aloittaa palvelinten käyttöönoton milloin tahansa.
+setup-quick = Pikakäyttöönotto
+setup-quick-note-mac = Ottaa Gashon käyttöön tällä Macilla.
+setup-quick-note-pc = Ottaa Gashon käyttöön tällä PC:llä.
 setup-servers = Palvelinten käyttöönotto
 setup-servers-note = Yhdistää palvelimiin SSH:lla ja ottaa Gashon käyttöön niillä.
 setup-have-server = Onko Gasho-palvelin jo olemassa?
+setup-daemon-stopped = Daemon ei ole käynnissä
+setup-daemon-not-ready = Daemonin valmistelu ei onnistunut.
 setup-back = Takaisin käyttöönottoon
 
 ## The machines
@@ -113,6 +118,15 @@ setup-relay-unreachable = Yhteys osoitteeseen { $host } ei onnistu. Tarkista oso
 setup-relay-another = { $server } ei ole valittu relepalvelin. Tarkista osoite.
 setup-daemon-left = Daemonin rekisteröintiä koneella { $machine } ei voitu poistaa. Pysäytä Daemon siellä päätteessä.
 setup-open = Avaa Gasho
+setup-quick-title-mac = Gasho tällä Macilla
+setup-quick-title-pc = Gasho tällä PC:llä
+setup-quick-installing-mac = Asennetaan tälle Macille
+setup-quick-installing-pc = Asennetaan tälle PC:lle
+setup-quick-agent = Asenna agentti
+setup-quick-failed = { $count ->
+    [one] { $count } kohteen asennus ei onnistunut
+   *[other] { $count } kohteen asennus ei onnistunut
+}
 
 ## The terms agreed to before a product is installed
 
@@ -128,6 +142,7 @@ setup-agree = Hyväksy ja asenna
 ## Logging in, and Git
 
 setup-login-title = Kirjautuminen koneella { $machine }: { $product }
+setup-quick-login = Kirjautuminen: { $product }
 setup-login-next = Seuraavaksi kirjaudutaan näillä koneilla: { $machines }.
 setup-git-title = Määritä Git
 setup-git-note = Tämä nimi ja sähköpostiosoite tallennetaan commiteihin.

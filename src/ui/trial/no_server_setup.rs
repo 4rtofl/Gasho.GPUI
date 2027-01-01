@@ -23,6 +23,8 @@ impl ServerSetup {
 
 pub(in crate::ui) fn open_server_setup(_: &mut Root, _: &mut Context<Root>) {}
 
+pub(in crate::ui) fn server_setup_signed_out(_: &mut Root, _: &mut Context<Root>) {}
+
 pub(in crate::ui) fn server_setup_shown(root: &Root) -> bool {
     root.setup.is_shown()
 }

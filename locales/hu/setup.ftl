@@ -9,9 +9,14 @@
 setup-start = Kezdés
 setup-method = A beállítás módja
 setup-method-note = A szerverbeállítás bármikor elindítható.
+setup-quick = Gyorsbeállítás
+setup-quick-note-mac = Beállítja a Gashót ezen a Macen.
+setup-quick-note-pc = Beállítja a Gashót ezen a PC-n.
 setup-servers = Szerverbeállítás
 setup-servers-note = SSH-n csatlakozik a szerverekhez, és beállítja rajtuk a Gashót.
 setup-have-server = Már van Gasho-szervere?
+setup-daemon-stopped = A Daemon nem fut
+setup-daemon-not-ready = Nem sikerült előkészíteni a Daemont.
 setup-back = Vissza a szerverbeállításhoz
 
 ## The machines
@@ -110,6 +115,15 @@ setup-relay-unreachable = Nem lehet csatlakozni ehhez: { $host }. Ellenőrizze a
 setup-relay-another = { $server } nem a kiválasztott közvetítőszerver. Ellenőrizze a címet.
 setup-daemon-left = Nem sikerült visszavonni a Daemon regisztrációját ezen a gépen: { $machine }. Állítsa le ott a Daemont egy terminálban.
 setup-open = A Gasho megnyitása
+setup-quick-title-mac = Gasho ezen a Macen
+setup-quick-title-pc = Gasho ezen a PC-n
+setup-quick-installing-mac = Telepítés erre a Macre…
+setup-quick-installing-pc = Telepítés erre a PC-re…
+setup-quick-agent = Ügynök telepítése
+setup-quick-failed = { $count ->
+    [one] { $count } elemet nem sikerült telepíteni
+   *[other] { $count } elemet nem sikerült telepíteni
+}
 
 ## The terms agreed to before a product is installed
 
@@ -125,6 +139,7 @@ setup-agree = Elfogadás és telepítés
 ## Logging in, and Git
 
 setup-login-title = Bejelentkezés: { $product } ({ $machine })
+setup-quick-login = Bejelentkezés: { $product }
 setup-login-next = A következő bejelentkezés itt: { $machines }
 setup-git-title = A Git beállítása
 setup-git-note = Ez a név és e-mail-cím bekerül a commitokba.

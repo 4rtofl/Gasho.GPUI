@@ -9,9 +9,14 @@
 setup-start = Začít
 setup-method = Způsob nastavení
 setup-method-note = Nastavení serverů můžete spustit kdykoli.
+setup-quick = Rychlé nastavení
+setup-quick-note-mac = Nastaví Gasho na tomto Macu.
+setup-quick-note-pc = Nastaví Gasho na tomto PC.
 setup-servers = Nastavení serverů
 setup-servers-note = Připojí se k serverům přes SSH a nastaví na nich Gasho.
 setup-have-server = Už máte server Gasho?
+setup-daemon-stopped = Daemon neběží
+setup-daemon-not-ready = Daemon se nepodařilo připravit.
 setup-back = Zpět k nastavení serverů
 
 ## The machines
@@ -114,6 +119,17 @@ setup-relay-unreachable = K serveru { $host } se nelze připojit. Zkontrolujte a
 setup-relay-another = { $server } není vybraný předávací server. Zkontrolujte adresu.
 setup-daemon-left = Registraci programu Daemon na { $machine } se nepodařilo zrušit. Zastavte Daemon v tamním terminálu.
 setup-open = Otevřít Gasho
+setup-quick-title-mac = Gasho na tomto Macu
+setup-quick-title-pc = Gasho na tomto PC
+setup-quick-installing-mac = Instaluje se na tomto Macu…
+setup-quick-installing-pc = Instaluje se na tomto PC…
+setup-quick-agent = Nainstalovat agenta
+setup-quick-failed = { $count ->
+    [one] Nepodařilo se nainstalovat { $count } položku
+    [few] Nepodařilo se nainstalovat { $count } položky
+    [many] Nepodařilo se nainstalovat { $count } položky
+   *[other] Nepodařilo se nainstalovat { $count } položek
+}
 
 ## The terms agreed to before a product is installed
 
@@ -129,6 +145,7 @@ setup-agree = Souhlasit a nainstalovat
 ## Logging in, and Git
 
 setup-login-title = { $product }: přihlášení na počítači { $machine }
+setup-quick-login = { $product }: přihlášení
 setup-login-next = Potom se přihlásíte na: { $machines }
 setup-git-title = Nastavit Git
 setup-git-note = Toto jméno a e-mailová adresa se zapisují do commitů.

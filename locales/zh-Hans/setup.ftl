@@ -9,9 +9,14 @@
 setup-start = 开始
 setup-method = 部署方式
 setup-method-note = 随时都可以进行服务器部署。
+setup-quick = 快速部署
+setup-quick-note-mac = 在这台 Mac 上部署 Gasho。
+setup-quick-note-pc = 在这台 PC 上部署 Gasho。
 setup-servers = 服务器部署
 setup-servers-note = 通过 SSH 连接到服务器，并在上面部署 Gasho。
 setup-have-server = 已经有 Gasho 服务器？
+setup-daemon-stopped = Daemon 未在运行
+setup-daemon-not-ready = 无法准备 Daemon。
 setup-back = 返回部署
 
 ## The machines
@@ -110,6 +115,12 @@ setup-relay-unreachable = 无法连接到 { $host }。请检查地址，以及�
 setup-relay-another = { $server } 不是所选的中继服务器。请检查地址。
 setup-daemon-left = 无法取消 { $machine } 上 Daemon 的注册。请在该机器的终端中停止 Daemon。
 setup-open = 打开 Gasho
+setup-quick-title-mac = 这台 Mac 上的 Gasho
+setup-quick-title-pc = 这台 PC 上的 Gasho
+setup-quick-installing-mac = 正在这台 Mac 上安装
+setup-quick-installing-pc = 正在这台 PC 上安装
+setup-quick-agent = 安装智能体
+setup-quick-failed = { $count } 项安装失败
 
 ## The terms agreed to before a product is installed
 
@@ -125,6 +136,7 @@ setup-agree = 同意并安装
 ## Logging in, and Git
 
 setup-login-title = 在 { $machine } 上登录 { $product }
+setup-quick-login = 登录 { $product }
 setup-login-next = 接下来将在 { $machines } 上登录。
 setup-git-title = 设置 Git
 setup-git-note = 此名称和邮箱地址会记录在提交中。

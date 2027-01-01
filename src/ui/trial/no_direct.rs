@@ -25,6 +25,12 @@ impl LeftDirect {
 #[cfg(feature = "canary")]
 pub(in crate::ui) fn register_from_direct(_: &mut Root, _: &mut Context<Root>) {}
 
+#[cfg(feature = "canary")]
+impl Root {
+    /// There is none to go back to either.
+    pub(in crate::ui) fn back_to_direct(&mut self, _: &mut Context<Self>) {}
+}
+
 /// The form to register with has nothing more under its button.
 pub(in crate::ui) fn under_register(_: &Root, _idle: bool, _: &Context<Root>) -> Option<AnyElement> {
     None

@@ -2064,6 +2064,8 @@ setup-connect-title 66407151 56aed606
 setup-connecting 8d7881d2 65c24c82
 setup-core-installing 074cd320 df9188e0
 setup-daemon-left 04a31c19 6f0858c4
+setup-daemon-not-ready 13d91b77 c4d7ccbc
+setup-daemon-stopped 368edadb b47d86bb
 setup-do-git 790ddf3b 864f7d07
 setup-do-install 2f2610ab e0359b69
 setup-do-login ce231b30 80ae8eae
@@ -2118,6 +2120,16 @@ setup-print-label 7cb9b50f 46af0fed
 setup-print-match 3c443a56 5dca4a83
 setup-print-required 6c2a3c32 9736782e
 setup-print-write ace6c8ee 969c4081
+setup-quick df146445 8013e636
+setup-quick-agent 500c8208 8bee7a41
+setup-quick-failed cd43903e 81b1565e
+setup-quick-installing-mac 1ddcbbbe 5eac519c
+setup-quick-installing-pc aa446527 458d3750
+setup-quick-login 28274af6 cd3f7acc
+setup-quick-note-mac 5315fc36 8691f573
+setup-quick-note-pc c2aa703b 50384b8a
+setup-quick-title-mac 5cd714b1 0cb43d65
+setup-quick-title-pc 74d004c1 14d85529
 setup-refused fe018c56 2ab5d6a7
 setup-refused-mac 7abd24d2 cc8b365b
 setup-refused-pc 7873e854 58ca6899

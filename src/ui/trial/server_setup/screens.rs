@@ -26,7 +26,7 @@ use crate::ui::touch::ScrollsDown as _;
 use crate::ui::{focus_ring, tooltip};
 
 /// How wide the pages are at most.
-const LIST_WIDTH: f32 = 688.;
+pub(super) const LIST_WIDTH: f32 = 688.;
 const WIDE: f32 = 880.;
 /// A card of 「セットアップの方法」: two stand side by side in [`WIDE`].
 const WAY_WIDTH: f32 = 408.;
@@ -200,13 +200,17 @@ pub(super) fn wrong(text: impl Into<SharedString>) -> Div {
 
 /// The title of a page, with what is said under it.
 fn title(text: &str, note: Option<&str>) -> Div {
+    title_of(i18n::text(text), note)
+}
+
+pub(super) fn title_of(text: impl Into<SharedString>, note: Option<&str>) -> Div {
     div()
         .child(
             div()
                 .text_size(px(24.))
                 .line_height(relative(1.35))
                 .font_weight(FontWeight::SEMIBOLD)
-                .child(i18n::text(text)),
+                .child(text.into()),
         )
         .children(note.map(|note| {
             div()
@@ -294,9 +298,8 @@ impl Setup {
             .into_any_element()
     }
 
-    /// A way to set Gasho up: its picture, its name and what it does. The quick setup (4rtofl/Gasho.Epic#2167) is to
-    /// stand beside the server setup as another of these.
-    fn way(
+    /// A way to set Gasho up: its picture, its name and what it does.
+    pub(super) fn way(
         &self,
         id: &'static str,
         picture: impl IntoElement,
@@ -366,22 +369,24 @@ impl Setup {
             .px(px(24.))
             .pb(px(56.))
             .child(title("setup-method", Some("setup-method-note")))
-            .child(div().mt(px(28.)).flex().gap(px(16.)).child(self.way(
-                "setup-servers",
-                art::servers(),
-                ("setup-servers", "setup-servers-note"),
-                cx,
-                |this, cx| this.go(Page::Machines, cx),
-            )))
             .child(
-                div()
-                    .mt(px(24.))
-                    .flex()
-                    .child(self.pressed("setup-have-server", have, true, cx, |this, cx| {
-                        Self::write(&this.fields.relay, "", cx);
-                        this.show(Dialog::Relay { asking: None }, cx);
-                    })),
-            );
+                (div().mt(px(28.)).flex().gap(px(16.)))
+                    .children(self.quick_way(cx))
+                    .child(self.way(
+                        "setup-servers",
+                        art::servers(quick::is_laptop()),
+                        ("setup-servers", "setup-servers-note"),
+                        cx,
+                        |this, cx| this.go(Page::Machines, cx),
+                    )),
+            )
+            .child(div().mt(px(24.)).flex().child(self.pressed(
+                "setup-have-server",
+                have,
+                true,
+                cx,
+                Self::ask_for_server,
+            )));
         div()
             .id("setup-choose")
             .size_full()
@@ -466,14 +471,14 @@ impl Setup {
             )
     }
 
-    /// A page with the steps over it and its buttons under it: what is between scrolls.
-    fn stepped(&self, width: f32, page: Div, under: Div) -> AnyElement {
+    /// A page with the steps over it, where there are any, and its buttons under it: what is between scrolls.
+    pub(super) fn stepped(&self, width: f32, page: Div, under: Div) -> AnyElement {
         let in_width = move |b: Div| b.w_full().max_w(px(width)).mx_auto().px(px(24.));
         div()
             .size_full()
             .flex()
             .flex_col()
-            .child(self.steps())
+            .when(!self.quick.is_shown(), |b| b.child(self.steps()))
             .child(
                 div()
                     .id("setup-page")
@@ -631,7 +636,13 @@ impl Setup {
                 i18n::text("common-back"),
                 true,
                 cx,
-                |this, cx| this.go(Page::Choose, cx),
+                |this, cx| {
+                    if this.from_app {
+                        this.back_to_app(cx);
+                    } else {
+                        this.go(Page::Choose, cx);
+                    }
+                },
             )))
             .child(div().flex_1())
             .child(self.button(
@@ -708,6 +719,9 @@ impl Setup {
         };
         if self.software.on(product).count() < 2 {
             let id = format!("setup-act-{id}");
+            if self.quick.is_shown() {
+                return self.small_button(id, label, true, cx, act);
+            }
             let sole = base(id.clone(), label.into_any_element()).w(px(ACT_WIDTH));
             return self.pressed(id, hovered(sole, Look::Outline, true), true, cx, act);
         }
@@ -845,6 +859,12 @@ impl Setup {
                 .child(i18n::text(text))
         };
         let body = match card {
+            Card::Failed if self.quick.is_shown() => {
+                let again = i18n::text("common-retry");
+                self.small_button(format!("setup-again-{id}"), again, true, cx, move |this, cx| {
+                    this.act_again(product, cx);
+                })
+            }
             Card::Failed => {
                 let key = format!("setup-again-{id}");
                 let again = face(
@@ -949,7 +969,7 @@ impl Setup {
                     .flex_1()
                     .min_w_0()
                     .child(div().flex().items_baseline().gap(px(8.)).child(name).when(
-                        product == Product::GitHub,
+                        product == Product::GitHub || self.quick.is_shown(),
                         |b| {
                             b.child(
                                 div()
@@ -1019,6 +1039,39 @@ impl Setup {
             480.0.. => (2, 1),
             _ => (1, 1),
         };
+        let note = (!self.software.has_agent()).then_some("setup-software-none");
+        let page = self.software_cards(title("setup-software-title", note), (agents, tools), cx);
+        let leave = self.may_leave().then(|| {
+            div().ml(px(-19.)).child(self.button(
+                "setup-leave",
+                Look::Ghost,
+                i18n::text("common-back"),
+                true,
+                cx,
+                Self::back_to_app,
+            ))
+        });
+        let under = div()
+            .children(leave)
+            .child(self.core_state(cx))
+            .child(self.open_button(cx));
+        self.stepped(WIDE, page, under)
+    }
+
+    /// 「Gasho を開く」.
+    pub(super) fn open_button(&self, cx: &Context<Self>) -> AnyElement {
+        self.button(
+            "setup-open",
+            Look::Primary,
+            i18n::text("setup-open"),
+            self.may_open(),
+            cx,
+            Self::open_gasho,
+        )
+    }
+
+    /// The cards of the software under `title`, in so many columns of agents and of the others, and what failed of it.
+    pub(super) fn software_cards(&self, title: Div, (agents, tools): (u16, u16), cx: &Context<Self>) -> Div {
         let cards = |products: Vec<Product>, columns: u16| {
             div()
                 .mt(px(12.))
@@ -1028,20 +1081,10 @@ impl Setup {
                 .children(products.into_iter().map(|product| self.product_card(product, cx)))
         };
         let (of_agents, others) = Product::ALL.into_iter().partition(|product| product.is_agent());
-        let note = (!self.software.has_agent()).then_some("setup-software-none");
-        let page = title("setup-software-title", note)
+        title
             .child(cards(of_agents, agents).mt(px(24.)))
             .child(cards(others, tools))
-            .children(self.product_troubles().into_iter().map(|trouble| trouble.mt(px(12.))));
-        let under = div().child(self.core_state(cx)).child(self.button(
-            "setup-open",
-            Look::Primary,
-            i18n::text("setup-open"),
-            self.may_open(),
-            cx,
-            Self::open_gasho,
-        ));
-        self.stepped(WIDE, page, under)
+            .children(self.product_troubles().into_iter().map(|trouble| trouble.mt(px(12.))))
     }
 }
 
@@ -1093,12 +1136,12 @@ impl Render for Setup {
         if !self.host.read(cx).is_open() && !self.focus.contains_focused(window, cx) {
             window.focus(&self.focus, cx);
         }
-        let page = match self.page {
+        let page = self.own_page(window, cx).unwrap_or_else(|| match self.page {
             Page::Welcome => self.welcome(cx),
             Page::Choose => self.choose(cx),
             Page::Machines => self.machines_page(cx),
             Page::Software => self.software_page(window, cx),
-        };
+        });
         div()
             .debug_selector(|| "setup".into())
             .track_focus(&self.focus)

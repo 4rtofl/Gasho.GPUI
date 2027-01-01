@@ -9,9 +9,14 @@
 setup-start = بدء
 setup-method = طريقة الإعداد
 setup-method-note = يمكنك إجراء إعداد الخادم في أي وقت.
+setup-quick = الإعداد السريع
+setup-quick-note-mac = يُعدّ Gasho على جهاز Mac هذا.
+setup-quick-note-pc = يُعدّ Gasho على جهاز الكمبيوتر هذا.
 setup-servers = إعداد الخادم
 setup-servers-note = يتصل بخوادمك عبر SSH ويُعدّ Gasho عليها.
 setup-have-server = لديك خادم Gasho بالفعل؟
+setup-daemon-stopped = Daemon متوقف
+setup-daemon-not-ready = تعذّر تجهيز Daemon.
 setup-back = العودة إلى الإعداد
 
 ## The machines
@@ -116,6 +121,19 @@ setup-relay-unreachable = لا يمكن الاتصال بـ { $host }. تحقق 
 setup-relay-another = { $server } ليس خادم الترحيل الذي اخترته. تحقق من العنوان.
 setup-daemon-left = تعذّر إلغاء تسجيل Daemon على { $machine }. يجب إيقاف Daemon من الطرفية هناك.
 setup-open = فتح Gasho
+setup-quick-title-mac = Gasho على جهاز Mac هذا
+setup-quick-title-pc = Gasho على جهاز الكمبيوتر هذا
+setup-quick-installing-mac = جارٍ التثبيت على جهاز Mac هذا
+setup-quick-installing-pc = جارٍ التثبيت على جهاز الكمبيوتر هذا
+setup-quick-agent = تثبيت وكيل
+setup-quick-failed = { $count ->
+    [zero] لم يتعذّر تثبيت أي عنصر
+    [one] تعذّر تثبيت عنصر واحد
+    [two] تعذّر تثبيت عنصرين
+    [few] تعذّر تثبيت { $count } عناصر
+    [many] تعذّر تثبيت { $count } عنصرًا
+   *[other] تعذّر تثبيت { $count } عنصر
+}
 
 ## The terms agreed to before a product is installed
 
@@ -131,6 +149,7 @@ setup-agree = موافقة وتثبيت
 ## Logging in, and Git
 
 setup-login-title = تسجيل الدخول إلى { $product } على { $machine }
+setup-quick-login = تسجيل الدخول إلى { $product }
 setup-login-next = بعد ذلك، ستسجّل الدخول على { $machines }.
 setup-git-title = إعداد Git
 setup-git-note = يُسجَّل هذا الاسم وعنوان البريد الإلكتروني في إيداعاتك.

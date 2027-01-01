@@ -2,8 +2,8 @@
 //
 // SPDX-License-Identifier: MPL-2.0
 
-//! The pictures of the setup: Gasho's hands, the marks of the systems and the products, and what 「サーバーセットアップ」
-//! does, drawn on its card.
+//! The pictures of the setup: Gasho's hands, the marks of the systems and the products, and what 「クイックセットアップ」
+//! and 「サーバーセットアップ」 do, drawn on their cards.
 
 use std::f32::consts::PI;
 use std::time::Duration;
@@ -12,6 +12,8 @@ use gasho_gpui::server_setup::machines::System;
 use gasho_gpui::server_setup::software::Product;
 use gasho_gpui::state::{ANTIGRAVITY, CLAUDE, CODEX};
 use gpui::{Animation, AnyElement, IntoElement, div, img, prelude::*, px};
+#[cfg(all(unix, not(target_os = "android")))]
+use gpui::{PathBuilder, canvas, point};
 
 use crate::ui::anim::Motion;
 use crate::ui::icons::{ANTIGRAVITY_COLOR, icon, setup_pictures};
@@ -123,8 +125,13 @@ fn moving(round: usize, at: f32) -> AnyElement {
     picture.into_any_element()
 }
 
-/// This device beside two machines it connects to, an agent at work on each.
-pub(super) fn servers() -> impl IntoElement {
+/// This device, with a lid or none, beside two machines it connects to, an agent at work on each.
+pub(super) fn servers(is_laptop: bool) -> impl IntoElement {
+    let picture = if is_laptop {
+        setup_pictures::SERVERS
+    } else {
+        setup_pictures::SERVERS_DESK
+    };
     let rounds = SPEAKERS.len();
     let whole = Animation::new(Duration::from_secs_f32(ROUND * rounds as f32)).repeat();
     let motion = Motion::new("setup-servers", whole, move |delta| {
@@ -136,7 +143,191 @@ pub(super) fn servers() -> impl IntoElement {
         .flex_none()
         .w(px(WIDTH))
         .h(px(HEIGHT))
-        .child(img(setup_pictures::SERVERS).absolute().inset_0().size_full())
+        .child(img(picture).absolute().inset_0().size_full())
         // Where less motion is asked for, it stands where both machines' agents can be seen in turn.
         .child(motion.reduced_to(0.05))
 }
+
+/// The picture of the quick setup: this machine, Gasho in it, and the lines from Gasho to its agents.
+#[cfg(all(unix, not(target_os = "android")))]
+mod here {
+    use super::*;
+
+    const WIDTH: f32 = 200.;
+    /// The lid's height, and how far down its hinge is.
+    const LID: f32 = 108.;
+    /// How far the eye is, and how far over the hinge.
+    const EYE: f32 = 900.;
+    const EYE_OVER: f32 = 80.;
+    /// The lid shut and open, in degrees from upright.
+    const SHUT: f32 = -107.;
+
+    /// The lines of `agents.svg`, as cubic curves by their four points.
+    const LINES: [[(f32, f32); 4]; 3] = [
+        [(0., 44.), (28., 44.), (28., 13.), (56., 13.)],
+        [(0., 44.), (19., 44.), (37., 44.), (56., 44.)],
+        [(0., 44.), (28., 44.), (28., 75.), (56., 75.)],
+    ];
+    /// When a light leaves along each line, twice in a round.
+    const LEAVES: [f32; 2] = [0.19, 0.46];
+
+    fn eased(at: f32) -> f32 {
+        (1. - (at * PI).cos()) / 2.
+    }
+
+    /// 0 before `from`, 1 after `to`, and how far between.
+    fn past(at: f32, from: f32, to: f32) -> f32 {
+        ((at - from) / (to - from)).clamp(0., 1.)
+    }
+
+    /// What is on the screen: Gasho, the lines as far as they have grown, a light along each in turn, and the agents, each
+    /// larger for a moment as its light comes.
+    fn screen(at: f32, grown: f32) -> AnyElement {
+        let mut lines = div().relative().flex_none().w(px(56.)).h(px(88.)).child(
+            div()
+                .absolute()
+                .left_0()
+                .top_0()
+                .h(px(88.))
+                .w(px(56. * grown))
+                .overflow_hidden()
+                .child(img(setup_pictures::AGENTS).flex_none().w(px(56.)).h(px(88.))),
+        );
+        let mut marks = div().flex().flex_col().gap(px(5.));
+        for (line, agent) in SPEAKERS.into_iter().enumerate() {
+            let mut size = 26.;
+            for leaves in LEAVES {
+                let leaves = leaves + 0.08 * line as f32;
+                if let Some(run) = through(at, leaves, leaves + 0.09) {
+                    let (x, y) = along(LINES[line], eased(run));
+                    let seen = past(run, 0., 0.11) - past(run, 0.89, 1.);
+                    let spark = div().absolute().size(px(6.)).rounded_full().bg(FOREGROUND());
+                    lines = lines.child(spark.left(px(x - 3.)).top(px(y - 3.)).opacity(seen));
+                }
+                let comes = leaves + 0.08;
+                size += 26. * 0.18 * (past(at, comes, comes + 0.02) - past(at, comes + 0.02, comes + 0.07));
+            }
+            let mark = match agent {
+                ANTIGRAVITY => antigravity(size),
+                _ => mark_of(agent, size).unwrap_or_else(div).into_any_element(),
+            };
+            let over = (26. - size) / 2.;
+            marks = marks.child(
+                div()
+                    .relative()
+                    .size(px(26.))
+                    .child(div().absolute().left(px(over)).top(px(over)).child(mark)),
+            );
+        }
+        div()
+            .size_full()
+            .flex()
+            .items_center()
+            .justify_center()
+            .gap(px(8.))
+            .child(logo(44.))
+            .child(lines)
+            .child(marks)
+            .into_any_element()
+    }
+
+    /// The lid on its way, `angle` degrees from upright: its back while it is nearer to shut, and the screen after.
+    fn lid(angle: f32) -> impl IntoElement {
+        let (sin, cos) = angle.to_radians().sin_cos();
+        let nearer = EYE / (EYE + LID * sin);
+        let end = (EYE_OVER - LID * cos) * nearer - EYE_OVER;
+        let half = WIDTH / 2. * nearer;
+        let (ground, line) = if end > 0. {
+            (rgb(0x4a4a4a), rgb(0x6b6b6b))
+        } else {
+            (rgb(0x0a0a0a), rgb(0x6b6b6b))
+        };
+        canvas(
+            |_, _, _| {},
+            move |bounds, _, window, _| {
+                let at = |x: f32, y: f32| bounds.origin + point(px(WIDTH / 2. + x), px(LID + y));
+                let corners = [at(-WIDTH / 2., 0.), at(-half, end), at(half, end), at(WIDTH / 2., 0.)];
+                for (mut path, color) in [(PathBuilder::fill(), ground), (PathBuilder::stroke(px(1.5)), line)] {
+                    path.add_polygon(&corners, true);
+                    if let Ok(path) = path.build() {
+                        window.paint_path(path, color);
+                    }
+                }
+            },
+        )
+        .absolute()
+        .inset_0()
+    }
+
+    /// The laptop, `at` in its round: it opens, Gasho works on it, and it shuts.
+    fn laptop(at: f32) -> AnyElement {
+        let open = eased(past(at, 0.02, 0.13)) - eased(past(at, 0.83, 0.94));
+        let seen = past(at, 0.11, 0.14) - past(at, 0.79, 0.83);
+        let picture = div().absolute().inset_0().child(
+            img(setup_pictures::LAPTOP)
+                .absolute()
+                .left(px(-12.))
+                .top(px(LID))
+                .w(px(224.))
+                .h(px(48.)),
+        );
+        if open < 1. {
+            return picture.child(lid(SHUT * (1. - open))).into_any_element();
+        }
+        picture
+            .child(
+                div()
+                    .absolute()
+                    .left_0()
+                    .top_0()
+                    .w(px(WIDTH))
+                    .h(px(LID))
+                    .rounded_t(px(9.))
+                    .rounded_b(px(3.))
+                    .border(px(1.5))
+                    .border_color(rgb(0x6b6b6b))
+                    .bg(rgb(0x0a0a0a))
+                    .child(
+                        div()
+                            .size_full()
+                            .opacity(seen)
+                            .child(screen(at, eased(past(at, 0.13, 0.18)))),
+                    ),
+            )
+            .into_any_element()
+    }
+
+    fn desktop(at: f32) -> AnyElement {
+        div()
+            .absolute()
+            .inset_0()
+            .child(img(setup_pictures::DESKTOP).absolute().inset_0().size_full())
+            .child(
+                div()
+                    .absolute()
+                    .left(px(5.))
+                    .top(px(17.))
+                    .w(px(190.))
+                    .h(px(103.))
+                    .child(screen(at, 1.)),
+            )
+            .into_any_element()
+    }
+
+    pub(in super::super) fn quick(is_laptop: bool) -> impl IntoElement {
+        let round = Animation::new(Duration::from_secs_f32(ROUND)).repeat();
+        let motion = Motion::new("setup-quick-picture", round, move |at| {
+            if is_laptop { laptop(at) } else { desktop(at) }
+        });
+        div()
+            .relative()
+            .flex_none()
+            .w(px(WIDTH))
+            .h(px(HEIGHT))
+            // Where less motion is asked for, it stands open, with no light under way.
+            .child(motion.reduced_to(0.76))
+    }
+}
+
+#[cfg(all(unix, not(target_os = "android")))]
+pub(super) use here::quick;

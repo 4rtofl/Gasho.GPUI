@@ -9,9 +9,14 @@
 setup-start = Kom i gang
 setup-method = Oppsettsmetode
 setup-method-note = Du kan starte serveroppsettet når som helst.
+setup-quick = Hurtigoppsett
+setup-quick-note-mac = Setter opp Gasho på denne Mac-en.
+setup-quick-note-pc = Setter opp Gasho på denne PC-en.
 setup-servers = Serveroppsett
 setup-servers-note = Kobler til serverne dine via SSH og setter opp Gasho på dem.
 setup-have-server = Har du allerede en Gasho-server?
+setup-daemon-stopped = Daemon kjører ikke
+setup-daemon-not-ready = Kunne ikke gjøre Daemon klar.
 setup-back = Tilbake til oppsettet
 
 ## The machines
@@ -113,6 +118,15 @@ setup-relay-unreachable = Kan ikke koble til { $host }. Sjekk adressen og at rel
 setup-relay-another = { $server } er ikke den valgte reléserveren. Sjekk adressen.
 setup-daemon-left = Kunne ikke avregistrere Daemon på { $machine }. Stopp Daemon i en terminal der.
 setup-open = Åpne Gasho
+setup-quick-title-mac = Gasho på denne Mac-en
+setup-quick-title-pc = Gasho på denne PC-en
+setup-quick-installing-mac = Installerer på denne Mac-en…
+setup-quick-installing-pc = Installerer på denne PC-en…
+setup-quick-agent = Installer en agent
+setup-quick-failed = { $count ->
+    [one] Kunne ikke installere { $count } element
+   *[other] Kunne ikke installere { $count } elementer
+}
 
 ## The terms agreed to before a product is installed
 
@@ -128,6 +142,7 @@ setup-agree = Godta og installer
 ## Logging in, and Git
 
 setup-login-title = Logg inn på { $product } på { $machine }
+setup-quick-login = Logg inn på { $product }
 setup-login-next = Deretter logger du inn på { $machines }.
 setup-git-title = Konfigurer Git
 setup-git-note = Navnet og e-postadressen lagres i commitsene dine.

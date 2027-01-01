@@ -9,9 +9,14 @@
 setup-start = শুরু করুন
 setup-method = সেটআপের পদ্ধতি
 setup-method-note = সার্ভার সেটআপ যেকোনো সময় করা যায়।
+setup-quick = দ্রুত সেটআপ
+setup-quick-note-mac = এই Mac-এ Gasho সেটআপ করে।
+setup-quick-note-pc = এই PC-তে Gasho সেটআপ করে।
 setup-servers = সার্ভার সেটআপ
 setup-servers-note = SSH দিয়ে আপনার সার্ভারে সংযোগ করে সেখানে Gasho সেটআপ করে।
 setup-have-server = আগে থেকেই Gasho সার্ভার আছে?
+setup-daemon-stopped = Daemon বন্ধ আছে
+setup-daemon-not-ready = Daemon প্রস্তুত করা যায়নি।
 setup-back = সেটআপে ফিরে যান
 
 ## The machines
@@ -110,6 +115,15 @@ setup-relay-unreachable = { $host }-এর সঙ্গে সংযোগ ক�
 setup-relay-another = { $server } আপনার বেছে নেওয়া রিলে সার্ভার নয়। ঠিকানা দেখুন।
 setup-daemon-left = { $machine }-এ Daemon-এর নিবন্ধন বাতিল করা যায়নি। সেখানকার টার্মিনালে Daemon বন্ধ করুন।
 setup-open = Gasho খুলুন
+setup-quick-title-mac = এই Mac-এ Gasho
+setup-quick-title-pc = এই PC-তে Gasho
+setup-quick-installing-mac = এই Mac-এ ইনস্টল হচ্ছে
+setup-quick-installing-pc = এই PC-তে ইনস্টল হচ্ছে
+setup-quick-agent = একটি এজেন্ট ইনস্টল করুন
+setup-quick-failed = { $count ->
+    [one] { $count }টি ইনস্টল করা যায়নি
+   *[other] { $count }টি ইনস্টল করা যায়নি
+}
 
 ## The terms agreed to before a product is installed
 
@@ -125,6 +139,7 @@ setup-agree = সম্মত হয়ে ইনস্টল করুন
 ## Logging in, and Git
 
 setup-login-title = { $machine }-এ { $product }-এ লগ ইন করুন
+setup-quick-login = { $product }-এ লগ ইন করুন
 setup-login-next = এরপর { $machines }-এ লগ ইন করতে হবে।
 setup-git-title = Git সেট করুন
 setup-git-note = এই নাম ও ইমেইল ঠিকানা আপনার কমিটে লেখা থাকে।

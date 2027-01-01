@@ -478,8 +478,22 @@ impl Setup {
 
     /// Whether 「Gasho を開く」 opens it: this app is registered, and a machine has an agent.
     pub(super) fn may_open(&self) -> bool {
+        if let Some(may) = self.may_open_own() {
+            return may;
+        }
         let app = (self.install.iter().flat_map(Install::jobs)).find(|job| job.part == Part::App);
-        app.is_some_and(|job| job.state == install::State::Done) && self.software.has_agent()
+        // The app it was opened from has its machine already.
+        app.is_some_and(|job| job.state == install::State::Done) && (self.from_app || self.software.has_agent())
+    }
+
+    /// Whether the app it was opened from can be gone back to: what of Gasho failed is not to be tried again.
+    pub(super) fn may_leave(&self) -> bool {
+        let done = |job: &install::Job| job.part == Part::App && job.state == install::State::Done;
+        self.from_app
+            && self.install.as_ref().is_some_and(|install| {
+                install.failed().next().is_some()
+                    && !(install.jobs().iter()).any(|job| done(job) || job.state == install::State::Running)
+            })
     }
 }
 
@@ -506,6 +520,7 @@ impl Setup {
     pub(super) fn follow(&mut self, online: bool, machines: Vec<MachineInfo>, cx: &mut Context<Self>) {
         self.online = online;
         self.told = machines;
+        self.follow_own();
         self.ask_tools();
         self.set_defaults();
         self.follow_login(cx);
@@ -981,6 +996,12 @@ fn looks_like_email(text: &str) -> bool {
 
 // The Gasho server the person has.
 impl Setup {
+    /// 「Gasho サーバーを構築済み？」.
+    pub(super) fn ask_for_server(&mut self, cx: &mut Context<Self>) {
+        Self::write(&self.fields.relay, "", cx);
+        self.show(Dialog::Relay { asking: None }, cx);
+    }
+
     /// 「次へ」 of 「中継サーバーに接続」.
     pub(super) fn find_relay(&mut self, cx: &mut Context<Self>) {
         let Some(Dialog::Relay { asking: None }) = &self.dialog else {
