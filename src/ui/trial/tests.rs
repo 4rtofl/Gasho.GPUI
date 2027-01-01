@@ -183,6 +183,52 @@ fn is_its_text_alone(path: &str, text: &str, view: &'static str) {
     }
 }
 
+/// Gasho: a Mermaid is its text, in the file panel as any other file's and in the conversation as any other block of
+/// code, with nothing said of it (4rtofl/Gasho.GPUI#740).
+#[cfg(not(feature = "canary"))]
+#[test]
+fn gasho_shows_a_mermaid_as_its_text_alone() {
+    const PARTS: [&str; 5] = [
+        "panel-file-view",
+        "file-source-0",
+        "diagram-stage",
+        "diagram-picture",
+        "diagram-source-0",
+    ];
+    let mut app = TestAppContext::single();
+    let (root, cx) = window(&mut app);
+    let settle = |cx: &mut VisualTestContext| {
+        for _ in 0..2 {
+            cx.executor().advance_clock(Duration::from_secs(1));
+            root.update(cx, |root, cx| {
+                root.redraw_conversation(cx);
+                cx.notify();
+            });
+            cx.run_until_parked();
+        }
+    };
+    for text in ["flowchart LR\n  A --> B\n", "pie\n"] {
+        let entry = json!({"uuid": "a", "role": "assistant", "blocks": [
+            {"type": "text", "text": format!("```mermaid\n{text}```")}
+        ]});
+        let file = json!({"path": "a.mmd", "size": text.len(), "mtime": 1, "text": text, "writable": true});
+        root.update(cx, |root, cx| {
+            let mut transcript = root.detail_mut().expect("the session is open").transcript_mut();
+            transcript.entries = vec![serde_json::from_value(entry).expect("an entry")];
+            transcript.revision += 1;
+            drop(transcript);
+            root.open_file("a.mmd".into(), cx);
+            root.panel_file_received(serde_json::from_value(file).expect("a file"), cx);
+        });
+        settle(cx);
+        assert!(drawn(cx, "panel-file-text"), "{text}");
+        assert!(drawn(cx, "code-copy"), "{text}");
+        for part in PARTS {
+            assert!(!drawn(cx, part), "{text}: {part}");
+        }
+    }
+}
+
 /// Gasho: the window is drawn in the colors of the theme plugin enabled, and 設定 › 表示 has no themes to pick from
 /// (theme-setting); one Gasho Canary's settings had picked does nothing.
 #[cfg(not(feature = "canary"))]
@@ -220,10 +266,11 @@ fn gasho_draws_with_the_theme_plugin_enabled() {
 #[cfg(not(feature = "canary"))]
 #[test]
 fn gasho_is_in_japanese_with_no_languages_to_pick_from() {
-    let saved: gasho_gpui::config::Config =
-        serde_json::from_value(json!({"server": "http://127.0.0.1:7742", "language": "en"})).expect("the settings");
+    let saved = ["en", "tok"].map(|language| -> gasho_gpui::config::Config {
+        serde_json::from_value(json!({"server": "http://127.0.0.1:7742", "language": language})).expect("the settings")
+    });
     for os in [Some("en-US"), Some("ja-JP"), None] {
-        for saved in [Some(&saved), None] {
+        for saved in saved.iter().map(Some).chain([None]) {
             assert_eq!(language_at_start(saved, os), &JAPANESE, "{os:?}");
         }
     }

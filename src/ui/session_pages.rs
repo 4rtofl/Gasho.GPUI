@@ -1290,6 +1290,7 @@ pub(super) fn render(
     let under_box = detail::under_composer(live);
     let under_pill = if pill.is_some() { PILL_ROOM } else { 0. };
     let under = under_box + under_pill;
+    let hold = trial::hold_text(detail, "page", Some(&paging.scroll), px(under_box));
     div()
         .relative()
         .flex_1()
@@ -1302,6 +1303,7 @@ pub(super) fn render(
             paging.scroll.clone(),
         ))
         .child(detail.text_picks.autoscroll_frames(paging.scroll.clone()))
+        .children(hold)
         .children(super::trial::hold_under_videos(
             detail,
             Some(turns.get(cur).map_or_else(String::new, |turn| turn.uuid.clone())),

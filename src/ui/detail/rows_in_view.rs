@@ -289,9 +289,10 @@ fn still_item(item: &Item, in_card: bool, entries: &[TranscriptEntry], detail: &
                             };
                             cards.is_empty() && !text.contains("[g2:") && still_blocks(&read)
                         }
-                        TranscriptBlock::Text { text, .. } => {
-                            (message_parts(text).iter()).all(|part| matches!(part, MessagePart::Text(_)))
-                        }
+                        TranscriptBlock::Text { text, .. } => (message_parts(text).iter()).all(|part| match part {
+                            MessagePart::Text(text) => still_blocks(&detail.transcript_cache.user_markdown(text)),
+                            MessagePart::Files(_) => false,
+                        }),
                         _ => true,
                     },
                     Part::Call(call) => closed(&fold_key(number, call.at.block)),
@@ -309,11 +310,11 @@ fn still_item(item: &Item, in_card: bool, entries: &[TranscriptEntry], detail: &
     }
 }
 
-/// Whether nothing among `blocks` is a figure or a picture.
+/// Whether nothing among `blocks` is a figure, a diagram or a picture.
 fn still_blocks(blocks: &[Block]) -> bool {
     blocks.iter().all(|block| match block {
         Block::Heading { spans, .. } | Block::Paragraph(spans) => still_spans(spans),
-        Block::CodeBlock { lang, .. } => lang != reply_visual::LANG,
+        Block::CodeBlock { lang, .. } => lang != reply_visual::LANG && !markdown::is_mermaid(lang),
         Block::List(list) => list.items.iter().all(|item| still_blocks(&item.blocks)),
         Block::Quote(blocks) => still_blocks(blocks),
         Block::Table(table) => (table.head.iter().chain(table.rows.iter().flatten())).all(|cell| still_spans(cell)),

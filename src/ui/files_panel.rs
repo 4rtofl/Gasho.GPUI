@@ -33,10 +33,10 @@ use gasho_gpui::{
     worktree::basename,
 };
 use gpui::{
-    AnyElement, App, Bounds, ClipboardItem, Context, CursorStyle, DispatchPhase, Entity, FocusHandle, Focusable, Font,
-    FontWeight, ImageFormat, KeyDownEvent, MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent, ObjectFit,
-    PinchEvent, Pixels, PromptButton, PromptLevel, RenderImage, ScrollEvent, ScrollHandle, SharedString, Subscription,
-    Task, TextRun, WeakEntity, Window, canvas, div, img, prelude::*, px, relative, rgba,
+    AnyElement, App, Bounds, ClipboardItem, Context, CursorStyle, DispatchPhase, Div, Entity, FocusHandle, Focusable,
+    Font, FontWeight, ImageFormat, KeyDownEvent, MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent, ObjectFit,
+    PinchEvent, Pixels, PromptButton, PromptLevel, RenderImage, Rgba, ScrollEvent, ScrollHandle, SharedString,
+    Stateful, Subscription, Task, TextRun, WeakEntity, Window, canvas, div, img, prelude::*, px, relative, rgba,
 };
 
 use super::anim::{GroupHoverExt, HoverColorsExt, Hovered};
@@ -239,7 +239,7 @@ pub(super) struct Files {
     /// `FolderPanel`).
     new_file_focus: Option<FocusHandle>,
     focus_new_file: bool,
-    scroll: ScrollHandle,
+    pub(super) scroll: ScrollHandle,
     /// What is picked of the text shown, to be copied.
     pub(super) pick: Pick,
     /// What is picked of the Markdown shown, to be copied.
@@ -294,7 +294,7 @@ impl Files {
     }
 
     /// Reads the text now shown for what it is drawn as.
-    fn read_view(&mut self, root: &WeakEntity<Root>, cx: &mut App) {
+    fn read_view(&mut self, root: &WeakEntity<Root>, cx: &mut Context<DockView>) {
         let path = self.key(false).map(|key| key.path.clone()).unwrap_or_default();
         let text = self.shown.as_ref().map(|shown| &shown.text);
         self.view.read(&path, text, &self.stops, &self.scroll, root, cx);
@@ -716,7 +716,7 @@ impl Root {
         }
     }
 
-    fn set_file_source(&mut self, source: bool, cx: &mut Context<Self>) {
+    pub(super) fn set_file_source(&mut self, source: bool, cx: &mut Context<Self>) {
         if self.dock.read(cx).files.source == source {
             return;
         }
@@ -1127,21 +1127,24 @@ pub(super) fn render(
         times: shows_times(width, vertical_bar_room(&files.scroll)),
         encodings: matches!(&root.screen, Screen::Connected(live) if trial::file_encodings_taken(live)),
     };
-    let contents = match &root.panel {
-        SidePanel::Folder { path } => render_folder(files, path, name, &shown, cx),
+    let (contents, said) = match &root.panel {
+        SidePanel::Folder { path } => (render_folder(files, path, name, &shown, cx), None),
         SidePanel::File { path } => {
             let stage = (root.sidebar.window_height * 0.7).max(STAGE_MIN_HEIGHT);
-            render_file(files, detail, path, name, &shown, stage, cx)
+            let file = render_file(files, detail, path, name, &shown, stage, cx);
+            (file, files.view.said(path))
         }
         _ => return div().into_any_element(),
     };
     let heading = (!alone).then(|| heading(root, files, layer, cx)).flatten();
+    let hold = trial::hold_text(detail, "panel", Some(&files.scroll), px(0.));
     div()
         .size_full()
         .min_w_0()
         .flex()
         .flex_col()
         .children(heading.map(|heading| heading.beside(cx)))
+        .children(hold)
         .child(
             div()
                 .id("files-panel-content")
@@ -1158,6 +1161,7 @@ pub(super) fn render(
                 .scrollbars()
                 .handle(&files.scroll),
         )
+        .children(said)
         .into_any_element()
 }
 
@@ -1788,7 +1792,7 @@ fn notice(text: impl Into<SharedString>, color: impl Tint) -> gpui::Div {
 
 /// The ways the text is shown, at the right of its line (gasho-web's `ViewToggle` and 折り返す).
 pub(super) fn view_options(files: &Files, format_toggle: bool, cx: &Context<Root>) -> impl IntoElement + use<> {
-    view_options_of(files, format_toggle, None, cx)
+    view_options_of(files, format_toggle.then_some(files.source), None, cx)
 }
 
 /// [`view_options`] under a file open in the Viewer: the keys come to them as to its other buttons, among `stops`, and
@@ -1796,16 +1800,17 @@ pub(super) fn view_options(files: &Files, format_toggle: bool, cx: &Context<Root
 #[cfg(all(feature = "canary", not(target_family = "wasm")))]
 pub(super) fn view_options_on_viewer(
     files: &Files,
-    format_toggle: bool,
+    shown: Option<bool>,
     stops: &Stops,
     cx: &Context<Root>,
 ) -> impl IntoElement + use<> {
-    view_options_of(files, format_toggle, Some(stops), cx)
+    view_options_of(files, shown, Some(stops), cx)
 }
 
+/// `shown`: of a text also drawn as what it says, whether it is shown as its text.
 fn view_options_of(
     files: &Files,
-    format_toggle: bool,
+    shown: Option<bool>,
     viewer: Option<&Stops>,
     cx: &Context<Root>,
 ) -> impl IntoElement + use<> {
@@ -1821,52 +1826,29 @@ fn view_options_of(
         .flex()
         .items_center()
         .gap(px(6.))
-        .when(format_toggle, |b| {
-            b.child(
-                div()
-                    .flex()
-                    .overflow_hidden()
-                    .rounded(px(RADIUS_LG))
-                    .border_1()
-                    .border_color(border())
-                    .children([(false, "files-view", "eye"), (true, "files-source", "code")].map(
-                        |(source, label, name)| {
-                            let on = files.source == source;
-                            let group = SharedString::from(format!("file-source-{source}"));
-                            let way = div()
-                                .id(("file-source", usize::from(source)))
-                                .debug_selector(move || format!("file-source-{}", usize::from(source)))
-                                .flex()
-                                .items_center()
-                                .gap_1()
-                                .px_2()
-                                .py_1()
-                                .when(source, |b| b.border_l_1().border_color(border()))
-                                .text_color(if on { lit } else { muted })
-                                .when(on, |b| b.bg(ground))
-                                .cursor_pointer()
-                                .hover_group(group.clone())
-                                .hover_now(move |b| b.text_color(lit))
-                                .child(
-                                    icon(name, 14., if on { lit } else { muted })
-                                        .group_hover_now(group, move |icon| icon.text_color(lit)),
-                                )
-                                .child(i18n::text(label));
-                            let press = move |root: &mut Root, cx: &mut Context<Root>| root.set_file_source(source, cx);
-                            match viewer {
-                                Some(stops) => (stops.stop(if source { "show-text" } else { "show-drawn" }, cx))
-                                    .button(way, Some(act(cx, move |root, _, cx| press(root, cx))))
-                                    // Their box cuts what is drawn out of it.
-                                    .inset()
-                                    .ring_color(rgba(0xffffff99))
-                                    .into_any_element(),
-                                None => way
-                                    .on_click(cx.listener(move |root, _, _, cx| press(root, cx)))
-                                    .into_any_element(),
-                            }
-                        },
-                    )),
-            )
+        .when_some(shown, |b, shown| {
+            b.child(view_toggle(
+                "file",
+                "file-source",
+                shown,
+                [lit, muted, ground, border()],
+                |half, source| {
+                    match viewer {
+                        Some(stops) => (stops.stop(if source { "show-text" } else { "show-drawn" }, cx))
+                            .button(
+                                half,
+                                Some(act(cx, move |root, _, cx| trial::show_viewed_source(root, source, cx))),
+                            )
+                            // Their box cuts what is drawn out of it.
+                            .inset()
+                            .ring_color(rgba(0xffffff99))
+                            .into_any_element(),
+                        None => half
+                            .on_click(cx.listener(move |root, _, _, cx| root.set_file_source(source, cx)))
+                            .into_any_element(),
+                    }
+                },
+            ))
         })
         .child({
             let ink = if wrap { lit } else { muted };
@@ -1887,6 +1869,47 @@ fn view_options_of(
                     .into_any_element(),
             }
         })
+}
+
+/// 「表示」 and 「テキスト」 (gasho-web's `ViewToggle`), the second lit while the text is shown (`source`), in the colors of
+/// the one lit, of the other, of the ground of the one lit and of the lines around them. `press` has each show its own.
+/// `of`: what they are the halves for, in their ids.
+pub(super) fn view_toggle(
+    of: &str,
+    selector: &'static str,
+    source: bool,
+    [lit, muted, ground, line]: [Rgba; 4],
+    press: impl Fn(Hovered<Stateful<Div>>, bool) -> AnyElement,
+) -> Div {
+    let halves = [(false, "files-view", "eye"), (true, "files-source", "code")].map(|(text, label, name)| {
+        let on = source == text;
+        let color = if on { lit } else { muted };
+        let id = SharedString::from(format!("{of}-source-{}", usize::from(text)));
+        let half = div()
+            .id(id.clone())
+            .debug_selector(move || format!("{selector}-{}", usize::from(text)))
+            .flex()
+            .items_center()
+            .gap_1()
+            .px_2()
+            .py_1()
+            .when(text, |b| b.border_l_1().border_color(line))
+            .text_color(color)
+            .when(on, |b| b.bg(ground))
+            .cursor_pointer()
+            .hover_group(id.clone())
+            .hover_now(move |b| b.text_color(lit))
+            .child(icon(name, 14., color).group_hover_now(id, move |icon| icon.text_color(lit)))
+            .child(i18n::text(label));
+        press(half, text)
+    });
+    div()
+        .flex()
+        .overflow_hidden()
+        .rounded(px(RADIUS_LG))
+        .border_1()
+        .border_color(line)
+        .children(halves)
 }
 
 /// The file changed since editing started (gasho-web's `ConflictNotice`).
@@ -2065,7 +2088,9 @@ fn file_view(
             .child(if shown.text.trim().is_empty() {
                 notice(i18n::text("files-empty-file"), MUTED_FG()).into_any_element()
             } else {
-                markdown_body("dock-file", shown.markdown(text), detail, 1., &files.picks, cx)
+                let blocks = shown.markdown(text);
+                trial::panel_drawn(detail, path, text, blocks);
+                markdown_body("dock-file", blocks, detail, 1., &files.picks, cx)
             })
             .on_mouse_down(MouseButton::Left, cx.listener(Root::press_file_text))
             .on_mouse_down_out(cx.listener(Root::press_out_of_file_text))

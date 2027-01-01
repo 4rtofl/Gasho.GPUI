@@ -48,6 +48,7 @@ use super::super::theme::{
 use super::super::touch::ScrollsDown as _;
 use super::super::{Detail, Root, terminal};
 use super::ansi::{Color, Mark, Style, Written};
+use super::diagram_fence::apart;
 use super::json_pane::Place;
 use super::notebook::{self, CellKind, Notebook, Output, Picture, Said, Tone};
 
@@ -718,7 +719,9 @@ impl NotebookPane {
             Shown::Nothing => (String::new(), div().into_any_element()),
             Shown::Blocks(blocks) => {
                 let key = format!("{}-{id}", self.key);
-                let body = markdown_body_among(&key, blocks, detail, &self.picks, &self.place.stops, cx);
+                let body = apart(detail, || {
+                    markdown_body_among(&key, blocks, detail, &self.picks, &self.place.stops, cx)
+                });
                 ("markdown".to_owned(), body)
             }
             Shown::Lines(lines) => {
@@ -873,17 +876,18 @@ impl Render for NotebookPane {
             parts.push(room(end..count));
             parts
         });
+        // Their controls have been made with them, but those of a diagram, which are once it is read.
+        let ids = (stops.ids().into_iter()).filter(|id| self.drew_all || id.starts_with("diagram-"));
+        let keyed: Vec<_> = ids.filter_map(|id| Some((self.place_of(&id)?, id))).collect();
         if self.drew_all {
-            // Their controls have been made with them. Tab brings the one it comes to into view.
-            let ids = stops.ids().into_iter();
-            let keyed: Vec<_> = ids.filter_map(|id| Some((self.place_of(&id)?, id))).collect();
             self.keyed = in_order(keyed.iter().map(|&(i, _)| i));
-            for (_, id) in keyed {
-                match &self.place.within {
-                    Some(panel) => stops.stop_in_each(id, [&self.scroll, panel], cx),
-                    None => stops.stop_in(id, &self.scroll, cx),
-                };
-            }
+        }
+        // Tab brings the one it comes to into view.
+        for (_, id) in keyed {
+            match &self.place.within {
+                Some(panel) => stops.stop_in_each(id, [&self.scroll, panel], cx),
+                None => stops.stop_in(id, &self.scroll, cx),
+            };
         }
         let column = Column {
             parts: parts.unwrap_or_default(),
@@ -1140,7 +1144,15 @@ fn in_order(parts: impl Iterator<Item = usize>) -> Vec<usize> {
 
 /// The id of the part, of the notebook whose ids begin with `key`, that the control or the piece of text `id` is in.
 fn part_of(key: &str, id: &str) -> Option<usize> {
-    let id = id.strip_prefix("copy-").unwrap_or(id);
+    // What names the button that copies code, and those of a diagram (`diagram_fence.rs`).
+    let names = [
+        "copy-",
+        "diagram-source-true-",
+        "diagram-source-false-",
+        "diagram-large-",
+        "diagram-save-",
+    ];
+    let id = names.iter().find_map(|name| id.strip_prefix(name)).unwrap_or(id);
     let part = id.strip_prefix(key)?.strip_prefix('-')?.split('-').next()?;
     part.parse().ok()
 }
@@ -1828,6 +1840,19 @@ mod tests {
         assert_eq!(parts_between(&heights, 29., 61.), 1..4);
         assert_eq!(parts_between(&heights, 90., 500.), 3..4);
         assert_eq!(parts_between(&[], 0., 100.), 0..0);
+    }
+
+    #[test]
+    fn a_control_of_a_diagram_is_in_the_part_that_has_it() {
+        for id in [
+            "copy-a-1-7-0",
+            "diagram-source-true-a-1-7-0",
+            "diagram-save-a-1-7-0",
+            "a-1-7-0-code",
+        ] {
+            assert_eq!(part_of("a-1", id), Some(7), "{id}");
+        }
+        assert_eq!(part_of("a-1", "diagram-save-a-2-7-0"), None);
     }
 
     /// What the picture of `data` is decoded into: how many frames, and how large it is drawn.

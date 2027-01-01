@@ -174,7 +174,8 @@ fn gif(bytes: &[u8]) -> Option<Arc<RenderImage>> {
     (!frames.is_empty()).then(|| Arc::new(RenderImage::new(frames)))
 }
 
-/// Closes what is open over the file that holds it, and nothing else: false when nothing is.
+/// Closes what is open over the file that holds it, or whose text it is a diagram of, and nothing else: false when
+/// nothing is.
 pub(in crate::ui) fn close_inner(detail: &mut Detail) -> bool {
     let image = close_image(detail);
     let viewing = &mut detail.file_viewing;
@@ -182,7 +183,13 @@ pub(in crate::ui) fn close_inner(detail: &mut Detail) -> bool {
         let Some(holder) = viewing.under.pop() else {
             return false;
         };
-        viewing.open = Some(holder);
+        let over = (viewing.open.replace(holder)).and_then(|mut diagram| diagram.over.take());
+        if let Some(over) = over {
+            viewing.back_to = std::mem::replace(&mut detail.viewer_opener, over.opener);
+            detail.viewer_stops = over.stops;
+            detail.viewing_now = Rc::default();
+            return true;
+        }
     }
     viewing.to_focus = match viewing.open.as_ref().map(|viewer| &viewer.stage) {
         Some(Stage::Archive(pane)) => pane.opener(),
@@ -241,7 +248,7 @@ impl Root {
         detail.viewing_now = Rc::default();
         viewing.under.push(holder);
         viewing.open = Some(FileViewer {
-            path,
+            path: Some(path),
             name,
             inner: Some(file),
             size: Some(size),
@@ -250,6 +257,8 @@ impl Root {
             opening: false,
             opened: None,
             saved: None,
+            source: None,
+            over: None,
             _reading: reading,
         });
         cx.notify();

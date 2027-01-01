@@ -44,6 +44,7 @@ language-name-ro = Ρουμανικά
 language-name-fi = Φινλανδικά
 language-name-sv = Σουηδικά
 language-name-vi = Βιετναμικά
+language-name-tok = Τόκι Πόνα
 language-name-tr = Τουρκικά
 language-name-el = Ελληνικά
 language-name-ru = Ρωσικά

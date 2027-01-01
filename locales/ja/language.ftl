@@ -46,6 +46,7 @@ language-name-ro = ルーマニア語
 language-name-fi = フィンランド語
 language-name-sv = スウェーデン語
 language-name-vi = ベトナム語
+language-name-tok = トキポナ
 language-name-tr = トルコ語
 language-name-el = ギリシャ語
 language-name-ru = ロシア語

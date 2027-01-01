@@ -4,13 +4,16 @@
 
 //! No file-viewer: in Gasho, and in Gasho Canary on the web, where the app can start no process to read a file with.
 
+use gasho_gpui::markdown::Block;
 use gasho_gpui::state::TranscriptBlock;
 use gpui::{
-    AnyElement, App, Canvas, Context, Entity, InteractiveElement, Keystroke, Pixels, ScrollHandle, SharedString, Size,
-    WeakEntity, Window,
+    AnyElement, App, Canvas, Context, Entity, FocusHandle, InteractiveElement, Keystroke, Pixels, ScrollHandle,
+    SharedString, Size, WeakEntity, Window,
 };
 
+use super::super::dock_panel::DockView;
 use super::super::input::TextInput;
+use super::super::markdown_view::{Fence, Md, Session};
 use super::super::tab_stops::{Stop, Stops};
 use super::super::{Detail, Root};
 use super::OpenFile;
@@ -48,6 +51,12 @@ pub(in crate::ui) fn picked_of_viewed_file(_: &Root, _: &App) -> Option<String> 
 pub(in crate::ui) fn told_of_file(_: &mut Detail, _path: &str) {}
 
 pub(in crate::ui) fn close_file(_: &mut Detail) {}
+
+pub(in crate::ui) fn show_viewed_source(_: &mut Root, _source: bool, _: &mut Context<Root>) {}
+
+pub(in crate::ui) fn back_in_file(_: &mut Detail) -> Option<FocusHandle> {
+    None
+}
 
 pub(in crate::ui) fn leave_full_screen(_: &mut Root, _: &mut Context<Root>) -> bool {
     false
@@ -124,6 +133,34 @@ pub(in crate::ui) fn panel_file_button(_: &Detail, _path: &str, _: &Stop, _: &Co
     None
 }
 
+/// A block of code is its text, whatever it says.
+pub(in crate::ui) fn diagram(_: Session, _: &Fence, _writing: bool, _: &Md) -> Option<AnyElement> {
+    None
+}
+
+pub(in crate::ui) fn diagram_saved(_: &Detail) -> Option<AnyElement> {
+    None
+}
+
+pub(in crate::ui) fn panel_drawn(_: &Detail, _path: &str, _text: &str, _blocks: &[Block]) {}
+
+pub(in crate::ui) fn hold_text(
+    _: &Detail,
+    _name: &'static str,
+    _within: Option<&ScrollHandle>,
+    _under: Pixels,
+) -> Option<AnyElement> {
+    None
+}
+
+pub(in crate::ui) fn hold_box(_: &Detail, _key: &str, _within: &ScrollHandle) -> Option<AnyElement> {
+    None
+}
+
+pub(in crate::ui) fn diagram_had_keys(_: &Detail, _: &Window) -> bool {
+    false
+}
+
 /// The panel shows a text as its lines, as Markdown or as a picture, and as nothing else.
 #[derive(Default)]
 pub(in crate::ui) struct PanelView;
@@ -136,7 +173,7 @@ impl PanelView {
         _: &Stops,
         _: &ScrollHandle,
         _: &WeakEntity<Root>,
-        _: &mut App,
+        _: &mut Context<DockView>,
     ) {
     }
 
@@ -149,6 +186,10 @@ impl PanelView {
     }
 
     pub(in crate::ui) fn only_text(&self) -> Option<AnyElement> {
+        None
+    }
+
+    pub(in crate::ui) fn said(&self, _path: &str) -> Option<AnyElement> {
         None
     }
 

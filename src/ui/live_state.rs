@@ -58,6 +58,7 @@ impl Detail {
             read_above: Cell::new(None),
             scrolled: 0,
             glide: Rc::default(),
+            to_latest_drawn: Cell::default(),
             working_rows: 0,
             working_online: true,
             sent_prompts_scroll: ScrollHandle::new(),

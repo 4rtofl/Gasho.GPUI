@@ -44,6 +44,7 @@ language-name-ro = Rumence
 language-name-fi = Fince
 language-name-sv = İsveççe
 language-name-vi = Vietnamca
+language-name-tok = Toki pona
 language-name-tr = Türkçe
 language-name-el = Yunanca
 language-name-ru = Rusça

@@ -117,6 +117,7 @@ pub static LANGUAGES: [&Language; OFFERED] = [
     &i18n::FINNISH,
     &i18n::SWEDISH,
     &i18n::VIETNAMESE,
+    &i18n::TOKI_PONA,
     &i18n::TURKISH,
     &i18n::GREEK,
     &i18n::RUSSIAN,
@@ -140,9 +141,9 @@ pub static LANGUAGES: [&Language; OFFERED] = [
 pub const NOT_ON_WEB: [&str; 3] = ["hi", "bn", "th"];
 
 const OFFERED: usize = if cfg!(target_family = "wasm") {
-    32 - NOT_ON_WEB.len()
+    33 - NOT_ON_WEB.len()
 } else {
-    32
+    33
 };
 
 /// session-stopped-reaction (4rtofl/Gasho.Epic#1251): what is said of an automation that starts when a session stopped
