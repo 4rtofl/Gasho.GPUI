@@ -100,7 +100,8 @@ fn snapshot(id: &str) -> Value {
         "type": "snapshot", "heartbeat": true,
         "machines": [{
             "id": id, "name": "desk", "connected": true, "daemonVersion": "1.90.0",
-            "update": {"canUpdate": false}, "sessions": [{"sessionId": "s1", "cwd": "/w/a", "status": "idle"}],
+            "update": {"canUpdate": false}, "sessions": [
+                {"sessionId": "s1", "cwd": "/w/a", "managed": true, "status": "idle"}],
         }],
         "server": {"version": "1.90.0", "update": {"canUpdate": false}},
     })
