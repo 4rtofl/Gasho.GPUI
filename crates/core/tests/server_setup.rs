@@ -203,6 +203,7 @@ fn place(name: &str, os: &str) -> Place {
         host: name.to_owned(),
         port: 22,
         os: os.to_owned(),
+        device: None,
     }
 }
 
@@ -820,4 +821,101 @@ fn what_the_person_writes_of_a_machine_is_checked() {
     );
     assert!(!list.get(id).unwrap().added, "it is connected to again");
     assert_eq!(list.get(id).unwrap().system(), System::Linux);
+}
+
+// 端末の画面（4rtofl/Gasho.Epic#2165）から、つないでいる中継サーバーにマシンを足す。
+#[test]
+fn one_more_machine_is_registered_with_the_relay_this_app_is_on() {
+    let lan = Lan::new(&[
+        ("gpu-01", "export SSH_CONNECTION='192.168.1.5 50000 192.168.1.52 22'"),
+        ("studio", "os=Darwin"),
+    ]);
+    let linux = place("gpu-01", "Ubuntu 22.04");
+    let take = |place: &Place, server: &str| install::take_in(&lan.ssh, place, server, "ABCD-EF23");
+    // This device, which another machine reaches at the address it sees ssh come from, at the same port.
+    let here = take(&linux, "http://127.0.0.1:8742");
+    assert_eq!(here, Ok(("m-gpu-01".to_owned(), "http://192.168.1.5:8742".to_owned())));
+    let far = take(&place("studio", "macOS 26.1"), "https://gasho.example");
+    assert_eq!(far, Ok(("m-studio".to_owned(), "https://gasho.example".to_owned())));
+    assert_eq!(
+        lan.lines("daemons.log"),
+        [
+            "gpu-01 http://192.168.1.5:8742 ABCD-EF23",
+            "studio https://gasho.example ABCD-EF23"
+        ]
+    );
+    assert!(lan.lines("hubs.log").is_empty() && lan.lines("codes.log").is_empty());
+
+    // One that gasho-hub turns out not to know is stopped again.
+    assert_eq!(install::take_back(&lan.ssh, &linux, "m-gpu-01", "why".into()), "why");
+    assert!(!lan.dir.join("home/gpu-01/.config/gasho/daemon.json").exists());
+    fs::write(lan.dir.join("cut-off-gpu-01"), "").unwrap();
+    assert_eq!(
+        take(&linux, "http://192.168.1.20:7742"),
+        Err(install::unreachable_relay("192.168.1.20"))
+    );
+}
+
+#[test]
+fn a_gasho_daemon_is_started_again_as_its_system_runs_it() {
+    let lan = Lan::new(&[("gpu-01", ""), ("studio", "os=Darwin")]);
+    install::start_again(&lan.ssh, &place("gpu-01", "Ubuntu 22.04")).unwrap();
+    install::start_again(&lan.ssh, &place("studio", "macOS 26.1")).unwrap();
+    let services = lan.lines("services.log");
+    assert_eq!(services[0], "gpu-01 systemctl --user restart gasho-daemon");
+    assert!(
+        services[1].starts_with("studio launchctl kickstart -k gui/"),
+        "{services:?}"
+    );
+    assert!(install::start_again(&lan.ssh, &place("gone", "")).is_err());
+}
+
+#[test]
+fn how_a_machine_of_gasho_is_connected_to_is_kept_with_the_id_it_is_known_by() {
+    let (mut list, ids) = added(&[("gpu-01", "Ubuntu 22.04"), ("studio", "macOS 26.1")]);
+    list.leave(ids[0]);
+    list.registered(ids[0], "m-gpu-01");
+    // Connected to again, it is still that one.
+    list.joined(place("gpu-01", ""), "Ubuntu 24.04".to_owned(), false);
+    list.leave(ids[0]);
+    assert_eq!(list.of_device("m-gpu-01").map(|m| m.id), Some(ids[0]));
+
+    assert_eq!(list.rewrite(ids[0], "GPU", "ops@192.168.1.52", "2222"), Ok(()));
+    let place = &list.of_device("m-gpu-01").unwrap().place;
+    assert_eq!(place.address(), "ops@192.168.1.52:2222");
+    assert_eq!((place.ssh.as_str(), place.shown()), ("192.168.1.52", "GPU"));
+    assert_eq!(list.rewrite(ids[0], "", "x", ""), Err(Fault::NoNameOrHost));
+    assert_eq!(list.rewrite(ids[0], "GPU", "x", "no"), Err(Fault::Port));
+
+    let dir = temp_dir("machines-kept");
+    let config = dir.join("gpui-canary.json");
+    kept::save(&config, list.kept()).unwrap();
+    let again = Machines::new(kept::load(&config));
+    assert_eq!(
+        again.of_device("m-gpu-01").map(|m| m.place.address()),
+        Some("ops@192.168.1.52:2222".into())
+    );
+    fs::remove_dir_all(dir).ok();
+    // Registered anew elsewhere, the id is that machine's alone.
+    list.registered(ids[1], "m-gpu-01");
+    assert_eq!(list.of_device("m-gpu-01").map(|m| m.id), Some(ids[1]));
+}
+
+#[test]
+fn the_software_of_machines_that_come_and_go_is_kept_for_those_that_stay() {
+    let mut software = Software::default();
+    software.follow([(1, "build-01"), (2, "studio")]);
+    assert_eq!(software.at(1, Product::Git), None, "it has not told yet");
+    software.told(
+        1,
+        vec![tool(r#"{"id":"git","installed":true}"#), tool(r#"{"id":"codex"}"#)],
+    );
+    software.follow([(3, "gpu-01"), (1, "build")]);
+    assert_eq!(software.at(1, Product::Git), Some(At::Login));
+    assert_eq!(software.at(1, Product::Codex), Some(At::Missing));
+    assert_eq!(software.at(2, Product::Git), None);
+    assert_eq!(
+        software.terms(Product::Codex, Some(1)).map(|terms| terms.machines),
+        Some(vec![1])
+    );
 }

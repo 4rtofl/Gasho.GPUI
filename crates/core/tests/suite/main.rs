@@ -29,6 +29,7 @@ mod hub;
 mod i18n;
 mod just_chat;
 mod launch;
+mod machines;
 mod markdown;
 mod media_controller;
 mod model;
