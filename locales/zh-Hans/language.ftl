@@ -44,6 +44,7 @@ language-name-ro = 罗马尼亚语
 language-name-fi = 芬兰语
 language-name-sv = 瑞典语
 language-name-vi = 越南语
+language-name-tok = 道本语
 language-name-tr = 土耳其语
 language-name-el = 希腊语
 language-name-ru = 俄语

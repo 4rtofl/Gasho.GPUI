@@ -1377,6 +1377,7 @@ language-name-ro 87a7f1eb e86e8019
 language-name-ru 917c41a9 80bafa5a
 language-name-sv 591dee9a 3029ba9e
 language-name-th 813d964a ad705ee1
+language-name-tok 0adca1e5 c183acd9
 language-name-tr 4c8795ea dacae913
 language-name-uk 6688cdb7 daa1ff7d
 language-name-vi 530f871f ef7491da

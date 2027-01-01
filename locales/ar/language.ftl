@@ -46,6 +46,7 @@ language-name-ro = الرومانية
 language-name-fi = الفنلندية
 language-name-sv = السويدية
 language-name-vi = الفيتنامية
+language-name-tok = توكي بونا
 language-name-tr = التركية
 language-name-el = اليونانية
 language-name-ru = الروسية

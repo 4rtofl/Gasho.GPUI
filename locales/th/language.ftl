@@ -44,6 +44,7 @@ language-name-ro = โรมาเนีย
 language-name-fi = ฟินแลนด์
 language-name-sv = สวีเดน
 language-name-vi = เวียดนาม
+language-name-tok = โทกีโปนา
 language-name-tr = ตุรกี
 language-name-el = กรีก
 language-name-ru = รัสเซีย
