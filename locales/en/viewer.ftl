@@ -153,6 +153,40 @@ viewer-json-broken-large = The JSON syntax is wrong on line { $line }. Only file
 viewer-json-too-many = This file has more than 600,000 items, so its contents aren’t shown.
 viewer-json-too-large = This file is too large, so its contents aren’t shown. JSON can be up to 10 MB.
 
+## A Mermaid drawn as a diagram, in a file or in the conversation (diagram_pane.rs, diagram_fence.rs, mermaid.rs)
+
+# What a diagram of the conversation is called, also as the file it is saved in.
+viewer-diagram-name = Mermaid diagram
+# In the file panel.
+viewer-diagram-reading = Drawing the diagram…
+viewer-diagram-scale = Zoom level
+viewer-diagram-fit = Fit
+viewer-diagram-fit-tip = Fit the whole diagram in view
+viewer-diagram-large = Enlarge
+viewer-diagram-large-tip = View over the whole window
+viewer-diagram-save = Save as image
+viewer-diagram-save-tip = Save the diagram to this device as a PNG image
+# { $file }: where it is saved.
+viewer-diagram-saved = Saved: { $file }
+viewer-diagram-not-saved = Couldn’t save the diagram: { $error }
+# Why it was not saved, after the text above.
+viewer-diagram-no-picture = Couldn’t make an image of it
+viewer-diagram-no-dialog = Couldn’t open the save dialog: { $error }
+# In place of the diagram.
+viewer-diagram-not-painted = Couldn’t draw the diagram.
+# Over its text.
+viewer-diagram-too-large = This is too large to draw as a diagram. It’s shown as text.
+viewer-diagram-too-long = Drawing the diagram took too long, so it was stopped. It’s shown as text.
+viewer-diagram-failed = Couldn’t draw the diagram. It’s shown as text.
+viewer-mermaid-no-kind = Can’t draw the diagram, because it doesn’t start with its type, such as flowchart. It’s shown as text.
+# { $kind }: as Mermaid names it, such as pie.
+viewer-mermaid-other-kind = Only flowcharts and sequence diagrams can be drawn. This diagram ({ $kind }) is shown as text.
+viewer-mermaid-not-yet = Can’t draw the diagram, because it uses syntax that isn’t supported yet. It’s shown as text.
+viewer-mermaid-broken = The Mermaid syntax is wrong. It’s shown as text.
+viewer-mermaid-broken-at = The Mermaid syntax is wrong on line { $line }. It’s shown as text.
+# In place of what is in the file.
+viewer-mermaid-too-large = This file is too large, so its contents aren’t shown. Mermaid diagrams can be up to 1 MB.
+
 ## A Jupyter Notebook drawn as its cells (notebook.rs, notebook_pane.rs)
 
 # Over its text.

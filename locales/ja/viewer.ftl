@@ -150,6 +150,40 @@ viewer-json-broken-large = JSON の文法が間違っています（{ $line } �
 viewer-json-too-many = 項目が 60 万個を超えるので、中身は表示しません。
 viewer-json-too-large = 大きすぎるので、中身は表示しません。JSON を表示できるのは、10MB までです。
 
+## A Mermaid drawn as a diagram, in a file or in the conversation (diagram_pane.rs, diagram_fence.rs, mermaid.rs)
+
+# What a diagram of the conversation is called, also as the file it is saved in.
+viewer-diagram-name = Mermaid の図
+# In the file panel.
+viewer-diagram-reading = 図にしています…
+viewer-diagram-scale = 倍率
+viewer-diagram-fit = 全体を表示
+viewer-diagram-fit-tip = 図の全体が収まる大きさに戻す
+viewer-diagram-large = 大きく見る
+viewer-diagram-large-tip = ウィンドウ全体で見る
+viewer-diagram-save = 画像で保存
+viewer-diagram-save-tip = 図を PNG の画像で、この端末に保存する
+# { $file }: where it is saved.
+viewer-diagram-saved = 保存しました: { $file }
+viewer-diagram-not-saved = 保存できませんでした: { $error }
+# Why it was not saved, after the text above.
+viewer-diagram-no-picture = 画像にできませんでした
+viewer-diagram-no-dialog = 保存先ダイアログを開けませんでした: { $error }
+# In place of the diagram.
+viewer-diagram-not-painted = 図を描けませんでした。
+# Over its text.
+viewer-diagram-too-large = 大きすぎるので、図にできません。テキストで表示しています。
+viewer-diagram-too-long = 図にするのに時間がかかりすぎるので、止めました。テキストで表示しています。
+viewer-diagram-failed = 図にできませんでした。テキストで表示しています。
+viewer-mermaid-no-kind = 先頭に図の種類（flowchart など）が無いので、図にできません。テキストで表示しています。
+# { $kind }: as Mermaid names it, such as pie.
+viewer-mermaid-other-kind = 図にできるのは、フローチャートとシーケンス図です。この図（{ $kind }）は、テキストで表示しています。
+viewer-mermaid-not-yet = まだ対応していない書き方があるので、図にできません。テキストで表示しています。
+viewer-mermaid-broken = Mermaid の文法が間違っています。テキストで表示しています。
+viewer-mermaid-broken-at = Mermaid の文法が間違っています（{ $line } 行目）。テキストで表示しています。
+# In place of what is in the file.
+viewer-mermaid-too-large = 大きすぎるので、中身は表示しません。Mermaid の図を表示できるのは、1MB までです。
+
 ## A Jupyter Notebook drawn as its cells (notebook.rs, notebook_pane.rs)
 
 # Over its text.

@@ -113,16 +113,21 @@ pub fn render(
         .is_some_and(|(_, session)| session.profile == Some(SessionProfile::Chat));
     let body = match live.open_session() {
         None if detail.awaiting => note(i18n::text("composer-session-starting")).into_any_element(),
-        None => div()
-            .flex()
-            .items_center()
-            .gap_3()
-            .child(note(i18n::text("composer-session-ended")))
-            .child(
-                quiet_button("gone-close", i18n::text("common-close"), true)
-                    .on_click(cx.listener(|this, _, _, cx| this.close_session(cx))),
-            )
-            .into_any_element(),
+        None => {
+            let ended = div()
+                .flex()
+                .items_center()
+                .gap_3()
+                .child(note(i18n::text("composer-session-ended")))
+                .child(
+                    quiet_button("gone-close", i18n::text("common-close"), true)
+                        .on_click(cx.listener(|this, _, _, cx| this.close_session(cx))),
+                );
+            match super::trial::diagram_saved(detail) {
+                Some(said) => div().child(said).child(ended).into_any_element(),
+                None => ended.into_any_element(),
+            }
+        }
         Some((machine, session)) => {
             let catalog = pickers::catalog_of(machine, session);
             let buttons = Buttons::of(
@@ -1848,6 +1853,8 @@ fn render_plan(
     let plan_key = format!("plan-{}", request.id);
     let plan_scroll = detail.card_picks.scroll_of(plan_key.clone());
     let plan_picks = detail.card_picks.within(&plan_scroll);
+    let plan = render_markdown(&plan_key, plan, detail, &plan_picks, cx);
+    let hold = super::trial::hold_box(detail, &plan_key, &plan_scroll);
     card()
         .child(card_title(
             "clipboard-list",
@@ -1866,6 +1873,7 @@ fn render_plan(
                     [("agent", agent_speaker(agent).into())],
                 )),
         )
+        .children(hold)
         .child(
             div()
                 .id(("plan", index))
@@ -1881,7 +1889,7 @@ fn render_plan(
                 .border_1()
                 .border_color(border())
                 .bg(well(0x33))
-                .child(render_markdown(&plan_key, plan, detail, &plan_picks, cx))
+                .child(plan)
                 .scrollbars()
                 .handle(&plan_scroll)
                 .inside_corners(RADIUS_LG, RADIUS_LG, 1.),

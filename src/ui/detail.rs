@@ -53,7 +53,7 @@ use super::focus_ring::{FocusRingExt, focus_visible, watch_pointer};
 use super::fonts::mono_text;
 use super::icons::icon;
 use super::input::TextInput;
-use super::markdown_view::{self, COPIED_FOR, CopyCode, FindPicture, Look, Md, Pictures, ReadPicture, Reply};
+use super::markdown_view::{self, COPIED_FOR, CopyCode, Fence, FindPicture, Look, Md, Pictures, ReadPicture, Reply};
 use super::media::ImageState;
 use super::parts::{BoxLayers, under_tabs};
 use super::reading;
@@ -1084,6 +1084,31 @@ impl Glide {
     }
 }
 
+#[cfg(all(feature = "canary", not(target_family = "wasm")))]
+impl Glide {
+    pub(super) fn to(&self) -> Pixels {
+        self.to
+    }
+
+    pub(super) fn put(&self) -> Pixels {
+        self.put
+    }
+
+    /// What is above where it goes to got another height: it goes on from `at`, where the transcript is put at `now`, `to`
+    /// where that is by then, in the time it has left.
+    pub(super) fn go_on(self, at: Pixels, to: Pixels, now: Instant) -> Self {
+        let elapsed = now.saturating_duration_since(self.start).min(self.duration);
+        let along = GLIDE_EASE.at(elapsed.as_secs_f32() / self.duration.as_secs_f32());
+        Self {
+            // As if it had come from there all along.
+            from: to + (at - to) / (1. - along).max(1e-3),
+            to,
+            put: at,
+            ..self
+        }
+    }
+}
+
 /// Scrolls the transcript on along its glide, if it glides. `true` while it goes on.
 fn glide_on(glide: &Cell<Option<Glide>>, scroll: &ScrollHandle, now: Instant) -> bool {
     let Some(mut gliding) = glide.get() else {
@@ -1550,7 +1575,7 @@ fn render_transcript(
                 .flex_none()
                 .w_full()
                 .children(offline.map(offline_space))
-                .child(div().h(px(32.) + detail.composer_height)),
+                .child(div().h(END_GAP + detail.composer_height)),
         )
         .scrollbars()
         .handle(&detail.scroll)
@@ -1567,6 +1592,11 @@ fn render_transcript(
     } else {
         rows
     };
+    // What is over the end of the conversation has room under its last row.
+    let last = detail.scroll.children_count().checked_sub(1);
+    let room = last.and_then(|last| detail.scroll.bounds_for_item(last));
+    let under = room.map_or(px(0.), |room| room.size.height - END_GAP);
+    let hold = super::trial::hold_text(detail, "conversation", None, under);
     div()
         .relative()
         .flex_1()
@@ -1576,6 +1606,7 @@ fn render_transcript(
         // Before the transcript: its prepaint scrolls the transcript before the transcript is placed in the frame.
         .child(glide_frames(detail.glide.clone(), detail.scroll.clone()))
         .child(detail.text_picks.autoscroll_frames(detail.scroll.clone()))
+        .children(hold)
         .children(hold_under_videos(detail, None, &detail.scroll))
         .child(rows)
         .child((detail.row_heights).placed(detail.scroll.clone(), detail.text_picks.clone(), measured))
@@ -1590,6 +1621,8 @@ fn render_transcript(
         ))
 }
 
+/// The room between the end of the conversation shown whole and what is over it.
+const END_GAP: Pixels = px(32.);
 const READING_LINE: Pixels = px(120.);
 const SENT_GAP: Pixels = px(16.);
 /// The border the list of the messages sent keeps its place by, under its face's.
@@ -2251,10 +2284,10 @@ fn paint_shine(word: &SharedString, bounds: Bounds<Pixels>, phase: f32, window: 
 }
 
 // The new row bounds must be available before the scroll view prepaints its children and hitboxes.
-struct AnchorElement {
-    child: AnyElement,
-    layout: Rc<Cell<Option<LayoutId>>>,
-    restore: Option<(ScrollHandle, Pixels)>,
+pub(super) struct AnchorElement {
+    pub(super) child: AnyElement,
+    pub(super) layout: Rc<Cell<Option<LayoutId>>>,
+    pub(super) restore: Option<(ScrollHandle, Pixels)>,
 }
 
 impl Element for AnchorElement {
@@ -2298,6 +2331,10 @@ impl Element for AnchorElement {
             let mut offset = scroll.offset();
             offset.y = bounds.top() + *top - window.layout_bounds(id).top();
             scroll.set_offset(offset);
+        }
+        if self.restore.is_none() {
+            // It is of this frame alone.
+            self.layout.set(None);
         }
         self.child.prepaint(window, cx);
     }
@@ -3063,7 +3100,15 @@ fn render_compaction(
         )
         .when_some(summary.filter(|_| open), |b, summary| {
             let scroll = detail.text_picks.scroll_of(format!("{key}-body"));
-            b.child(
+            let summary = markdown_body(
+                &format!("{key}-md"),
+                &detail.transcript_cache.markdown(summary),
+                detail,
+                scale,
+                &detail.text_picks.within(&scroll),
+                cx,
+            );
+            b.children(super::trial::hold_box(detail, &key, &scroll)).child(
                 div()
                     .id(SharedString::from(format!("{key}-body")))
                     .debug_selector(|| "compaction-summary".into())
@@ -3078,14 +3123,7 @@ fn render_compaction(
                     .bg(fold_ground())
                     .tw_text_xs_by(scale)
                     .text_color(alpha(FOREGROUND(), 0xcc))
-                    .child(markdown_body(
-                        &format!("{key}-md"),
-                        &detail.transcript_cache.markdown(summary),
-                        detail,
-                        scale,
-                        &detail.text_picks.within(&scroll),
-                        cx,
-                    ))
+                    .child(summary)
                     .scrollbars()
                     .handle(&scroll)
                     .inside_corners(RADIUS_MD, RADIUS_MD, 1.),
@@ -3844,6 +3882,7 @@ fn markdown_in(
     cx: &Context<Root>,
 ) -> AnyElement {
     let code = |lang: &str, text: SharedString| super::trial::code_text(detail, lang, text, cx);
+    let fence = |fence: &Fence, md: &Md| trial::diagram((detail, cx), fence, false, md);
     markdown_view::body(
         key,
         &markdown_view::shown(blocks, None, None),
@@ -3854,7 +3893,7 @@ fn markdown_in(
             copied: detail.copied.as_deref(),
             copy_code: copies_code(cx),
             code: &code,
-            fence: None,
+            fence: Some(&fence),
             paragraph: None,
             peeks: None,
             pictures: None,
@@ -3896,6 +3935,9 @@ pub(super) fn reply_body(
         wide: files.wide,
         cx,
     };
+    let writing = files.visual_turn == VisualTurn::Streaming;
+    let fence =
+        |fence: &Fence, md: &Md| (reply.figure(fence, md)).or_else(|| trial::diagram((detail, cx), fence, writing, md));
     markdown_view::body(
         key,
         &markdown_view::shown(blocks, reply.reading(), files.pictures.then_some(find)),
@@ -3906,7 +3948,7 @@ pub(super) fn reply_body(
             copied: detail.copied.as_deref(),
             copy_code: copies_code(cx),
             code: &code,
-            fence: Some(&|fence, md| reply.figure(fence, md)),
+            fence: Some(&fence),
             paragraph: Some(&|paragraph, md| trial::reply_cards(md, &reply, paragraph)),
             peeks: Some(reply.peeks()),
             pictures: files.pictures.then_some(Pictures {
@@ -5104,6 +5146,27 @@ mod motion_tests {
         let longest = Glide::new(px(0.), px(-10_000.), start).duration;
         assert!((longest.as_secs_f32() - 0.7).abs() < 1e-6, "{longest:?}");
         assert_eq!(Glide::new(px(-5.), px(-5.), start).at(start), (px(-5.), false));
+    }
+
+    // A diagram takes the place of its text on its way (4rtofl/Gasho.Epic#1278).
+    #[cfg(all(feature = "canary", not(target_family = "wasm")))]
+    #[test]
+    fn a_glide_goes_on_from_where_the_transcript_is_put_and_is_there_in_time() {
+        let start = Instant::now();
+        let glide = Glide::new(px(0.), px(-5000.), start);
+        for part in [0.1, 0.5, 0.9] {
+            let now = start + glide.duration.mul_f32(part);
+            let at = glide.at(now).0 + px(30.);
+            let on = glide.go_on(at, px(-5520.), now);
+            assert!(
+                (on.at(now).0 - at).abs() < px(0.1),
+                "{part}: {:?} for {at:?}",
+                on.at(now)
+            );
+            let soon = on.at(now + 5 * MS).0;
+            assert!(px(-5520.) < soon && soon < at, "{part}: {soon:?} from {at:?}");
+            assert_eq!(on.at(start + glide.duration), (px(-5520.), false));
+        }
     }
 
     #[test]

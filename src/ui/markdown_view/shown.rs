@@ -19,6 +19,9 @@ use gpui::{AnyElement, Context, SharedString, TextAlign};
 use super::super::detail::VisualTurn;
 use super::super::{Detail, Root, reply_visuals};
 
+/// The conversation a text is of, and what draws it.
+pub(in crate::ui) type Session<'a> = (&'a Detail, &'a Context<'a, Root>);
+
 /// What the image at an address shows as a picture: none where it is its link.
 pub(in crate::ui) type FindPicture<'a> = &'a dyn Fn(&str) -> Option<Picture>;
 

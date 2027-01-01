@@ -4,13 +4,15 @@
 
 //! file-viewer in Gasho Canary on a computer: the Viewer of the files of any format (`ui/file_viewer.rs`).
 
+use gasho_gpui::markdown::Block;
 use gasho_gpui::state::TranscriptBlock;
 use gpui::{
-    AnyElement, App, Canvas, Context, Entity, InteractiveElement, Keystroke, Pixels, ScrollHandle, SharedString, Size,
-    Window,
+    AnyElement, App, Canvas, Context, Entity, FocusHandle, InteractiveElement, Keystroke, Pixels, ScrollHandle,
+    SharedString, Size, Window,
 };
 
 use super::super::input::TextInput;
+use super::super::markdown_view::{Fence, Md, Session};
 use super::super::tab_stops::Stop;
 use super::super::{Detail, Root, file_viewer as viewer};
 use super::OpenFile;
@@ -39,7 +41,8 @@ pub(in crate::ui) fn file_field<'a>(root: &'a Root, cx: &'a App) -> Option<&'a E
     viewer::field(root, cx)
 }
 
-/// What the file panel draws the text of a CSV or a JSON as, in place of its lines (file-viewer, 4rtofl/Gasho.Epic#1265).
+/// What the file panel draws the text of a CSV, a JSON or a Mermaid as, in place of its lines (file-viewer,
+/// 4rtofl/Gasho.Epic#1265 and 4rtofl/Gasho.Epic#1278).
 pub(in crate::ui) use super::super::file_viewer::PanelView;
 
 /// Whether the text or the pages of the file open in the Viewer have the keys, or the table of one in the file panel:
@@ -80,6 +83,16 @@ pub(in crate::ui) fn told_of_file(detail: &mut Detail, path: &str) {
 
 pub(in crate::ui) fn close_file(detail: &mut Detail) {
     viewer::close(detail);
+}
+
+/// What the Viewer has is shown as its text (`source`), or as what it says.
+pub(in crate::ui) fn show_viewed_source(root: &mut Root, source: bool, cx: &mut Context<Root>) {
+    root.set_viewed_source(source, cx);
+}
+
+/// What the keys go back to, once, in a file shown again as a diagram of its text closed.
+pub(in crate::ui) fn back_in_file(detail: &mut Detail) -> Option<FocusHandle> {
+    viewer::back_to(detail)
 }
 
 /// A video of the Viewer goes back in it from the whole screen: whether it was over it.
@@ -140,8 +153,8 @@ pub(in crate::ui) fn hold_under_videos(
     Some(viewer::hold_under_videos(detail, page, scroll))
 }
 
-/// Closes a file or an image opened from an archive or a mail in the Viewer, which is then shown again: false when none
-/// is open.
+/// Closes a file or an image opened from an archive or a mail in the Viewer, or a diagram opened from the text of a file,
+/// which is then shown again: false when none is open.
 pub(in crate::ui) fn close_inner_file(detail: &mut Detail) -> bool {
     viewer::close_inner(detail)
 }
@@ -196,4 +209,43 @@ pub(in crate::ui) fn panel_file_button(
     cx: &Context<Root>,
 ) -> Option<AnyElement> {
     viewer::panel_file_button(detail, path, stop, cx)
+}
+
+/// The block of code `block` of a Markdown as the diagram it says, once the agent `writing` it has written all of it
+/// (file-viewer, 4rtofl/Gasho.Epic#1278).
+pub(in crate::ui) fn diagram(session: Session, block: &Fence, writing: bool, md: &Md) -> Option<AnyElement> {
+    viewer::render_fence(session, block, writing, md)
+}
+
+/// What came of saving a diagram, for a session that ended to say: the message box, which says it otherwise, is not there.
+pub(in crate::ui) fn diagram_saved(detail: &Detail) -> Option<AnyElement> {
+    viewer::diagram_saved(detail)
+}
+
+/// Before the panel makes `blocks`, which `text` of the file at `path` says: a diagram written again stays as it was until
+/// it is read.
+pub(in crate::ui) fn panel_drawn(detail: &Detail, path: &str, text: &str, blocks: &[Block]) {
+    viewer::panel_drawn(detail, path, text, blocks);
+}
+
+/// Before what `within` scrolls, once the texts in it are made, or without that, before the whole conversation: what is
+/// read of them, `name` among the texts of `detail`, stays where it is as a diagram takes the place of its text. `under`:
+/// how much of the end of what is seen of it something else is over.
+pub(in crate::ui) fn hold_text(
+    detail: &Detail,
+    name: &'static str,
+    within: Option<&ScrollHandle>,
+    under: Pixels,
+) -> Option<AnyElement> {
+    Some(viewer::hold_fences(detail, name, within, under))
+}
+
+/// The same, before a box in a text or a card, `key`, which `within` scrolls by itself.
+pub(in crate::ui) fn hold_box(detail: &Detail, key: &str, within: &ScrollHandle) -> Option<AnyElement> {
+    Some(viewer::hold_boxed_fences(detail, key, within))
+}
+
+/// Whether the keys are in a code that is drawn no more, its diagram having taken its place.
+pub(in crate::ui) fn diagram_had_keys(detail: &Detail, window: &Window) -> bool {
+    viewer::fence_had_keys(detail, window)
 }

@@ -751,6 +751,11 @@ impl TextPicks {
         }
     }
 
+    /// Whether the pieces made with these are in a box that scrolls on its own.
+    pub fn is_in_box(&self) -> bool {
+        !self.boxes.is_empty()
+    }
+
     /// Which these are, apart from the others.
     pub fn place(&self) -> usize {
         Rc::as_ptr(&self.state).addr()

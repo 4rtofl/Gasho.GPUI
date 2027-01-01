@@ -114,6 +114,7 @@ impl Root {
                 || (live.shown_turns().is_some() && detail.stops.focused(window))
         }));
         if of_session
+            || self.details().any(|detail| trial::diagram_had_keys(detail, window))
             || history.is_some()
             || self.composer.read(cx).toolbar_focus.has(window)
             || self.sidebar_view.read(cx).stops.focused(window)
