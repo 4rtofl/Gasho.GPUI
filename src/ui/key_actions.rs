@@ -143,6 +143,10 @@ impl Root {
         if self.composing_in_focus(window, cx) {
             return None;
         }
+        // The setup takes its keys itself.
+        if trial::server_setup_shown(self) {
+            return None;
+        }
         if !matches!(self.screen, Screen::Connected(_)) {
             return (keystroke.key == "tab").then(|| control(keystroke));
         }

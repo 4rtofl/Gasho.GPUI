@@ -49,6 +49,14 @@ mod file_viewer;
 
 pub(super) use file_viewer::*;
 
+#[cfg(all(feature = "canary", not(target_family = "wasm")))]
+mod server_setup;
+#[cfg(not(all(feature = "canary", not(target_family = "wasm"))))]
+#[path = "trial/no_server_setup.rs"]
+mod server_setup;
+
+pub(super) use server_setup::*;
+
 /// Opens a file of the conversation as its chip is pressed.
 pub(super) type OpenFile = Box<dyn Fn(&mut super::Root, &mut gpui::Context<super::Root>)>;
 

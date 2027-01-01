@@ -15,6 +15,11 @@ fn main() -> std::process::ExitCode {
 
     use gasho_gpui::self_update::{self, Identity};
 
+    // Started by ssh to ask what it asks: it answers from the app that started ssh, with no window.
+    #[cfg(feature = "canary")]
+    if let Some(code) = gasho_gpui::server_setup::askpass::answer_if_asked() {
+        return ExitCode::from(code);
+    }
     #[cfg(feature = "canary")]
     ui::file_viewer::read_if_asked();
     // `gasho-gpui wasm-check <app.wasm>` in Gasho Canary: runs a component as an app part and says what it drew, with

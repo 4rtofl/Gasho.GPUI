@@ -2408,6 +2408,8 @@ pub struct Root {
     /// Updating all at once, in Gasho Canary (update-together): its run, which the panel over the window shows, and
     /// what the cards of the 端末 screen say of it.
     together: trial::Together,
+    /// The first run's setup, in Gasho Canary ([`trial::open_server_setup`]).
+    setup: trial::ServerSetup,
     plugins: Entity<plugins::PluginsView>,
     /// How many sessions wait for a confirmation, on the app icon.
     app_badge: AppBadge,
@@ -2719,6 +2721,7 @@ impl Root {
             pages_view,
             devices,
             together: trial::Together::default(),
+            setup: trial::ServerSetup::default(),
             plugins,
             app_badge: AppBadge::default(),
             desktop: desktop_notices::os(cx),
@@ -2937,6 +2940,7 @@ impl Root {
         if !after.any {
             return;
         }
+        trial::server_setup_follow(self, cx);
         if after.plugins_changed {
             self.apply_theme(cx);
             self.plugin_fields(cx);
@@ -3033,6 +3037,7 @@ impl Root {
     fn take_event(&mut self, event: ws::Event, after: &mut AfterEvents, cx: &mut Context<Self>) {
         if matches!(event, ws::Event::Connected | ws::Event::Reconnecting { .. }) {
             self.answers_lost(after, cx);
+            trial::server_setup_lost(self, cx);
         }
         if matches!(
             event,
@@ -3041,7 +3046,9 @@ impl Root {
             self.show_link();
         }
         if let ws::Event::Message(message) = &event
-            && (trial::plugin_talk_message(self, message, cx) || trial::subtask_message(self, message, cx))
+            && (trial::plugin_talk_message(self, message, cx)
+                || trial::subtask_message(self, message, cx)
+                || trial::server_setup_message(self, message, cx))
         {
             return;
         }
@@ -5447,6 +5454,7 @@ impl Render for Root {
             && !self.undo_toast_focused(window, cx)
             && !trial::plugin_views_focused(self, window, cx)
             && !trial::update_lock_focused(self, window)
+            && !trial::server_setup_shown(self)
             && !trial::header_focused(self, window, cx)
             && !self.edge_focus.has(window)
             && !on_tile
@@ -5527,6 +5535,9 @@ impl Render for Root {
         let page = div().id("root").relative().size_full().flex();
         if matches!(self.screen, Screen::Connected(_)) {
             self.sidebar.follow_width(window, cx);
+        }
+        if let Some(setup) = trial::server_setup_view(self) {
+            return page.child(setup);
         }
         let not_shown = self.session_not_shown(cx);
         let Screen::Connected(live) = &self.screen else {
@@ -9302,6 +9313,7 @@ mod tests {
                 cx.new(|cx| devices::DevicesView::new(root, cx))
             },
             together: trial::Together::default(),
+            setup: trial::ServerSetup::default(),
             plugins: {
                 let root = cx.weak_entity();
                 cx.new(|cx| plugins::PluginsView::new(root, cx))
