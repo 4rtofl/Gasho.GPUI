@@ -2997,7 +2997,12 @@ fn the_palette_s_pages_are_the_sidebar_s() {
                     .map(|e| e.item.label.clone())
                     .collect::<Vec<_>>()
             };
-            let pages = ["ホーム", "端末", "プラグイン", "自動処理", "設定"];
+            // In Gasho Canary 端末 is in the settings.
+            let pages: &[&str] = if cfg!(feature = "canary") {
+                &["ホーム", "プラグイン", "自動処理", "設定"]
+            } else {
+                &["ホーム", "端末", "プラグイン", "自動処理", "設定"]
+            };
             assert_eq!(labels(root, "ページ"), pages);
             assert!(!labels(root, "操作").iter().any(|label| label.contains("ログアウト")));
         });

@@ -18,9 +18,9 @@ use crate::ui::Route;
 use crate::ui::devices::UpdateDialog;
 use crate::ui::devices::cards::card_items;
 use crate::ui::parts::window_for_test;
-use crate::ui::sidebar::items;
 use crate::ui::test_hub::ws_hub;
 use crate::ui::tests::{connect_for_test, root_for_test};
+use crate::ui::trial;
 
 const NEW: &str = "1.134.0";
 const SENT: [&str; 3] = ["hub.update", "daemon.update", "senju.update"];
@@ -291,10 +291,7 @@ fn a_senju_is_offered_its_update_where_it_and_the_gasho_server_take_one() {
     gpui_platform::headless().run(|cx| {
         let root = cx.new(devices_root);
         root.update(cx, |root, _| {
-            let badge = |root: &Root| {
-                let devices = items::first(live(root)).into_iter().find(|item| item.page == "devices");
-                devices.expect("端末 is in the sidebar").badge
-            };
+            let badge = |root: &Root| trial::settings_badge(live(root));
             let update_item = |root: &Root| {
                 let items = card_items(live(root), Some("desk"), false);
                 (items.first()).and_then(|item| match &item.action {
@@ -318,7 +315,7 @@ fn a_senju_is_offered_its_update_where_it_and_the_gasho_server_take_one() {
 
             // All four are counted.
             assert_eq!(said(root).3, 3 + 1);
-            // Only the Senju has a newer version: the sidebar marks 端末, and the sentence offers it.
+            // Only the Senju has a newer version: the sidebar marks 「設定」, and the sentence offers it.
             machines(root).latest =
                 serde_json::from_value(json!({"daemon": "1.133.2", "hub": "1.133.1", "senju": NEW})).unwrap();
             assert_eq!(badge(root).as_deref(), Some("更新"));
@@ -489,7 +486,7 @@ fn the_panel_lists_each_target_and_takes_every_click_and_key(app: &mut TestAppCo
     });
     redraw(&root, cx);
 
-    // 「すべて更新（4）」 lists all four, with two sentences under them: this app is not among them.
+    // 「すべて更新（4）」 lists all four, with what it is like meanwhile under them: this app is not among them.
     click(&root, cx, "devices-update-all");
     root.read_with(cx, |root, cx| match live(root).dialog(cx) {
         Some(Dialog::DeviceUpdate(UpdateDialog {
@@ -501,12 +498,12 @@ fn the_panel_lists_each_target_and_takes_every_click_and_key(app: &mut TestAppCo
     for part in [
         "update-all-name-0",
         "update-all-name-3",
-        "update-together-line-0",
-        "update-together-line-1",
+        "update-all-parts-3",
+        "update-together-note",
     ] {
         assert!(drawn(cx, part), "{part}");
     }
-    assert!(!drawn(cx, "update-together-line-2"), "nothing of this app");
+    assert!(!drawn(cx, "update-all-name-4"), "nothing of this app");
 
     click(&root, cx, "confirm-run");
     let sent: Vec<Value> = (0..4).map(|_| next()).collect();
@@ -514,10 +511,8 @@ fn the_panel_lists_each_target_and_takes_every_click_and_key(app: &mut TestAppCo
         "update-lock",
         "update-lock-title",
         "update-lock-sub",
-        "update-lock-count",
         "update-lock-row-0",
         "update-lock-name-3",
-        "update-lock-versions-3",
         "update-lock-bar-3",
         "update-lock-step-3",
     ] {
@@ -583,7 +578,6 @@ fn the_panel_lists_each_target_and_takes_every_click_and_key(app: &mut TestAppCo
     assert_eq!(root.read_with(cx, |root, _| lock(root).0), "failed");
     assert!(drawn(cx, "update-lock-close"));
     assert!(!drawn(cx, "update-lock-reopen"));
-    assert!(!drawn(cx, "update-lock-count"));
     cx.simulate_keystrokes("escape");
     redraw(&root, cx);
     assert!(locked(cx));

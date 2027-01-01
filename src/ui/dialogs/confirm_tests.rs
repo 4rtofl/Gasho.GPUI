@@ -680,7 +680,7 @@ fn revoking_a_device_waits_on_as_the_connection_is_lost(app: &mut TestAppContext
     root.update(cx, |root, cx| {
         let device = json!({"id": "d2", "kind": "browser", "name": "phone", "createdAt": 0, "lastSeenAt": null});
         let device = serde_json::from_value(device).expect("a device");
-        assert!(root.open_device_revoke(&device, cx));
+        assert!(root.open_device_revoke(&device, vec![], cx));
     });
     settle_motion(&root, cx);
     press(&root, cx, "tab enter");

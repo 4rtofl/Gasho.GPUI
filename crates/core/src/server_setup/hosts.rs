@@ -49,6 +49,9 @@ pub struct Place {
     /// What it runs, as it told when it was connected to: "Ubuntu 24.04". Empty before.
     #[serde(default, skip_serializing_if = "String::is_empty")]
     pub os: String,
+    /// What gasho-hub knows its gasho-daemon as, where this app installed it: its page offers what ssh can do there.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub device: Option<String>,
 }
 
 impl Place {
@@ -91,6 +94,7 @@ impl Place {
             host: resolved.host,
             port: resolved.port,
             os: String::new(),
+            device: None,
         }
     }
 }
@@ -313,6 +317,7 @@ pub fn written(ssh: &Ssh, new: &super::machines::Written) -> Place {
             .port
             .unwrap_or(if resolved.port == 0 { PORT } else { resolved.port }),
         os: String::new(),
+        device: None,
     }
 }
 

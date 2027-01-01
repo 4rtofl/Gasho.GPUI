@@ -5,7 +5,7 @@
 //! The left pane, as gasho-web's sidebar: the logo, the pages, the worktrees of all working servers (nested under the
 //! worktree they were started from, narrowed to some repositories), and the button that folds it to its icons.
 
-use crate::ui::theme::{AMBER_400, Shade, is_light, overlay, rgb, shadow};
+use crate::ui::theme::{AMBER_200, AMBER_400, Shade, is_light, overlay, rgb, shadow};
 use crate::ui::theme::{NEUTRAL_300, NEUTRAL_900, NEUTRAL_950};
 #[cfg(feature = "canary")]
 use std::borrow::Cow;
@@ -134,7 +134,7 @@ pub struct List<'a> {
 
 /// 端末's badge: gasho-daemon on a working server, or the Gasho server itself, can be updated (gasho-web's
 /// `updateToTell`, `hubUpdateToTell`), or a newer version of this app is out.
-fn devices_badge(live: &Live) -> Option<String> {
+pub(super) fn devices_badge(live: &Live) -> Option<String> {
     (live.app_update
         || !gasho_gpui::bulk_update::targets(&live.machines).is_empty()
         || super::trial::senju_update_out(live))
@@ -401,7 +401,17 @@ fn pages(root: &Root, live: &Live, look: &SidebarLook, cx: &Context<Root>) -> An
             .when(labelled, |b| {
                 b.child(div().flex_1().min_w_0().truncate().opacity(labels).child(label))
             })
-            .when(!collapsed, |b| b.when_some(badge, |b, badge| b.child(count(badge))))
+            .when(!collapsed, |b| {
+                // What is out for the machines, on 「設定」 in Gasho Canary, is as its category there has it.
+                let out = name == "settings";
+                b.when_some(badge, |b, badge| {
+                    b.child(if out {
+                        tinted_count(badge, alpha(AMBER_400, 0x29), AMBER_200)
+                    } else {
+                        count(badge)
+                    })
+                })
+            })
     };
     // In the order set, without those hidden in 「その他のツール」 (the trial feature `sidebar-items`).
     let items = items::items(live);
@@ -441,7 +451,7 @@ fn pages(root: &Root, live: &Live, look: &SidebarLook, cx: &Context<Root>) -> An
                 "nav-settings".into(),
                 i18n::text("sidebar-settings").into(),
                 "settings",
-                None,
+                super::trial::settings_badge(live),
             ),
             "nav-settings".into(),
             Command::Go(Route::Settings),
@@ -3159,6 +3169,14 @@ pub(super) mod tests {
         });
     }
 
+    /// The height of a window whose sidebar leaves its list just room enough to scroll alone. In Gasho Canary 端末 is in the
+    /// settings: a row less.
+    const LIST_ALONE: f32 = if cfg!(feature = "canary") {
+        518. - ROW_HEIGHT
+    } else {
+        518.
+    };
+
     // gasho-web's `scrolled`: once the list is scrolled more than 2px under the part of the sidebar that stays, that part
     // casts a 1px line of white at 7% and a shadow `0 8px 16px -12px` of black at 25% on it, over `transition-shadow`.
     #[test]
@@ -3168,7 +3186,7 @@ pub(super) mod tests {
         let mut app = gpui::TestAppContext::single();
         let (root, cx) = super::super::parts::window_for_test(&mut app, |cx| saving_root(&paired(), cx).0);
         // Low enough for the list to scroll, with room enough for it to scroll alone.
-        cx.simulate_resize(size(px(1400.), px(518.)));
+        cx.simulate_resize(size(px(1400.), px(LIST_ALONE)));
         cx.run_until_parked();
         let overflows = root.read_with(cx, |root, cx| root.sidebar_view.read(cx).list_scroll.max_offset().y);
         assert!(overflows > px(3.), "{overflows:?}");
@@ -3226,7 +3244,7 @@ pub(super) mod tests {
             "the part that stays scrolled up with the list: {moved:?}"
         );
         assert_eq!(shadow, None);
-        let (moved, shadow) = scrolled(518., cx);
+        let (moved, shadow) = scrolled(LIST_ALONE, cx);
         assert_eq!(moved, px(0.), "the part that stays stays");
         assert!(shadow.is_some());
     }

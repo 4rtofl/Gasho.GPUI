@@ -2688,6 +2688,7 @@ impl Render for Root {
             && !trial::plugin_views_focused(self, window, cx)
             && !trial::update_lock_focused(self, window)
             && !trial::server_setup_shown(self)
+            && !trial::setup_over_asks(self, cx)
             && !trial::header_focused(self, window, cx)
             && !self.edge_focus.has(window)
             && !on_tile

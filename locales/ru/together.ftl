@@ -26,28 +26,8 @@ together-summary-can-close = Можно обновить: { $names }
 
 ## The dialog that asks before the updates start
 
-together-ask-all-to = { $count ->
-    [one] Обновить { $count } компонент до { $version }?
-    [few] Обновить { $count } компонента до { $version }?
-    [many] Обновить { $count } компонентов до { $version }?
-   *[other] Обновить { $count } компонентов до { $version }?
-}
-# Where they do not all go to one version.
-together-ask-all = { $count ->
-    [one] Обновить { $count } компонент?
-    [few] Обновить { $count } компонента?
-    [many] Обновить { $count } компонентов?
-   *[other] Обновить { $count } компонентов?
-}
-together-ask-together = Всё обновляется одновременно. Пока обновление не завершится (1–2 минуты), пользоваться Gasho нельзя. Сеансы продолжат работать.
-together-ask-back = Всё, что не запустится как следует, автоматически откатится к прежней версии.
-# Only when this app is one of them.
-together-ask-app-last = В конце это приложение перезапустится. Если есть неотправленный текст, перед этим появится вопрос.
 # The last line of the dialog of one card's update.
 together-ask-lock = Пока обновление не завершится, пользоваться Gasho нельзя.
-together-ask-senju = Обновить gasho-senju на «{ $name }» до { $version }?
-together-ask-senju-does = Версия { $version } будет установлена, затем gasho-senju переключится на неё и перезапустится. Если что-то пойдёт не так, ничего не изменится.
-together-ask-senju-meanwhile = Во время перезапуска (несколько секунд) сеансы не могут управлять этим Senju.
 # Under a working server in the list, where something waits on it.
 together-ask-inputs = { $count ->
     [one] Отправки ждёт { $count } промпт. Переключение произойдёт после отправки. Если через 5 минут очередь не опустеет, обновление этого рабочего сервера отменится.
@@ -61,22 +41,10 @@ together-ask-requests = { $count ->
     [many] Ответа ждут { $count } запросов разрешения. После перезапуска ответить на них из Gasho будет нельзя, поэтому ответьте в терминале или официальном приложении.
    *[other] Ответа ждут { $count } запросов разрешения. После перезапуска ответить на них из Gasho будет нельзя, поэтому ответьте в терминале или официальном приложении.
 }
-# The tooltip of the versions in the list, which open the changes.
-together-ask-changes = Посмотреть изменения на GitHub
 together-ask-run = Обновить
 
 ## The panel over the whole window while the updates run
 
-together-lock-title = { $count ->
-    [one] Обновление { $count } компонента…
-    [few] Обновление { $count } компонентов…
-    [many] Обновление { $count } компонентов…
-   *[other] Обновление { $count } компонентов…
-}
-# Of one card's update. { $name }: what is updated, which ends in Latin letters…
-together-lock-title-one = Обновление: { $name }…
-# …or does not.
-together-lock-title-one-close = Обновление: { $name }…
 together-lock-sub = Пока обновление не завершится, пользоваться Gasho нельзя. Сеансы продолжат работать.
 together-lock-leaving = Перезапуск с версией { $version }…
 together-lock-failed = Не всё удалось обновить до { $version }

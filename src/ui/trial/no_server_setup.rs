@@ -2,11 +2,10 @@
 //
 // SPDX-License-Identifier: MPL-2.0
 
-//! No server setup, in Gasho, on the web and on Android: a device registered nowhere opens on the screen to register at,
-//! as ever.
+//! No server setup in Gasho: a device registered nowhere opens on the screen to register at, as ever.
 
 use gasho_gpui::state::HubToClient;
-use gpui::{AnyElement, AnyView, Context};
+use gpui::{AnyElement, AnyView, App, Context};
 
 use super::super::Root;
 
@@ -47,3 +46,11 @@ pub(in crate::ui) fn server_setup_message(_: &mut Root, _: &HubToClient, _: &mut
 pub(in crate::ui) fn server_setup_lost(_: &Root, _: &mut Context<Root>) {}
 
 pub(in crate::ui) fn server_setup_follow(_: &mut Root, _: &mut Context<Root>) {}
+
+pub(in crate::ui) fn setup_over_view(_: &Root) -> Option<AnyView> {
+    None
+}
+
+pub(in crate::ui) fn setup_over_asks(_: &Root, _: &App) -> bool {
+    false
+}
