@@ -319,6 +319,17 @@ impl Ssh {
         self.run_command(to, &["sh", "-s"], script)
     }
 
+    /// [`Self::run`], with what the script printed where it failed too.
+    pub fn run_heard(&self, to: &Target, script: &str) -> (String, Result<(), String>) {
+        match self.talk(to, &["sh", "-s"], script, false, &mut |_| Answer::GiveUp) {
+            Ok(ended) => {
+                let came = if ended.ok { Ok(()) } else { Err(ended.why()) };
+                (ended.out, came)
+            }
+            Err(why) => (String::new(), Err(why)),
+        }
+    }
+
     /// Runs the command of these words on `to`, as its login shell reads them, as [`Self::run`] does a script.
     pub fn run_command(&self, to: &Target, words: &[&str], input: &str) -> Result<String, String> {
         let ended = self.talk(to, words, input, false, &mut |_| Answer::GiveUp)?;

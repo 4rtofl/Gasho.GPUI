@@ -253,6 +253,7 @@ fn reaches(server: &str) -> String {
 
 /// Stops the gasho-daemon just installed and removes its registration, the one of `id` alone. launchd's agent is loaded
 /// again at the next login, where it finds no registration; `launchctl disable` would keep it from being installed anew.
+/// Where the installation failed before there was a service, there is none to stop.
 fn forget(id: &str) -> String {
     let id = quote(id);
     format!(
@@ -268,7 +269,8 @@ if [ "$(uname -s)" = Darwin ]; then
     sleep 0.2
   done
 else
-  systemctl --user disable --now gasho-daemon || stopped=1
+  systemctl --user disable --now gasho-daemon ||
+    [ "$(systemctl --user show -p LoadState --value gasho-daemon 2>/dev/null)" = not-found ] || stopped=1
 fi
 f=${{GASHO_DAEMON_CONFIG:-$HOME/.config/gasho/daemon.json}}
 if grep -qF -- {id} "$f" 2>/dev/null; then rm -f -- "$f" || stopped=1; fi
@@ -321,9 +323,9 @@ impl Work {
             Part::Daemon => {
                 let server = self.server(ssh)?;
                 let code = self.code(ssh, "machine")?;
-                let id = install_daemon(ssh, &self.place, &server, &code)?;
+                let (id, came) = install_daemon(ssh, &self.place, &server, &code)?;
                 match check_registered(ssh, &self.relay, &id, &server) {
-                    Ok(()) => Ok(Outcome::Registered(id)),
+                    Ok(()) => came.map(|()| Outcome::Registered(id)),
                     Err(why) => Err(take_back(ssh, &self.place, &id, why)),
                 }
             }
@@ -360,11 +362,16 @@ impl Work {
 }
 
 /// Installs a gasho-daemon on `place`, registered with the gasho-hub at `server` by `code`: the id it is known by there.
-fn install_daemon(ssh: &Ssh, place: &Place, server: &str, code: &str) -> Result<String, String> {
+/// It is registered from there on, even where the script failed at what comes after (its service, lingering), which is
+/// told beside it.
+fn install_daemon(ssh: &Ssh, place: &Place, server: &str, code: &str) -> Result<(String, Result<(), String>), String> {
     let env = format!("GASHO_CODE={}", quote(code));
     let args = format!("--server {} --name {}", quote(server), quote(place.shown()));
-    let said = ssh.run(&place.target(), &fetch_and_run("daemon", &env, &args, ""))?;
-    registered_id(&said).ok_or_else(|| last_of(&said))
+    let (said, came) = ssh.run_heard(&place.target(), &fetch_and_run("daemon", &env, &args, ""));
+    match registered_id(&said) {
+        Some(id) => Ok((id, came)),
+        None => Err(came.err().unwrap_or_else(|| last_of(&said))),
+    }
 }
 
 /// Stops the gasho-daemon just installed, registered as `id` with another gasho-hub than the person's: whoever that is
@@ -379,13 +386,24 @@ pub fn take_back(ssh: &Ssh, place: &Place, id: &str, why: String) -> String {
     }
 }
 
+/// A gasho-daemon that [`take_in`] registered.
+#[derive(Debug, PartialEq, Eq)]
+pub struct TakenIn {
+    /// What it is known by at the gasho-hub.
+    pub id: String,
+    /// The address it reached that gasho-hub at.
+    pub server: String,
+    /// Why it was not installed whole, though it is registered.
+    pub came: Result<(), String>,
+}
+
 /// Installs a gasho-daemon on `place`, one more machine of the gasho-hub this app is registered with at `server`, by a
-/// `code` of that gasho-hub: the id it is known by there, and the address it reached it at. That this gasho-hub knows the
-/// id is the caller's to check, and [`take_back`] where it does not.
-pub fn take_in(ssh: &Ssh, place: &Place, server: &str, code: &str) -> Result<(String, String), String> {
+/// `code` of that gasho-hub. That this gasho-hub knows its id is the caller's to check, however the rest came, and
+/// [`take_back`] where it does not.
+pub fn take_in(ssh: &Ssh, place: &Place, server: &str, code: &str) -> Result<TakenIn, String> {
     let server = reached_from(ssh, place, server)?;
-    let id = install_daemon(ssh, place, &server, code)?;
-    Ok((id, server))
+    let (id, came) = install_daemon(ssh, place, &server, code)?;
+    Ok(TakenIn { id, server, came })
 }
 
 /// Where `place` reaches the gasho-hub that this device reaches at `server`: tried from there.

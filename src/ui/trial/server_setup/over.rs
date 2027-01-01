@@ -12,6 +12,7 @@
 use std::time::Duration;
 
 use gasho_gpui::server_setup::hosts::PORT;
+use gasho_gpui::server_setup::install::TakenIn;
 use gasho_gpui::server_setup::machines::{Fault, System, Written};
 use gasho_gpui::server_setup::software::At;
 use gasho_gpui::server_setup::ssh::aside;
@@ -329,7 +330,7 @@ impl Setup {
                 .spawn(async move { hub::create_pairing_code(&agent, &server, &device).await });
             asked.await.map_err(|e| e.to_string())?.code
         };
-        let (id, at) = {
+        let TakenIn { id, server: at, came } = {
             let (ssh, place, server) = (ssh.clone(), place.clone(), server.clone());
             let installs = on_thread(move || install::take_in(&ssh, &place, &server, &code));
             installs.await.ok_or_else(offline)??
@@ -338,7 +339,7 @@ impl Setup {
             .background_executor()
             .spawn(async move { hub::list_devices(&agent, &server, &device).await });
         let why = match listed.await {
-            Ok(devices) if devices.iter().any(|device| device.id == id) => return Ok(id),
+            Ok(devices) if devices.iter().any(|device| device.id == id) => return came.map(|()| id),
             Ok(_) => i18n::text_with("setup-relay-another", [("server", at.into())]),
             Err(e) => e.to_string(),
         };

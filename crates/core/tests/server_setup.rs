@@ -14,7 +14,7 @@ use std::sync::mpsc;
 
 use gasho_gpui_core::i18n;
 use gasho_gpui_core::server_setup::hosts::{self, Place};
-use gasho_gpui_core::server_setup::install::{self, Install, Outcome, Part, State};
+use gasho_gpui_core::server_setup::install::{self, Install, Outcome, Part, State, TakenIn};
 use gasho_gpui_core::server_setup::kept;
 use gasho_gpui_core::server_setup::machines::{Edited, Fault, Machines, System};
 use gasho_gpui_core::server_setup::software::{At, Card, Product, Software};
@@ -126,18 +126,31 @@ echo "$3" >>"$SETUP_DIR/codes.log"
 echo "registration code: CODE-$(wc -l <"$SETUP_DIR/codes.log" | tr -d ' ')"
 "#;
 
-/// One of `elsewhere-<machine>` is registered with another gasho-hub than the relay's.
+/// One of `elsewhere-<machine>` is registered with another gasho-hub than the relay's, and one of `breaks-<machine>` fails
+/// once it is registered, before there is a service.
 const DAEMON_INSTALL: &str = r#"[ "$1" = --server ] && [ "$3" = --name ] && [ -n "$GASHO_CODE" ] || exit 2
 echo "$MACHINE $2 $GASHO_CODE" >>"$SETUP_DIR/daemons.log"
 [ -e "$SETUP_DIR/elsewhere-$MACHINE" ] || echo "m-$MACHINE" >>"$SETUP_DIR/devices.log"
 mkdir -p "$HOME/.config/gasho"
 echo "{\"machineId\": \"m-$MACHINE\"}" >"$HOME/.config/gasho/daemon.json"
 echo "registered \"$4\" (m-$MACHINE) with $2"
+if [ -e "$SETUP_DIR/breaks-$MACHINE" ]; then echo "could not write the service" >&2; exit 1; fi
 "#;
 
-/// `systemctl` and `launchctl`, which know of no service once it is stopped. One of `goes-on-<machine>` stops none.
+/// `loginctl`, which leaves lingering of `no-linger-<machine>` to an administrator.
+const LOGINS: &str = r#"#!/usr/bin/env bash
+if [ -e "$SETUP_DIR/no-linger-$MACHINE" ]; then echo no; else echo yes; fi
+"#;
+
+/// `systemctl` and `launchctl`, which know of no service once it is stopped, nor of any on `breaks-<machine>`. One of
+/// `goes-on-<machine>` stops none.
 const SERVICES: &str = r#"#!/usr/bin/env bash
 echo "$MACHINE $(basename "$0") $*" >>"$SETUP_DIR/services.log"
+if [ "$1" = --user ] && [ -e "$SETUP_DIR/breaks-$MACHINE" ]; then
+  [ "$2" = show ] || exit 1
+  echo not-found
+  exit
+fi
 [ "$1" != print ] || [ -e "$SETUP_DIR/goes-on-$MACHINE" ] || exit 1
 [ "$1" != --user ] || [ ! -e "$SETUP_DIR/goes-on-$MACHINE" ]
 "#;
@@ -176,7 +189,7 @@ impl Lan {
         program("bin/gasho-hub", HUB);
         program("bin/uname", "#!/bin/sh\necho \"$MACHINE_OS\"\n");
         program("bin/sw_vers", "#!/bin/sh\necho 26.1\n");
-        program("bin/loginctl", "#!/bin/sh\necho yes\n");
+        program("bin/loginctl", LOGINS);
         program("bin/systemctl", SERVICES);
         program("bin/launchctl", SERVICES);
         program("hub.sh", HUB_INSTALL);
@@ -542,6 +555,72 @@ fn a_gasho_daemon_the_relay_does_not_know_is_stopped_and_not_done() {
     assert!(install.is_done(), "{:?}", install.jobs());
 }
 
+// 完了の条件 16: the script goes on after the registration, and what it fails at then is not what matters.
+#[test]
+fn a_gasho_daemon_the_relay_does_not_know_is_stopped_though_the_script_failed_after_it() {
+    let lan = Lan::new(&[("build-01", ""), ("gpu-01", ""), ("nas", ""), ("studio", "os=Darwin")]);
+    for file in [
+        "elsewhere-gpu-01",
+        "no-linger-gpu-01",
+        "elsewhere-nas",
+        "breaks-nas",
+        "elsewhere-studio",
+        "breaks-studio",
+    ] {
+        fs::write(lan.dir.join(file), "").unwrap();
+    }
+    let machines = [
+        (1, place("build-01", "Ubuntu 24.04")),
+        (2, place("gpu-01", "Ubuntu 22.04")),
+        (3, place("nas", "Debian 13")),
+        (4, place("studio", "macOS 26.1")),
+    ];
+    let mut install = Install::new(machines[0].clone(), machines.to_vec());
+    run(&mut install, &lan.ssh);
+    let why = i18n::text_with("setup-relay-another", [("server", "http://build-01:7742".into())]);
+    assert_eq!(
+        failed(&install),
+        [2, 3, 4].map(|machine| (machine, Part::Daemon, why.clone()))
+    );
+    let services = lan.lines("services.log");
+    for machine in ["gpu-01", "nas", "studio"] {
+        let registration = lan.dir.join("home").join(machine).join(".config/gasho/daemon.json");
+        assert!(!registration.exists(), "{machine}");
+        assert!(services.iter().any(|line| line.starts_with(machine)), "{services:?}");
+    }
+}
+
+#[test]
+fn lingering_an_administrator_is_to_allow_is_told_and_gone_on_from() {
+    let lan = Lan::new(&[("build-01", ""), ("gpu-01", "")]);
+    let refuses = lan.dir.join("no-linger-gpu-01");
+    fs::write(&refuses, "").unwrap();
+    let machines = [
+        (1, place("build-01", "Ubuntu 24.04")),
+        (2, place("gpu-01", "Ubuntu 22.04")),
+    ];
+    let mut install = Install::new(machines[0].clone(), machines.to_vec());
+    run(&mut install, &lan.ssh);
+    let told = failed(&install);
+    assert!(
+        matches!(&told[..], [(2, Part::Daemon, why)] if why.starts_with("sudo loginctl enable-linger ")),
+        "{told:?}"
+    );
+    assert_eq!(install.registered(2), None, "it is not done");
+    assert!(lan.dir.join("home/gpu-01/.config/gasho/daemon.json").exists());
+    assert_eq!(
+        lan.lines("services.log"),
+        [""; 0],
+        "it is the relay's: nothing is stopped"
+    );
+
+    fs::remove_file(refuses).unwrap();
+    install.again();
+    run(&mut install, &lan.ssh);
+    assert!(install.is_done(), "{:?}", install.jobs());
+    assert_eq!(install.registered(2), Some("m-gpu-01"));
+}
+
 #[test]
 fn a_gasho_daemon_that_could_not_be_stopped_is_told_of() {
     let lan = Lan::new(&[("build-01", ""), ("gpu-01", "")]);
@@ -834,9 +913,13 @@ fn one_more_machine_is_registered_with_the_relay_this_app_is_on() {
     let take = |place: &Place, server: &str| install::take_in(&lan.ssh, place, server, "ABCD-EF23");
     // This device, which another machine reaches at the address it sees ssh come from, at the same port.
     let here = take(&linux, "http://127.0.0.1:8742");
-    assert_eq!(here, Ok(("m-gpu-01".to_owned(), "http://192.168.1.5:8742".to_owned())));
+    let taken = |id: &str, server: &str, came: Result<(), String>| {
+        let (id, server) = (id.to_owned(), server.to_owned());
+        Ok(TakenIn { id, server, came })
+    };
+    assert_eq!(here, taken("m-gpu-01", "http://192.168.1.5:8742", Ok(())));
     let far = take(&place("studio", "macOS 26.1"), "https://gasho.example");
-    assert_eq!(far, Ok(("m-studio".to_owned(), "https://gasho.example".to_owned())));
+    assert_eq!(far, taken("m-studio", "https://gasho.example", Ok(())));
     assert_eq!(
         lan.lines("daemons.log"),
         [
@@ -845,6 +928,14 @@ fn one_more_machine_is_registered_with_the_relay_this_app_is_on() {
         ]
     );
     assert!(lan.lines("hubs.log").is_empty() && lan.lines("codes.log").is_empty());
+
+    // Where the script failed after the registration, the id is told all the same: whom it registered with is to check.
+    let breaks = lan.dir.join("breaks-gpu-01");
+    fs::write(&breaks, "").unwrap();
+    let broken = take(&linux, "http://192.168.1.20:7742");
+    let why = Err("could not write the service".to_owned());
+    assert_eq!(broken, taken("m-gpu-01", "http://192.168.1.20:7742", why));
+    fs::remove_file(breaks).unwrap();
 
     // One that gasho-hub turns out not to know is stopped again.
     assert_eq!(install::take_back(&lan.ssh, &linux, "m-gpu-01", "why".into()), "why");
