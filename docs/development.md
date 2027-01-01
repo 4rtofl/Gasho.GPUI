@@ -148,3 +148,5 @@ macOS と Linux では、起動したときにアプリがアイコンを出し�
   - `src/geometry.rs` の `evaluate_guides`：`avLst` と `gdLst` に同じ名前の式があれば、後のものを使います。元のままだと計算が失敗し、図形が外枠の四角になります
   - `src/preset_shape_data.rs`：円弧の矢印の式に余分な項があり、元のままだと矢印が 1 つも出ないので、その項を消しました。部分円（`pie`）の文字の場所は、上と右が入れ替わっていて、元のままだと図形の外に出るので、直しました
 - rpptx を上げるときは、同じ版の `oxml-layout` と `oxml-drawing` で写しを作り直します。どれも要らない版が出たら、写しと、`Cargo.toml` のその crate の `[patch.crates-io]` を消します
+
+<!-- 4rtofl/Gasho.Epic#2221 の確かめ。マージしない -->
