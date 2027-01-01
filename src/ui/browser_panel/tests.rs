@@ -121,6 +121,14 @@ fn frame(seq: u64, asked: &Value) -> Value {
         "cssWidth": asked["width"], "cssHeight": asked["height"], "data": PIXEL})
 }
 
+/// Why the data could not be cleared, as the dialog says it.
+fn data_error(root: &Entity<Root>, cx: &mut VisualTestContext) -> Option<SharedString> {
+    root.read_with(cx, |root, cx| match &root.overlay.read(cx).dialog {
+        Some(Dialog::BrowserData(d)) => d.error.clone(),
+        _ => panic!("the dialog is open"),
+    })
+}
+
 /// What the panel says in the page's place.
 fn said(root: &Entity<Root>, cx: &mut VisualTestContext) -> String {
     root.read_with(cx, |root, cx| {
@@ -637,6 +645,144 @@ fn the_data_kept_is_cleared_only_once_the_dialog_is_answered() {
         json!({"type": "browser.data.cleared", "view": "v1", "requestId": asked["requestId"]}),
     );
     assert!(!asks(&root, cx));
+}
+
+/// The view `view` opened anew as the session's page came on the screen, with a page in it.
+fn opens_as(root: &Entity<Root>, cx: &mut VisualTestContext, hub: &impl Fn() -> Value, session: &str, view: &str) {
+    let asked = hub();
+    assert_eq!(
+        (&asked["type"], &asked["sessionId"]),
+        (&json!("browser.open"), &json!(session))
+    );
+    tell(
+        root,
+        cx,
+        json!({"type": "browser.opened", "requestId": asked["requestId"], "machine": "m1", "view": view}),
+    );
+    let mut on_page = on_page();
+    on_page["view"] = json!(view);
+    tell(root, cx, on_page);
+}
+
+/// Asks to clear the data of s1, of which the browser is open, and goes to s2, as a notification does: the dialog stays.
+fn asks_of_s1_and_goes_to_s2(root: &Entity<Root>, cx: &mut VisualTestContext, hub: &impl Fn() -> Value) {
+    open(root, cx, hub);
+    tell(root, cx, on_page());
+    click(root, cx, "browser-more");
+    click(root, cx, "browser-clear-data");
+    root.update(cx, |root, cx| root.open_session("m1", "s2", cx));
+    redraw(root, cx);
+    assert!(root.read_with(cx, |root, cx| matches!(
+        root.overlay.read(cx).dialog,
+        Some(Dialog::BrowserData(_))
+    )));
+}
+
+// 13: what is cleared is of the session the dialog names, and of no other whose browser is open by then.
+#[test]
+fn the_data_of_another_session_than_the_dialog_s_is_not_cleared() {
+    let mut app = TestAppContext::single();
+    let (root, cx) = window(&mut app, json!({}));
+    let hub = hub(&root, cx, &["browser.open", "browser.data.clear", "browser.resize"]);
+    asks_of_s1_and_goes_to_s2(&root, cx, &hub);
+    // No browser is open beside s2, then its own is.
+    root.update(cx, |root, cx| root.clear_browser_data(cx));
+    assert_eq!(data_error(&root, cx), Some(i18n::text("browser-data-not-open").into()));
+    root.update(cx, |root, cx| root.toggle_browser(cx));
+    redraw(&root, cx);
+    opens_as(&root, cx, &hub, "s2", "v2");
+    root.update(cx, |root, cx| root.clear_browser_data(cx));
+    redraw(&root, cx);
+    assert_eq!(data_error(&root, cx), Some(i18n::text("browser-data-not-open").into()));
+    // What comes next is this, and no clearing.
+    browser(&root, cx).update(cx, |browser, cx| browser.pick_width(PageWidth::Phone, cx));
+    let told = hub();
+    assert_eq!((&told["type"], &told["view"]), (&json!("browser.resize"), &json!("v2")));
+}
+
+// 13
+#[test]
+fn the_data_is_cleared_of_the_dialog_s_session_once_it_is_back() {
+    let mut app = TestAppContext::single();
+    let (root, cx) = window(&mut app, json!({}));
+    let hub = hub(&root, cx, &["browser.open", "browser.data.clear"]);
+    asks_of_s1_and_goes_to_s2(&root, cx, &hub);
+    root.update(cx, |root, cx| root.toggle_browser(cx));
+    redraw(&root, cx);
+    opens_as(&root, cx, &hub, "s2", "v2");
+    root.update(cx, |root, cx| root.open_session("m1", "s1", cx));
+    redraw(&root, cx);
+    opens_as(&root, cx, &hub, "s1", "v3");
+    root.update(cx, |root, cx| root.clear_browser_data(cx));
+    let asked = hub();
+    assert_eq!(
+        (&asked["type"], &asked["view"]),
+        (&json!("browser.data.clear"), &json!("v3"))
+    );
+    tell(
+        &root,
+        cx,
+        json!({"type": "browser.data.cleared", "view": "v3", "requestId": asked["requestId"]}),
+    );
+    assert!(root.read_with(cx, |root, cx| root.overlay.read(cx).dialog.is_none()));
+}
+
+// 14: what is cut is copied, and goes from the tab it was asked of alone: another may be shown by the time it comes.
+#[test]
+fn the_text_cut_goes_from_no_other_tab() {
+    for (shown, goes) in [("t1", true), ("t2", false)] {
+        let mut app = TestAppContext::single();
+        let (root, cx) = window(&mut app, json!({}));
+        let hub = hub(
+            &root,
+            cx,
+            &[
+                "browser.open",
+                "browser.selection.get",
+                "browser.input",
+                "browser.resize",
+            ],
+        );
+        let asked = open(&root, cx, &hub);
+        let tabs = json!([
+            {"id": "t1", "url": "http://localhost:3000/", "title": "1"},
+            {"id": "t2", "url": "http://localhost:3001/", "title": "2"}
+        ]);
+        tell(&root, cx, state(tabs.clone(), "t1"));
+        tell(&root, cx, frame(1, &asked));
+        focus_page(&root, cx);
+        cx.simulate_keystrokes("ctrl-x");
+        let asked = hub();
+        assert_eq!(
+            (&asked["type"], &asked["tab"]),
+            (&json!("browser.selection.get"), &json!("t1"))
+        );
+        tell(&root, cx, state(tabs, shown));
+        tell(
+            &root,
+            cx,
+            json!({"type": "browser.focus", "view": "v1", "tab": shown, "editable": true,
+                "rect": {"x": 40, "y": 60, "width": 1, "height": 20}}),
+        );
+        tell(
+            &root,
+            cx,
+            json!({"type": "browser.selection", "view": "v1", "requestId": asked["requestId"], "tab": "t1",
+                "text": "備品の一覧", "truncated": false}),
+        );
+        let copied = cx.update(|_, cx| cx.read_from_clipboard().and_then(|item| item.text()));
+        assert_eq!(copied.as_deref(), Some("備品の一覧"));
+        browser(&root, cx).update(cx, |browser, cx| browser.pick_width(PageWidth::Phone, cx));
+        let told = hub();
+        if goes {
+            assert_eq!(
+                (&told["tab"], &told["input"]["key"]),
+                (&json!("t1"), &json!("Backspace"))
+            );
+        } else {
+            assert_eq!(told["type"], "browser.resize", "{told}");
+        }
+    }
 }
 
 // 14

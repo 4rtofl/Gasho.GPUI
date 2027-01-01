@@ -15,7 +15,7 @@ pub struct BrowserData {
     session: String,
     /// The `requestId` not answered yet.
     pub(super) busy: Option<String>,
-    error: Option<SharedString>,
+    pub(in crate::ui) error: Option<SharedString>,
 }
 
 impl BrowserData {
