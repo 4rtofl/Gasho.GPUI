@@ -52,7 +52,7 @@ machines-update-one = לעדכן את { $name } לגרסה { $version }?
 machines-update-one-close = לעדכן את { $name } לגרסה { $version }?
 machines-update-lock = לא ניתן להשתמש ב-Gasho עד שהעדכון יסתיים (דקה או שתיים).
 machines-update-goes-on = הסשנים ממשיכים לפעול.
-machines-update-app-last = Gasho App ייפתח מחדש בסוף.
+machines-update-app-last = { "\u200F" }Gasho App ייפתח מחדש בסוף.
 
 ## The category of the settings (src/ui/settings/nav.rs)
 
