@@ -192,6 +192,36 @@ settings-versions-update = Cập nhật lên { $version }
 settings-versions-newer = Đã có { $version }
 settings-versions-open-updates = Mở phần cập nhật trong màn hình “Thiết bị”
 
+## モニタ
+
+settings-monitor = Giám sát
+settings-monitor-words = phần cứng giám sát CPU GPU bộ nhớ ổ đĩa mạng tải mức sử dụng
+settings-monitor-every = Cập nhật mỗi 2 giây
+settings-monitor-outdated = Hãy cập nhật gasho-daemon và máy chủ Gasho để xem.
+settings-monitor-outdated-direct = Hãy cập nhật gasho-daemon để xem.
+settings-monitor-behind = Tạm dừng cập nhật khi cửa sổ nằm sau cửa sổ khác.
+settings-monitor-stopped = Đã ngừng cập nhật.
+settings-monitor-cores = { $count } nhân
+settings-monitor-load = Tải { $load }
+settings-monitor-disk = Ổ đĩa
+settings-monitor-network = Mạng
+settings-monitor-read = Đọc { $speed }
+settings-monitor-written = Ghi { $speed }
+settings-monitor-received = Nhận { $speed }
+settings-monitor-sent = Gửi { $speed }
+settings-monitor-speed = { $amount }/giây
+settings-monitor-highest = Cao nhất { $speed }
+settings-monitor-graph = 5 phút qua: { $values }
+settings-monitor-range = { $low } đến { $high }
+settings-monitor-gpus-unreadable = Không đọc được giá trị của GPU
+settings-monitor-no-gpu = Không có GPU
+settings-monitor-gpu-driver = Không đọc được mức sử dụng vì không dùng được nvidia-smi
+settings-monitor-gpu-permission = Không đọc được mức sử dụng vì không có quyền
+settings-monitor-gpu-unsupported = Không đọc được mức sử dụng của GPU này
+settings-monitor-unreadable = Không đọc được
+settings-monitor-disk-space-unreadable = Không đọc được dung lượng đã dùng
+settings-monitor-disk-speed-unreadable = Không đọc được tốc độ đọc và ghi
+
 ## Errors
 
 settings-file-missing = Không tìm thấy tệp cài đặt.

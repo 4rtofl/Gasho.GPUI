@@ -207,6 +207,39 @@ settings-versions-update = Päivitä versioon { $version }
 settings-versions-newer = { $version } on julkaistu
 settings-versions-open-updates = Avaa päivitykset Laitteet-sivulla
 
+## モニタ
+
+settings-monitor = Valvonta
+settings-monitor-words = laitteisto valvonta CPU GPU muisti levy verkko kuorma käyttö
+settings-monitor-every = Päivittyy 2 sekunnin välein
+settings-monitor-outdated = Arvot näkyvät, kun gasho-daemon ja Gasho-palvelin on päivitetty.
+settings-monitor-outdated-direct = Arvot näkyvät, kun gasho-daemon on päivitetty.
+settings-monitor-behind = Päivitys on keskeytetty, kun ikkuna on toisen takana.
+settings-monitor-stopped = Päivitys on pysähtynyt.
+settings-monitor-cores = { $count ->
+    [one] { $count } ydin
+   *[other] { $count } ydintä
+}
+settings-monitor-load = Kuorma { $load }
+settings-monitor-disk = Levy
+settings-monitor-network = Verkko
+settings-monitor-read = Luku { $speed }
+settings-monitor-written = Kirjoitus { $speed }
+settings-monitor-received = Vastaanotettu { $speed }
+settings-monitor-sent = Lähetetty { $speed }
+settings-monitor-speed = { $amount }/s
+settings-monitor-highest = Huippu { $speed }
+settings-monitor-graph = Viimeiset 5 minuuttia: { $values }
+settings-monitor-range = { $low } – { $high }
+settings-monitor-gpus-unreadable = GPU:n arvoja ei voi lukea
+settings-monitor-no-gpu = Ei GPU:ta
+settings-monitor-gpu-driver = Käyttöä ei voi lukea, koska nvidia-smi ei ole käytettävissä
+settings-monitor-gpu-permission = Käyttöä ei voi lukea ilman oikeuksia
+settings-monitor-gpu-unsupported = Tämän GPU:n käyttöä ei voi lukea
+settings-monitor-unreadable = Ei voi lukea
+settings-monitor-disk-space-unreadable = Käytettyä tilaa ei voi lukea
+settings-monitor-disk-speed-unreadable = Luku- ja kirjoitusnopeutta ei voi lukea
+
 ## Errors
 
 settings-file-missing = Asetustiedostoa ei löytynyt.

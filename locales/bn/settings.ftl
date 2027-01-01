@@ -192,6 +192,36 @@ settings-versions-update = { $version }-এ আপডেট করুন
 settings-versions-newer = { $version } প্রকাশিত হয়েছে
 settings-versions-open-updates = “ডিভাইস” স্ক্রিনে আপডেটগুলো খুলুন
 
+## モニタ
+
+settings-monitor = মনিটর
+settings-monitor-words = হার্ডওয়্যার মনিটর CPU GPU মেমোরি ডিস্ক নেটওয়ার্ক লোড ব্যবহার
+settings-monitor-every = প্রতি 2 সেকেন্ডে আপডেট হয়
+settings-monitor-outdated = এটি দেখতে gasho-daemon ও Gasho সার্ভার আপডেট করুন।
+settings-monitor-outdated-direct = এটি দেখতে gasho-daemon আপডেট করুন।
+settings-monitor-behind = উইন্ডোটি পেছনে থাকা অবস্থায় আপডেট থামানো থাকে।
+settings-monitor-stopped = আপডেট থেমে গেছে।
+settings-monitor-cores = { $count }টি কোর
+settings-monitor-load = লোড { $load }
+settings-monitor-disk = ডিস্ক
+settings-monitor-network = নেটওয়ার্ক
+settings-monitor-read = পড়া { $speed }
+settings-monitor-written = লেখা { $speed }
+settings-monitor-received = গ্রহণ { $speed }
+settings-monitor-sent = প্রেরণ { $speed }
+settings-monitor-speed = { $amount }/সে.
+settings-monitor-highest = সর্বোচ্চ { $speed }
+settings-monitor-graph = গত 5 মিনিট: { $values }
+settings-monitor-range = { $low } থেকে { $high }
+settings-monitor-gpus-unreadable = GPU-এর মান পড়া যাচ্ছে না
+settings-monitor-no-gpu = কোনো GPU নেই
+settings-monitor-gpu-driver = nvidia-smi ব্যবহার করা যাচ্ছে না, তাই ব্যবহারের হার পড়া যাচ্ছে না
+settings-monitor-gpu-permission = অনুমতি নেই, তাই ব্যবহারের হার পড়া যাচ্ছে না
+settings-monitor-gpu-unsupported = এই GPU-এর ব্যবহারের হার পড়া যায় না
+settings-monitor-unreadable = পড়া যাচ্ছে না
+settings-monitor-disk-space-unreadable = ব্যবহৃত জায়গা পড়া যাচ্ছে না
+settings-monitor-disk-speed-unreadable = পড়া ও লেখার গতি পড়া যাচ্ছে না
+
 ## Errors
 
 settings-file-missing = সেটিংস ফাইলটি পাওয়া যায়নি।

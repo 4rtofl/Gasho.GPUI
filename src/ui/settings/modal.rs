@@ -142,6 +142,7 @@ impl Root {
     /// Before each drawing: the window's own keys are theirs as they open, and what had the focus has it again once
     /// they closed, but where what they closed for took it.
     pub(in crate::ui) fn sync_settings_modal(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.sync_monitor(cx);
         let category = self.settings_page(cx).category();
         let left = self.focus.is_focused(window) || self.settings_focused(window, cx);
         let covered = self.dialog_open(cx) || self.palette_open(cx);
@@ -576,6 +577,9 @@ pub(super) fn section_width(page: &Page) -> f32 {
 
 /// What the category `id` holds, a line between its sections.
 fn holds(page: &Page, id: Category, cx: &Context<Root>) -> AnyElement {
+    if id == Category::Monitor {
+        return page.root.monitor.read(cx).place();
+    }
     let items = sections(page, id, cx)
         .into_iter()
         .enumerate()

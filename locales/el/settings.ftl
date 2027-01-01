@@ -207,6 +207,39 @@ settings-versions-update = Ενημέρωση στην { $version }
 settings-versions-newer = Κυκλοφόρησε η { $version }
 settings-versions-open-updates = Άνοιγμα των ενημερώσεων στην οθόνη «Συσκευές»
 
+## モニタ
+
+settings-monitor = Παρακολούθηση
+settings-monitor-words = υλικό παρακολούθηση CPU GPU μνήμη δίσκος δίκτυο φόρτος χρήση
+settings-monitor-every = Ενημέρωση κάθε 2 δευτερόλεπτα
+settings-monitor-outdated = Ενημερώστε το gasho-daemon και τον διακομιστή Gasho για να εμφανίζονται οι τιμές.
+settings-monitor-outdated-direct = Ενημερώστε το gasho-daemon για να εμφανίζονται οι τιμές.
+settings-monitor-behind = Η ενημέρωση διακόπτεται όσο το παράθυρο βρίσκεται πίσω από άλλο.
+settings-monitor-stopped = Η ενημέρωση σταμάτησε.
+settings-monitor-cores = { $count ->
+    [one] { $count } πυρήνας
+   *[other] { $count } πυρήνες
+}
+settings-monitor-load = Φόρτος { $load }
+settings-monitor-disk = Δίσκος
+settings-monitor-network = Δίκτυο
+settings-monitor-read = Ανάγνωση { $speed }
+settings-monitor-written = Εγγραφή { $speed }
+settings-monitor-received = Λήψη { $speed }
+settings-monitor-sent = Αποστολή { $speed }
+settings-monitor-speed = { $amount }/s
+settings-monitor-highest = Μέγιστο { $speed }
+settings-monitor-graph = Τελευταία 5 λεπτά: { $values }
+settings-monitor-range = { $low } έως { $high }
+settings-monitor-gpus-unreadable = Δεν είναι δυνατή η ανάγνωση των τιμών της GPU
+settings-monitor-no-gpu = Δεν υπάρχει GPU
+settings-monitor-gpu-driver = Δεν είναι δυνατή η ανάγνωση της χρήσης, επειδή το nvidia-smi δεν είναι διαθέσιμο
+settings-monitor-gpu-permission = Δεν είναι δυνατή η ανάγνωση της χρήσης χωρίς δικαίωμα
+settings-monitor-gpu-unsupported = Δεν είναι δυνατή η ανάγνωση της χρήσης αυτής της GPU
+settings-monitor-unreadable = Δεν είναι δυνατή η ανάγνωση
+settings-monitor-disk-space-unreadable = Δεν είναι δυνατή η ανάγνωση του χώρου σε χρήση
+settings-monitor-disk-speed-unreadable = Δεν είναι δυνατή η ανάγνωση της ταχύτητας ανάγνωσης και εγγραφής
+
 ## Errors
 
 settings-file-missing = Το αρχείο ρυθμίσεων δεν βρέθηκε.
