@@ -59,6 +59,7 @@ app-list-unread = mi ken ala lukin e kulupu.
 
 # Where the app can't replace itself: as it was installed by a package manager, for one.
 app-update-by-hand = nanpa sin { $version } li lon. sina kama jo e ilo kepeken nasin la o sin e ona kepeken nasin sama.
+app-update-by-package = nanpa sin { $version } li lon. o sin e ilo kepeken nimi lawa ni.
 app-update-move-app = nanpa sin { $version } li lon. o tawa e { $app }.app tawa poki pi ilo ale, o open sin. ni li pini la mi ken sin tan ni.
 app-update-downloading = mi kama jo e nanpa { $version }… ({ $percent }%)
 app-update-checking = mi lukin e nanpa { $version }…

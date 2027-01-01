@@ -50,6 +50,7 @@ app-list-unread = Не удалось прочитать список.
 ## A newer version of the app, on its card in the 端末 screen (src/ui/app_update.rs)
 
 app-update-by-hand = Доступна версия { $version }. Обновите приложение тем же способом, каким его устанавливали.
+app-update-by-package = Доступна версия { $version }. Обновите приложение этой командой.
 app-update-move-app = Доступна версия { $version }. Чтобы обновить приложение отсюда, переместите { $app }.app в папку «Программы» и откройте его снова.
 app-update-downloading = Скачивание версии { $version } ({ $percent }%)
 app-update-checking = Проверка версии { $version }…

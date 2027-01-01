@@ -11,7 +11,8 @@
 //
 // Its app (Gasho.app or Gasho Canary.app, app.ts) is signed and notarized with it, the same way, with its own identifier
 // (native.ts gives it).
-// The ticket is stapled to the app, so that Gatekeeper opens it without the network.
+// The ticket is stapled to the app, so that Gatekeeper opens it without the network. The .dmg of Gasho Canary.app (dmg.ts)
+// is made of that app, and is signed and notarized after it (signDmg).
 //
 // How it is signed (GASHO_SIGNING; native.ts signs darwin's build so):
 //
@@ -266,12 +267,31 @@ function trialKey(dir: string): SigningKey {
   return key;
 }
 
+/** Signed with a certificate: Developer ID's ("developer-id": the AppleKeys), or one made here ("trial"). */
+type Certified = Exclude<Signing, { kind: "ad-hoc" }>;
+
 /**
- * Signs each of SIGNED in dir, and the app, with key ("developer-id": the AppleKeys, with Apple's timestamp; "trial": a
- * certificate made here), in a keychain of its own that is removed afterwards, and checks each signature
- * (signedProblems). Throws on any failure.
+ * Signs each of SIGNED in dir, and the app, as `how` says (with Apple's timestamp for Developer ID), and checks each
+ * signature (signedProblems). Throws on any failure.
  */
-export function sign(dir: string, how: { kind: "developer-id"; keys: AppleKeys } | { kind: "trial" }, app?: SignedCode): void {
+export function sign(dir: string, how: Certified, app?: SignedCode): void {
+  const code = signedCode(dir, app);
+  const hash = withIdentity(how, (hash, keychain) => {
+    for (const { file, identifier, entitlements } of code) {
+      execFileSync("codesign", codesignArgs(file, identifier, hash, keychain, how.kind === "developer-id", entitlements), { stdio: "inherit" });
+    }
+    return hash;
+  });
+  for (const { file, identifier } of code) {
+    execFileSync("codesign", ["--verify", "--strict", "--verbose=2", file], { stdio: "inherit" });
+    const problems = signedProblems(file, identifier, how.kind, how.kind === "developer-id" ? { team: how.keys.team } : { hash });
+    if (problems.length > 0) throw new Error(`${file} was signed, but ${problems.join("; ")}`);
+    console.log(`signed ${path.relative(process.cwd(), file)} (${how.kind}): ${designated(file)}`);
+  }
+}
+
+/** Gives `use` the SHA-1 of the certificate `how` signs with and the keychain it is in, which is removed afterwards. */
+function withIdentity<T>(how: Certified, use: (hash: string, keychain: string) => T): T {
   const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "gasho-signing-"));
   const keychain = path.join(tmp, "signing.keychain-db");
   const pass = crypto.randomBytes(16).toString("hex");
@@ -306,18 +326,10 @@ export function sign(dir: string, how: { kind: "developer-id"; keys: AppleKeys }
     process.on("SIGINT", wait).on("SIGTERM", wait);
     try {
       security("list-keychains", "-d", "user", "-s", keychain, ...saved);
-      for (const { file, identifier, entitlements } of signedCode(dir, app)) {
-        execFileSync("codesign", codesignArgs(file, identifier, hash, keychain, how.kind === "developer-id", entitlements), { stdio: "inherit" });
-      }
+      return use(hash, keychain);
     } finally {
       security("list-keychains", "-d", "user", "-s", ...saved);
       process.off("SIGINT", wait).off("SIGTERM", wait);
-    }
-    for (const { file, identifier } of signedCode(dir, app)) {
-      execFileSync("codesign", ["--verify", "--strict", "--verbose=2", file], { stdio: "inherit" });
-      const problems = signedProblems(file, identifier, how.kind, how.kind === "developer-id" ? { team: how.keys.team } : { hash });
-      if (problems.length > 0) throw new Error(`${file} was signed, but ${problems.join("; ")}`);
-      console.log(`signed ${path.relative(process.cwd(), file)} (${how.kind}): ${designated(file)}`);
     }
   } finally {
     try {
@@ -334,19 +346,29 @@ export function sign(dir: string, how: { kind: "developer-id"; keys: AppleKeys }
  * stapled to them). */
 export function notarize(dir: string, keys: AppleKeys, app?: SignedCode): void {
   const code = signedCode(dir, app);
-  const names = code.map(({ file }) => path.basename(file)).join(", ");
   const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "gasho-notary-"));
   try {
-    const keyFile = path.join(tmp, "AuthKey.p8");
-    const auth = { key: keyFile, keyId: keys.notaryKeyId, issuer: keys.notaryIssuer };
-    fs.writeFileSync(keyFile, keys.notaryKey.endsWith("\n") ? keys.notaryKey : `${keys.notaryKey}\n`, { mode: 0o600 });
     const programs = path.join(tmp, "programs");
     fs.mkdirSync(programs);
     for (const { file } of code) execFileSync("ditto", [file, path.join(programs, path.basename(file))], { stdio: "inherit" });
     const zip = path.join(tmp, "notarize.zip");
     execFileSync("ditto", ["-c", "-k", "--keepParent", programs, zip], { stdio: "inherit" });
+    submit(zip, code.map(({ file }) => path.basename(file)).join(", "), keys);
+    if (app) execFileSync("xcrun", staplerArgs("staple", app.file), { stdio: "inherit" });
+  } finally {
+    fs.rmSync(tmp, { recursive: true, force: true });
+  }
+}
+
+/** Submits `file` (a zip or a .dmg), which has `names` in it, to Apple's notary service, and waits for its answer. */
+function submit(file: string, names: string, keys: AppleKeys): void {
+  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "gasho-notary-"));
+  try {
+    const keyFile = path.join(tmp, "AuthKey.p8");
+    const auth = { key: keyFile, keyId: keys.notaryKeyId, issuer: keys.notaryIssuer };
+    fs.writeFileSync(keyFile, keys.notaryKey.endsWith("\n") ? keys.notaryKey : `${keys.notaryKey}\n`, { mode: 0o600 });
     console.log(`sign.ts: submitting ${names} to Apple's notary service (this takes some minutes)`);
-    const r = spawnSync("xcrun", notarytoolArgs("submit", zip, auth), { encoding: "utf8", stdio: ["ignore", "pipe", "inherit"] });
+    const r = spawnSync("xcrun", notarytoolArgs("submit", file, auth), { encoding: "utf8", stdio: ["ignore", "pipe", "inherit"] });
     const result = notaryResult(r.stdout ?? "");
     if (result.status !== "Accepted") {
       console.error(r.stdout);
@@ -354,10 +376,34 @@ export function notarize(dir: string, keys: AppleKeys, app?: SignedCode): void {
       throw new Error(`Apple did not notarize ${names}: ${result.status}${result.id ? ` (${result.id})` : ""}`);
     }
     console.log(`notarized ${names}: ${result.id}`);
-    if (app) execFileSync("xcrun", staplerArgs("staple", app.file), { stdio: "inherit" });
   } finally {
     fs.rmSync(tmp, { recursive: true, force: true });
   }
+}
+
+/** codesign's arguments to sign a .dmg: as codesignArgs, without the hardened runtime, which is of programs. */
+export function dmgArgs(file: string, identifier: string, hash: string, keychain: string, timestamp: boolean): string[] {
+  return ["--force", timestamp ? "--timestamp" : "--timestamp=none", "--identifier", identifier, "--keychain", keychain, "--sign", hash, file];
+}
+
+/** What is wrong with the signature of a .dmg, as signed in mode (signedProblems' for what is no program). */
+export function dmgProblems(file: string, identifier: string, mode: "trial" | "developer-id", team?: string): string[] {
+  const requirement = designated(file);
+  const problem = mode === "developer-id" ? developerIdProblem(requirement, identifier, team ?? "") : trialProblem(requirement, identifier);
+  return [...(problem ? [problem] : []), ...(mode === "developer-id" && !/^Timestamp=/m.test(details(file)) ? ["it has no timestamp of Apple's (no Timestamp=…)"] : [])];
+}
+
+/** Signs the .dmg `file` of an app that signRelease signed, in the same way, and with Developer ID has it notarized and its
+ * own ticket stapled to it. Signed ad hoc, the app's .dmg is left as it is. */
+export function signDmg(file: string, identifier: string, env: NodeJS.ProcessEnv = process.env): void {
+  const how = signingOf(env);
+  if (how.kind === "ad-hoc") return;
+  withIdentity(how, (hash, keychain) => execFileSync("codesign", dmgArgs(file, identifier, hash, keychain, how.kind === "developer-id"), { stdio: "inherit" }));
+  const problems = dmgProblems(file, identifier, how.kind, how.kind === "developer-id" ? how.keys.team : undefined);
+  if (problems.length > 0) throw new Error(`${file} was signed, but ${problems.join("; ")}`);
+  if (how.kind !== "developer-id") return;
+  submit(file, path.basename(file), how.keys);
+  execFileSync("xcrun", staplerArgs("staple", file), { stdio: "inherit" });
 }
 
 /** Signs darwin's build in dir, and the app made of it, as GASHO_SIGNING says (above), and says how it was signed. On

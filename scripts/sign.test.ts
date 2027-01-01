@@ -223,7 +223,7 @@ test("darwin's build is signed with Developer ID only when the six secrets reach
   assert.match(build, /GASHO_SIGNING: trial/);
   assert.match(build, /GASHO_NATIVE_PROFILE: dev/);
   assert.match(step(ci, "darwin", "node scripts/check-release.ts", 2), /GASHO_SIGNING_REQUIRED: trial/);
-  assert.ok(step(ci, "darwin", "node scripts/check-launch.ts", 2));
+  assert.ok(step(ci, "darwin", "node scripts/check-launch.ts", 3));
   assert.ok(step(ci, "darwin", "node --test scripts/sign.test.ts"));
 });
 

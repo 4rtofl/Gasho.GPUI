@@ -77,7 +77,7 @@ test("what is installed has the program, the gasho-daemon that came with it, the
 test("what each package says it is installed by is known to the app", () => {
   const place = fs.readFileSync(path.join(ROOT, "crates/core/src/self_update/place.rs"), "utf8");
   assert.ok(place.includes(`pub const INSTALLED_BY: &str = "${INSTALLED_BY}";`));
-  for (const by of [...Object.values(NFPM_KINDS), "brew", "appimage"]) assert.ok(place.includes(`"${by}"`), by);
+  for (const by of [...Object.values(NFPM_KINDS), "brew", "appimage "]) assert.ok(place.includes(`"${by}"`), by);
 });
 
 // 1: what a release is made with, by its SHA-256.

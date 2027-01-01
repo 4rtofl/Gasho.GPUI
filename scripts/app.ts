@@ -11,13 +11,19 @@
 //     MacOS/gasho-gpui              the program
 //     Resources/gasho.icns          the icon of Finder and the Dock (assets/icon, or assets/icon-canary)
 //     Resources/licenses/           the licenses of the fonts and the icon, as every archive has them (pack.ts)
+//     Resources/gasho-daemon/       in Gasho Canary alone, the gasho-daemon that comes with it (daemon.ts), signed and
+//                                   notarized by its own release. Among the resources, as not all of it is code: in the
+//                                   folders for code, codesign asks every file for a signature
 //     _CodeSignature/, CodeResources   the signature, and the ticket of the notarization stapled to it (sign.ts)
 //
 // native.ts puts it together, has it signed and zips it on a Mac; pack.ts puts that zip into the release as it is, and
-// check-release.ts reads it with appProblems.
+// check-release.ts reads it with appProblems. Gasho Canary's goes into a .dmg too (dmg.ts).
+//
+// What the packages of each app are called, on macOS and Linux, is here too (packageFiles).
 import { execFileSync } from "node:child_process";
 import fs from "node:fs";
 import path from "node:path";
+import { DAEMON_FOLDER, DAEMON_PROGRAMS } from "./daemon.ts";
 import { readIcns } from "./icns.ts";
 
 /** One of the two apps (docs/canary.md), as crates/core/src/edition.rs has it (app.test.ts). */
@@ -27,11 +33,15 @@ export interface MacApp {
   bundle: string;
   /** Its bundle id, which never changes: the signature's designated requirement names it. */
   identifier: string;
+  /** The name of its package, of the package's folder and of its command on Linux (edition.rs's PACKAGE). */
+  package: string;
+  /** The windows' app_id on Linux, and the name of the desktop entry and the icon (edition.rs's APP_ID). */
+  id: string;
   /** Where its icons are. The program carries icon-256.png on Linux, and icon-mac-256.png on macOS. */
   icons: string;
 }
-export const GASHO: MacApp = { name: "Gasho", bundle: "Gasho.app", identifier: "org.4rtofl.gasho-gpui", icons: "assets/icon" };
-export const GASHO_CANARY: MacApp = { name: "Gasho Canary", bundle: "Gasho Canary.app", identifier: "org.4rtofl.gasho-gpui-canary", icons: "assets/icon-canary" };
+export const GASHO: MacApp = { name: "Gasho", bundle: "Gasho.app", identifier: "org.4rtofl.gasho-gpui", package: "gasho", id: "gasho-gpui", icons: "assets/icon" };
+export const GASHO_CANARY: MacApp = { name: "Gasho Canary", bundle: "Gasho Canary.app", identifier: "org.4rtofl.gasho-gpui-canary", package: "gasho-canary", id: "gasho-gpui-canary", icons: "assets/icon-canary" };
 
 /** The app built with the cargo features `features` (native.ts, featuresOf). */
 export function macApp(features: string[]): MacApp {
@@ -43,6 +53,33 @@ export const APP_PLATFORM = "darwin-arm64-app";
 export const APP_ARCHIVE = "gasho-gpui-darwin-arm64.zip";
 /** The app's zip beside the program in native/darwin-arm64/. */
 export const APP_ZIP = "app.zip";
+
+/** The folder of a build's packages, beside its program in native/<platform>/. Only Gasho Canary has any. */
+export const PACKAGES = "packages";
+/** The AppImage in manifest.json's platforms: an app that is one updates itself by it. */
+export const APPIMAGE_PLATFORM = "linux-x64-appimage";
+
+export interface PackageFiles {
+  deb: string;
+  rpm: string;
+  archlinux: string;
+  appimage: string;
+  /** What Homebrew unpacks on Linux. */
+  brew: string;
+  dmg: string;
+}
+
+/** The file of each package of `app` in `version`. The last three are named without it, for a link that stays. */
+export function packageFiles({ package: name }: MacApp, version: string): PackageFiles {
+  return {
+    deb: `${name}_${version}_amd64.deb`,
+    rpm: `${name}-${version}-1.x86_64.rpm`,
+    archlinux: `${name}-${version}-1-x86_64.pkg.tar.zst`,
+    appimage: `${name}-linux-x64.AppImage`,
+    brew: `${name}-linux-x64.tar.gz`,
+    dmg: `${name}-darwin-arm64.dmg`,
+  };
+}
 
 const EXECUTABLE = "gasho-gpui";
 const ICON = "gasho.icns";
@@ -84,8 +121,9 @@ export function plistString(text: string, key: string): string | undefined {
   return new RegExp(`<key>${key}</key>\\s*<string>([^<]*)</string>`).exec(text)?.[1];
 }
 
-/** Puts `app` of `program` together in `dir`, not signed yet, with the icon and the licenses of `root`'s assets. */
-export function makeApp({ app, program, dir, version, root }: { app: MacApp; program: string; dir: string; version: string; root: string }): string {
+/** Puts `app` of `program` together in `dir`, not signed yet, with the icon and the licenses of `root`'s assets, and with the
+ * gasho-daemon unpacked in the folder `daemon`, if one comes with it. */
+export function makeApp({ app, program, dir, version, root, daemon }: { app: MacApp; program: string; dir: string; version: string; root: string; daemon?: string }): string {
   const bundle = path.join(dir, app.bundle);
   const contents = path.join(bundle, "Contents");
   const resources = path.join(contents, "Resources");
@@ -103,6 +141,7 @@ export function makeApp({ app, program, dir, version, root }: { app: MacApp; pro
   // LICENSES by name.
   const licenses = path.join(root, "assets/licenses");
   for (const l of fs.readdirSync(licenses)) put(path.join(licenses, l), path.join(resources, "licenses", l), 0o644);
+  if (daemon) fs.cpSync(daemon, path.join(resources, DAEMON_FOLDER), { recursive: true });
   return bundle;
 }
 
@@ -157,6 +196,13 @@ export function appProblems(app: MacApp, entries: { name: string; data: Buffer; 
     }
   }
   for (const l of licenses) if (!find(`Contents/Resources/${l}`)) problems.push(`${bundle} has no Contents/Resources/${l}`);
+  const daemon = entries.filter((e) => e.name.startsWith(`${bundle}/Contents/Resources/${DAEMON_FOLDER}/`));
+  if (app === GASHO && daemon.length > 0) problems.push(`${bundle} has a gasho-daemon, which comes with Gasho Canary alone`);
+  for (const name of app === GASHO ? [] : DAEMON_PROGRAMS) {
+    const entry = find(`Contents/Resources/${DAEMON_FOLDER}/${name}`);
+    if (!entry) problems.push(`${bundle} has no Contents/Resources/${DAEMON_FOLDER}/${name}`);
+    else if (((entry.mode ?? 0) & 0o111) !== 0o111) problems.push(`${bundle}'s ${name} is not executable`);
+  }
   if (!find("Contents/_CodeSignature/CodeResources")) problems.push(`${bundle} is not signed: it has no Contents/_CodeSignature/CodeResources`);
   return problems;
 }
