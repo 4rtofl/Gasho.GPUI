@@ -16,7 +16,7 @@ use gasho_gpui::ws;
 use gpui::{Context, Task};
 
 use super::overlay_host::OverlayHost;
-use super::{Link, NAME, Root, Screen, URL, accounts, auth, dock_panel, just_chat, settings, touch};
+use super::{Link, NAME, Root, Screen, URL, accounts, auth, dock_panel, just_chat, settings, touch, trial};
 
 // Not Debug: it holds the device's token.
 pub(super) struct Connection {
