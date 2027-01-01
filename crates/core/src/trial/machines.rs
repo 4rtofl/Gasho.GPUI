@@ -9,7 +9,7 @@
 
 use crate::bulk_update;
 use crate::i18n;
-use crate::state::{MachineHost, Machines, SenjuInfo};
+use crate::state::{MachineHost, MachineInfo, Machines, SenjuInfo};
 use crate::trial::update_together::{Kind, Target, senju_update_to};
 
 /// What a machine runs.
@@ -184,7 +184,14 @@ pub fn rows(machines: &Machines, never: &[(String, String)], online: bool) -> Ve
     }
     if let Some(server) = &machines.server {
         let host = server.host.as_ref();
-        let row = daemon_of(host).or_else(|| senju_of(host).and_then(|at| row_of_senju[at]));
+        let mark = host.and_then(|host| host.mark.as_deref());
+        let marked = |m: &MachineInfo| m.host.as_ref().and_then(|host| host.mark.as_deref()) == mark;
+        // With the Senju alone only where no working server has the mark: of several, none tells which machine it is.
+        let row = if mark.is_some() && machines.list.iter().any(marked) {
+            daemon_of(host)
+        } else {
+            senju_of(host).and_then(|at| row_of_senju[at])
+        };
         match row {
             Some(row) => {
                 rows[row].hub = true;
