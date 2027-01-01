@@ -102,7 +102,8 @@ test("the key is only in a folder that goes away, and another key than the one e
 // 8
 test("the secrets are in the one step that needs them, of a workflow that runs from main alone", () => {
   const text = workflow("repositories");
-  assert.match(text, /\non:\n {2}schedule:\n {4}- cron: "\d+ \d+ \* \* \*"\n {2}workflow_dispatch:\n\npermissions: \{\}\n/);
+  // Gasho.Epic's Worker starts it (infra/release-trigger): GitHub's own schedule does not fire in 4rtofl's repositories.
+  assert.match(text, /\non:\n {2}workflow_dispatch:\n\npermissions: \{\}\n/);
   const { plan, sign, publish, tap } = jobs(text);
   assert.match(plan, /\n {4}if: github\.repository == '4rtofl\/Gasho\.GPUI' && github\.ref == 'refs\/heads\/main'\n/);
   assert.match(sign, /\n {4}needs: plan\n/);
