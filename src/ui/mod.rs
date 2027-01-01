@@ -265,7 +265,7 @@ use gasho_gpui::plugin::{PluginAt, PluginInfo};
 use gasho_gpui::question::QuestionDraft;
 #[cfg(feature = "canary")]
 use gasho_gpui::question_bubbles::QuestionBubbles;
-use gasho_gpui::session_ui_state::{MAX_INPUT, PendingInput, PendingState, WakeError, over_limit};
+use gasho_gpui::session_ui_state::{MAX_INPUT, PendingInput, PendingState, WakeError, asking, over_limit};
 use gasho_gpui::sidebar_ui_state::{HeldList, Placed, SidebarInput, SidebarUiState};
 use gasho_gpui::slash;
 use gasho_gpui::state::{

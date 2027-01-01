@@ -26,12 +26,14 @@ impl Root {
         self.mark_open_session_read(cx);
     }
 
+    /// Marks read the notifications of the open session, and of the subtask in the panel beside it.
     pub(super) fn mark_open_session_read(&mut self, cx: &mut Context<Self>) {
         if self.window_active
             && let Screen::Connected(live) = &self.screen
             && matches!(live.link, Link::Online)
         {
-            let ids = live.unread_for_open_session();
+            let mut ids = live.unread_for_open_session();
+            ids.extend(live.unread_for_subtask_beside());
             if !ids.is_empty() {
                 self.mark_read(ids, cx);
             }

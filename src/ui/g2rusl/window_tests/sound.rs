@@ -13,9 +13,7 @@ use gasho_gpui::state::Transcript;
 
 use super::super::player::{TICK, plays, turned_on};
 use super::*;
-use crate::ui::SidePanel;
 use crate::ui::sound_output::{DEVICE, Shared, Unplayed, lock};
-use crate::ui::tests::hub_event;
 
 /// A sound of half a second, whose card tells where it is, and which a square of its drawing turns on too.
 const ONCE: &str = r#"state on = false
@@ -639,19 +637,6 @@ fn a_sound_stops_as_a_panel_takes_the_place_of_its_conversation() {
     }
 }
 
-/// Opens the subtask `session` in the panel beside the conversation open, and has gasho-hub answer with its `entries`.
-fn open_beside(root: &Entity<Root>, cx: &mut VisualTestContext, session: &str, entries: &Value) {
-    let session_id = session.to_owned();
-    root.update(cx, |root, cx| root.open_panel(SidePanel::Subtask { session_id }, cx));
-    settle(root, cx);
-    let page = json!({
-        "type": "transcript.page", "machine": "m1", "sessionId": session, "start": 0, "total": 4,
-        "entries": entries, "turns": listed_turns()
-    });
-    root.update(cx, |root, cx| root.ws_event(hub_event(page), cx));
-    settle(root, cx);
-}
-
 // 完了の条件 6: the card of a subtask, in the panel beside the conversation open. The panel shows its conversation whole,
 // and not the page of the one open.
 #[test]
@@ -672,29 +657,8 @@ fn a_sound_of_a_card_in_the_panel_goes_on_until_the_panel_shows_another_or_is_cl
         let mut app = TestAppContext::single();
         DEVICE.set(Some(device));
         PLAYED.take();
-        let (root, cx) = entries(&mut app, two_turns(said("a1", "assistant", "分けます。")));
+        let (root, cx) = with_subtasks(&mut app);
         cx.update(|_, cx| set_motion_reduced(cx, true));
-        root.update(cx, |root, _| {
-            let Screen::Connected(live) = &mut root.screen else {
-                unreachable!("the tests' window is connected")
-            };
-            let subtask = |id: &str| {
-                json!({
-                    "sessionId": id, "agent": "claude", "cwd": "/repo", "managed": true, "status": "idle",
-                    "launchedBy": {"sessionId": "s1", "cwd": "/repo"}, "subtask": {"firstSessionId": id}
-                })
-            };
-            live.machines.list = serde_json::from_value(json!([{
-                "id": "m1", "name": "box", "connected": true, "sessions": [
-                    {"sessionId": "s1", "agent": "claude", "cwd": "/repo", "managed": true, "status": "idle"},
-                    subtask("c1"),
-                    subtask("c2")
-                ]
-            }]))
-            .expect("a machine");
-            let mut transcript = live.detail.as_mut().expect("open").transcript_mut();
-            transcript.turns = serde_json::from_value(listed_turns()).expect("turns");
-        });
         let _next = hub(&root, cx, &["transcript.get"]);
         wide(&root, cx, 1600.);
         let talk = two_turns(reply("a1", TWO));

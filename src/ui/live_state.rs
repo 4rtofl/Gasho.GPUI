@@ -294,19 +294,36 @@ impl Live {
         let Some((machine, session_id)) = self.route.session_key() else {
             return vec![];
         };
+        self.unread_of(machine, session_id).map(|n| n.id.clone()).collect()
+    }
+
+    /// Those of the subtask in the panel beside the open session: none while it waits for an answer, which would be
+    /// missed once the panel is closed.
+    pub(super) fn unread_for_subtask_beside(&self) -> Vec<String> {
+        let Some((machine, session_id)) = trial::subtask_talk(&self.subtasks) else {
+            return vec![];
+        };
+        if (self.machines.session(&machine, &session_id)).is_none_or(|(_, session)| asking(session)) {
+            return vec![];
+        }
+        // gasho-daemon tells the notification of what it asks before it tells that it waits: `Machines::request_settled`
+        // says when that is read.
+        self.unread_of(&machine, &session_id)
+            .filter(|n| n.kind != "permission")
+            .map(|n| n.id.clone())
+            .collect()
+    }
+
+    /// The notifications of the session not read yet.
+    fn unread_of(&self, machine: &str, session_id: &str) -> impl Iterator<Item = &GashoNotification> {
         // A conversation keeps its notifications across /clear, which gives it a new session ID.
         let previous_ids = self
             .machines
             .session(machine, session_id)
             .map_or(&[][..], |(_, session)| session.previous_session_ids.as_slice());
-        self.machines
-            .notifications
-            .iter()
-            .filter(|n| {
-                !n.read && n.machine == machine && (n.session_id == session_id || previous_ids.contains(&n.session_id))
-            })
-            .map(|n| n.id.clone())
-            .collect()
+        self.machines.notifications.iter().filter(move |n| {
+            !n.read && n.machine == machine && (n.session_id == session_id || previous_ids.contains(&n.session_id))
+        })
     }
 
     /// Whether Chat is offered (the sidebar's item, the palette's, and opening it): Just Chat is installed and
