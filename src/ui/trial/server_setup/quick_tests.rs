@@ -225,6 +225,18 @@ fn a_machine_registered_with_a_gasho_server_leads_to_register_there(app: &mut Te
 // 9
 #[gpui::test]
 fn the_first_login_of_a_machine_becomes_its_default(app: &mut TestAppContext) {
+    the_login_becomes_the_default(json!([]), app);
+}
+
+// 9: gasho-daemon may take the login there was for a good one for a while after it ended.
+#[gpui::test]
+fn a_login_becomes_the_default_in_place_of_one_that_ended(app: &mut TestAppContext) {
+    let home = json!({"id": "home", "status": "available", "email": null, "plan": null, "default": true});
+    the_login_becomes_the_default(json!([home]), app);
+}
+
+/// Claude Code of a machine with the accounts `before`, none of which it can use, is logged in to.
+fn the_login_becomes_the_default(before: Value, app: &mut TestAppContext) {
     app.update(|cx| set_motion_reduced(cx, true));
     let (root, cx) = window_for_test(app, |cx| root_for_test("m1", "s1", cx));
     cx.simulate_resize(size(px(1200.), px(900.)));
@@ -243,7 +255,7 @@ fn the_first_login_of_a_machine_becomes_its_default(app: &mut TestAppContext) {
             "accounts": {"claude": accounts},
         }]})
     };
-    tell(&root, machine(json!({"accounts": [], "login": null})), cx);
+    tell(&root, machine(json!({"accounts": before, "login": null})), cx);
     let get = sent().expect("the tools are asked for");
     assert_eq!(get["type"], "setup.get");
     let tools = json!([tool("claude", true, Some("loginRequired"))]);
@@ -256,11 +268,13 @@ fn the_first_login_of_a_machine_becomes_its_default(app: &mut TestAppContext) {
     );
     let login = json!({"loginId": "l1", "url": "https://example.com/", "userCode": null, "needsCode": true});
     answer(&root, &start, json!({"ok": true, "login": login}), cx);
-    tell(&root, machine(json!({"accounts": [], "login": login})), cx);
+    tell(&root, machine(json!({"accounts": before, "login": login})), cx);
     assert!(is_drawn("setup-login-page", cx));
 
     let account = json!({"id": "a1", "status": "available", "email": null, "plan": null, "default": false});
-    tell(&root, machine(json!({"accounts": [account], "login": null})), cx);
+    let mut accounts = before.as_array().unwrap().clone();
+    accounts.push(account);
+    tell(&root, machine(json!({"accounts": accounts, "login": null})), cx);
     let mut next = sent().expect("what follows the login");
     if next["type"] == "setup.get" {
         next = sent().expect("the default is set");
