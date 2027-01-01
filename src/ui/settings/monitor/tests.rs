@@ -62,6 +62,20 @@ fn settle(root: &Entity<Root>, cx: &mut VisualTestContext) {
     }
 }
 
+/// Writes down the words in the window now, and no others. Its lines are laid out again in another size, as those drawn a
+/// frame ago are not, and so would not be written down.
+fn write_down(written: &Written, root: &Entity<Root>, cx: &mut VisualTestContext) {
+    let size = cx.update(|window, _| window.rem_size());
+    written.clear();
+    for size in [size + px(1.), size] {
+        cx.update(|window, _| {
+            window.set_rem_size(size);
+            window.refresh();
+        });
+        session_tests::redraw(root, cx);
+    }
+}
+
 fn drawn(cx: &mut VisualTestContext, selector: &str) -> Option<Bounds<Pixels>> {
     cx.debug_bounds(selector.to_owned().leak())
 }
@@ -153,13 +167,13 @@ fn c1_the_values_of_the_machine_picked_come_and_go_on_changing() {
     }
     written.clear();
     tell(&root, cx, "m2", &sample(2., json!({"cpu": {"usage": 34}})));
-    assert!(written.drew("34%"));
+    assert!(written.drew("34%"), "with nothing else drawing the window again");
+    write_down(&written, &root, cx);
     assert!(!written.drew("12%"));
 
     // What comes late of the one watched before is not shown as the one's that is watched now.
-    written.clear();
     tell(&root, cx, "m1", &sample(4., json!({"cpu": {"usage": 99}})));
-    settle(&root, cx);
+    write_down(&written, &root, cx);
     assert!(written.drew("34%") && !written.drew("99%"));
 }
 
@@ -174,15 +188,17 @@ fn c1_where_no_value_comes_any_more_it_says_so() {
     written.clear();
     cx.executor().advance_clock(Duration::from_secs(11));
     cx.run_until_parked();
-    assert!(written.drew("更新が止まっています。"));
+    assert!(written.drew("更新が止まっています。"), "with no value to draw it again");
+    write_down(&written, &root, cx);
     assert!(written.drew("12%"), "the last value stays");
+    assert!(!written.drew("2 秒ごとに更新"));
 
-    written.clear();
     tell(&root, cx, "m1", &sample(13., json!({})));
-    assert!(written.drew("2 秒ごとに更新"));
-    written.clear();
+    write_down(&written, &root, cx);
+    assert!(written.drew("2 秒ごとに更新") && !written.drew("更新が止まっています。"));
     tell(&root, cx, "m1", &Value::Null);
-    assert!(written.drew("更新が止まっています。"));
+    write_down(&written, &root, cx);
+    assert!(written.drew("更新が止まっています。") && !written.drew("2 秒ごとに更新"));
 }
 
 #[gpui::test]
@@ -269,9 +285,9 @@ fn c3_behind_another_window_the_last_values_stay_and_it_says_they_stopped() {
     let _sent = hub(&root, cx, WATCH);
     open(&root, cx);
     tell(&root, cx, "m1", &sample(0., json!({})));
-    written.clear();
     root.update(cx, |root, cx| root.window_activation_changed(false, cx));
     settle(&root, cx);
+    write_down(&written, &root, cx);
     assert!(written.drew("12%"));
     assert!(written.drew("ウィンドウが後ろにあるあいだは、更新を止めています。"));
     assert!(!written.drew("2 秒ごとに更新"));
@@ -338,8 +354,8 @@ fn c5_a_gpu_that_cannot_be_read_says_so_and_the_rest_is_shown() {
     .into_iter()
     .enumerate()
     {
-        written.clear();
         tell(&root, cx, "m1", &sample(i as f64 * 2., json!({"gpus": gpus})));
+        write_down(&written, &root, cx);
         assert!(written.drew(said), "{said}");
         for shown in ["12%", "53%", "412 / 512 GB", "受信 2.0 KB/秒"] {
             assert!(written.drew(shown), "{said}: {shown}");
@@ -376,8 +392,8 @@ fn c7_an_older_gasho_daemon_is_not_watched_and_it_says_to_update_it() {
     assert!(written.drew("gasho-daemon と Gasho サーバーを更新すると見られます。"));
     // Another that can be watched does not take its place by itself.
     root.update(cx, |root, _| set_machines(root, json!([old, machine("m2", "mac")])));
-    written.clear();
     settle(&root, cx);
+    write_down(&written, &root, cx);
     assert!(written.drew("gasho-daemon と Gasho サーバーを更新すると見られます。"));
     press(&root, cx, "monitor-machine-field");
     press(&root, cx, "monitor-machine-option-1");
@@ -413,11 +429,10 @@ fn c7_a_working_server_offline_is_said_to_be_offline_and_not_to_be_updated() {
     tell(&root, cx, "m1", &sample(0., json!({})));
 
     // It goes offline: that no value follows comes with it.
-    written.clear();
     tell(&root, cx, "m1", &Value::Null);
     root.update(cx, |root, _| set_machines(root, json!([offline])));
-    written.clear();
     settle(&root, cx);
+    write_down(&written, &root, cx);
     assert!(written.drew("working server がオフラインです。最後に受け取った値を出しています。"));
     assert!(written.drew("12%"));
     assert!(!written.drew(OUTDATED), "over its last values");
@@ -448,9 +463,9 @@ fn a_working_server_removed_leaves_its_place_to_another() {
     root.update(cx, |root, cx| {
         root.ws_event(hub_event(json!({"type": "machine.removed", "id": "m2"})), cx);
     });
-    written.clear();
     settle(&root, cx);
     assert_eq!(sent(), watching("m1"));
+    write_down(&written, &root, cx);
     assert!(!written.drew("12%"), "the values of the one removed");
 }
 
