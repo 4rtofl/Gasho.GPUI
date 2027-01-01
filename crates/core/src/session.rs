@@ -8,7 +8,7 @@ use std::path::Path;
 
 use crate::config::{self, Config};
 use crate::hub::{self, Agent, Error};
-use crate::i18n;
+use crate::{i18n, runlog};
 
 /// A device gasho-hub knows.
 #[derive(Debug, Clone, PartialEq)]
@@ -43,6 +43,7 @@ async fn connect_via(agent: &Agent, path: &Path, url: Option<&str>) -> Result<Op
     let Some(device) = config.device.clone() else {
         return Ok(None);
     };
+    runlog::hide(&device.token);
     let server = hub::resolve(agent, url.unwrap_or(&config.server)).await?;
     // Only a hub that knows the token replaces the saved one: another that answers while ours is down must not.
     let me = hub::me(agent, &server, &device).await?;
@@ -57,6 +58,7 @@ async fn connect_via(agent: &Agent, path: &Path, url: Option<&str>) -> Result<Op
 pub async fn pair(agent: &Agent, path: &Path, url: &str, name: &str, code: &str) -> Result<Connected, Error> {
     let server = hub::resolve_to_pair(agent, url).await?;
     let device = hub::pair(agent, &server, name, code).await?;
+    runlog::hide(&device.token);
     let me = hub::Me {
         id: device.device_id.clone(),
         name: device.name.clone(),

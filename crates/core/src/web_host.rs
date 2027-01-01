@@ -72,6 +72,13 @@ extern "C" {
     #[wasm_bindgen(method, catch)]
     fn failed(this: &GashoHost, message: &str) -> Result<(), JsValue>;
 
+    /// None in a page from before it took the lines of the log.
+    #[wasm_bindgen(method, getter, js_name = log)]
+    fn can_log(this: &GashoHost) -> Option<Function>;
+
+    #[wasm_bindgen(method, catch)]
+    fn log(this: &GashoHost, line: &Object) -> Result<(), JsValue>;
+
     /// A WebSocket the page opened.
     pub type HostSocket;
 
@@ -116,11 +123,31 @@ pub fn failed(message: &str) {
     }
 }
 
+/// The page, where it takes the lines of the log: of the [`VERSION`] this app knows, whose form they are of.
+fn log_host() -> Option<GashoHost> {
+    let host = host().ok()?;
+    let known = host.version().as_f64() == Some(f64::from(VERSION));
+    (known && host.can_log().is_some()).then_some(host)
+}
+
+pub fn takes_log() -> bool {
+    log_host().is_some()
+}
+
+/// Gives the page a line of the app's log ([`crate::runlog`]), to keep with the time it came, where it takes them.
+pub fn log(level: &str, from: &str, text: &str) {
+    if let Some(host) = log_host() {
+        let line = object(&[("level", level.into()), ("from", from.into()), ("text", text.into())]);
+        host.log(&line).ok();
+    }
+}
+
 /// Tells the page of a panic too, after what the hook set before does (the browser's console).
 pub fn tell_panics() {
     let before = std::panic::take_hook();
     std::panic::set_hook(Box::new(move |info| {
         before(info);
+        crate::runlog::panicked(info);
         failed(&i18n::text_with(
             "app-page-stopped",
             [("error", info.to_string().into())],

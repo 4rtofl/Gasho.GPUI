@@ -50,6 +50,13 @@ pub trait Host: Send + Sync {
 
     /// How many sessions wait for a confirmation, on the app's icon: none for 0.
     fn set_badge(&self, count: usize) -> Result<(), String>;
+
+    /// Keeps a line of the app's log ([`crate::runlog`]), which has no secrets: of the `level` "error", "warn", "info" or
+    /// "debug", said by the part `from` of the app. Called on any thread, one that panicked too: it neither waits nor
+    /// panics, nor tells anything by the crate `log`, which would come back here. Nothing is kept unless the shell does.
+    fn log(&self, level: &str, from: &str, text: &str) {
+        let _ = (level, from, text);
+    }
 }
 
 static HOST: RwLock<Option<Arc<dyn Host>>> = RwLock::new(None);
@@ -100,4 +107,10 @@ pub fn on_notification_opened(opened: impl Fn(String) + Send + Sync + 'static) {
 
 pub fn set_badge(count: usize) -> Result<(), String> {
     host()?.set_badge(count)
+}
+
+pub fn log(level: &str, from: &str, text: &str) {
+    if let Ok(host) = host() {
+        host.log(level, from, text);
+    }
 }

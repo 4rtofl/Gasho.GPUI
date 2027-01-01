@@ -1,0 +1,135 @@
+// SPDX-FileCopyrightText: 2027 4rtofl
+//
+// SPDX-License-Identifier: MPL-2.0
+
+//! The log of what happens as the app runs (4rtofl/Gasho.Epic#2232, docs/run-log.md): its start and its end, why the
+//! connection to gasho-hub was lost, a panic, and the warnings of the crates it is built on. Gasho Canary's alone: Gasho
+//! has `runlog/none.rs` in its place, which writes nothing.
+//!
+//! On a computer the lines go to files (`runlog/files.rs`), which the crate gasho-log writes. A page (`runlog/page.rs`)
+//! and the app of Android (`runlog/android.rs`) are given them, without the secrets, where they take them.
+//!
+//! What a person wrote or was answered is never passed to it: no rule could tell it from the rest.
+
+use std::sync::{LazyLock, Mutex, PoisonError};
+
+pub use gasho_log::Level;
+use gasho_log::Redactor;
+
+use crate::edition::APP_ID;
+use crate::ws::Event;
+
+// Where the lines go.
+#[cfg(target_os = "android")]
+#[path = "runlog/android.rs"]
+mod kept;
+#[cfg(not(any(target_family = "wasm", target_os = "android")))]
+#[path = "runlog/files.rs"]
+mod kept;
+#[cfg(target_family = "wasm")]
+#[path = "runlog/page.rs"]
+mod kept;
+#[cfg(not(any(target_family = "wasm", target_os = "android")))]
+pub use kept::{DIR_VAR, folder, options};
+
+#[cfg(any(target_family = "wasm", target_os = "android", test))]
+mod panicked;
+#[cfg(any(target_family = "wasm", target_os = "android"))]
+pub use panicked::panicked;
+
+const VERSION: &str = env!("CARGO_PKG_VERSION");
+
+/// Hides the secrets this app knows, wherever the lines go.
+static SECRETS: LazyLock<Redactor> = LazyLock::new(Redactor::new);
+
+/// Begins the log, as the app opens: not in the processes that only say or read something, whose standard output is read
+/// by who started them. Where there is nowhere to write, nothing is.
+pub fn start() {
+    if !kept::open() {
+        return;
+    }
+    // Another's stays: the app of Android has its own, which calls [`forward`].
+    if log::set_logger(&Crates).is_ok() {
+        log::set_max_level(log::LevelFilter::Warn);
+    }
+    write(
+        Level::Info,
+        "start",
+        &format!("{APP_ID} {VERSION} started ({})", place()),
+    );
+}
+
+/// Which process it is, and of what: a page has no number of it.
+fn place() -> String {
+    use std::env::consts::{ARCH, OS};
+    if cfg!(target_family = "wasm") {
+        return "web".to_owned();
+    }
+    format!("pid {}, {OS}-{ARCH}", std::process::id())
+}
+
+/// The app ends, as it was told to.
+pub fn stopped() {
+    write(Level::Info, "stop", &format!("{APP_ID} {VERSION} stopped"));
+}
+
+/// Hides `secret` from here on, wherever a line has it.
+pub fn hide(secret: &str) {
+    SECRETS.add_secret(secret);
+}
+
+/// Writes a line, if the log has begun. `from` is the part of the app that says it.
+pub fn write(level: Level, from: &str, text: &str) {
+    kept::write(level, from, text);
+}
+
+/// Writes what `event` says of the connection to gasho-hub. While it is tried again, why it is gone is told once.
+pub fn link(event: &Event) {
+    static LOST: Mutex<Option<String>> = Mutex::new(None);
+    let now = match event {
+        Event::Connected => None,
+        Event::Reconnecting { error } => Some(error.clone()),
+        Event::Unauthorized => Some("the device is not registered any more".to_owned()),
+        Event::Protocol(Some(mismatch)) => {
+            write(Level::Warn, "hub", &mismatch.to_string());
+            return;
+        }
+        // Of what came, nothing: it may be a conversation's.
+        _ => return,
+    };
+    let mut lost = LOST.lock().unwrap_or_else(PoisonError::into_inner);
+    match &now {
+        None => write(Level::Info, "hub", "connected"),
+        Some(why) if *lost != now => write(Level::Warn, "hub", &format!("disconnected: {why}")),
+        Some(_) => {}
+    }
+    *lost = now;
+}
+
+/// Writes what a crate told by the crate `log`, if it is a warning or an error: what is less may hold anything.
+pub fn forward(record: &log::Record) {
+    let level = match record.level() {
+        log::Level::Error => Level::Error,
+        log::Level::Warn => Level::Warn,
+        _ => return,
+    };
+    write(level, record.target(), &record.args().to_string());
+}
+
+/// What the crates tell by the crate `log`, gpui among them.
+struct Crates;
+
+impl log::Log for Crates {
+    fn enabled(&self, metadata: &log::Metadata) -> bool {
+        // A page's console shows the rest, as without this.
+        cfg!(target_family = "wasm") || metadata.level() <= log::Level::Warn
+    }
+
+    fn log(&self, record: &log::Record) {
+        #[cfg(target_family = "wasm")]
+        kept::show(record);
+        forward(record);
+    }
+
+    fn flush(&self) {}
+}

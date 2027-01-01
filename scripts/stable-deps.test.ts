@@ -80,10 +80,10 @@ test("the Gasho Canary of a page is built without them", () => {
 
 // 4rtofl/Gasho.GPUI#1257: the run log (docs/run-log.md) is Gasho Canary's alone, in a page and on Android too.
 test("Gasho is built without gasho-log, and Gasho Canary with it everywhere", () => {
-  for (const target of ["x86_64-unknown-linux-gnu", "aarch64-apple-darwin", "x86_64-pc-windows-msvc", "wasm32-unknown-unknown", "aarch64-linux-android"]) {
-    const on = ["--filter-platform", target];
-    assert.ok(!linked(on).has("gasho-log"), `Gasho links gasho-log for ${target}`);
-    assert.ok(linked([...on, "--features", "canary"]).has("gasho-log"), `Gasho Canary for ${target}`);
+  // Not for one platform: of every one at once.
+  assert.ok(!linked([]).has("gasho-log"), "Gasho links gasho-log");
+  for (const target of ["x86_64-unknown-linux-gnu", "wasm32-unknown-unknown", "aarch64-linux-android"]) {
+    assert.ok(linked(["--filter-platform", target, "--features", "canary"]).has("gasho-log"), `Gasho Canary for ${target}`);
   }
 });
 

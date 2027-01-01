@@ -19,6 +19,11 @@ fluent-bundle = "0.16"
 # The cards of an agent's reply (src/reply_visual/cards.rs): the language gasho-daemon checks them with, at a commit of its
 # repository. Gasho Canary's alone.
 g2rusl = { git = "https://github.com/4rtofl/Gasho.Daemon", rev = "32dfad82dc7c1cf503bb3f85c0c9e90312ff87ff", optional = true }
+# The run log (src/runlog.rs, docs/run-log.md), written as gasho-daemon's: its files on a computer, and what hides the
+# secrets in a line everywhere. And what gpui and the other crates tell their warnings by, at the version they bring in
+# Cargo.lock. Gasho Canary's alone.
+gasho-log = { git = "https://github.com/4rtofl/Gasho.Daemon", rev = "e74a8033f0313166153c007d42f60496127f37de", optional = true }
+log = { version = "0.4", optional = true }
 # What gasho-hub and the app say to each other (crates/protocol). Its feature is this crate's below.
 gasho-gpui-protocol = { path = "../protocol" }
 # What the command palette compares texts by (src/palette.rs), NFKC as gasho-web's: the version and the data the url
@@ -132,4 +137,4 @@ gasho-gpui-test-support = { path = "../test-support" }
 # The root's of the same name, which turns this on (../../Cargo.toml). The root does not build with others.
 [features]
 # wasm-plugins' app parts run with gasho-wasm-host (wasmtime), which Gasho is built without.
-canary = ["dep:g2rusl", "dep:gasho-wasm-host", "dep:futures", "dep:tokio", "gasho-gpui-protocol/canary"]
+canary = ["dep:g2rusl", "dep:gasho-log", "dep:gasho-wasm-host", "dep:futures", "dep:log", "dep:tokio", "gasho-gpui-protocol/canary"]

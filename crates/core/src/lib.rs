@@ -83,6 +83,12 @@ pub mod reduced_motion;
 pub mod reply_image;
 pub mod reply_turns;
 pub mod reply_visual;
+// The log of what happens as the app runs (docs/run-log.md): Gasho Canary's alone, and Gasho's writes nothing.
+#[cfg(feature = "canary")]
+pub mod runlog;
+#[cfg(not(feature = "canary"))]
+#[path = "runlog/none.rs"]
+pub mod runlog;
 pub mod schedule;
 pub mod selectable_list;
 #[cfg(not(any(target_family = "wasm", target_os = "android")))]
