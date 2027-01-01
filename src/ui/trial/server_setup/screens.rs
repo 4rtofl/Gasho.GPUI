@@ -269,7 +269,7 @@ impl Setup {
                     .text_size(px(36.))
                     .line_height(relative(1.3))
                     .font_weight(FontWeight::SEMIBOLD)
-                    .child(i18n::not_shown!("Gasho")),
+                    .child("Gasho"),
             )
             .child(div().mt(px(40.)).child(self.button(
                 "setup-start",
