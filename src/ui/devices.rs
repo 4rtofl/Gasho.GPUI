@@ -1610,7 +1610,13 @@ mod dialog_tests {
                         back,
                     };
                     let (title, lines, changes_from) = one_update_text(live, &target);
-                    assert_eq!(title, format!("Gasho サーバーを 1.61.0 に{asks}？"));
+                    // 「端末」 of Gasho Canary calls it 「中継サーバー」 (4rtofl/Gasho.GPUI#1268).
+                    let hub = if cfg!(feature = "canary") {
+                        "中継サーバー"
+                    } else {
+                        "Gasho サーバー"
+                    };
+                    assert_eq!(title, format!("{hub}を 1.61.0 に{asks}？"));
                     assert_eq!(
                         lines,
                         [
