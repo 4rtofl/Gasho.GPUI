@@ -313,6 +313,10 @@ app-page-version = gashoHost 的版本不一致（頁面：{ $page }，這個應
 app-page-stopped = 應用程式已停止：{ $error }
 app-page-no-reason = 頁面沒有說明原因
 app-page-no-answer = 頁面沒有回應
+app-direct-registers-both = 這台機器上的 gasho-daemon 也會一併註冊，分組和設定會保留。
+app-direct-back = 不註冊，直接使用
+app-direct-moved = 這台機器上的 gasho-daemon 已註冊到 Gasho 伺服器。把這台裝置也註冊後，即可繼續使用。
+app-direct-not-registered = 無法註冊這台機器上的 gasho-daemon：{ $error }
 
 ## Errors of the app of Android that holds this app (src/android_host.rs)
 

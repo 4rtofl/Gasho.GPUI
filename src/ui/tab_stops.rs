@@ -181,7 +181,7 @@ impl Root {
             // Of the screen shown alone: what is answered before the window is drawn again goes from the one to connect
             // again from to the one to register at with nothing drawn between, its button still with the focus.
             let its: &[&str] = match self.screen {
-                Screen::Pair => &["pair", "show-server"],
+                Screen::Pair => &["pair", "direct-back", "show-server"],
                 Screen::Retry => &["retry", "to-pair"],
                 Screen::Connecting | Screen::Connected(_) => &[],
             };

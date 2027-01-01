@@ -361,6 +361,10 @@ app-page-version = version pi gashoHost li sama ala (lipu: { $page }, ilo ni: { 
 app-page-stopped = ilo ni li pini e pali: { $error }
 app-page-no-reason = lipu li toki ala e tan
 app-page-no-answer = lipu li pana ala e toki
+app-direct-registers-both = ilo lawa Gasho li kama jo e ilo gasho-daemon pi ilo ni lon tenpo sama. nimi kulupu en nasin ilo li awen.
+app-direct-back = o kepeken, o kama jo ala
+app-direct-moved = ilo lawa Gasho li kama jo e ilo gasho-daemon pi ilo ni. sina kama jo e ilo ni la sina ken awen pali.
+app-direct-not-registered = mi ken ala kama jo e ilo gasho-daemon pi ilo ni: { $error }
 
 ## Errors of the app of Android that holds this app (src/android_host.rs)
 

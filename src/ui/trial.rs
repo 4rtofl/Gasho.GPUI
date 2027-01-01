@@ -49,6 +49,14 @@ mod file_viewer;
 
 pub(super) use file_viewer::*;
 
+#[cfg(all(feature = "canary", unix, not(target_os = "android")))]
+mod direct;
+#[cfg(not(all(feature = "canary", unix, not(target_os = "android"))))]
+#[path = "trial/no_direct.rs"]
+mod direct;
+
+pub(super) use direct::*;
+
 #[cfg(all(feature = "canary", not(any(target_family = "wasm", target_os = "android"))))]
 mod server_setup;
 #[cfg(not(all(feature = "canary", not(any(target_family = "wasm", target_os = "android")))))]
@@ -65,6 +73,8 @@ const NO_SESSION: &str = "app-worktree-empty";
 
 #[cfg(all(test, target_os = "linux"))]
 mod agent_tools_tests;
+#[cfg(all(test, target_os = "linux", feature = "canary"))]
+mod direct_tests;
 #[cfg(all(test, target_os = "linux"))]
 mod slash_command_tests;
 #[cfg(all(test, target_os = "linux"))]
