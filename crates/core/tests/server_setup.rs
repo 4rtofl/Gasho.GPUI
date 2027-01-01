@@ -12,8 +12,9 @@ use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
 use std::sync::mpsc;
 
+use gasho_gpui_core::i18n;
 use gasho_gpui_core::server_setup::hosts::{self, Place};
-use gasho_gpui_core::server_setup::install::{Install, Outcome, Part, State};
+use gasho_gpui_core::server_setup::install::{self, Install, Outcome, Part, State};
 use gasho_gpui_core::server_setup::kept;
 use gasho_gpui_core::server_setup::machines::{Edited, Fault, Machines, System};
 use gasho_gpui_core::server_setup::software::{At, Card, Product, Software};
@@ -94,11 +95,13 @@ answer=$(cat <&3)
 case "$answer" in y*) printf '%s\n' "${answer#y}" ;; *) exit 1 ;; esac
 "#;
 
-/// gasho's install.sh, and gasho-hub's own answer as it runs. One of `fails-<machine>` cannot fetch gasho-daemon's.
+/// gasho's install.sh, and gasho-hub's own answer as it runs. One of `fails-<machine>` cannot fetch gasho-daemon's, and
+/// one of `cut-off-<machine>` reaches no other machine.
 const CURL: &str = r#"#!/usr/bin/env bash
 for url in "$@"; do case "$url" in http*) break ;; esac; done
 case "$url" in
-  */api/health) [ -e "$HOME/.local/bin/gasho-hub" ] ;;
+  http://127.0.0.1:7742/api/health) [ -e "$HOME/.local/bin/gasho-hub" ] ;;
+  */api/health) [ ! -e "$SETUP_DIR/cut-off-$MACHINE" ] ;;
   https://gasho.4rtofl.org/hub/install.sh) cp "$SETUP_DIR/hub.sh" "${!#}" ;;
   https://gasho.4rtofl.org/daemon/install.sh)
     if [ -e "$SETUP_DIR/fails-$MACHINE" ]; then echo "curl: (6) Could not resolve host" >&2; exit 6; fi
@@ -113,14 +116,30 @@ echo "$MACHINE" >>"$SETUP_DIR/hubs.log"
 "#;
 
 const HUB: &str = r#"#!/usr/bin/env bash
+if [ "$*" = devices ]; then
+  : >>"$SETUP_DIR/devices.log"
+  while read -r id; do echo "$id  machine  $id  (last seen: never)"; done <"$SETUP_DIR/devices.log"
+  exit
+fi
 [ "$1 $2" = "pair --kind" ] || exit 2
 echo "$3" >>"$SETUP_DIR/codes.log"
 echo "registration code: CODE-$(wc -l <"$SETUP_DIR/codes.log" | tr -d ' ')"
 "#;
 
+/// One of `elsewhere-<machine>` is registered with another gasho-hub than the relay's.
 const DAEMON_INSTALL: &str = r#"[ "$1" = --server ] && [ "$3" = --name ] && [ -n "$GASHO_CODE" ] || exit 2
 echo "$MACHINE $2 $GASHO_CODE" >>"$SETUP_DIR/daemons.log"
+[ -e "$SETUP_DIR/elsewhere-$MACHINE" ] || echo "m-$MACHINE" >>"$SETUP_DIR/devices.log"
+mkdir -p "$HOME/.config/gasho"
+echo "{\"machineId\": \"m-$MACHINE\"}" >"$HOME/.config/gasho/daemon.json"
 echo "registered \"$4\" (m-$MACHINE) with $2"
+"#;
+
+/// `systemctl` and `launchctl`, which know of no service once it is stopped. One of `goes-on-<machine>` stops none.
+const SERVICES: &str = r#"#!/usr/bin/env bash
+echo "$MACHINE $(basename "$0") $*" >>"$SETUP_DIR/services.log"
+[ "$1" != print ] || [ -e "$SETUP_DIR/goes-on-$MACHINE" ] || exit 1
+[ "$1" != --user ] || [ ! -e "$SETUP_DIR/goes-on-$MACHINE" ]
 "#;
 
 struct Lan {
@@ -158,6 +177,8 @@ impl Lan {
         program("bin/uname", "#!/bin/sh\necho \"$MACHINE_OS\"\n");
         program("bin/sw_vers", "#!/bin/sh\necho 26.1\n");
         program("bin/loginctl", "#!/bin/sh\necho yes\n");
+        program("bin/systemctl", SERVICES);
+        program("bin/launchctl", SERVICES);
         program("hub.sh", HUB_INSTALL);
         program("daemon.sh", DAEMON_INSTALL);
         fs::write(dir.join("secret"), SECRET).unwrap();
@@ -410,12 +431,8 @@ fn one_machine_that_fails_leaves_the_other_and_is_tried_again_alone() {
     ];
     let mut install = Install::new(machines[0].clone(), machines.to_vec());
     run(&mut install, &lan.ssh);
-    let failed: Vec<_> = install
-        .failed()
-        .map(|(job, why)| (job.machine, job.part, why.to_owned()))
-        .collect();
     let why = "could not fetch https://gasho.4rtofl.org/daemon/install.sh".to_owned();
-    assert_eq!(failed, [(2, Part::Daemon, why)]);
+    assert_eq!(failed(&install), [(2, Part::Daemon, why)]);
     assert_eq!(install.jobs().iter().filter(|job| job.state == State::Done).count(), 3);
 
     fs::remove_file(lan.dir.join("fails-gpu-01")).unwrap();
@@ -473,6 +490,153 @@ fn gasho_hub_is_not_installed_on_windows() {
 
 fn tool(json: &str) -> SetupTool {
     serde_json::from_str(json).unwrap()
+}
+
+fn failed(install: &Install) -> Vec<(u64, Part, String)> {
+    (install.failed())
+        .map(|(job, why)| (job.machine, job.part, why.to_owned()))
+        .collect()
+}
+
+// 完了の条件 16
+#[test]
+fn a_gasho_daemon_the_relay_does_not_know_is_stopped_and_not_done() {
+    let lan = Lan::new(&[("build-01", ""), ("gpu-01", ""), ("studio", "os=Darwin")]);
+    for machine in ["gpu-01", "studio"] {
+        fs::write(lan.dir.join(format!("elsewhere-{machine}")), "").unwrap();
+    }
+    let registration = |machine: &str| lan.dir.join("home").join(machine).join(".config/gasho/daemon.json");
+    let machines = [
+        (1, place("build-01", "Ubuntu 24.04")),
+        (2, place("gpu-01", "Ubuntu 22.04")),
+        (3, place("studio", "macOS 26.1")),
+    ];
+    let mut install = Install::new(machines[0].clone(), machines.to_vec());
+    run(&mut install, &lan.ssh);
+    let why = i18n::text_with("setup-relay-another", [("server", "http://build-01:7742".into())]);
+    assert_eq!(
+        failed(&install),
+        [(2, Part::Daemon, why.clone()), (3, Part::Daemon, why)]
+    );
+    assert_eq!(install.registered(1), Some("m-build-01"));
+    assert_eq!((install.registered(2), install.registered(3)), (None, None));
+    assert!(registration("build-01").exists());
+    assert!(!registration("gpu-01").exists() && !registration("studio").exists());
+    let services = lan.lines("services.log");
+    assert!(services.contains(&"gpu-01 systemctl --user disable --now gasho-daemon".to_owned()));
+    assert!(
+        services
+            .iter()
+            .any(|line| line.starts_with("studio launchctl bootout gui/"))
+    );
+    assert!(
+        !services.iter().any(|line| line.starts_with("build-01")),
+        "{services:?}"
+    );
+
+    fs::remove_file(lan.dir.join("elsewhere-gpu-01")).unwrap();
+    fs::remove_file(lan.dir.join("elsewhere-studio")).unwrap();
+    install.again();
+    run(&mut install, &lan.ssh);
+    assert!(install.is_done(), "{:?}", install.jobs());
+}
+
+#[test]
+fn a_gasho_daemon_that_could_not_be_stopped_is_told_of() {
+    let lan = Lan::new(&[("build-01", ""), ("gpu-01", "")]);
+    for file in ["elsewhere-gpu-01", "goes-on-gpu-01"] {
+        fs::write(lan.dir.join(file), "").unwrap();
+    }
+    let machines = [
+        (1, place("build-01", "Ubuntu 24.04")),
+        (2, place("gpu-01", "Ubuntu 22.04")),
+    ];
+    let mut install = Install::new(machines[0].clone(), machines.to_vec());
+    run(&mut install, &lan.ssh);
+    let another = i18n::text_with("setup-relay-another", [("server", "http://build-01:7742".into())]);
+    let left = i18n::text_with("setup-daemon-left", [("machine", "gpu-01".into())]);
+    assert_eq!(failed(&install), [(2, Part::Daemon, format!("{another}\n{left}"))]);
+    let registration = lan.dir.join("home/gpu-01/.config/gasho/daemon.json");
+    assert!(!registration.exists(), "it registers nowhere as it starts again");
+}
+
+// 完了の条件 17: what the app asks before it keeps its registration.
+#[test]
+fn the_relay_itself_tells_whether_it_knows_a_device() {
+    let lan = Lan::new(&[("build-01", ""), ("desk", "os=Windows")]);
+    let server = "http://192.168.1.20:7742";
+    let check = |relay: &Place, id: &str| install::check_registered(&lan.ssh, relay, id, server);
+    let (linux, windows) = (place("build-01", "Ubuntu 24.04"), place("desk", "Windows"));
+    fs::create_dir_all(lan.dir.join("home/build-01/.local/bin")).unwrap();
+    fs::copy(
+        lan.dir.join("bin/gasho-hub"),
+        lan.dir.join("home/build-01/.local/bin/gasho-hub"),
+    )
+    .unwrap();
+    fs::write(lan.dir.join("devices.log"), "dev-1\ndev-22\n").unwrap();
+    let another = i18n::text_with("setup-relay-another", [("server", server.into())]);
+    for relay in [&linux, &windows] {
+        assert_eq!(check(relay, "dev-22"), Ok(()));
+        assert_eq!(check(relay, "dev-2"), Err(another.clone()), "the whole id is its own");
+    }
+    let gone = check(&place("gone", ""), "dev-1");
+    assert!(
+        gone.is_err_and(|why| why.contains("Connection refused")),
+        "not known is not confirmed"
+    );
+}
+
+// 完了の条件 18
+#[test]
+fn nothing_is_registered_from_a_machine_that_does_not_reach_the_relay() {
+    let lan = Lan::new(&[
+        ("build-01", ""),
+        (
+            "studio",
+            "os=Darwin; export SSH_CONNECTION='127.0.0.1 50000 127.0.0.1 22'",
+        ),
+        ("gpu-01", "export SSH_CONNECTION='192.168.1.5 50000 192.168.1.52 22'"),
+    ]);
+    fs::write(lan.dir.join("cut-off-gpu-01"), "").unwrap();
+    // This device, which another machine does not reach at the address the app has of it.
+    let here = Place {
+        host: "127.0.0.1".to_owned(),
+        ..place("build-01", "Ubuntu 24.04")
+    };
+    let machines = [
+        (1, here.clone()),
+        (2, place("studio", "macOS 26.1")),
+        (3, place("gpu-01", "Ubuntu 22.04")),
+    ];
+    let mut install = Install::new((1, here), machines.to_vec());
+    run(&mut install, &lan.ssh);
+    assert_eq!(
+        failed(&install),
+        [
+            (2, Part::Daemon, install::unreachable_relay("127.0.0.1")),
+            (3, Part::Daemon, install::unreachable_relay("192.168.1.5")),
+        ]
+    );
+    let daemons = lan.lines("daemons.log");
+    assert!(daemons.iter().all(|line| line.starts_with("build-01 ")), "{daemons:?}");
+    let codes = lan.lines("codes.log");
+    assert_eq!(
+        codes.iter().filter(|kind| *kind == "machine").count(),
+        1,
+        "no code is made for them"
+    );
+
+    // One on the network that the machine is cut off from.
+    let machines = [
+        (1, place("build-01", "Ubuntu 24.04")),
+        (3, place("gpu-01", "Ubuntu 22.04")),
+    ];
+    let mut install = Install::new(machines[0].clone(), machines.to_vec());
+    run(&mut install, &lan.ssh);
+    assert_eq!(
+        failed(&install),
+        [(3, Part::Daemon, install::unreachable_relay("build-01"))]
+    );
 }
 
 // 完了の条件 11

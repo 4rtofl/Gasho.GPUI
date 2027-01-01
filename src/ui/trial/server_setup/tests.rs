@@ -465,3 +465,68 @@ fn a_server_the_person_has_is_registered_with_on_the_form_as_ever(app: &mut Test
     assert!(saved(&dir).device.is_some());
     end(&root, cx, dir);
 }
+
+// 完了の条件 17
+#[gpui::test]
+fn the_app_keeps_a_registration_the_relay_knows_alone(app: &mut TestAppContext) {
+    let (server, sockets) = Server::start_hub(hub);
+    let (root, setup, cx, dir) = first_run(app);
+    // The relay, which says what devices it knows.
+    let relay = program(&dir, "relay", "#!/bin/sh\ncat >/dev/null\ncat \"${0%/*}/devices\"\n");
+    let registers = |cx: &mut VisualTestContext| {
+        setup.update(cx, |setup, cx| {
+            let install = setup.install.as_mut().unwrap();
+            install.again();
+            install.start();
+            setup.job_ended(
+                Ended {
+                    machine: 1,
+                    part: Part::App,
+                    came: Ok(Outcome::Code {
+                        server: server.url.clone(),
+                        code: "ABCDEF23".into(),
+                    }),
+                },
+                cx,
+            );
+        });
+    };
+    setup.update(cx, |setup, cx| {
+        setup.ssh.program = relay;
+        let build = (1, place("build", "Ubuntu 24.04"));
+        let mut install = Install::new(build.clone(), vec![build]);
+        install.start();
+        install.ended(1, Part::Relay, Ok(Outcome::Installed));
+        setup.install = Some(install);
+        setup.go(Page::Software, cx);
+    });
+    let app_is = |setup: &Setup| {
+        let mut jobs = setup.install.iter().flat_map(Install::jobs);
+        jobs.find(|job| job.part == Part::App).map(|job| job.state.clone())
+    };
+
+    fs::write(dir.join("devices"), "another  browser  desk  (last seen: never)\n").unwrap();
+    registers(cx);
+    let why = i18n::text_with("setup-relay-another", [("server", server.url.clone().into())]);
+    run_until(cx, |cx| {
+        setup.read_with(cx, |setup, _| {
+            app_is(setup) == Some(install::State::Failed(why.clone()))
+        })
+    });
+    let kept = config::load(&dir.join("gpui.json")).unwrap();
+    assert!(
+        kept.is_none_or(|config| config.device.is_none()),
+        "nothing is kept of it"
+    );
+    assert!(server.routes().contains(&"POST /api/logout".to_owned()));
+    assert!(to_register(&root, cx));
+    assert!(is_drawn("setup-core-again", cx));
+
+    fs::write(dir.join("devices"), "dev2  browser  desk  (last seen: never)\n").unwrap();
+    registers(cx);
+    let _socket = sockets.recv_timeout(Duration::from_secs(5)).unwrap();
+    run_until(cx, |cx| online(&root, cx));
+    setup.read_with(cx, |setup, _| assert_eq!(app_is(setup), Some(install::State::Done)));
+    assert!(saved(&dir).device.is_some());
+    end(&root, cx, dir);
+}

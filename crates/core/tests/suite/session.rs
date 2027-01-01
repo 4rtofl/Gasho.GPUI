@@ -203,6 +203,21 @@ fn a_wrong_code_saves_nothing() {
     assert_eq!(config::load(&path).unwrap(), None);
 }
 
+#[test]
+fn a_registration_not_allowed_is_taken_back_and_saves_nothing() {
+    let hub = hub_server();
+    let path = common::temp_dir("not-allowed").join("gpui.json");
+    let refuses = |id: &str| {
+        assert_eq!(id, "dev1");
+        assert_eq!(config::load(&path).unwrap(), None, "asked before it is saved");
+        Err(Error::Other("another".into()))
+    };
+    let paired = session::pair_if(&hub::agent(), &path, &hub.url, "desk", "ABCD", refuses);
+    assert!(matches!(block_on(paired), Err(Error::Other(why)) if why == "another"));
+    assert_eq!(config::load(&path).unwrap(), None);
+    assert_eq!(hub.routes(), ["GET /api/health", "POST /api/pair", "POST /api/logout"]);
+}
+
 // The token is the hub's, not the URL's: moving to the hub gasho-web names keeps it.
 #[test]
 fn saves_the_hub_gasho_web_names_and_keeps_the_token() {
