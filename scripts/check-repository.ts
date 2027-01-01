@@ -139,7 +139,7 @@ async function serve(dir: string) {
 
 interface Kind {
   heading: string;
-  /** What answers every question with yes, before the commands. */
+  /** What is done before the commands, so that nothing is asked whose default is no. */
   ready: string;
   update: string;
   /** Takes the app away, and what was downloaded, for it to be got again. */
@@ -246,12 +246,12 @@ async function use(dir: string, name: string): Promise<string[]> {
   };
   const { state, url, close } = await serve(dir);
   const here = (text: string) => text.replaceAll(BASE, url).replaceAll(KEY_FINGERPRINT, fs.readFileSync(path.join(dir, "fingerprint"), "utf8"));
-  /** In bash, as the README's reader: every question is answered with yes, and there is no sudo in a container. */
+  /** In bash, as the README's reader: every question gets what it has by default, and there is no sudo in a container. */
   const run = (script: string) =>
     new Promise<{ ok: boolean; output: string }>((done) => {
       const file = path.join(os.tmpdir(), "check-repository.sh");
       fs.writeFileSync(file, `set -eo pipefail\nsudo() { "$@"; }\n${kind.ready.startsWith("export") ? kind.ready : ""}\n${here(script)}\n`);
-      execFileAll(["bash", "-c", `yes 2>/dev/null | bash ${file} 2>&1`], done);
+      execFileAll(["bash", "-c", `yes '' 2>/dev/null | bash ${file} 2>&1`], done);
     });
   const program = () => spawnSync("bash", ["-c", app.package], { encoding: "utf8" }).stdout?.trim();
   const tap = () => name === "brew" && putInTap(here((JSON.parse(fs.readFileSync(path.join(dir, `${state.version}.json`), "utf8")) as Repository).casks[app.package]));
