@@ -603,7 +603,7 @@ impl Setup {
         };
         let of = match &asked {
             Asked::Install(id, _) | Asked::Git(id) => Some(*id),
-            Asked::Tools(_) | Asked::LoginStart | Asked::LoginCode | Asked::Nothing => None,
+            Asked::Tools(_) | Asked::LoginStart | Asked::LoginCode | Asked::Default(_) | Asked::Nothing => None,
         };
         match asked {
             Asked::Tools(id) if result.ok => {
@@ -611,6 +611,11 @@ impl Setup {
                 self.ask_wanted(id);
             }
             Asked::Tools(_) | Asked::Nothing => {}
+            Asked::Default(id) => {
+                // What was asked before may be told of the default there was.
+                (self.asked).retain(|_, asked| !matches!(asked, Asked::Tools(of) if *of == id));
+                self.ask_tools_of(id);
+            }
             Asked::Install(id, product) => {
                 let refused = (!result.ok).then(|| said(result.error.clone()));
                 self.software.answered(id, product, refused);
@@ -859,13 +864,12 @@ impl Setup {
                 .map(|account| account.id.clone());
             match (fresh, self.id_of(id)) {
                 (Some(account), Some(machine)) => {
-                    self.ask(Asked::Nothing, |request_id| ClientToHub::AccountDefaultSet {
+                    self.ask(Asked::Default(id), |request_id| ClientToHub::AccountDefaultSet {
                         request_id,
                         machine,
                         agent: product.id(),
                         account,
                     });
-                    self.ask_tools_of(id);
                 }
                 _ => self.to_default.push((id, product, before)),
             }

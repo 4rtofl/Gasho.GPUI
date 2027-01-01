@@ -449,6 +449,8 @@ enum Asked {
     Git(u64),
     LoginStart,
     LoginCode,
+    /// That another account of a machine is its default: whether an agent is logged in there is told of the default.
+    Default(u64),
     /// Its answer changes nothing.
     Nothing,
 }
