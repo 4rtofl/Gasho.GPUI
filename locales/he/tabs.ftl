@@ -31,6 +31,7 @@ tabs-background = { $count ->
 tabs-order-not-saved = שמירת סדר הכרטיסיות נכשלה. { $error }
 tabs-not-pinned = הצמדת הכרטיסייה נכשלה.
 tabs-not-unpinned = ביטול הצמדת הכרטיסייה נכשל.
+tabs-reaction = Reaction
 
 ## The past conversations, under the button before the tabs
 

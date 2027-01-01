@@ -32,7 +32,6 @@ composer-tools-both = Ultracode og Fast
 composer-tools-simplify = Forenkl svar
 composer-tools-simplify-on = Forenkl svar (til)
 composer-tools-goal = Mål
-composer-tools-goal-about = Gør den næste besked til målet
 
 ## The message box
 

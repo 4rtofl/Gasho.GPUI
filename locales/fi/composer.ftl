@@ -32,7 +32,6 @@ composer-tools-both = Ultracode ja Fast
 composer-tools-simplify = Yksinkertaista vastaukset
 composer-tools-simplify-on = Yksinkertaista vastaukset (päällä)
 composer-tools-goal = Tavoite
-composer-tools-goal-about = Seuraavasta viestistä tulee tavoite
 
 ## The message box
 

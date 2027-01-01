@@ -23,7 +23,9 @@ use super::super::select::{OnPick, SelectOption, select_in_dialog};
 use super::super::theme::*;
 use super::super::tooltip;
 use super::super::{FORK_NAME, ScrollFocus};
-use super::{Control, Dialog, DialogFocus, Root, error_text, field_label, lost, pressable_button, primary, secondary};
+use super::{
+    Control, Dialog, DialogFocus, Root, error_text, field_label, lost, pressable_button, primary, secondary, sent_field,
+};
 
 /// The most a session's name takes, as gasho-daemon and the Gasho server check it (gasho-web's `MAX_SESSION_NAME`).
 pub const MAX_SESSION_NAME: usize = 60;
@@ -239,11 +241,7 @@ pub(super) fn render(
         .child(
             div()
                 .mt_4()
-                // `disabled:opacity-60`, while the fork asked for waits.
-                .child(
-                    field_label(i18n::text(d.name_label))
-                        .child(div().when(busy, |b| b.opacity(0.6)).child(field.clone())),
-                ),
+                .child(field_label(i18n::text(d.name_label)).child(sent_field(field, busy))),
         )
         .children(account)
         .children(error_text(d.error.clone()).map(|e| div().mt_2().child(e)))

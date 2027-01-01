@@ -263,6 +263,7 @@ fn no_category_of_the_settings_has_a_badge_of_where_it_is_kept() {
     for category in [
         Category::General,
         Category::Display,
+        Category::Language,
         Category::Notify,
         Category::Claude,
         Category::Codex,
@@ -302,6 +303,7 @@ fn the_cards_of_the_settings_have_their_marks_but_the_versions() {
     #[cfg(feature = "canary")]
     for (category, id) in [
         (Category::Display, "settings-theme"),
+        (Category::Language, "settings-language"),
         (Category::Sidebar, "settings-item-look"),
         (Category::Defaults, "defaults-agent"),
         (Category::Defaults, "defaults-claude"),

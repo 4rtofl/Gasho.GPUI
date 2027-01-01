@@ -146,9 +146,12 @@ impl Tool {
         }
     }
 
-    /// What its row says under its name: of the goal, which alone goes off as the message is sent.
-    fn about(self) -> Option<Cow<'static, str>> {
-        (self == Self::Goal).then(|| i18n::text("composer-tools-goal-about"))
+    /// Whether it is Gasho's own, rather than one of the agent's.
+    fn of_gasho(self) -> bool {
+        match self {
+            Self::Ultracode | Self::Fast | Self::Plan | Self::Goal => false,
+            Self::Simplify | Self::Orchestration => true,
+        }
     }
 
     /// Its icon, also on the button while it is on: Ultracode's Workflow, Fast's Zap.
@@ -206,7 +209,7 @@ impl Tools {
         self.rows().next().is_some().then_some(self)
     }
 
-    /// The menu's rows, in its order.
+    /// The menu's rows, in its order: the agent's own, then Gasho's ([`Tool::of_gasho`]).
     pub(super) fn rows(self) -> impl Iterator<Item = (Tool, Switch)> {
         [
             (Tool::Ultracode, self.ultracode),
@@ -1047,11 +1050,12 @@ fn tools_button(
 }
 
 /// The menu of the tools by its button, as the effort menu but wider (`w-72 p-1.5 text-sm`): the title ツール, and
-/// a switch of each tool, which keeps the menu open: the orchestration's under a line, where any is over it.
+/// a switch of each tool, which keeps the menu open: Gasho's own under a line, where any of the agent's is over them.
 fn tools_menu(tools: Tools, keys: Keys<'_>, on: &Listeners<Root>) -> impl IntoElement + use<> {
+    let under_line = tools.rows().position(|(tool, _)| tool.of_gasho()).filter(|&i| i > 0);
     let rows = tools.rows().enumerate().map(|(i, (tool, switch))| {
         let row = tool_row(tool, switch, i, keys.active == Some(i), on);
-        if tool != Tool::Orchestration || i == 0 {
+        if under_line != Some(i) {
             return row.into_any_element();
         }
         // The line is in the row's own child: the keys scroll to the children by their number.
@@ -1088,7 +1092,7 @@ fn menu_title(title: Cow<'static, str>) -> impl IntoElement {
 }
 
 /// The item of `tool`, the `row`th of its menu, which itself is the checkbox (gasho-web's `DropdownMenu.CheckboxItem`):
-/// its icon, its name with what it does under it, and the switch. It keeps the menu open.
+/// its icon, its name alone, and the switch. It keeps the menu open.
 fn tool_row(tool: Tool, switch: Switch, row: usize, lit: bool, on: &Listeners<Root>) -> gpui::Stateful<gpui::Div> {
     let now = switch.current;
     let icon_color = tool.colors().0;
@@ -1099,15 +1103,7 @@ fn tool_row(tool: Tool, switch: Switch, row: usize, lit: bool, on: &Listeners<Ro
             16.,
             if switch.value { rgb(icon_color) } else { SUBTLE_FG() },
         ))
-        .child(
-            div()
-                .flex_1()
-                .min_w_0()
-                .flex()
-                .flex_col()
-                .child(menu_name(tool.name().into()))
-                .children(tool.about().map(|about| menu_description(about.into()))),
-        )
+        .child(menu_name(tool.name().into()).flex_1())
         .child(switch_look(tool, switch.value))
         .role(Role::MenuItemCheckBox)
         .aria_label(tool.name())

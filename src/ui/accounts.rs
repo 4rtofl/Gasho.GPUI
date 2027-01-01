@@ -301,6 +301,13 @@ impl Accounts {
                 .any(|field| field.read(cx).focus_handle(cx).is_focused(window))
     }
 
+    /// What takes the keys as the button that has them goes with what it is asked in ([`asked_place`]).
+    pub(super) fn around_asked(&self, window: &Window, cx: &App) -> Option<FocusHandle> {
+        let id = self.stops.focused_id(window)?;
+        let row = id.strip_suffix("/dismiss").or_else(|| id.strip_suffix("/confirm"))?;
+        Some(self.stops.get(asked_id(row), cx))
+    }
+
     /// Closes the list beside the button.
     fn close(&mut self) {
         self.open = false;
@@ -877,7 +884,8 @@ pub(super) fn render(root: &Root, live: &Live, accounts: &Accounts, window: &Win
                         .px_3()
                         .pb_3()
                         .child(panel(live, accounts, &root.parts.overlays_motion, cx))
-                        .scrollbars(),
+                        .scrollbars()
+                        .inside_corners(0., RADIUS_XL, 1.),
                 ),
         )
         .into_any_element()
@@ -1266,6 +1274,7 @@ fn render_agent(
                 l, code, code_error, online, &doing, &stop, layer, cx, &send,
             ))
         })
+        .child(asked_place(stops, &format!("{}/{agent}", machine.id), cx))
         .when_some(confirm, |b, operation| {
             let id = machine.id.clone();
             let (text, label) = match operation {
@@ -1352,6 +1361,19 @@ fn render_agent(
             };
             b.child(div().mt(px(6.)).tw_text_xs().text_color(rgb(color)).child(text.clone()))
         })
+}
+
+/// The id of [`asked_place`] of `row`, `<working server>/<agent>`.
+fn asked_id(row: &str) -> String {
+    format!("{row}/asked")
+}
+
+/// Where something is asked of `row` (`<working server>/<agent>`), drawn whether it is or not, and not seen: it takes
+/// the keys as the buttons there go ([`Accounts::around_asked`]), for Tab to go on from where they were, as a
+/// browser's does.
+fn asked_place(stops: &Stops, row: &str, cx: &App) -> Stateful<Div> {
+    let id = asked_id(row);
+    stops.stop(id.clone(), cx).around(div().id(SharedString::from(id)))
 }
 
 /// What is asked before switching Codex's default, which stops its turns under way.
@@ -2098,6 +2120,29 @@ mod window_tests {
         cx.simulate_mouse_move(point(px(1.), px(1.)), None, Modifiers::none());
         cx.run_until_parked();
         assert!(cx.debug_bounds("tooltip").is_none(), "gone once the pointer leaves");
+    }
+
+    // 4rtofl/Gasho.Epic#1907: the list beside the button scrolls down to the foot of its panel.
+    #[test]
+    fn the_thumb_of_the_list_beside_the_button_stays_inside_its_panel_s_round_corner() {
+        use super::super::parts::painted_boxes;
+        use super::super::scrollbar::out_at_ends;
+
+        let mut app = TestAppContext::single();
+        let (root, cx) = accounts_window(&mut app, 1280.);
+        root.update(cx, |root, cx| root.go(super::super::Route::Home, cx));
+        redraw(&root, cx);
+        root.update(cx, |root, cx| root.toggle_accounts(cx));
+        cx.simulate_resize(size(px(1280.), px(140.)));
+        redraw(&root, cx);
+        let boxes = painted_boxes(cx);
+        // `w-96`, 12px from the window's top and foot.
+        let panel = (boxes.iter())
+            .find(|b| b.sides == [true; 4] && b.bounds.size == size(px(384.), px(116.)))
+            .unwrap_or_else(|| panic!("the panel is not among {boxes:?}"))
+            .bounds;
+        let out = out_at_ends(cx, "account-list", panel, RADIUS_XL);
+        assert!(out.iter().all(|out| *out < 0.01), "{out:?}px out of {panel:?}");
     }
 
     // 4rtofl/Gasho.Epic#1442: gasho-daemon tells itself whether an account is in the Cyber Verification Program, so the

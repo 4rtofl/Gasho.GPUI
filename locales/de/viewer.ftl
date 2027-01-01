@@ -28,6 +28,52 @@ viewer-reader-stopped = Die Datei konnte nicht geöffnet werden. Der Prozess, de
 viewer-timed-out = Die Datei konnte nicht geöffnet werden. Der Inhalt war nach 30 Sekunden noch nicht gelesen, daher wurde abgebrochen.
 viewer-given-up = Das Lesen der Datei wurde abgebrochen.
 
+## A 3D model
+
+viewer-model-broken = Die Datei konnte nicht geöffnet werden, weil sie beschädigt ist.
+viewer-model-empty = Kann nicht angezeigt werden, weil die Datei keine 3D-Flächen enthält.
+viewer-model-too-fine = Kann nicht angezeigt werden, weil das Modell zu detailliert ist.
+viewer-model-too-complex = Kann nicht angezeigt werden, weil das Modell zu komplex ist.
+viewer-model-version = Dateien mit glTF { $version } können nicht angezeigt werden. Nur Version 2 wird unterstützt.
+viewer-model-needs = Kann nicht angezeigt werden, weil die Datei { $name } verwendet. Das wird nicht unterstützt.
+viewer-model-elsewhere = Kann nicht angezeigt werden, weil ein Teil des Inhalts in einer anderen Datei liegt.
+viewer-model-size = Tiefe { $depth } × Breite { $width } × Höhe { $height }
+viewer-model-size-meters = Tiefe { $depth } × Breite { $width } × Höhe { $height } m
+viewer-model-size-tip = Die Datei gibt weder die Längeneinheit an noch, wo oben ist. Die meisten 3D-Druckprogramme lesen die Längen als mm. Das Modell wird mit { $up } nach oben angezeigt.
+viewer-model-size-meters-tip = Die Längen werden als Meter gelesen, wie glTF es vorgibt. Manche Programme exportieren sie unverändert in mm.
+viewer-model-triangles = Dreiecke: { $count }
+viewer-model-pictures-missing = Nicht lesbare Texturen werden als einfache Farben angezeigt.
+viewer-model-front = Vorne
+viewer-model-front-tip = Ansicht von vorne, das ganze Modell im Bild
+viewer-model-top = Oben
+viewer-model-top-tip = Ansicht von oben, das ganze Modell im Bild
+viewer-model-side = Seite
+viewer-model-side-tip = Ansicht von rechts, das ganze Modell im Bild
+viewer-model-flat-tip = Das Modell ist flach und von dieser Seite nicht zu sehen
+
+viewer-font-name = { $name } ({ $english })
+viewer-font-no-name = Kein Name angegeben
+viewer-font-weight = Schriftstärke
+viewer-font-weights = { $min }–{ $max } (angezeigt mit { $shown })
+viewer-font-style = { $style } ({ $weight })
+viewer-font-maker = Erstellt von
+viewer-font-makers = { $designer }, { $manufacturer }
+viewer-font-license = Lizenz
+viewer-font-not-said = Nicht angegeben
+viewer-font-field = Beispieltext eingeben
+viewer-font-absent = In dieser Schriftart nicht enthalten: { $kinds }.
+viewer-font-separator = { ", " }
+viewer-font-letters = lateinische Buchstaben
+viewer-font-digits = Ziffern
+viewer-font-hiragana = Hiragana
+viewer-font-kanji = Kanji
+viewer-font-missing = □ steht für ein Zeichen, das in dieser Schriftart fehlt.
+viewer-font-colored = Farbig oder als Bilder gezeichnete Zeichen können nicht richtig angezeigt werden.
+viewer-font-broken = Die Datei konnte nicht geöffnet werden. Sie ist beschädigt oder keine Schriftartdatei.
+viewer-font-only-images = Schriftarten, deren Zeichen Bilder sind, können nicht angezeigt werden.
+viewer-font-too-detailed = Die Schriftart kann nicht angezeigt werden, weil ihre Zeichen zu detailliert sind.
+viewer-font-text-too-long = Ein so langer Text kann nicht angezeigt werden, weil die Zeichen der Schriftart detailliert sind. Mit einem kürzeren Text klappt es.
+
 viewer-book-broken = Die Datei konnte nicht geöffnet werden. Sie ist beschädigt oder keine EPUB-Datei.
 viewer-book-drm = Dieses E-Book kann nicht geöffnet werden, weil es mit DRM geschützt ist, das das Kopieren verhindert.
 viewer-book-no-chapter = Der Text kann nicht angezeigt werden, weil sich die Datei dieses Kapitels nicht lesen lässt.
@@ -57,6 +103,57 @@ viewer-json-broken = Die JSON-Syntax ist in Zeile { $line } fehlerhaft. Die Date
 viewer-json-broken-large = Die JSON-Syntax ist in Zeile { $line } fehlerhaft. Als Text lassen sich nur Dateien bis 1 MB anzeigen.
 viewer-json-too-many = Die Datei hat mehr als 600.000 Einträge, daher wird ihr Inhalt nicht angezeigt.
 viewer-json-too-large = Die Datei ist zu groß, daher wird ihr Inhalt nicht angezeigt. JSON darf bis zu 10 MB groß sein.
+viewer-diagram-name = Mermaid-Diagramm
+viewer-diagram-reading = Diagramm wird gezeichnet …
+viewer-diagram-scale = Zoom
+viewer-diagram-fit = Einpassen
+viewer-diagram-fit-tip = Zurück zur Größe, bei der das ganze Diagramm sichtbar ist
+viewer-diagram-large = Vergrößern
+viewer-diagram-large-tip = Im ganzen Fenster ansehen
+viewer-diagram-save = Als Bild speichern
+viewer-diagram-save-tip = Das Diagramm als PNG-Bild auf diesem Gerät speichern
+viewer-diagram-saved = Gespeichert: { $file }
+viewer-diagram-not-saved = Speichern fehlgeschlagen: { $error }
+viewer-diagram-no-picture = Es konnte kein Bild daraus erstellt werden
+viewer-diagram-no-dialog = Der Dialog zum Speichern konnte nicht geöffnet werden: { $error }
+viewer-diagram-not-painted = Das Diagramm konnte nicht gezeichnet werden.
+viewer-diagram-too-large = Das Diagramm ist zu groß, um gezeichnet zu werden. Es wird als Text angezeigt.
+viewer-diagram-too-long = Das Zeichnen des Diagramms hat zu lange gedauert und wurde abgebrochen. Es wird als Text angezeigt.
+viewer-diagram-failed = Das Diagramm konnte nicht gezeichnet werden. Es wird als Text angezeigt.
+viewer-mermaid-no-kind = Das Diagramm kann nicht gezeichnet werden, weil am Anfang der Diagrammtyp fehlt, z. B. flowchart. Es wird als Text angezeigt.
+viewer-mermaid-other-kind = Nur Flussdiagramme und Sequenzdiagramme können gezeichnet werden. Dieses Diagramm ({ $kind }) wird als Text angezeigt.
+viewer-mermaid-not-yet = Das Diagramm kann nicht gezeichnet werden, weil es noch nicht unterstützte Syntax enthält. Es wird als Text angezeigt.
+viewer-mermaid-broken = Die Mermaid-Syntax ist fehlerhaft. Es wird als Text angezeigt.
+viewer-mermaid-broken-at = Die Mermaid-Syntax ist in Zeile { $line } fehlerhaft. Es wird als Text angezeigt.
+viewer-mermaid-too-large = Die Datei ist zu groß, daher wird ihr Inhalt nicht angezeigt. Ein Mermaid-Diagramm darf bis zu 1 MB groß sein.
+viewer-notebook-not-one = Dies ist kein gültiges Jupyter Notebook. Die Datei wird als Text angezeigt.
+viewer-notebook-not-one-large = Dies ist kein gültiges Jupyter Notebook. Als Text lassen sich nur Dateien bis 1 MB anzeigen.
+viewer-notebook-old = Dieses Jupyter Notebook hat ein altes Format (nbformat 3 oder älter) und kann daher nicht in Zellen angezeigt werden. Die Datei wird als Text angezeigt.
+viewer-notebook-old-large = Dieses Jupyter Notebook hat ein altes Format (nbformat 3 oder älter) und kann daher nicht in Zellen angezeigt werden. Als Text lassen sich nur Dateien bis 1 MB anzeigen.
+viewer-notebook-empty = Dieses Notebook hat keine Zellen.
+viewer-notebook-more-cells = { $count ->
+    [one] Das Notebook ist groß, daher wird { $count } weitere Zelle nicht angezeigt.
+   *[other] Das Notebook ist groß, daher werden { $count } weitere Zellen nicht angezeigt.
+}
+viewer-notebook-large-cell = Diese Zelle ist zu groß und wird daher nicht angezeigt.
+viewer-notebook-more-results = { $count ->
+    [one] Es gibt zu viele Ergebnisse, daher wird { $count } weiteres nicht angezeigt.
+   *[other] Es gibt zu viele Ergebnisse, daher werden { $count } weitere nicht angezeigt.
+}
+viewer-notebook-more-lines = { $count ->
+    [one] Der Text ist zu lang, daher wird { $count } weitere Zeile nicht angezeigt.
+   *[other] Der Text ist zu lang, daher werden { $count } weitere Zeilen nicht angezeigt.
+}
+viewer-notebook-html-cell = Diese Zelle ist HTML und kann hier nicht angezeigt werden.
+viewer-notebook-html-cell-pictures = Diese Zelle ist HTML, daher werden hier nur die Bilder angezeigt.
+viewer-notebook-html-attachment = Dieser Anhang ist HTML und kann hier nicht angezeigt werden.
+viewer-notebook-html-attachment-pictures = Dieser Anhang ist HTML, daher werden hier nur die Bilder angezeigt.
+viewer-notebook-html-result = Dieses Ergebnis ist HTML und kann hier nicht angezeigt werden.
+viewer-notebook-html-result-pictures = Dieses Ergebnis ist HTML, daher werden hier nur die Bilder angezeigt.
+viewer-notebook-attachment-not-shown = Dieser Anhang ({ $type }) kann hier nicht angezeigt werden.
+viewer-notebook-result-not-shown = Dieses Ergebnis ({ $type }) kann hier nicht angezeigt werden.
+viewer-notebook-picture-too-large = Das Bild ist zu groß und kann nicht angezeigt werden.
+viewer-notebook-picture-not-read = Das Bild konnte nicht angezeigt werden.
 viewer-frames-play = Abspielen
 viewer-frames-stop = Stoppen
 viewer-frame-previous = Vorheriges Bild
@@ -101,6 +198,30 @@ viewer-image-broken = Das Bild konnte nicht angezeigt werden. Es ist möglicherw
 viewer-image-too-large = Das Bild ist zu groß und wird daher nicht angezeigt.
 viewer-inner-save-timed-out = Das Speichern war nach 10 Minuten noch nicht fertig, daher wurde abgebrochen.
 viewer-inner-save-stopped = Der Prozess, der die Datei entpackt, wurde mittendrin beendet.
+viewer-video-press = { $name } (zum Abspielen drücken)
+viewer-full-screen = Vollbild
+viewer-full-screen-leave = Vollbild beenden
+viewer-video-broken = Dieses Video kann nicht abgespielt werden. Die Datei ist beschädigt oder ihr Format wird nicht unterstützt.
+viewer-video-no-picture = Diese Datei enthält kein Video.
+viewer-video-codec = Dieses Video kann nicht abgespielt werden. { $what }-Video wird nicht unterstützt.
+viewer-video-codec-in-webm = Dieses Video kann nicht abgespielt werden. { $what }-Video in einer webm-Datei wird nicht unterstützt.
+viewer-video-h264-not-here = Dieses Video kann nicht abgespielt werden. H.264-Video kann auf diesem Betriebssystem nicht abgespielt werden. Eine andere App kann es möglicherweise öffnen.
+viewer-video-h264-no-media-foundation = Dieses Video kann nicht abgespielt werden. Diesem Windows fehlt die Funktion zum Abspielen von H.264-Video (Media Foundation).
+viewer-video-h264-refused = Dieses Video kann nicht abgespielt werden. macOS kann das enthaltene H.264-Video nicht abspielen ({ $what }).
+viewer-video-timed-out = Das Video war nach 30 Sekunden noch nicht gelesen, daher wurde abgebrochen.
+viewer-video-reader-stopped = Der Prozess, der das Video liest, wurde mittendrin beendet.
+viewer-video-silent = Der Ton kann nicht abgespielt werden. { $why }
+viewer-video-sound-codec = Kein Ton. { $what }-Ton wird nicht unterstützt.
+viewer-video-sound-unknown = Kein Ton. Ton in diesem Format wird nicht unterstützt.
+viewer-video-sound-aac = Kein Ton. Diese Art von AAC-Ton wird nicht unterstützt.
+viewer-video-sound-aac-channels = Kein Ton. AAC-Ton mit 3 oder mehr Kanälen wird nicht unterstützt.
+viewer-video-sound-not-aac = Kein Ton. Anderer Ton als AAC wird nicht unterstützt.
+viewer-video-sound-opus = Kein Ton. Dieser Opus-Ton wird nicht unterstützt.
+viewer-video-sound-opus-channels = Kein Ton. Opus-Ton mit 3 oder mehr Kanälen wird nicht unterstützt.
+viewer-video-sound-vorbis = Kein Ton. Dieser Vorbis-Ton wird nicht unterstützt.
+viewer-video-sound-in-webm = Kein Ton. Anderer Ton als Opus und Vorbis wird nicht unterstützt.
+viewer-part-whole = Der Gasho-Server hat das Lesen mitten aus der Datei nicht zugelassen
+viewer-part-changed = Die Datei hat sich beim Lesen geändert
 viewer-pdf-broken = Die Datei konnte nicht geöffnet werden. Sie lässt sich nicht als PDF lesen und ist möglicherweise beschädigt.
 viewer-pdf-locked = Kann nicht geöffnet werden, weil die Datei mit einem Passwort geschützt ist.
 viewer-pdf-unknown-lock = Diese PDF kann nicht geöffnet werden, weil ihre Verschlüsselung nicht unterstützt wird.

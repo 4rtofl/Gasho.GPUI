@@ -211,7 +211,13 @@ fn discord_is_found_by_settings_search(app: &mut TestAppContext) {
         let Screen::Connected(live) = &root.screen else {
             panic!("expected connected screen");
         };
-        let rows = categories(live, root.chat_text_size, &root.notify, root.ctrl_enter_send);
+        let rows = categories(
+            live,
+            root.chat_text_size,
+            &root.notify,
+            root.ctrl_enter_send,
+            super::super::super::trial::language_summary_of(root),
+        );
         for query in ["Discord", "discord"] {
             let found = search(&rows, query);
             assert!(

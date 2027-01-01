@@ -119,8 +119,7 @@ orchestration-effort-range-about = সাধারণত { $usual }, আর ক�
 
 orchestration-models = মডেলের দক্ষতা
 orchestration-models-about = কাজ দেওয়ার জন্য মডেল বেছে নেওয়ার সময় অর্কেস্ট্রেটর এটি পড়ে। সব ডিভাইসে একই।
-orchestration-models-fold = এখন ব্যবহার করা যায় না এমন মডেল লুকান
-orchestration-models-show-all = এখন ব্যবহার করা যায় না এমন { $count }টি মডেলও দেখান
+orchestration-models-others = অন্যান্য মডেল ({ $count })
 orchestration-models-none = এখনও কিছু লেখা হয়নি
 orchestration-tags = দক্ষতা (কমা দিয়ে আলাদা করুন)
 orchestration-tags-example = যেমন: দ্রুত, গবেষণা

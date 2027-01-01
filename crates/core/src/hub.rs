@@ -23,7 +23,7 @@ use web_time::Instant;
 
 use crate::config::Device;
 pub use crate::http::Agent;
-use crate::http::{MAX_REDIRECTS, Response, SendError, Times, connection_cut};
+use crate::http::{MAX_REDIRECTS, Request, Response, SendError, Times, connection_cut};
 use crate::i18n;
 
 /// Asked of the URL a person gave (gasho-web, 7740) when it does not answer as gasho-hub.
@@ -120,6 +120,8 @@ pub enum Error {
     /// gasho-hub did not register this device: its URL is right, and what it says is of the code or the name. Or
     /// gasho-daemon does not let the file asked for be read ([`media_size`]).
     Refused(String),
+    /// The file is larger than the bytes asked for at most.
+    TooLarge(usize),
     Other(String),
 }
 
@@ -135,6 +137,10 @@ impl fmt::Display for Error {
             Error::Unauthorized => f.write_str(&i18n::text("app-hub-unauthorized")),
             Error::Protocol(mismatch) => mismatch.fmt(f),
             Error::Unreachable => f.write_str(&i18n::text("app-hub-unreachable")),
+            Error::TooLarge(most) => f.write_str(&i18n::text_with(
+                "app-hub-file-too-large",
+                [("limit", i18n::plain(most / (1024 * 1024)))],
+            )),
             Error::NotFound(message) | Error::Refused(message) | Error::Other(message) => f.write_str(message),
         }
     }
@@ -810,24 +816,104 @@ async fn fetch_picture(
     max_bytes: usize,
     stop: &Arc<AtomicBool>,
 ) -> Result<Media, Error> {
-    let mut response = agent
+    let request = agent
         .get(url)
         .header("cookie", cookie(device))
-        .max_bytes(max_bytes as u64)
-        .call()
+        .max_bytes(max_bytes as u64);
+    read_media(
+        &mut media_answer(request, &[200], "app-hub-file-cut").await?,
+        max_bytes,
+        stop,
+    )
+    .await
+}
+
+/// The first bytes of what [`fetch_media`] reads, `most` of them: all of a shorter file.
+pub async fn fetch_media_start(
+    agent: &Agent,
+    server: &str,
+    device: &Device,
+    machine: &str,
+    session_id: &str,
+    path: &str,
+    most: usize,
+) -> Result<Vec<u8>, Error> {
+    let request = agent
+        .get(media_url(server, machine, session_id, path))
+        .header("cookie", cookie(device))
+        .header("range", format!("bytes=0-{}", most.saturating_sub(1)))
+        .max_bytes(MAX_MEDIA_BYTES as u64);
+    let mut response = media_answer(request, &[200, 206, 416], "app-hub-file-cut").await?;
+    // An empty file has none of the bytes asked for.
+    if response.status() == 416 {
+        return Ok(Vec::new());
+    }
+    response
+        .bytes_up_to(most as u64, &Arc::default())
         .await
-        .map_err(|e| unanswered(e, "app-hub-file-cut"))?;
+        .map_err(|e| failed("app-hub-file-cut", cut_off(e)))
+}
+
+/// gasho-hub's answer to `request`, of a file of `/media/`: an error unless its status is one of `taken`. `failed` is
+/// said when the connection is cut after gasho-hub took the request.
+async fn media_answer(request: Request<'_>, taken: &[u16], failed: &str) -> Result<Response, Error> {
+    let mut response = request.call().await.map_err(|e| unanswered(e, failed))?;
     let status = response.status();
     if status == 401 {
         return Err(Error::Unauthorized);
     }
-    if status != 200 {
+    if !taken.contains(&status) {
         // gasho-hub says why in plain text.
         let why = read_body(&mut response).await.unwrap_or_default();
         let why = why.trim();
         return Err(refused("app-hub-file-unread", "app-hub-file-unread-why", status, why));
     }
-    read_media(&mut response, max_bytes, stop).await
+    Ok(response)
+}
+
+/// `length` bytes of the file at `path` on `machine` that `session_id` may show, from its byte `from` on: a video is
+/// played from the parts of it that are asked for. Given up with an error once `stop` is set.
+#[allow(clippy::too_many_arguments)]
+pub async fn fetch_media_range(
+    agent: &Agent,
+    server: &str,
+    device: &Device,
+    machine: &str,
+    session_id: &str,
+    path: &str,
+    from: u64,
+    length: usize,
+    stop: &Arc<AtomicBool>,
+) -> Result<Vec<u8>, Error> {
+    if length == 0 {
+        return Ok(Vec::new());
+    }
+    let url = media_url(server, machine, session_id, path);
+    let mut response = agent
+        .get(url)
+        .header("cookie", cookie(device))
+        .header("range", format!("bytes={from}-{}", from + length as u64 - 1))
+        .max_bytes(length as u64)
+        .call()
+        .await
+        .map_err(|e| unanswered(e, "app-hub-file-cut"))?;
+    match response.status() {
+        206 => {}
+        401 => return Err(Error::Unauthorized),
+        // The whole file, which may be of any size: the server took no notice of the range.
+        200 => return Err(other(i18n::text("viewer-part-whole"))),
+        status => {
+            let why = read_body(&mut response).await.unwrap_or_default();
+            let why = why.trim();
+            return Err(refused("app-hub-file-unread", "app-hub-file-unread-why", status, why));
+        }
+    }
+    let bytes = read_media(&mut response, length, stop).await?.bytes;
+    // A file cut short since its size was asked for.
+    if bytes.len() != length {
+        return Err(other(i18n::text("viewer-part-changed")));
+    }
+    Ok(bytes)
 }
 
 /// A plugin's component (plugin API 2) gasho-hub keeps, by its SHA-256 (`PluginInfo.components`): the bytes, at most
@@ -898,15 +984,8 @@ fn content_length(response: &Response) -> Option<u64> {
 /// The body of `response`, of the type it says, refused once it is larger than `max_bytes`, and given up once `stop` is
 /// set.
 async fn read_media(response: &mut Response, max_bytes: usize, stop: &Arc<AtomicBool>) -> Result<Media, Error> {
-    let too_large = || {
-        let limit = max_bytes / (1024 * 1024);
-        other(i18n::text_with(
-            "app-hub-file-too-large",
-            [("limit", i18n::plain(limit))],
-        ))
-    };
     if content_length(response).is_some_and(|l| l > max_bytes as u64) {
-        return Err(too_large());
+        return Err(Error::TooLarge(max_bytes));
     }
     let mime = response
         .header("content-type")
@@ -918,7 +997,7 @@ async fn read_media(response: &mut Response, max_bytes: usize, stop: &Arc<Atomic
         .await
         .map_err(|e| failed("app-hub-file-cut", cut_off(e)))?;
     if bytes.len() > max_bytes {
-        return Err(too_large());
+        return Err(Error::TooLarge(max_bytes));
     }
     Ok(Media { mime, bytes })
 }

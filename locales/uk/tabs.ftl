@@ -31,6 +31,7 @@ tabs-background = { $count ->
 tabs-order-not-saved = Не вдалося зберегти порядок вкладок. { $error }
 tabs-not-pinned = Не вдалося закріпити вкладку.
 tabs-not-unpinned = Не вдалося відкріпити вкладку.
+tabs-reaction = Reaction
 
 ## The past conversations, under the button before the tabs
 

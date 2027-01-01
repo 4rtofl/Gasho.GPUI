@@ -44,6 +44,7 @@ language-name-ro = রোমানীয়
 language-name-fi = ফিনিশ
 language-name-sv = সুইডিশ
 language-name-vi = ভিয়েতনামী
+language-name-tok = টোকি পোনা
 language-name-tr = তুর্কি
 language-name-el = গ্রিক
 language-name-ru = রুশ

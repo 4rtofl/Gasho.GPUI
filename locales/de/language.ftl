@@ -44,6 +44,7 @@ language-name-ro = Rumänisch
 language-name-fi = Finnisch
 language-name-sv = Schwedisch
 language-name-vi = Vietnamesisch
+language-name-tok = Toki pona
 language-name-tr = Türkisch
 language-name-el = Griechisch
 language-name-ru = Russisch

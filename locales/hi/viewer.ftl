@@ -28,6 +28,52 @@ viewer-reader-stopped = फ़ाइल नहीं खोली जा सक�
 viewer-timed-out = फ़ाइल नहीं खोली जा सकी। 30 सेकंड में भी कॉन्टेंट पूरा नहीं पढ़ा गया, इसलिए पढ़ना रोक दिया गया।
 viewer-given-up = फ़ाइल पढ़ना रोक दिया गया।
 
+## A 3D model
+
+viewer-model-broken = फ़ाइल खराब है, इसलिए नहीं खोली जा सकी।
+viewer-model-empty = फ़ाइल में कोई 3D सतह नहीं है, इसलिए नहीं दिखाई जा सकती।
+viewer-model-too-fine = मॉडल बहुत बारीक है, इसलिए नहीं दिखाया जा सकता।
+viewer-model-too-complex = मॉडल बहुत जटिल है, इसलिए नहीं दिखाया जा सकता।
+viewer-model-version = glTF { $version } फ़ाइलें नहीं दिखाई जा सकतीं। केवल वर्शन 2 समर्थित है।
+viewer-model-needs = फ़ाइल { $name } का उपयोग करती है, जो समर्थित नहीं है, इसलिए नहीं दिखाई जा सकती।
+viewer-model-elsewhere = सामग्री का कुछ हिस्सा दूसरी फ़ाइल में है, इसलिए नहीं दिखाई जा सकती।
+viewer-model-size = गहराई { $depth } × चौड़ाई { $width } × ऊँचाई { $height }
+viewer-model-size-meters = गहराई { $depth } × चौड़ाई { $width } × ऊँचाई { $height } m
+viewer-model-size-tip = इस फ़ाइल में न लंबाई की इकाई दी गई है, न ऊपर की दिशा। ज़्यादातर 3D प्रिंटिंग सॉफ़्टवेयर इसे mm मानते हैं। मॉडल { $up } अक्ष को ऊपर रखकर दिखाया गया है।
+viewer-model-size-meters-tip = glTF के नियम के अनुसार लंबाई मीटर में पढ़ी जाती है। कुछ सॉफ़्टवेयर इसे बदले बिना mm में एक्सपोर्ट करते हैं।
+viewer-model-triangles = त्रिभुज: { $count }
+viewer-model-pictures-missing = जो टेक्सचर पढ़े नहीं जा सकते, वे सादे रंगों में दिखाए जाते हैं।
+viewer-model-front = सामने
+viewer-model-front-tip = सामने से देखें, पूरा मॉडल दिखे
+viewer-model-top = ऊपर
+viewer-model-top-tip = ऊपर से देखें, पूरा मॉडल दिखे
+viewer-model-side = बगल
+viewer-model-side-tip = दाईं ओर से देखें, पूरा मॉडल दिखे
+viewer-model-flat-tip = मॉडल सपाट है, इसलिए इस ओर से नहीं दिखता
+
+viewer-font-name = { $name } ({ $english })
+viewer-font-no-name = नाम नहीं दिया गया
+viewer-font-weight = मोटाई
+viewer-font-weights = { $min }–{ $max } ({ $shown } में दिखाया गया)
+viewer-font-style = { $style } ({ $weight })
+viewer-font-maker = निर्माता
+viewer-font-makers = { $designer }, { $manufacturer }
+viewer-font-license = लाइसेंस
+viewer-font-not-said = नहीं दिया गया
+viewer-font-field = नमूने का टेक्स्ट लिखें
+viewer-font-absent = इस फ़ॉन्ट में नहीं हैं: { $kinds }।
+viewer-font-separator = { ", " }
+viewer-font-letters = लैटिन अक्षर
+viewer-font-digits = अंक
+viewer-font-hiragana = हिरागाना
+viewer-font-kanji = कांजी
+viewer-font-missing = □ का मतलब है कि वह अक्षर इस फ़ॉन्ट में नहीं है।
+viewer-font-colored = रंगों से या इमेज के रूप में बने अक्षर सही नहीं दिखाए जा सकते।
+viewer-font-broken = फ़ाइल नहीं खोली जा सकी। यह खराब है या फ़ॉन्ट फ़ाइल नहीं है।
+viewer-font-only-images = जिन फ़ॉन्ट के अक्षर इमेज के रूप में हैं, उन्हें नहीं दिखाया जा सकता।
+viewer-font-too-detailed = इस फ़ॉन्ट के अक्षरों की बनावट बहुत ज़्यादा बारीक है, इसलिए इसे नहीं दिखाया जा सकता।
+viewer-font-text-too-long = फ़ॉन्ट के अक्षरों की बनावट बारीक है, इसलिए इतना लंबा टेक्स्ट नहीं दिखाया जा सकता। छोटा टेक्स्ट लिखकर देखें।
+
 viewer-book-broken = फ़ाइल नहीं खोली जा सकी। यह खराब है या EPUB फ़ाइल नहीं है।
 viewer-book-drm = यह ई-बुक नहीं खोली जा सकती, क्योंकि यह DRM से सुरक्षित है, जो कॉपी करने से रोकता है।
 viewer-book-no-chapter = टेक्स्ट नहीं दिखाया जा सकता, क्योंकि इस अध्याय की फ़ाइल नहीं पढ़ी जा सकती।
@@ -57,6 +103,57 @@ viewer-json-broken = लाइन { $line } पर JSON का सिंटै�
 viewer-json-broken-large = लाइन { $line } पर JSON का सिंटैक्स गलत है। केवल 1 MB तक की फ़ाइलें टेक्स्ट के रूप में दिखाई जा सकती हैं।
 viewer-json-too-many = इस फ़ाइल में 600,000 से ज़्यादा आइटम हैं, इसलिए इसकी सामग्री नहीं दिखाई जाती।
 viewer-json-too-large = यह फ़ाइल बहुत बड़ी है, इसलिए इसकी सामग्री नहीं दिखाई जाती। JSON 10 MB तक का हो सकता है।
+viewer-diagram-name = Mermaid डायग्राम
+viewer-diagram-reading = डायग्राम बनाया जा रहा है…
+viewer-diagram-scale = ज़ूम
+viewer-diagram-fit = फ़िट करें
+viewer-diagram-fit-tip = वापस उस आकार पर लाएँ जिसमें पूरा डायग्राम दिखता है
+viewer-diagram-large = बड़ा करके देखें
+viewer-diagram-large-tip = पूरी विंडो में देखें
+viewer-diagram-save = इमेज के रूप में सेव करें
+viewer-diagram-save-tip = डायग्राम को PNG इमेज के रूप में इस डिवाइस पर सेव करें
+viewer-diagram-saved = सेव हो गई: { $file }
+viewer-diagram-not-saved = सेव नहीं हो सकी: { $error }
+viewer-diagram-no-picture = इसकी इमेज नहीं बनाई जा सकी
+viewer-diagram-no-dialog = सेव करने की विंडो नहीं खोली जा सकी: { $error }
+viewer-diagram-not-painted = डायग्राम नहीं बनाया जा सका।
+viewer-diagram-too-large = यह बहुत बड़ा है, इसलिए इसका डायग्राम नहीं बनाया जा सकता। इसे टेक्स्ट के रूप में दिखाया जा रहा है।
+viewer-diagram-too-long = डायग्राम बनाने में बहुत समय लग रहा था, इसलिए रोक दिया गया। इसे टेक्स्ट के रूप में दिखाया जा रहा है।
+viewer-diagram-failed = डायग्राम नहीं बनाया जा सका। इसे टेक्स्ट के रूप में दिखाया जा रहा है।
+viewer-mermaid-no-kind = डायग्राम नहीं बनाया जा सकता, क्योंकि शुरू में उसका प्रकार (जैसे flowchart) नहीं है। इसे टेक्स्ट के रूप में दिखाया जा रहा है।
+viewer-mermaid-other-kind = सिर्फ़ फ़्लोचार्ट और सीक्वेंस डायग्राम बनाए जा सकते हैं। यह डायग्राम ({ $kind }) टेक्स्ट के रूप में दिखाया जा रहा है।
+viewer-mermaid-not-yet = डायग्राम नहीं बनाया जा सकता, क्योंकि इसमें ऐसा सिंटैक्स है जो अभी समर्थित नहीं है। इसे टेक्स्ट के रूप में दिखाया जा रहा है।
+viewer-mermaid-broken = Mermaid का सिंटैक्स गलत है। इसे टेक्स्ट के रूप में दिखाया जा रहा है।
+viewer-mermaid-broken-at = लाइन { $line } पर Mermaid का सिंटैक्स गलत है। इसे टेक्स्ट के रूप में दिखाया जा रहा है।
+viewer-mermaid-too-large = यह फ़ाइल बहुत बड़ी है, इसलिए इसकी सामग्री नहीं दिखाई जाती। Mermaid डायग्राम 1 MB तक का हो सकता है।
+viewer-notebook-not-one = यह सही Jupyter Notebook नहीं है। फ़ाइल टेक्स्ट के रूप में दिखाई जा रही है।
+viewer-notebook-not-one-large = यह सही Jupyter Notebook नहीं है। केवल 1 MB तक की फ़ाइलें टेक्स्ट के रूप में दिखाई जा सकती हैं।
+viewer-notebook-old = यह Jupyter Notebook पुराने फ़ॉर्मैट (nbformat 3 या उससे पहले) में है, इसलिए इसे सेल में बाँटकर नहीं दिखाया जा सकता। फ़ाइल टेक्स्ट के रूप में दिखाई जा रही है।
+viewer-notebook-old-large = यह Jupyter Notebook पुराने फ़ॉर्मैट (nbformat 3 या उससे पहले) में है, इसलिए इसे सेल में बाँटकर नहीं दिखाया जा सकता। केवल 1 MB तक की फ़ाइलें टेक्स्ट के रूप में दिखाई जा सकती हैं।
+viewer-notebook-empty = इस नोटबुक में कोई सेल नहीं है।
+viewer-notebook-more-cells = { $count ->
+    [one] नोटबुक बड़ी है, इसलिए बाकी { $count } सेल नहीं दिखाए जा रहे।
+   *[other] नोटबुक बड़ी है, इसलिए बाकी { $count } सेल नहीं दिखाए जा रहे।
+}
+viewer-notebook-large-cell = यह सेल बहुत बड़ा है, इसलिए नहीं दिखाया जा रहा।
+viewer-notebook-more-results = { $count ->
+    [one] नतीजे बहुत ज़्यादा हैं, इसलिए बाकी { $count } नहीं दिखाए जा रहे।
+   *[other] नतीजे बहुत ज़्यादा हैं, इसलिए बाकी { $count } नहीं दिखाए जा रहे।
+}
+viewer-notebook-more-lines = { $count ->
+    [one] टेक्स्ट बहुत लंबा है, इसलिए बाकी { $count } लाइन नहीं दिखाई जा रही।
+   *[other] टेक्स्ट बहुत लंबा है, इसलिए बाकी { $count } लाइनें नहीं दिखाई जा रहीं।
+}
+viewer-notebook-html-cell = यह सेल HTML है, इसलिए यहाँ नहीं दिखाया जा सकता।
+viewer-notebook-html-cell-pictures = यह सेल HTML है, इसलिए यहाँ सिर्फ़ इसकी इमेज दिखाई जा रही हैं।
+viewer-notebook-html-attachment = यह अटैचमेंट HTML है, इसलिए यहाँ नहीं दिखाया जा सकता।
+viewer-notebook-html-attachment-pictures = यह अटैचमेंट HTML है, इसलिए यहाँ सिर्फ़ इसकी इमेज दिखाई जा रही हैं।
+viewer-notebook-html-result = यह नतीजा HTML है, इसलिए यहाँ नहीं दिखाया जा सकता।
+viewer-notebook-html-result-pictures = यह नतीजा HTML है, इसलिए यहाँ सिर्फ़ इसकी इमेज दिखाई जा रही हैं।
+viewer-notebook-attachment-not-shown = यह अटैचमेंट ({ $type }) यहाँ नहीं दिखाया जा सकता।
+viewer-notebook-result-not-shown = यह नतीजा ({ $type }) यहाँ नहीं दिखाया जा सकता।
+viewer-notebook-picture-too-large = यह इमेज दिखाने के लिए बहुत बड़ी है।
+viewer-notebook-picture-not-read = इमेज नहीं दिखाई जा सकी।
 viewer-frames-play = चलाएँ
 viewer-frames-stop = रोकें
 viewer-frame-previous = पिछला फ़्रेम
@@ -101,6 +198,30 @@ viewer-image-broken = इमेज नहीं दिखाई जा सकी
 viewer-image-too-large = इमेज बहुत बड़ी है, इसलिए नहीं दिखाई जा रही।
 viewer-inner-save-timed-out = 10 मिनट में भी काम पूरा नहीं हुआ, इसलिए रोक दिया गया।
 viewer-inner-save-stopped = फ़ाइल निकालने की प्रोसेस बीच में रुक गई।
+viewer-video-press = { $name } (चलाने के लिए दबाएँ)
+viewer-full-screen = पूरी स्क्रीन
+viewer-full-screen-leave = पूरी स्क्रीन से बाहर निकलें
+viewer-video-broken = यह वीडियो नहीं चलाया जा सकता। फ़ाइल खराब है या इसका फ़ॉर्मैट समर्थित नहीं है।
+viewer-video-no-picture = इस फ़ाइल में कोई वीडियो नहीं है।
+viewer-video-codec = यह वीडियो नहीं चलाया जा सकता। { $what } वीडियो समर्थित नहीं है।
+viewer-video-codec-in-webm = यह वीडियो नहीं चलाया जा सकता। webm फ़ाइल के अंदर का { $what } वीडियो समर्थित नहीं है।
+viewer-video-h264-not-here = यह वीडियो नहीं चलाया जा सकता। इस OS पर H.264 वीडियो नहीं चलाया जा सकता। शायद कोई दूसरा ऐप इसे खोल सके।
+viewer-video-h264-no-media-foundation = यह वीडियो नहीं चलाया जा सकता। इस Windows में H.264 वीडियो चलाने वाली सुविधा (Media Foundation) नहीं है।
+viewer-video-h264-refused = यह वीडियो नहीं चलाया जा सकता। macOS इसका H.264 वीडियो नहीं चला सकता ({ $what })।
+viewer-video-timed-out = 30 सेकंड में भी वीडियो पूरा नहीं पढ़ा गया, इसलिए पढ़ना रोक दिया गया।
+viewer-video-reader-stopped = वीडियो पढ़ने वाली प्रोसेस बीच में रुक गई।
+viewer-video-silent = आवाज़ नहीं चलाई जा सकती। { $why }
+viewer-video-sound-codec = आवाज़ नहीं है। { $what } ऑडियो समर्थित नहीं है।
+viewer-video-sound-unknown = आवाज़ नहीं है। इस फ़ॉर्मैट का ऑडियो समर्थित नहीं है।
+viewer-video-sound-aac = आवाज़ नहीं है। इस तरह का AAC ऑडियो समर्थित नहीं है।
+viewer-video-sound-aac-channels = आवाज़ नहीं है। 3 या उससे ज़्यादा चैनल वाला AAC ऑडियो समर्थित नहीं है।
+viewer-video-sound-not-aac = आवाज़ नहीं है। AAC के अलावा कोई ऑडियो समर्थित नहीं है।
+viewer-video-sound-opus = आवाज़ नहीं है। यह Opus ऑडियो समर्थित नहीं है।
+viewer-video-sound-opus-channels = आवाज़ नहीं है। 3 या उससे ज़्यादा चैनल वाला Opus ऑडियो समर्थित नहीं है।
+viewer-video-sound-vorbis = आवाज़ नहीं है। यह Vorbis ऑडियो समर्थित नहीं है।
+viewer-video-sound-in-webm = आवाज़ नहीं है। Opus और Vorbis के अलावा कोई ऑडियो समर्थित नहीं है।
+viewer-part-whole = Gasho सर्वर ने फ़ाइल को बीच से नहीं पढ़ने दिया
+viewer-part-changed = पढ़ते समय फ़ाइल बदल गई
 viewer-pdf-broken = फ़ाइल नहीं खोली जा सकी। इसे PDF के रूप में नहीं पढ़ा जा सकता, शायद यह खराब है।
 viewer-pdf-locked = यह पासवर्ड से सुरक्षित है, इसलिए नहीं खोली जा सकती।
 viewer-pdf-unknown-lock = इस PDF के एन्क्रिप्शन का तरीका समर्थित नहीं है, इसलिए नहीं खोली जा सकती।

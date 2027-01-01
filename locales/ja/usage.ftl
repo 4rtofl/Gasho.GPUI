@@ -61,11 +61,6 @@ usage-memory-of = { $machine } のメモリ
 usage-context-tokens = { $used } / { $size } トークン
 # Where the values above are from: { $when } is how long ago, such as time-minutes-ago.
 usage-from-reply = 最後の返答の時点（{ $when }）
-usage-from-claude = Claude.ai から読んだ値（{ $when }）
-usage-from-agy = agy usage から読んだ値（{ $when }）
-usage-from-codex = Codexから受け取った値（{ $when }）
-# { $plan }: the plan's name, such as Plus.
-usage-from-codex-plan = Codex（{ $plan } プラン）から受け取った値（{ $when }）
 usage-offline = working server がオフラインです。最後に受け取った値を出しています。
 usage-reading = 使用量の上限を読んでいます…
 usage-reading-models = モデルごとの週の上限を読んでいます…

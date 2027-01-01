@@ -119,8 +119,7 @@ orchestration-effort-range-about = Biasanya { $usual }, dan { $hard } untuk kerj
 
 orchestration-models = Kekuatan model
 orchestration-models-about = Orkestrator membacanya semasa memilih model untuk sesuatu kerja. Sama pada setiap peranti.
-orchestration-models-fold = Sembunyikan model yang tidak boleh digunakan sekarang
-orchestration-models-show-all = Tunjukkan { $count } model yang tidak boleh digunakan sekarang
+orchestration-models-others = Model lain ({ $count })
 orchestration-models-none = Belum ada apa-apa yang ditulis
 orchestration-tags = Kekuatan (asingkan dengan koma)
 orchestration-tags-example = Contoh: pantas, penyelidikan

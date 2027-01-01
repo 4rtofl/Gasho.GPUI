@@ -32,7 +32,6 @@ composer-tools-both = Ultracode và Fast
 composer-tools-simplify = Đơn giản hóa phản hồi
 composer-tools-simplify-on = Đơn giản hóa phản hồi (bật)
 composer-tools-goal = Mục tiêu
-composer-tools-goal-about = Đặt tin nhắn tiếp theo làm mục tiêu
 
 ## The message box
 

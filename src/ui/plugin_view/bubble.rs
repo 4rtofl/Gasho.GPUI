@@ -245,6 +245,14 @@ impl Root {
         self.show_menu(items, open, point(at.x, at.y + px(BELOW)), cx);
     }
 
+    /// The text picked that the menu shown offers the plugins' views for.
+    #[cfg(all(test, target_os = "linux"))]
+    pub(in crate::ui) fn offered_for_pick(&mut self) -> Option<String> {
+        let shown = &self.live_mut()?.plugin_views.bubble.open.as_ref()?.shown;
+        let Shown::Menu { open, .. } = shown else { return None };
+        open.pick.as_ref().map(|pick| pick.selected.clone())
+    }
+
     /// A press out of the bubble, in the conversation or not, closes it (gasho-web's `useAnswerSelection`): not one in
     /// what its view opened out of it, nor one in what is open over the app, as the question one of its buttons asks.
     fn press_out_of_bubble(&mut self, event: &MouseDownEvent, cx: &mut Context<Self>) {

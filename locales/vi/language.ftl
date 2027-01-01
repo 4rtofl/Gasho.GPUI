@@ -44,6 +44,7 @@ language-name-ro = Tiếng Romania
 language-name-fi = Tiếng Phần Lan
 language-name-sv = Tiếng Thụy Điển
 language-name-vi = Tiếng Việt
+language-name-tok = Toki pona
 language-name-tr = Tiếng Thổ Nhĩ Kỳ
 language-name-el = Tiếng Hy Lạp
 language-name-ru = Tiếng Nga

@@ -12,10 +12,14 @@ use gasho_gpui::i18n;
 use serde::{Deserialize, Serialize};
 
 use super::archive::{self, Listing};
+use super::font::{self, Font};
 use super::mail::{self, Mail};
+use super::model::{self, Model, read_glb, read_obj, read_stl};
 use super::sqlite::DatabaseTable;
 use super::table::Table;
-use super::{MAX_BYTES, NOT_SHOWN, TOO_LARGE, audio, csv, epub, excel, json, powerpoint, sqlite, word};
+use super::{
+    MAX_BYTES, NOT_SHOWN, TOO_LARGE, audio, csv, epub, excel, json, mermaid, notebook, powerpoint, sqlite, word,
+};
 
 /// The largest text shown as one, as gasho-daemon reads one for the file panel.
 pub(super) const MAX_TEXT: usize = 1024 * 1024;
@@ -25,6 +29,7 @@ pub(super) const MAX_TEXT: usize = 1024 * 1024;
 #[serde(rename_all = "camelCase")]
 pub(super) enum Contents {
     Text(String),
+    Font(Box<Font>),
     Book(epub::Book),
     /// A text of a format it breaks, as `why` says over it.
     OnlyText {
@@ -33,6 +38,10 @@ pub(super) enum Contents {
     },
     /// A JSON, or a JSON on each line, to be drawn as a tree.
     Json(json::Document),
+    /// A Mermaid's text that says a diagram.
+    Mermaid(mermaid::Diagram),
+    /// A Jupyter Notebook, to be drawn as its cells.
+    Notebook(notebook::Notebook),
     /// A sound: its frames a second, all of them, and how loud it is all along, of 255 (`audio.rs`).
     Sound {
         rate: u32,
@@ -44,6 +53,9 @@ pub(super) enum Contents {
     /// The files an archive holds.
     Archive(Listing),
     Mail(Mail),
+    Model(Box<Model>),
+    /// Why a 3D model cannot be read: it is broken, or has nothing to show.
+    Declined(model::Why),
     /// The names of the sheets of a workbook, and the sheet asked for.
     Sheet {
         names: Vec<String>,
@@ -59,32 +71,73 @@ pub(super) enum Contents {
     },
     /// The rows asked for of a table of a database, without a heading.
     Rows(Table),
-    /// The file cannot be read, as it has a password, or is broken: the id of what is said of it ([`i18n::text`]). The
-    /// process that reads it does not know the language of the window.
+    /// The file cannot be read, as it has a password, is broken, or is of a kind that is not shown: the id of what is
+    /// said of it ([`i18n::text`]). The process that reads it does not know the language of the window.
     Refused(String),
-    /// A JSON that breaks its grammar, too large to be shown as a text.
+    /// A JSON or a Jupyter Notebook that breaks its form, too large to be shown as a text.
     Broken(Why),
     /// The bytes are not of the format.
     Unknown,
 }
 
-/// Why a JSON is not shown as a tree. The window puts it in words: the process that reads the file does not know the
-/// language picked in the settings.
+/// Why a JSON is not shown as a tree, a Mermaid as a diagram, or a Jupyter Notebook as its cells. The window puts it in
+/// words: the process that reads the file does not know the language picked in the settings.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub(super) enum Why {
     /// It breaks the grammar of JSON at this line, and is shown as a text.
-    BrokenJson { line: usize },
+    BrokenJson {
+        line: usize,
+    },
     /// As [`Why::BrokenJson`], and too large to be shown as a text.
-    BrokenLargeJson { line: usize },
+    BrokenLargeJson {
+        line: usize,
+    },
+    /// A Mermaid that does not say what kind of diagram it is.
+    NoDiagramKind,
+    /// A Mermaid of a kind that is not drawn, as it names it.
+    OtherDiagram {
+        kind: String,
+    },
+    /// A Mermaid with something that is not drawn yet.
+    DiagramNotYet,
+    /// It breaks the grammar of Mermaid, at this line where that is known.
+    BrokenMermaid {
+        line: Option<usize>,
+    },
+    DiagramTooLarge,
+    DiagramTooLong,
+    DiagramFailed,
+    /// It is no Jupyter Notebook, and is shown as a text unless it is too `large` to be.
+    NoNotebook {
+        large: bool,
+    },
+    /// As [`Why::NoNotebook`], of a notebook from before nbformat 4.
+    OldNotebook {
+        large: bool,
+    },
 }
 
 impl Why {
     pub(super) fn said(&self) -> String {
-        let at = |id: &str, line: &usize| i18n::text_with(id, [("line", i18n::plain(*line))]);
+        let at = |id: &str, line: usize| i18n::text_with(id, [("line", i18n::plain(line))]);
         match self {
-            Why::BrokenJson { line } => at("viewer-json-broken", line),
-            Why::BrokenLargeJson { line } => at("viewer-json-broken-large", line),
+            Why::BrokenJson { line } => at("viewer-json-broken", *line),
+            Why::BrokenLargeJson { line } => at("viewer-json-broken-large", *line),
+            Why::NoDiagramKind => i18n::text("viewer-mermaid-no-kind").into_owned(),
+            Why::OtherDiagram { kind } => {
+                i18n::text_with("viewer-mermaid-other-kind", [("kind", kind.as_str().into())])
+            }
+            Why::DiagramNotYet => i18n::text("viewer-mermaid-not-yet").into_owned(),
+            Why::BrokenMermaid { line: Some(line) } => at("viewer-mermaid-broken-at", *line),
+            Why::BrokenMermaid { line: None } => i18n::text("viewer-mermaid-broken").into_owned(),
+            Why::DiagramTooLarge => i18n::text("viewer-diagram-too-large").into_owned(),
+            Why::DiagramTooLong => i18n::text("viewer-diagram-too-long").into_owned(),
+            Why::DiagramFailed => i18n::text("viewer-diagram-failed").into_owned(),
+            Why::NoNotebook { large: false } => i18n::text("viewer-notebook-not-one").into_owned(),
+            Why::NoNotebook { large: true } => i18n::text("viewer-notebook-not-one-large").into_owned(),
+            Why::OldNotebook { large: false } => i18n::text("viewer-notebook-old").into_owned(),
+            Why::OldNotebook { large: true } => i18n::text("viewer-notebook-old-large").into_owned(),
         }
     }
 }
@@ -97,6 +150,9 @@ pub(super) enum Reads {
     Whole(fn(Vec<u8>, usize) -> Contents),
     /// Into a PDF, whose pages are drawn as they come into view (`pages.rs`), or into the id of why it cannot be.
     Pages(fn(Vec<u8>) -> Result<Vec<u8>, String>),
+    /// As it is played, whatever its size: by a process that asks for the parts it needs (`video/serve.rs`), and is not
+    /// given the whole.
+    Video,
 }
 
 pub(super) struct Format {
@@ -117,6 +173,34 @@ const JSON_TOO_LARGE: &str = "viewer-json-too-large";
 
 /// The first that takes a file's name reads the file. A text goes by any name, and is told by its bytes: it is the last.
 static FORMATS: &[Format] = &[
+    Format {
+        id: "stl",
+        takes: |name| has_extension(name, &["stl"]),
+        max_bytes: MAX_BYTES,
+        too_large: TOO_LARGE,
+        reads: Reads::Whole(|bytes, _| read_stl(bytes)),
+    },
+    Format {
+        id: "obj",
+        takes: |name| has_extension(name, &["obj"]),
+        max_bytes: MAX_BYTES,
+        too_large: TOO_LARGE,
+        reads: Reads::Whole(|bytes, _| read_obj(bytes)),
+    },
+    Format {
+        id: "glb",
+        takes: |name| has_extension(name, &["glb"]),
+        max_bytes: MAX_BYTES,
+        too_large: TOO_LARGE,
+        reads: Reads::Whole(|bytes, _| read_glb(bytes)),
+    },
+    Format {
+        id: "font",
+        takes: |name| has_extension(name, &["ttf", "otf", "woff2"]),
+        max_bytes: MAX_BYTES,
+        too_large: TOO_LARGE,
+        reads: Reads::Whole(font::read),
+    },
     Format {
         id: "epub",
         takes: |name| has_extension(name, &["epub"]),
@@ -198,6 +282,13 @@ static FORMATS: &[Format] = &[
         reads: Reads::Whole(excel::read),
     },
     Format {
+        id: "video",
+        takes: |name| has_extension(name, &["mp4", "mov", "webm"]),
+        max_bytes: u64::MAX,
+        too_large: TOO_LARGE,
+        reads: Reads::Video,
+    },
+    Format {
         id: "csv",
         takes: |name| has_extension(name, &["csv"]),
         max_bytes: MAX_BYTES,
@@ -225,6 +316,21 @@ static FORMATS: &[Format] = &[
         too_large: TOO_LARGE,
         reads: Reads::Whole(mail::read),
     },
+    // What it is read into is about as long as it is: most of a large one is its pictures, kept as they are.
+    Format {
+        id: "notebook",
+        takes: |name| has_extension(name, &["ipynb"]),
+        max_bytes: MAX_BYTES,
+        too_large: TOO_LARGE,
+        reads: Reads::Whole(|bytes, _| notebook::read(bytes)),
+    },
+    Format {
+        id: mermaid::FORMAT,
+        takes: |name| has_extension(name, &["mmd", "mermaid"]),
+        max_bytes: MAX_TEXT as u64,
+        too_large: "viewer-mermaid-too-large",
+        reads: Reads::Whole(|bytes, _| mermaid::read(bytes)),
+    },
     Format {
         id: "text",
         takes: |_| true,
@@ -249,10 +355,10 @@ pub(super) const LARGE_TEXT: &str = "viewer-text-too-large";
 
 /// The extensions of texts, for what is said of one that is not shown.
 const TEXTS: &[&str] = &[
-    "txt", "text", "log", "md", "markdown", "rst", "tex", "csv", "tsv", "json", "jsonl", "ndjson", "xml", "html",
-    "htm", "css", "scss", "js", "mjs", "cjs", "jsx", "ts", "tsx", "rs", "go", "py", "rb", "php", "java", "kt", "swift",
-    "c", "h", "cc", "cpp", "hpp", "cs", "lua", "pl", "sh", "bash", "zsh", "ps1", "bat", "sql", "yml", "yaml", "toml",
-    "ini", "conf", "cfg", "env", "lock", "diff", "patch", "srt", "vtt",
+    "txt", "text", "log", "md", "markdown", "rst", "tex", "csv", "tsv", "json", "jsonl", "ndjson", "ipynb", "xml",
+    "html", "htm", "css", "scss", "js", "mjs", "cjs", "jsx", "ts", "tsx", "rs", "go", "py", "rb", "php", "java", "kt",
+    "swift", "c", "h", "cc", "cpp", "hpp", "cs", "lua", "pl", "sh", "bash", "zsh", "ps1", "bat", "sql", "yml", "yaml",
+    "toml", "ini", "conf", "cfg", "env", "lock", "diff", "patch", "srt", "vtt",
 ];
 
 /// Whether the file `name` is a text by its extension. Of another name it may be one too, which its bytes tell.
@@ -267,8 +373,9 @@ impl Format {
 
     /// Whether the Viewer opens the file of this name also when the file panel has it as a text: an eml is one as it was
     /// sent, often in no letters that can be read. A msg of Outlook's is none, and a text of that name is another file.
+    /// A 3D model may be a text too, and shows nothing of its shape as one.
     pub(super) fn opens_over_text(name: &str) -> bool {
-        has_extension(name, &["eml"])
+        has_extension(name, &["eml"]) || is_model(name)
     }
 
     /// Whether a file it takes, all of which is `text`, is of it and no mere text: a PDF says that it is one.
@@ -278,6 +385,11 @@ impl Format {
 
     pub(super) fn by_id(id: &str) -> Option<&'static Format> {
         FORMATS.iter().find(|format| format.id == id)
+    }
+
+    /// Whether its files are played as they are read ([`Reads::Video`]).
+    pub(super) fn is_video(&self) -> bool {
+        matches!(self.reads, Reads::Video)
     }
 
     /// The id of what is said under the pages of a file that do not look as in the app that made it.
@@ -321,6 +433,11 @@ pub(super) fn extension(name: &str) -> Option<&str> {
 /// Whether the extension of the file `name` is one of `extensions`, whatever its case.
 fn has_extension(name: &str, extensions: &[&str]) -> bool {
     extension(name).is_some_and(|extension| extensions.iter().any(|other| extension.eq_ignore_ascii_case(other)))
+}
+
+/// Whether the file `name` is a 3D model, which is seen in the Viewer also when what is in it is a text.
+pub(super) fn is_model(name: &str) -> bool {
+    has_extension(name, &["stl", "obj", "glb"])
 }
 
 /// What kind of file `name` is, by its extension: 「ZIP ファイル」.

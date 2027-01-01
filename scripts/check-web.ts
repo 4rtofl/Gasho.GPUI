@@ -349,8 +349,10 @@ const NOTIFY_SWITCH: [number, number] = [width - 34, 74];
 
 /** What is tapped to open the settings from the home: the sidebar and 「設定」. */
 const TO_SETTINGS = [[28, 24], [62, 234]];
-/** 「通知」 in the settings' list. */
-const NOTIFY = [width / 2, 160];
+/** 「表示」 in the settings' list. */
+const DISPLAY = [width / 2, 114];
+/** 「通知」 in the settings' list (below 「表示」 and 「言語」). */
+const NOTIFY = [width / 2, 214];
 
 async function tapEach(page: Page, places: number[][]): Promise<void> {
   for (const [x, y] of places) {
@@ -671,24 +673,24 @@ const checks: Record<string, (of: Of) => Promise<void>> = {
 
   // 4rtofl/Gasho.GPUI#687 の完了の条件 4 と 5
   async language(of) {
-    /** The settings' list, whose row 「表示」 is in the language the app is in. */
-    const list = async (locale: string, language?: string) => {
+    /** 設定 › 表示, which is in the language the app is in (whether picked or the browser's). */
+    const display = async (locale: string, language?: string) => {
       const phone = device();
       const hub = await hubOf(phone);
       const { page, told } = await opened(of, { server: hub.url, ...phone, language }, locale);
       await until(told, "it connects", () => hub.connections.length === 1);
       await page.waitForTimeout(1000);
-      await tapEach(page, TO_SETTINGS);
+      await tapEach(page, [...TO_SETTINGS, DISPLAY]);
       await shot(page, `language-${language ?? "none"}-${locale}`);
       const drawn = await page.screenshot({});
       await page.close();
       await hub.close();
       return drawn;
     };
-    const japanese = await list("ja-JP");
-    const english = await list("ja-JP", "en");
+    const japanese = await display("ja-JP");
+    const english = await display("ja-JP", "en");
     assert.ok(!english.equals(japanese), "the language picked is used, whatever the browser's");
-    assert.ok((await list("en-US")).equals(english), "the browser's is used until one is picked");
+    assert.ok((await display("en-US")).equals(english), "the browser's is used until one is picked");
   },
 
   // 4rtofl/Gasho.GPUI#787: the page plays no sound, and says so as a computer without a device does.

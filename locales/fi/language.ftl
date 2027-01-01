@@ -44,6 +44,7 @@ language-name-ro = Romania
 language-name-fi = Suomi
 language-name-sv = Ruotsi
 language-name-vi = Vietnam
+language-name-tok = Toki pona
 language-name-tr = Turkki
 language-name-el = Kreikka
 language-name-ru = Venäjä

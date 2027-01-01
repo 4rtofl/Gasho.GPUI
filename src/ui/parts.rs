@@ -15,6 +15,8 @@
 //! [`Root`] again on each of its frames. GPUI draws a cached view drawn again with every cached view in it drawn
 //! again too (`AnyView::prepaint` draws them refreshing), and a notified view makes every view it is drawn in dirty: the
 //! parts that change apart from [`Root`] are therefore drawn by [`Shell`] where [`Root`] lays them out, and not in it.
+//! Not so what a cached view defers: a cached view in it is not drawn again, but from a place in the scene it may have
+//! left. A view that defers a cached one is therefore not cached itself (the detail of a plugin, in [`Shell::layers`]).
 //! The message box ([`ComposerView`]) is laid out after [`Root`], and the conversation after the box, which says where it
 //! goes, as the box's height decides it. They are painted the other way round, the conversation first: what the box
 //! draws over it (the button to the latest) and what [`Root`] draws lie over it. What lies over the conversation and
@@ -49,7 +51,7 @@ use super::trail::Way;
 use super::undo_toast::UndoToast;
 use super::{
     Back, Root, Route, Screen, accounts, attached_image, conversation_pick, dialogs, fonts, palette, plugins_grid,
-    session_pages, session_tabs, sidebar, tab_stops, touch, traffic_lights, window_controls,
+    session_pages, sidebar, tab_stops, touch, traffic_lights, window_controls,
 };
 
 /// Where the panel Gasho Canary lays over the window while all are updated at once (update-together) is deferred:
@@ -235,7 +237,7 @@ pub(super) struct Parts {
     over_dock: Entity<Layer>,
     pub(super) dock_motion: Slots,
     /// What lies over the whole window: the viewer of the images, the accounts.
-    overlays: Entity<Part>,
+    pub(super) overlays: Entity<Part>,
     /// The parts of what lies over the window that go on moving, drawn over it: their frames draw it, and not the
     /// viewers and the accounts.
     over_overlays: Entity<Layer>,
@@ -417,14 +419,14 @@ impl Parts {
         self.composer_spot.hold().flex_1().min_h_0().into_any_element()
     }
 
-    /// Where the tabs go, over the screen under them: [`Shell`] draws them there.
-    pub(super) fn tabs(&self) -> AnyElement {
+    /// Where the tabs go, `height` high, over the screen under them: [`Shell`] draws them there.
+    pub(super) fn tabs(&self, height: f32) -> AnyElement {
         traffic_lights::tabs_laid_out();
         self.tabs_spot
             .hold()
             .flex_none()
             .w_full()
-            .h(px(session_tabs::ROW))
+            .h(px(height))
             .into_any_element()
     }
 
@@ -489,6 +491,14 @@ impl Parts {
     #[cfg(all(test, target_os = "linux"))]
     pub(super) fn conversation_place(&self) -> Option<Place> {
         self.conversation_at()()
+    }
+
+    /// The room the message box last laid out for the conversation.
+    pub(super) fn conversation_room(&self) -> gpui::Size<Pixels> {
+        self.conversation_spot
+            .get()
+            .map(|place| place.bounds.size)
+            .unwrap_or_default()
     }
 
     /// Where the message box last laid out the conversation, while [`Root`] lays the box out.
@@ -855,6 +865,7 @@ impl Shell {
         let parts = &root.parts;
         // On macOS: where the window's three buttons lie over it, and where it is dragged by.
         let lights = traffic_lights::lay(root, window);
+        let controls = window_controls::shown() && !super::trial::takes_full_screen(root, cx);
         el
             // Before all the rest, for a click to know the drag it ends: gpui tells the last drawn of the mouse first.
             .child(follow_sorted(&self.root))
@@ -889,7 +900,11 @@ impl Shell {
             .child(parts.moving_in_sidebar())
             .child(parts.moving_in_tabs(&parts.over_tabs))
             .children(root.screen_view().map(|view| parts.screen_over_root(view)))
-            .child(AnyView::from(parts.plugin_detail.clone()).cached(StyleRefinement::default().absolute().inset_0()))
+            // Not from gpui's cache, as the others are: its dialog is deferred, and the view of the plugin's settings in it
+            // is drawn from the cache. gpui 0.3.0 would not draw that view again with the detail, but from where it was in
+            // the scene as it was last drawn itself, and not in the last frame: what is there now may open a layer and not
+            // close it, which ends a debug build (4rtofl/Gasho.GPUI#1181).
+            .child(div().absolute().inset_0().child(parts.plugin_detail.clone()))
             .children(super::trial::header_layer(root))
             .child(parts.dock_over_root(root.dock.clone()))
             .children(super::trial::plugin_layer(root))
@@ -926,7 +941,7 @@ impl Shell {
                 })
                 .when(!window_controls::shown(), |b| b.child(window_controls::tell()))
             })
-            .when(window_controls::shown(), |b| {
+            .when(controls, |b| {
                 // The top bar over a narrow window's page is as high as the buttons at its right.
                 let connected = matches!(root.screen, Screen::Connected(_));
                 let narrow = connected && sidebar::is_narrow(f32::from(touch::room(window).width));
@@ -1520,6 +1535,14 @@ mod tests {
                 let media = &mut root.detail_mut().unwrap().media;
                 media.put("/a.png", Outcome::Failed);
             }));
+            // An image opens over the window with nothing read for it: the pill over the conversation goes, and comes back.
+            assert!(drawn_again(&root, &drawn, cx, |root, cx| root.open_viewer(
+                vec!["/a.png".into()],
+                0,
+                cx
+            )));
+            assert!(!drawn_again(&root, &drawn, cx, |root, cx| root.toggle_viewer_size(cx)));
+            assert!(drawn_again(&root, &drawn, cx, |root, cx| root.close_viewer(cx)));
             assert!(drawn_again(&root, &drawn, cx, |root, cx| root
                 .toggle_popover(Popover::SentPrompts, cx)));
             assert!(drawn_again(&root, &drawn, cx, |root, cx| root.scroll_to_latest(cx)));

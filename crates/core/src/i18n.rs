@@ -57,6 +57,7 @@ macro_rules! language {
                 include_str!(concat!("../../../locales/", $tag, "/graph.ftl")),
                 include_str!(concat!("../../../locales/", $tag, "/home.ftl")),
                 include_str!(concat!("../../../locales/", $tag, "/http.ftl")),
+                include_str!(concat!("../../../locales/", $tag, "/images.ftl")),
                 include_str!(concat!("../../../locales/", $tag, "/language.ftl")),
                 include_str!(concat!("../../../locales/", $tag, "/number.ftl")),
                 include_str!(concat!("../../../locales/", $tag, "/orchestration.ftl")),
@@ -111,6 +112,7 @@ mod canary {
     pub static SPANISH: Language = language!("es", "Español");
     pub static SWEDISH: Language = language!("sv", "Svenska");
     pub static THAI: Language = language!("th", "ไทย");
+    pub static TOKI_PONA: Language = language!("tok", "toki pona");
     pub static TRADITIONAL_CHINESE: Language = language!("zh-Hant", "繁體中文");
     pub static TURKISH: Language = language!("tr", "Türkçe");
     pub static UKRAINIAN: Language = language!("uk", "Українська");

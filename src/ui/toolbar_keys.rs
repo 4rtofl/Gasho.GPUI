@@ -81,14 +81,15 @@ impl Root {
     pub(super) fn focus_lost(&mut self, window: &mut Window, cx: &mut gpui::Context<Self>) {
         // What is around it takes the keys as a control in it goes, as Radix's popover does: a conversation of the list
         // while one opens again. The panel does as a folder opens from its list, whose rows go. So does what is around the
-        // buttons that ask whether to remove a chat or a Reaction, as they come and go: Tab goes on from there, as a
-        // browser's does from where a button was.
+        // buttons that ask whether to remove a chat or a Reaction, as they come and go, and where a logout is asked: Tab
+        // goes on from there, as a browser's does from where a button was.
         let history = self.open_history().filter(|history| history.stops.focused(window));
         let around = match history {
             Some(history) => Some(history.stops.get(History::LIST, cx)),
             None => (self.panel_image_of_button(window, cx))
                 .or_else(|| (self.dock.read(cx).files.stops.focused(window)).then(|| self.dock.read(cx).focus.clone()))
                 .or_else(|| self.around_actions(window, cx))
+                .or_else(|| self.accounts_page(cx).around_asked(window, cx))
                 // 「入れる」 of a plugin's detail, which its other buttons take the place of once it is added.
                 .or_else(|| {
                     let open = matches!(&self.screen, Screen::Connected(live)
@@ -113,6 +114,7 @@ impl Root {
                 || (live.shown_turns().is_some() && detail.stops.focused(window))
         }));
         if of_session
+            || self.details().any(|detail| trial::diagram_had_keys(detail, window))
             || history.is_some()
             || self.composer.read(cx).toolbar_focus.has(window)
             || self.sidebar_view.read(cx).stops.focused(window)

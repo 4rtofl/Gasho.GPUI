@@ -214,16 +214,25 @@ fn fast_on_turns_it_on_and_fast_off_turns_it_off() {
     assert_eq!(sent_after(json!({"fast": true}), &["/fast"]), off);
 }
 
-// 完了の条件 7.
+// 完了の条件 7 / 4rtofl/Gasho.GPUI#1156 (6).
 #[cfg(feature = "canary")]
 #[test]
 fn usage_opens_the_usage_details() {
+    let session = json!({
+        "context": {"used": 100_000, "size": 200_000, "percent": 50, "at": 0},
+        "limits": {
+            "at": 1,
+            "fiveHour": {"percent": 20, "resetsAt": 4_102_444_800_000_f64},
+        },
+    });
     for command in ["/usage", "/cost", "/stats"] {
         let mut app = TestAppContext::single();
-        let (root, cx) = window(&mut app, json!({}));
+        let (root, cx) = window(&mut app, session.clone());
         assert!(!drawn(&root, cx, "usage-details"));
         enter(&root, cx, command);
         assert!(drawn(&root, cx, "usage-details"), "{command}");
+        assert!(cx.debug_bounds("usage-limit-5時間の上限").is_some(), "{command}");
+        assert!(cx.debug_bounds("usage-context").is_none(), "{command}");
         assert_eq!(written(&root, cx), "", "{command}");
         assert_eq!(sent_after(json!({}), &[command]), json!({"text": "hi"}), "{command}");
     }

@@ -858,7 +858,8 @@ pub fn status_of(
             out.push((i18n::text("plugins-old-daemon").into(), Tone::Warning));
         }
     }
-    if missing {
+    // One Gasho took in is not in the catalog any more, which its note says better.
+    if missing && !ABSORBED_PLUGINS.contains(&info.id.as_str()) {
         out.push((i18n::text("plugins-not-in-catalog").into(), Tone::Warning));
     }
     if let Some(note) = note {

@@ -11,7 +11,7 @@
 //! A scroller is a [`Stateful<Div>`] that scrolls on its own ([`ScrollbarsExt::scrollbars`]), or a list that makes only
 //! the rows in view ([`gpui::list`]) and knows how tall they all are ([`list_scrollbars`]).
 
-use std::cell::RefCell;
+use std::cell::{Cell, RefCell};
 #[cfg(any(test, feature = "test-support"))]
 use std::collections::HashMap;
 use std::rc::Rc;
@@ -71,6 +71,8 @@ fn scrollbars(scroller: Stateful<Div>) -> Scrollbars {
         scroller: Some(Scroller::Div(scroller)),
         handle: None,
         beside: false,
+        row_bars: None,
+        moved: None,
         left_out: Default::default(),
         element: None,
         layout: Layout::default(),
@@ -96,6 +98,8 @@ pub fn list_scrollbars(id: impl Into<ElementId>, frame: Div, scroll: impl ListSc
         scroller: Some(Scroller::List(frame, Rc::new(scroll))),
         handle: None,
         beside: false,
+        row_bars: None,
+        moved: None,
         left_out: Default::default(),
         element: None,
         layout: Layout::default(),
@@ -166,6 +170,10 @@ pub struct Scrollbars {
     handle: Option<ScrollHandle>,
     /// [`Scrollbars::beside_content`].
     beside: bool,
+    /// [`Scrollbars::in_row`].
+    row_bars: Option<RowBars>,
+    /// [`Scrollbars::moved_by`].
+    moved: Option<Rc<Cell<f32>>>,
     /// What the track down its right leaves out at its top and at its bottom ([`Scrollbars::inside_corners`]).
     left_out: (Pixels, Pixels),
     element: Option<AnyElement>,
@@ -183,6 +191,22 @@ impl Scrollbars {
     /// and lies the same with the bar and without (`scrollbar-gutter: stable both-edges`).
     pub fn beside_content(mut self) -> Self {
         self.beside = true;
+        self
+    }
+
+    /// The scroller is in a row that is left out of the drawing out of view, but while one of its bars is held or on its
+    /// way, which `bars` tells of. Drawn again after it was not for a while, its content gives up the bar's room at once
+    /// where it overflowed when it was drawn last, as the handle given ([`Scrollbars::handle`]) has it: the scroller is as
+    /// high as it was from its first frame on.
+    pub fn in_row(mut self, bars: &RowBars) -> Self {
+        self.row_bars = Some(bars.clone());
+        self
+    }
+
+    /// What is in the scroller scrolls it down by `moved`, to leave what is seen where it is as what is over that grows:
+    /// a page being glided to is as much further down.
+    pub fn moved_by(mut self, moved: &Rc<Cell<f32>>) -> Self {
+        self.moved = Some(moved.clone());
         self
     }
 
@@ -231,6 +255,35 @@ struct State {
     grab: Option<Grab>,
     paging: Option<Paging>,
     glide: Option<Glide>,
+    /// [`Scrollbars::moved_by`].
+    moved: Option<Rc<Cell<f32>>>,
+}
+
+/// The bars drawn in the rows of what leaves out those out of view ([`Scrollbars::in_row`]).
+#[derive(Clone, Default)]
+pub struct RowBars(Rc<RefCell<Vec<RowBar>>>);
+
+struct RowBar {
+    state: Rc<RefCell<State>>,
+    /// How far down the window the middle of its scroller is.
+    at: Pixels,
+}
+
+impl RowBars {
+    /// Forgets those drawn: run as the rows are drawn again.
+    pub(crate) fn forget_drawn(&self) {
+        self.0.borrow_mut().clear();
+    }
+
+    /// How far down the window the scrollers are whose thumb or track is held, or that glide where a press sent them: not
+    /// drawn for a while, they would be let go of.
+    pub(crate) fn held_at(&self) -> Vec<Pixels> {
+        let held = |state: &State| state.grab.is_some() || state.paging.is_some() || state.glide.is_some();
+        (self.0.borrow().iter())
+            .filter(|bar| held(&bar.state.borrow()))
+            .map(|bar| bar.at)
+            .collect()
+    }
 }
 
 /// How large a scroller and its content were as the content fitted with a bar's room given up.
@@ -302,6 +355,12 @@ impl Glide {
             lasting: Duration::from_secs_f32(frames / 60.),
             put: from,
         }
+    }
+
+    fn move_by(&mut self, by: f32) {
+        self.from += by;
+        self.to += by;
+        self.put += by;
     }
 
     /// Where it is at `now`, and whether it is over.
@@ -424,11 +483,13 @@ impl Element for Scrollbars {
         window: &mut Window,
         cx: &mut App,
     ) -> (LayoutId, ()) {
-        let state = window.with_element_state(id.expect("the scroller has an id"), |state, _| {
+        let (state, first) = window.with_element_state(id.expect("the scroller has an id"), |state, _| {
+            let first = state.is_none();
             let state: Rc<RefCell<State>> = state.unwrap_or_default();
-            (state.clone(), state)
+            ((state.clone(), first), state)
         });
-        let gutter = state.borrow().gutter;
+        state.borrow_mut().moved = self.moved.take();
+        let mut gutter = state.borrow().gutter;
         let borders = |style: &StyleRefinement| Edges {
             top: style.border_widths.top.unwrap_or_default(),
             right: style.border_widths.right.unwrap_or_default(),
@@ -444,6 +505,11 @@ impl Element for Scrollbars {
                     style.overflow.y == Some(Overflow::Scroll),
                 );
                 let borders = borders(style);
+                if first && self.row_bars.is_some() {
+                    let max = handle.max_offset();
+                    gutter = point(axes.x && max.x > px(0.), axes.y && max.y > px(0.));
+                    state.borrow_mut().gutter = gutter;
+                }
                 // Taffy gives up the room on every axis that scrolls, where Chromium does on those that overflow.
                 if (gutter.x || gutter.y) && !self.beside {
                     style.scrollbar_width = Some(px(THICKNESS).into());
@@ -494,6 +560,10 @@ impl Element for Scrollbars {
         let now = cx.background_executor().now();
         {
             let mut state = state.borrow_mut();
+            let moved = state.moved.as_ref().map_or(0., |moved| moved.take());
+            if let Some(glide) = state.glide.as_mut().filter(|glide| glide.axis == Axis::Vertical) {
+                glide.move_by(moved);
+            }
             // Before the scroller lays its content out at the offset they put.
             let gliding = glide(&mut state, source, now);
             if paging(&mut state, source, now, cx) || gliding {
@@ -501,6 +571,12 @@ impl Element for Scrollbars {
             }
         }
         self.element.as_mut().expect("laid out").prepaint(window, cx);
+        if let Some(RowBars(drawn)) = &self.row_bars {
+            drawn.borrow_mut().push(RowBar {
+                state: state.clone(),
+                at: bounds.center().y,
+            });
+        }
 
         let mut state = state.borrow_mut();
         let max = source.max(bounds.size);
@@ -662,6 +738,10 @@ fn step(state: &mut State, source: &Source, axis: Axis, to: f32, now: Instant, c
         state.glide = None;
         source.scroll_to(axis, to);
     } else {
+        // It starts from where that has moved it.
+        if let Some(moved) = &state.moved {
+            moved.set(0.);
+        }
         state.glide = Some(Glide::new(axis, source.scrolled(axis), to, now));
     }
 }
@@ -814,6 +894,32 @@ pub fn out_of_panel(thumb: Bounds<Pixels>, panel: Bounds<Pixels>, radius: f32) -
         x.max(0.).hypot(y.max(0.)) + x.max(y).min(0.) - radius + end
     };
     out(thumb.top() + px(end)).max(out(thumb.bottom() - px(end)))
+}
+
+/// How far out of `panel` the one thumb of the scroller `id` is drawn ([`out_of_panel`]), at its head and dragged to its
+/// foot, which the scroller is then scrolled to.
+#[cfg(any(test, feature = "test-support"))]
+#[track_caller]
+pub fn out_at_ends(cx: &mut gpui::VisualTestContext, id: &str, panel: Bounds<Pixels>, radius: f32) -> [f32; 2] {
+    let thumb = |cx: &mut gpui::VisualTestContext| {
+        for _ in 0..2 {
+            cx.update(|window, _| window.refresh());
+            cx.run_until_parked();
+        }
+        let thumbs = thumbs_on(id).unwrap_or_else(|| panic!("{id} has no scrollbar"));
+        let [thumb] = thumbs[..] else {
+            panic!("{id} has one thumb, not {thumbs:?}")
+        };
+        thumb
+    };
+    let head = thumb(cx);
+    let to = point(head.center().x, panel.bottom() + px(1000.));
+    cx.simulate_mouse_down(head.center(), MouseButton::Left, gpui::Modifiers::none());
+    cx.simulate_mouse_move(to, Some(MouseButton::Left), gpui::Modifiers::none());
+    cx.simulate_mouse_up(to, MouseButton::Left, gpui::Modifiers::none());
+    let foot = thumb(cx);
+    assert!(foot.top() > head.top(), "{id} is dragged down");
+    [head, foot].map(|thumb| out_of_panel(thumb, panel, radius))
 }
 
 #[cfg(all(test, target_os = "linux"))]
@@ -1055,6 +1161,23 @@ mod tests {
         let glide = Glide::new(Axis::Vertical, 0., 700., start);
         assert_eq!(glide.at(start + Duration::from_millis(50)), (350., false));
         assert_eq!(glide.at(start + Duration::from_millis(100)), (700., true));
+    }
+
+    #[test]
+    fn a_page_s_glide_goes_on_from_where_what_is_shown_moved_it() {
+        let start = Instant::now();
+        let source = Source::Handle(ScrollHandle::new());
+        source.scroll_to(Axis::Vertical, 1000.);
+        let mut state = State {
+            glide: Some(Glide::new(Axis::Vertical, 1000., 300., start)),
+            ..State::default()
+        };
+        assert!(glide(&mut state, &source, start + Duration::from_millis(50)));
+        assert_eq!(source.scrolled(Axis::Vertical), 650.);
+        source.scroll_to(Axis::Vertical, 656.);
+        state.glide.as_mut().expect("it goes on").move_by(6.);
+        assert!(!glide(&mut state, &source, start + Duration::from_millis(100)));
+        assert_eq!(source.scrolled(Axis::Vertical), 306.);
     }
 
     #[test]

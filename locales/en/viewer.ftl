@@ -44,6 +44,71 @@ viewer-timed-out = Couldn’t open the file. Its contents still weren’t read a
 # The Viewer was closed meanwhile.
 viewer-given-up = Stopped reading the file.
 
+## A 3D model
+
+# Why it is not shown.
+viewer-model-broken = Couldn’t open the file, because it’s damaged.
+viewer-model-empty = Can’t show this file, because it has no 3D surfaces in it.
+viewer-model-too-fine = Can’t show this model, because it’s too detailed.
+viewer-model-too-complex = Can’t show this model, because it’s too complex.
+viewer-model-version = Can’t show glTF { $version } files. Only version 2 is supported.
+# { $name }: an extension of glTF, such as KHR_draco_mesh_compression.
+viewer-model-needs = Can’t show this file, because it uses { $name }, which isn’t supported.
+viewer-model-elsewhere = Can’t show this file, because part of its contents is in another file.
+# Under the box: how large the model is, in no unit the file tells, or in meters.
+viewer-model-size = Depth { $depth } × width { $width } × height { $height }
+viewer-model-size-meters = Depth { $depth } × width { $width } × height { $height } m
+# { $up }: the axis, y or z.
+viewer-model-size-tip = This file doesn’t say what unit its lengths are in, or which way is up. Most 3D printing software reads them as mm. The model is shown with { $up } up.
+viewer-model-size-meters-tip = Lengths are read as meters, as glTF specifies. Some software exports them in mm without converting.
+viewer-model-triangles = { $count ->
+    [one] { $count } triangle
+   *[other] { $count } triangles
+}
+viewer-model-pictures-missing = Textures that can’t be read are shown as plain colors.
+# The buttons that turn the model to be seen from the front, from above and from the right.
+viewer-model-front = Front
+viewer-model-front-tip = View from the front, and fit the whole model in view
+viewer-model-top = Top
+viewer-model-top-tip = View from above, and fit the whole model in view
+viewer-model-side = Side
+viewer-model-side-tip = View from the right, and fit the whole model in view
+# Of one of these buttons that cannot be pressed.
+viewer-model-flat-tip = The model is flat, so it can’t be seen from this side
+
+## A font: what it says of itself, and its characters shown at several sizes
+
+# { $name }: in Japanese. { $english }: in English.
+viewer-font-name = { $name } ({ $english })
+viewer-font-no-name = No name given
+viewer-font-weight = Weight
+# Of a font that can be given any weight between two. { $shown }: the one its characters are shown in.
+viewer-font-weights = { $min }–{ $max } (shown in { $shown })
+# { $style }: what the font calls it, such as Bold. { $weight }: a number, such as 700.
+viewer-font-style = { $style } ({ $weight })
+viewer-font-maker = Made by
+viewer-font-makers = { $designer }, { $manufacturer }
+viewer-font-license = License
+# Of who made it, or its license, which the font does not say.
+viewer-font-not-said = Not given
+# In the empty field of the text it is shown with.
+viewer-font-field = Type text to preview
+# { $kinds }: some of the four below, with the separator between them.
+viewer-font-absent = Not in this font: { $kinds }.
+viewer-font-separator = { ", " }
+# Of the alphabet, from A to Z.
+viewer-font-letters = Latin letters
+viewer-font-digits = digits
+viewer-font-hiragana = hiragana
+viewer-font-kanji = kanji
+viewer-font-missing = □ marks a character this font doesn’t have.
+viewer-font-colored = Characters drawn in color or as images can’t be shown correctly.
+viewer-font-broken = Couldn’t open the file. It’s damaged, or isn’t a font file.
+viewer-font-only-images = Can’t show fonts whose characters are images.
+viewer-font-too-detailed = Can’t show this font, because its characters are too detailed.
+# Of the text typed in the field.
+viewer-font-text-too-long = Can’t show text this long, because the font’s characters are detailed. Try a shorter text.
+
 ## Of an electronic book
 
 viewer-book-broken = Couldn’t open the file. It’s damaged, or isn’t an EPUB file.
@@ -87,6 +152,76 @@ viewer-json-broken = The JSON syntax is wrong on line { $line }. The file is sho
 viewer-json-broken-large = The JSON syntax is wrong on line { $line }. Only files up to 1 MB can be shown as text.
 viewer-json-too-many = This file has more than 600,000 items, so its contents aren’t shown.
 viewer-json-too-large = This file is too large, so its contents aren’t shown. JSON can be up to 10 MB.
+
+## A Mermaid drawn as a diagram, in a file or in the conversation (diagram_pane.rs, diagram_fence.rs, mermaid.rs)
+
+# What a diagram of the conversation is called, also as the file it is saved in.
+viewer-diagram-name = Mermaid diagram
+# In the file panel.
+viewer-diagram-reading = Drawing the diagram…
+viewer-diagram-scale = Zoom level
+viewer-diagram-fit = Fit
+viewer-diagram-fit-tip = Fit the whole diagram in view
+viewer-diagram-large = Enlarge
+viewer-diagram-large-tip = View over the whole window
+viewer-diagram-save = Save as image
+viewer-diagram-save-tip = Save the diagram to this device as a PNG image
+# { $file }: where it is saved.
+viewer-diagram-saved = Saved: { $file }
+viewer-diagram-not-saved = Couldn’t save the diagram: { $error }
+# Why it was not saved, after the text above.
+viewer-diagram-no-picture = Couldn’t make an image of it
+viewer-diagram-no-dialog = Couldn’t open the save dialog: { $error }
+# In place of the diagram.
+viewer-diagram-not-painted = Couldn’t draw the diagram.
+# Over its text.
+viewer-diagram-too-large = This is too large to draw as a diagram. It’s shown as text.
+viewer-diagram-too-long = Drawing the diagram took too long, so it was stopped. It’s shown as text.
+viewer-diagram-failed = Couldn’t draw the diagram. It’s shown as text.
+viewer-mermaid-no-kind = Can’t draw the diagram, because it doesn’t start with its type, such as flowchart. It’s shown as text.
+# { $kind }: as Mermaid names it, such as pie.
+viewer-mermaid-other-kind = Only flowcharts and sequence diagrams can be drawn. This diagram ({ $kind }) is shown as text.
+viewer-mermaid-not-yet = Can’t draw the diagram, because it uses syntax that isn’t supported yet. It’s shown as text.
+viewer-mermaid-broken = The Mermaid syntax is wrong. It’s shown as text.
+viewer-mermaid-broken-at = The Mermaid syntax is wrong on line { $line }. It’s shown as text.
+# In place of what is in the file.
+viewer-mermaid-too-large = This file is too large, so its contents aren’t shown. Mermaid diagrams can be up to 1 MB.
+
+## A Jupyter Notebook drawn as its cells (notebook.rs, notebook_pane.rs)
+
+# Over its text.
+viewer-notebook-not-one = This isn’t a valid Jupyter Notebook. The file is shown as text.
+viewer-notebook-not-one-large = This isn’t a valid Jupyter Notebook. Only files up to 1 MB can be shown as text.
+viewer-notebook-old = This Jupyter Notebook is in an old format (nbformat 3 or earlier), so it can’t be shown as cells. The file is shown as text.
+viewer-notebook-old-large = This Jupyter Notebook is in an old format (nbformat 3 or earlier), so it can’t be shown as cells. Only files up to 1 MB can be shown as text.
+viewer-notebook-empty = This notebook has no cells.
+# Under the last cell drawn.
+viewer-notebook-more-cells = { $count ->
+    [one] This notebook is large, so { $count } more cell isn’t shown.
+   *[other] This notebook is large, so { $count } more cells aren’t shown.
+}
+# In place of a cell, or of a result of its code.
+viewer-notebook-large-cell = This cell is too large, so it isn’t shown.
+viewer-notebook-more-results = { $count ->
+    [one] There are too many results, so { $count } more isn’t shown.
+   *[other] There are too many results, so { $count } more aren’t shown.
+}
+viewer-notebook-more-lines = { $count ->
+    [one] This is too long, so { $count } more line isn’t shown.
+   *[other] This is too long, so { $count } more lines aren’t shown.
+}
+# Over its source. The same with “-pictures”: over its source too, with the pictures in it drawn under that.
+viewer-notebook-html-cell = This cell is HTML, so it can’t be shown here.
+viewer-notebook-html-cell-pictures = This cell is HTML, so only its images are shown here.
+viewer-notebook-html-attachment = This attachment is HTML, so it can’t be shown here.
+viewer-notebook-html-attachment-pictures = This attachment is HTML, so only its images are shown here.
+viewer-notebook-html-result = This result is HTML, so it can’t be shown here.
+viewer-notebook-html-result-pictures = This result is HTML, so only its images are shown here.
+# { $type }: its MIME type, such as image/tiff.
+viewer-notebook-attachment-not-shown = This attachment ({ $type }) can’t be shown here.
+viewer-notebook-result-not-shown = This result ({ $type }) can’t be shown here.
+viewer-notebook-picture-too-large = This image is too large to show.
+viewer-notebook-picture-not-read = Couldn’t show the image.
 
 ## The buttons of an image of several frames, here, in the conversation and in the file panel
 ## (src/ui/animated_image.rs)
@@ -168,6 +303,44 @@ viewer-image-too-large = This image is too large, so it isn’t shown.
 # Why it was not saved.
 viewer-inner-save-timed-out = Saving still wasn’t done after 10 minutes, so it was stopped.
 viewer-inner-save-stopped = The process that extracts the file stopped partway.
+
+## A video
+
+# In the conversation, over its first picture. { $name }: its file's.
+viewer-video-press = { $name } (press to play)
+viewer-full-screen = Full screen
+viewer-full-screen-leave = Exit full screen
+viewer-video-broken = Can’t play this video. The file is damaged, or its format isn’t supported.
+viewer-video-no-picture = This file has no video in it.
+# { $what }: a codec's name, such as HEVC, here and below.
+viewer-video-codec = Can’t play this video. { $what } video isn’t supported.
+viewer-video-codec-in-webm = Can’t play this video. { $what } video in a webm file isn’t supported.
+# On Linux.
+viewer-video-h264-not-here = Can’t play this video. H.264 video can’t be played on this OS. Another app may be able to open it.
+viewer-video-h264-no-media-foundation = Can’t play this video. This Windows doesn’t have the feature that plays H.264 video (Media Foundation).
+# { $what }: the number of macOS's error.
+viewer-video-h264-refused = Can’t play this video. macOS can’t play its H.264 video ({ $what }).
+viewer-video-timed-out = The video still wasn’t read after 30 seconds, so reading was stopped.
+viewer-video-reader-stopped = The process that reads the video stopped partway.
+
+## A video that plays without its sound
+
+# { $why }: one of the texts of the device under 「A sound」.
+viewer-video-silent = Can’t play the sound. { $why }
+viewer-video-sound-codec = There’s no sound. { $what } audio isn’t supported.
+viewer-video-sound-unknown = There’s no sound. Audio in this format isn’t supported.
+viewer-video-sound-aac = There’s no sound. This kind of AAC audio isn’t supported.
+viewer-video-sound-aac-channels = There’s no sound. AAC audio with 3 or more channels isn’t supported.
+viewer-video-sound-not-aac = There’s no sound. Audio other than AAC isn’t supported.
+viewer-video-sound-opus = There’s no sound. This Opus audio isn’t supported.
+viewer-video-sound-opus-channels = There’s no sound. Opus audio with 3 or more channels isn’t supported.
+viewer-video-sound-vorbis = There’s no sound. This Vorbis audio isn’t supported.
+viewer-video-sound-in-webm = There’s no sound. Audio other than Opus and Vorbis isn’t supported.
+
+## A part of a video's file that could not be read from the Gasho server (src/hub.rs)
+
+viewer-part-whole = The Gasho server didn’t allow reading the file from partway.
+viewer-part-changed = The file changed while it was being read.
 
 ## The pages of a PDF, and why they are not shown
 

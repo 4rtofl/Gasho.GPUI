@@ -7,6 +7,7 @@
 
 use crate::ui::theme::{AMBER_400, Shade, is_light, overlay, rgb, shadow};
 use crate::ui::theme::{NEUTRAL_300, NEUTRAL_900, NEUTRAL_950};
+#[cfg(feature = "canary")]
 use std::borrow::Cow;
 use std::cell::{Cell, RefCell};
 use std::collections::HashSet;
@@ -17,8 +18,9 @@ use egpui::motion::{Easing, Tween as SidebarTween};
 use egpui::{Sidebar, SidebarLook, SidebarRow, SidebarSection, SidebarTrigger};
 use gasho_gpui::i18n;
 use gasho_gpui::sidebar_ui_state::{
-    FAILED, RowMark, filter_label, list_title, row_badge, row_description, row_mark, row_tip,
+    FAILED, RowMark, failed_badge_tip, filter_label, list_title, row_badge, row_description, row_mark, row_tip,
 };
+use gasho_gpui::state::SidebarFailure;
 use gasho_gpui::worktree::grouping::{Group, Grouping};
 use gasho_gpui::worktree::{RepoChoice, Row, WorktreeEntry, WorktreeStatus};
 use std::time::Duration;
@@ -1295,6 +1297,7 @@ fn count(label: impl Into<SharedString>) -> AnyElement {
 }
 
 /// [`row_badge`]'s words, on red where they are of an error.
+#[cfg(feature = "canary")]
 fn row_count(badge: Cow<'static, str>) -> AnyElement {
     if badge == i18n::text(FAILED) {
         tinted_count(badge, alpha(RED_500, 0x38), RED_200)
@@ -1303,7 +1306,28 @@ fn row_count(badge: Cow<'static, str>) -> AnyElement {
     }
 }
 
-/// [`count`] on `ground`, its words in `color`.
+fn failed_row_badge(entry: &WorktreeEntry, failures: Vec<SidebarFailure>, cx: &Context<Root>) -> AnyElement {
+    let tip = failed_badge_tip(&failures).expect("a failure badge has a session");
+    let newest = failures.into_iter().next().expect("a failure badge has a session");
+    let id = format!("worktree-failed-{}", entry.key);
+    div()
+        .id(SharedString::from(id.clone()))
+        .debug_selector(move || id)
+        .flex_none()
+        .cursor_pointer()
+        .child(tinted_count(i18n::text(FAILED), alpha(RED_500, 0x38), RED_200))
+        .tooltip(super::tooltip::text(tip))
+        .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+        .on_click(cx.listener(move |this, _, _, cx| {
+            cx.stop_propagation();
+            if !this.sidebar_view.read(cx).sort.swallows_click() {
+                this.close_drawer(cx);
+                this.open_session(&newest.machine_id, &newest.session_id, cx);
+            }
+        }))
+        .into_any_element()
+}
+
 fn tinted_count(label: impl Into<SharedString>, ground: Rgba, color: impl Tint) -> AnyElement {
     div()
         .flex_none()
@@ -1365,8 +1389,12 @@ fn status_ping(status: WorktreeStatus) -> Ping {
 /// while one of its sessions has a notification not read yet (gasho-web's `worktreeDot`). With all its sessions at rest
 /// and one an error stopped, the mark of an error: the row's badge says so also beside a bell or another that works.
 pub(super) fn worktree_dot(entry: &WorktreeEntry, unread: &Unread) -> StatusDot {
+    worktree_mark(entry, unread, unread.machines.has_sidebar_failure_in(entry))
+}
+
+pub(super) fn worktree_mark(entry: &WorktreeEntry, unread: &Unread, failed: bool) -> StatusDot {
     let not_read = (entry.sessions.iter()).any(|s| unread.has(&entry.machine_id, &s.session_id));
-    match row_mark(entry, not_read, unread.stopped_in(entry)) {
+    match row_mark(entry, not_read, failed) {
         RowMark::Bell => StatusDot::Bell,
         RowMark::Failed => StatusDot::Failed,
         RowMark::Status(status) => StatusDot::Dot {
@@ -1429,12 +1457,13 @@ fn render_row(
     cx: &Context<Root>,
 ) -> AnyElement {
     let entry = &list.entries[row.index];
+    let failures = unread.machines.sidebar_failures_in(entry);
     let style = RowStyle {
         open: list.open == Some(entry.key.as_str()),
         selected: list.selection.contains(&entry.key),
         removing: list.removals.removing(&entry.key),
-        failed: unread.stopped_in(entry),
-        dot: worktree_dot(entry, unread),
+        dot: worktree_mark(entry, unread, !failures.is_empty()),
+        failures,
         several,
         grouping: list.grouping,
         fold: (row.parent && !look.collapsed)
@@ -1486,8 +1515,7 @@ struct RowStyle {
     open: bool,
     selected: bool,
     removing: bool,
-    /// An error stopped one of its sessions.
-    failed: bool,
+    failures: Vec<SidebarFailure>,
     dot: StatusDot,
     several: bool,
     grouping: Grouping,
@@ -1500,7 +1528,7 @@ fn row_body(entry: &WorktreeEntry, row: &Row, look: Look, style: RowStyle, cx: &
     let RowStyle {
         selected,
         removing,
-        failed,
+        failures,
         dot,
         several,
         grouping,
@@ -1508,12 +1536,15 @@ fn row_body(entry: &WorktreeEntry, row: &Row, look: Look, style: RowStyle, cx: &
         ..
     } = style;
     let description = row_description(entry, grouping, several);
-    let badge = row_badge(entry, row.hidden_waiting, failed, removing);
+    let badge = row_badge(entry, row.hidden_waiting, false, removing);
+    let shows_failure = !collapsed && badge.is_none() && !failures.is_empty();
     let key = entry.key.clone();
     let (menu_key, held_key) = (key.clone(), key.clone());
     let id = SharedString::from(format!("worktree-{}", entry.key));
     // Folded, its name and its line; open, the branch of one that has a name (gasho-web's `worktreeOrigin`).
-    let tip = row_tip(entry, description.as_deref(), collapsed);
+    let mut tip = row_tip(entry, description.as_deref(), collapsed);
+    // Keep the branch tip on the label alone while the badge has its own tooltip.
+    let branch = if shows_failure { tip.take() } else { None };
     let button = item_row(look.row, id, tip.map(Into::into))
         .lit(look.lit)
         .py_1()
@@ -1546,7 +1577,13 @@ fn row_body(entry: &WorktreeEntry, row: &Row, look: Look, style: RowStyle, cx: &
                     .flex()
                     .flex_col()
                     .opacity(look.labels)
-                    .child(div().truncate().child(entry.title().to_owned()))
+                    .child(
+                        div()
+                            .id(SharedString::from(format!("worktree-label-{}", entry.key)))
+                            .truncate()
+                            .child(entry.title().to_owned())
+                            .when_some(branch, |label, branch| label.tooltip(super::tooltip::text(branch))),
+                    )
                     .when_some(description, |b, description| {
                         b.child(
                             div()
@@ -1559,7 +1596,8 @@ fn row_body(entry: &WorktreeEntry, row: &Row, look: Look, style: RowStyle, cx: &
                     }),
             )
         })
-        .when(!collapsed, |b| b.when_some(badge, |b, badge| b.child(row_count(badge))))
+        .when(shows_failure, |b| b.child(failed_row_badge(entry, failures, cx)))
+        .when(!collapsed, |b| b.when_some(badge, |b, badge| b.child(count(badge))))
         .on_click(cx.listener(move |this, event: &gpui::ClickEvent, window, cx| {
             if this.sidebar_view.read(cx).sort.swallows_click() {
                 // The release of a row dragged, which opens nothing.
@@ -1686,7 +1724,7 @@ pub(super) mod tests {
     use super::super::dialogs::{Asked, Dialog, Menu, OpenMenu, plan_names};
     use super::super::key_actions::StepWorktree;
     use super::super::key_bindings::{KeyBindings, Stage};
-    use super::super::tests::root_for_test;
+    use super::super::tests::{connect_for_test, root_for_test};
     use super::super::{NAMES_SEARCH, Screen, SidePanel};
     use super::*;
     use crate::ui::resize_edge::Pane;
@@ -3099,6 +3137,9 @@ pub(super) mod tests {
         let menu = cx.debug_bounds("repo-filter-menu").unwrap();
         assert_eq!(menu.size.height, px(240. - 16.));
         assert_eq!(inside_menu(cx), px(6.));
+        // 4rtofl/Gasho.Epic#1907.
+        let out = super::super::scrollbar::out_at_ends(cx, "repo-filter-menu", menu, crate::ui::theme::RADIUS_XL);
+        assert!(out.iter().all(|out| *out < 0.01), "{out:?}px out of {menu:?}");
     }
 
     #[test]
@@ -4157,6 +4198,107 @@ pub(super) mod tests {
         });
     }
 
+    // 4rtofl/Gasho.Epic#1082: what gasho-daemon removed without this app, while it was closed or open, leaves the list and
+    // the settings; a worktree whose folder is there stays.
+    #[test]
+    fn a_worktree_removed_outside_the_app_leaves_the_list_and_the_settings() {
+        let (url, next) = super::super::test_hub::ws_hub(&["worktree.check"]);
+        gpui_platform::headless().run(move |cx| {
+            let mut settings = paired();
+            let kept = ["/there", "/closed", "/open"]
+                .map(|path| serde_json::json!({"machine": "m1", "path": path, "label": path, "git": true}));
+            settings["sidebar"] = serde_json::json!({"kept": {"worktrees": kept}});
+            let root = cx.new(|cx| saving_root(&settings, cx).0);
+            root.update(cx, |root, cx| {
+                let path = root.path.clone().unwrap();
+                let hears = |root: &mut Root, message: serde_json::Value, cx: &mut Context<Root>| {
+                    root.ws_event(ws::Event::Message(serde_json::from_value(message).unwrap()), cx);
+                };
+                let gone = |asked: &serde_json::Value, path: &str| {
+                    serde_json::json!({
+                        "type": "command.result", "requestId": asked["requestId"], "machine": asked["machine"],
+                        "result": {"ok": true, "gone": [path]}
+                    })
+                };
+                let rows = |root: &Root| -> Vec<String> {
+                    let Screen::Connected(live) = &root.screen else {
+                        unreachable!()
+                    };
+                    live.machines.list.worktrees().iter().map(|e| e.path.clone()).collect()
+                };
+                root.restore_sidebar(saved(&path), cx);
+                connect_for_test(root, &url, cx);
+                let snapshot = serde_json::json!({"type": "snapshot", "machines": [
+                    {"id": "m1", "name": "box", "connected": true, "canCheckWorktrees": true, "sessions": []}
+                ]});
+                hears(root, snapshot, cx);
+                for (removed, left) in [("/closed", vec!["/there", "/open"]), ("/open", vec!["/there"])] {
+                    let asked = next();
+                    assert_eq!(asked["machine"], "m1");
+                    assert_eq!(asked["paths"].as_array().unwrap().len(), left.len() + 1);
+                    hears(root, gone(&asked, removed), cx);
+                    assert_eq!(rows(root), left);
+                    let kept = saved(&path).kept.worktrees;
+                    assert_eq!(kept.iter().map(|r| r.path.as_str()).collect::<Vec<_>>(), left);
+                    // The next one is removed while the app is open.
+                    hears(
+                        root,
+                        serde_json::json!({"type": "worktree.removed", "machine": "m1"}),
+                        cx,
+                    );
+                }
+                let asked = next();
+                assert_eq!(asked["paths"], serde_json::json!(["/there"]));
+                // The connection was lost before the answer came.
+                root.ws_event(ws::Event::Reconnecting { error: "lost".into() }, cx);
+                hears(root, gone(&asked, "/there"), cx);
+                assert_eq!(rows(root), ["/there"]);
+                std::fs::remove_dir_all(path.parent().unwrap()).unwrap();
+            });
+            cx.spawn(async |cx| cx.update(|cx| cx.quit())).detach();
+        });
+    }
+
+    // 4rtofl/Gasho.Epic#1082: another window of the same settings may have written since this one did.
+    #[test]
+    fn a_worktree_forgotten_is_alone_taken_off_the_settings_as_they_are_now() {
+        gpui_platform::headless().run(|cx| {
+            let row = |path: &str| serde_json::json!({"machine": "m1", "path": path, "label": path, "git": true});
+            let mut settings = paired();
+            settings["sidebar"] = serde_json::json!({"kept": {"worktrees": [row("/gone"), row("/there")]}});
+            let root = cx.new(|cx| saving_root(&settings, cx).0);
+            root.update(cx, |root, cx| {
+                let path = root.path.clone().unwrap();
+                root.restore_sidebar(saved(&path), cx);
+                settings["sidebar"] = serde_json::json!({
+                    "folded": ["m1:/there"],
+                    "kept": {"worktrees": [row("/another"), row("/gone"), row("/there")]}
+                });
+                std::fs::write(&path, serde_json::to_vec(&settings).unwrap()).unwrap();
+                // Kept here alone: writing it failed.
+                let unwritten = serde_json::from_value(row("/unwritten")).unwrap();
+                root.sidebar_view.as_mut(cx).kept.worktrees.insert(0, unwritten);
+
+                root.forget_worktrees(&[worktree::key("m1", "/gone")], cx);
+                let now = saved(&path);
+                assert_eq!(
+                    now.kept.worktrees.iter().map(|r| r.path.as_str()).collect::<Vec<_>>(),
+                    ["/another", "/there"]
+                );
+                assert_eq!(now.folded, ["m1:/there"]);
+                let kept = &root.sidebar_view.read(cx).kept.worktrees;
+                assert_eq!(
+                    kept.iter().map(|r| r.path.as_str()).collect::<Vec<_>>(),
+                    ["/unwritten", "/there"]
+                );
+                root.write_sidebar(cx).unwrap();
+                assert!(saved(&path).kept.worktrees.iter().any(|r| r.path == "/unwritten"));
+                std::fs::remove_dir_all(path.parent().unwrap()).unwrap();
+            });
+            cx.spawn(async |cx| cx.update(|cx| cx.quit())).detach();
+        });
+    }
+
     #[test]
     fn a_row_dropped_under_another_heading_is_put_there_on_gasho_hub() {
         use std::{net::TcpListener, sync::mpsc, thread, time::Duration};
@@ -4900,6 +5042,85 @@ pub(super) mod tests {
         assert_eq!(status_color(WorktreeStatus::None), NEUTRAL_DOT(), "without sessions");
     }
 
+    #[test]
+    fn the_error_badge_opens_only_the_latest_failure_and_does_not_clear_the_tab_mark() {
+        use gasho_gpui::state::{HubToClient, MachineHookEvent};
+        let mut app = gpui::TestAppContext::single();
+        let (root, cx) = heading_window(&mut app, Grouping::Flat);
+        let fail = |id: &str, at| HubToClient::Event {
+            event: MachineHookEvent {
+                machine: "m1".into(),
+                session_id: id.into(),
+                event: "StopFailure".into(),
+                at,
+                summary: Some("timeout".into()),
+                ..Default::default()
+            },
+        };
+        root.update(cx, |root, cx| {
+            let Screen::Connected(live) = &mut root.screen else {
+                unreachable!()
+            };
+            let mut another = live.machines.list[0].sessions[2].clone();
+            another.session_id = "s4".into();
+            live.machines.list[0].sessions.push(another);
+            live.machines.apply(fail("s3", 1.));
+            live.machines.apply(fail("s4", 2.));
+            root.sidebar_shows(cx);
+        });
+        let key = worktree::key("m1", "/r2");
+        root.update(cx, |root, cx| {
+            root.selected = Some(key.clone());
+            root.last_opened.insert(key.clone(), "s3".into());
+            root.selected_tab = None;
+            root.restore_selected(cx);
+            let Screen::Connected(live) = &root.screen else {
+                unreachable!()
+            };
+            assert_eq!(live.open_session().unwrap().1.session_id, "s3");
+            assert!(live.machines.seen_failures().is_empty());
+        });
+        let id = format!("worktree-failed-{key}");
+        for expected in ["s4", "s3"] {
+            let badge = laid(&root, cx, id.clone());
+            if expected == "s4" {
+                cx.simulate_mouse_move(badge.center(), None, gpui::Modifiers::none());
+                cx.run_until_parked();
+                cx.executor().advance_clock(Duration::from_millis(800));
+                assert!(!said(&root, cx).contains(&"ブランチ s3".to_owned()));
+                assert!(cx.debug_bounds("tooltip").is_some());
+            }
+            cx.simulate_click(badge.center(), gpui::Modifiers::none());
+            cx.run_until_parked();
+            root.read_with(cx, |root, _| {
+                let Screen::Connected(live) = &root.screen else {
+                    unreachable!()
+                };
+                let (machine, session) = live.open_session().unwrap();
+                assert_eq!(session.session_id, expected);
+                assert!(live.machines.stopped_by_error(machine, session));
+                assert_eq!(
+                    super::super::session_tabs::session_status_dot(machine, session, &Unread::of(&live.machines)),
+                    StatusDot::Failed
+                );
+                assert!(live.machines.sidebar_failure(machine, session).is_none());
+            });
+        }
+        root.update(cx, |root, cx| {
+            let Screen::Connected(live) = &mut root.screen else {
+                unreachable!()
+            };
+            let entry = live.machines.list.worktrees().iter().find(|w| w.key == key).unwrap();
+            assert!(!live.machines.has_sidebar_failure_in(entry));
+            live.machines.apply(fail("s3", 3.));
+            root.mark_open_session_read(cx);
+            root.sidebar_shows(cx);
+        });
+        laid(&root, cx, id);
+        let path = root.read_with(cx, |root, _| root.path.clone().unwrap());
+        std::fs::remove_dir_all(path.parent().unwrap()).unwrap();
+    }
+
     // 4rtofl/Gasho.Epic#1753: the row says 「エラー」 of one an error stopped; what was not read keeps its bell.
     #[test]
     fn a_worktree_with_a_session_an_error_stopped_says_so_and_has_no_green_dot() {
@@ -4919,7 +5140,7 @@ pub(super) mod tests {
             let entry = &machines.list.worktrees()[0];
             (
                 worktree_dot(entry, &unread),
-                row_badge(entry, false, unread.stopped_in(entry), false),
+                row_badge(entry, false, machines.has_sidebar_failure_in(entry), false),
             )
         };
         let still = StatusDot::Dot {
@@ -4954,5 +5175,14 @@ pub(super) mod tests {
             ping: Ping::Pinging,
         };
         assert_eq!(shown(&machines), (working, Some("エラー".into())));
+
+        machines.list[0].sessions[1].status = SessionStatus::Idle;
+        machines.list[0].sessions[0].launched_by = Some(gasho_gpui::state::SessionParent {
+            session_id: "s2".into(),
+            cwd: "/a".into(),
+        });
+        assert_eq!(shown(&machines), (still, None));
+        machines.list[0].sessions.pop();
+        assert_eq!(shown(&machines), (StatusDot::Failed, Some("エラー".into())));
     }
 }

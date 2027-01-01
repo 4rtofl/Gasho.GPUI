@@ -28,6 +28,52 @@ viewer-reader-stopped = Tiedostoa ei voitu avata. Sisältöä lukeva prosessi py
 viewer-timed-out = Tiedostoa ei voitu avata. Sisältöä ei saatu luettua 30 sekunnissa, joten lukeminen lopetettiin.
 viewer-given-up = Tiedoston lukeminen lopetettiin.
 
+## A 3D model
+
+viewer-model-broken = Tiedostoa ei voitu avata, koska se on vioittunut.
+viewer-model-empty = Ei voi näyttää, koska tiedostossa ei ole 3D-pintoja.
+viewer-model-too-fine = Ei voi näyttää, koska malli on liian yksityiskohtainen.
+viewer-model-too-complex = Ei voi näyttää, koska malli on liian monimutkainen.
+viewer-model-version = glTF { $version } -tiedostoja ei voi näyttää. Vain versiota 2 tuetaan.
+viewer-model-needs = Ei voi näyttää, koska tiedosto käyttää laajennusta { $name }, jota ei tueta.
+viewer-model-elsewhere = Ei voi näyttää, koska osa sisällöstä on toisessa tiedostossa.
+viewer-model-size = Syvyys { $depth } × leveys { $width } × korkeus { $height }
+viewer-model-size-meters = Syvyys { $depth } × leveys { $width } × korkeus { $height } m
+viewer-model-size-tip = Tiedosto ei kerro pituuksien yksikköä eikä sitä, mikä suunta on ylös. Useimmat 3D-tulostusohjelmat lukevat ne millimetreinä. Mallissa { $up } osoittaa ylös.
+viewer-model-size-meters-tip = Pituudet luetaan metreinä glTF:n mukaisesti. Jotkin ohjelmat vievät ne millimetreinä muuntamatta.
+viewer-model-triangles = Kolmioita: { $count }
+viewer-model-pictures-missing = Tekstuurit, joita ei voi lukea, näytetään pelkkinä väreinä.
+viewer-model-front = Edestä
+viewer-model-front-tip = Katso edestä niin, että koko malli näkyy
+viewer-model-top = Ylhäältä
+viewer-model-top-tip = Katso ylhäältä niin, että koko malli näkyy
+viewer-model-side = Sivulta
+viewer-model-side-tip = Katso oikealta niin, että koko malli näkyy
+viewer-model-flat-tip = Malli on litteä, eikä sitä näe tästä suunnasta
+
+viewer-font-name = { $name } ({ $english })
+viewer-font-no-name = Nimeä ei ilmoitettu
+viewer-font-weight = Paksuus
+viewer-font-weights = { $min }–{ $max } (näytteessä { $shown })
+viewer-font-style = { $style } ({ $weight })
+viewer-font-maker = Tekijä
+viewer-font-makers = { $designer }, { $manufacturer }
+viewer-font-license = Lisenssi
+viewer-font-not-said = Ei ilmoitettu
+viewer-font-field = Kirjoita näyteteksti
+viewer-font-absent = Fontista puuttuu: { $kinds }.
+viewer-font-separator = { ", " }
+viewer-font-letters = latinalaiset kirjaimet
+viewer-font-digits = numerot
+viewer-font-hiragana = hiragana
+viewer-font-kanji = kanji
+viewer-font-missing = □ tarkoittaa merkkiä, jota tässä fontissa ei ole.
+viewer-font-colored = Väreillä tai kuvina piirrettyjä merkkejä ei voi näyttää oikein.
+viewer-font-broken = Tiedostoa ei voitu avata. Se on vioittunut tai ei ole fonttitiedosto.
+viewer-font-only-images = Fontteja, joiden merkit ovat kuvia, ei voi näyttää.
+viewer-font-too-detailed = Fonttia ei voi näyttää, koska sen merkit ovat liian yksityiskohtaisia.
+viewer-font-text-too-long = Näin pitkää tekstiä ei voi näyttää, koska fontin merkit ovat yksityiskohtaisia. Kokeile lyhyempää tekstiä.
+
 viewer-book-broken = Tiedostoa ei voitu avata. Se on vioittunut tai ei ole EPUB-tiedosto.
 viewer-book-drm = Tätä e-kirjaa ei voi avata, koska se on suojattu DRM:llä, joka estää kopioinnin.
 viewer-book-no-chapter = Tekstiä ei voi näyttää, koska tämän luvun tiedostoa ei voi lukea.
@@ -57,6 +103,57 @@ viewer-json-broken = JSON-syntaksi on virheellinen rivillä { $line }. Tiedosto 
 viewer-json-broken-large = JSON-syntaksi on virheellinen rivillä { $line }. Tekstinä voi näyttää vain enintään 1 Mt:n tiedostot.
 viewer-json-too-many = Tiedostossa on yli 600 000 kohdetta, joten sen sisältöä ei näytetä.
 viewer-json-too-large = Tiedosto on liian suuri, joten sen sisältöä ei näytetä. JSON voi olla enintään 10 Mt.
+viewer-diagram-name = Mermaid-kaavio
+viewer-diagram-reading = Piirretään kaaviota…
+viewer-diagram-scale = Zoomaus
+viewer-diagram-fit = Sovita
+viewer-diagram-fit-tip = Palauta koko, jossa koko kaavio mahtuu näkyviin
+viewer-diagram-large = Suurenna
+viewer-diagram-large-tip = Näytä koko ikkunassa
+viewer-diagram-save = Tallenna kuvana
+viewer-diagram-save-tip = Tallenna kaavio tälle laitteelle PNG-kuvana
+viewer-diagram-saved = Tallennettu: { $file }
+viewer-diagram-not-saved = Tallennus ei onnistunut: { $error }
+viewer-diagram-no-picture = Siitä ei voitu tehdä kuvaa
+viewer-diagram-no-dialog = Tallennusikkunan avaus ei onnistunut: { $error }
+viewer-diagram-not-painted = Kaavion piirto ei onnistunut.
+viewer-diagram-too-large = Se on liian suuri piirrettäväksi kaaviona. Se näytetään tekstinä.
+viewer-diagram-too-long = Kaavion piirtäminen kesti liian kauan, joten se lopetettiin. Se näytetään tekstinä.
+viewer-diagram-failed = Kaavion piirto ei onnistunut. Se näytetään tekstinä.
+viewer-mermaid-no-kind = Kaaviota ei voi piirtää, koska sen alussa ei ole kaavion tyyppiä, kuten flowchart. Se näytetään tekstinä.
+viewer-mermaid-other-kind = Vain vuokaaviot ja sekvenssikaaviot voidaan piirtää. Tämä kaavio ({ $kind }) näytetään tekstinä.
+viewer-mermaid-not-yet = Kaaviota ei voi piirtää, koska siinä on syntaksia, jota ei vielä tueta. Se näytetään tekstinä.
+viewer-mermaid-broken = Mermaid-syntaksi on virheellinen. Se näytetään tekstinä.
+viewer-mermaid-broken-at = Mermaid-syntaksi on virheellinen rivillä { $line }. Se näytetään tekstinä.
+viewer-mermaid-too-large = Tiedosto on liian suuri, joten sen sisältöä ei näytetä. Mermaid-kaavio voi olla enintään 1 Mt.
+viewer-notebook-not-one = Tämä ei ole kelvollinen Jupyter Notebook. Tiedosto näytetään tekstinä.
+viewer-notebook-not-one-large = Tämä ei ole kelvollinen Jupyter Notebook. Tekstinä voi näyttää vain enintään 1 Mt:n tiedostot.
+viewer-notebook-old = Tämä Jupyter Notebook on vanhassa muodossa (nbformat 3 tai vanhempi), joten sitä ei voi näyttää soluina. Tiedosto näytetään tekstinä.
+viewer-notebook-old-large = Tämä Jupyter Notebook on vanhassa muodossa (nbformat 3 tai vanhempi), joten sitä ei voi näyttää soluina. Tekstinä voi näyttää vain enintään 1 Mt:n tiedostot.
+viewer-notebook-empty = Tässä muistikirjassa ei ole soluja.
+viewer-notebook-more-cells = { $count ->
+    [one] Muistikirja on suuri, joten vielä { $count } solua ei näytetä.
+   *[other] Muistikirja on suuri, joten vielä { $count } solua ei näytetä.
+}
+viewer-notebook-large-cell = Tämä solu on liian suuri, joten sitä ei näytetä.
+viewer-notebook-more-results = { $count ->
+    [one] Tuloksia on liikaa, joten vielä { $count } tulosta ei näytetä.
+   *[other] Tuloksia on liikaa, joten vielä { $count } tulosta ei näytetä.
+}
+viewer-notebook-more-lines = { $count ->
+    [one] Teksti on liian pitkä, joten vielä { $count } riviä ei näytetä.
+   *[other] Teksti on liian pitkä, joten vielä { $count } riviä ei näytetä.
+}
+viewer-notebook-html-cell = Tämä solu on HTML-muodossa, joten sitä ei voi näyttää tässä.
+viewer-notebook-html-cell-pictures = Tämä solu on HTML-muodossa, joten siitä näytetään tässä vain kuvat.
+viewer-notebook-html-attachment = Tämä liite on HTML-muodossa, joten sitä ei voi näyttää tässä.
+viewer-notebook-html-attachment-pictures = Tämä liite on HTML-muodossa, joten siitä näytetään tässä vain kuvat.
+viewer-notebook-html-result = Tämä tulos on HTML-muodossa, joten sitä ei voi näyttää tässä.
+viewer-notebook-html-result-pictures = Tämä tulos on HTML-muodossa, joten siitä näytetään tässä vain kuvat.
+viewer-notebook-attachment-not-shown = Tämä liite ({ $type }) on muodossa, jota ei voi näyttää tässä.
+viewer-notebook-result-not-shown = Tämä tulos ({ $type }) on muodossa, jota ei voi näyttää tässä.
+viewer-notebook-picture-too-large = Kuva on liian suuri näytettäväksi.
+viewer-notebook-picture-not-read = Kuvan näyttäminen ei onnistunut.
 viewer-frames-play = Toista
 viewer-frames-stop = Pysäytä
 viewer-frame-previous = Edellinen ruutu
@@ -101,6 +198,30 @@ viewer-image-broken = Kuvaa ei voitu näyttää. Se voi olla vioittunut.
 viewer-image-too-large = Kuva on liian suuri, joten sitä ei näytetä.
 viewer-inner-save-timed-out = Tallennus ei valmistunut 10 minuutissa, joten se lopetettiin.
 viewer-inner-save-stopped = Tiedostoa purkava prosessi pysähtyi kesken.
+viewer-video-press = { $name } (toista painamalla)
+viewer-full-screen = Koko näyttö
+viewer-full-screen-leave = Poistu koko näytöstä
+viewer-video-broken = Tätä videota ei voi toistaa. Tiedosto on vioittunut, tai sen muotoa ei tueta.
+viewer-video-no-picture = Tässä tiedostossa ei ole videokuvaa.
+viewer-video-codec = Tätä videota ei voi toistaa. { $what }-videota ei tueta.
+viewer-video-codec-in-webm = Tätä videota ei voi toistaa. { $what }-videota webm-tiedostossa ei tueta.
+viewer-video-h264-not-here = Tätä videota ei voi toistaa. Tässä käyttöjärjestelmässä ei voi toistaa H.264-videota. Toinen sovellus voi ehkä avata sen.
+viewer-video-h264-no-media-foundation = Tätä videota ei voi toistaa. Tästä Windowsista puuttuu ominaisuus, joka toistaa H.264-videota (Media Foundation).
+viewer-video-h264-refused = Tätä videota ei voi toistaa. macOS ei voi toistaa sen H.264-videota ({ $what }).
+viewer-video-timed-out = Videota ei saatu luettua 30 sekunnissa, joten lukeminen lopetettiin.
+viewer-video-reader-stopped = Videota lukeva prosessi pysähtyi kesken.
+viewer-video-silent = Ääntä ei voi toistaa. { $why }
+viewer-video-sound-codec = Ei ääntä. { $what }-ääntä ei tueta.
+viewer-video-sound-unknown = Ei ääntä. Tämän muotoista ääntä ei tueta.
+viewer-video-sound-aac = Ei ääntä. Tällaista AAC-ääntä ei tueta.
+viewer-video-sound-aac-channels = Ei ääntä. AAC-ääntä, jossa on vähintään 3 kanavaa, ei tueta.
+viewer-video-sound-not-aac = Ei ääntä. Muuta ääntä kuin AAC:tä ei tueta.
+viewer-video-sound-opus = Ei ääntä. Tätä Opus-ääntä ei tueta.
+viewer-video-sound-opus-channels = Ei ääntä. Opus-ääntä, jossa on vähintään 3 kanavaa, ei tueta.
+viewer-video-sound-vorbis = Ei ääntä. Tätä Vorbis-ääntä ei tueta.
+viewer-video-sound-in-webm = Ei ääntä. Muuta ääntä kuin Opusta ja Vorbista ei tueta.
+viewer-part-whole = Gasho-palvelin ei sallinut tiedoston lukemista keskeltä
+viewer-part-changed = Tiedosto muuttui lukemisen aikana
 viewer-pdf-broken = Tiedostoa ei voitu avata. Sitä ei voi lukea PDF-tiedostona, ja se voi olla vioittunut.
 viewer-pdf-locked = Ei voi avata, koska tiedosto on suojattu salasanalla.
 viewer-pdf-unknown-lock = Tätä PDF-tiedostoa ei voi avata, koska sen salaustapaa ei tueta.

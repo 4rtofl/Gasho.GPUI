@@ -15,7 +15,7 @@ use super::super::super::session_tabs::agent_mark_sized;
 use super::super::super::tab_stops::act;
 use super::super::super::theme::*;
 use super::super::super::{Root, tooltip};
-use super::list::{AGENT, state};
+use super::list::{AGENT, row_state};
 
 /// How many are listed until the others are asked for.
 const LISTED: usize = 8;
@@ -104,7 +104,7 @@ fn subtask(key: &str, n: usize, used: &Used<'_>, drawn: &Drawn<'_>, cx: &Context
     let name = used.name().to_owned();
     let state = (used.row)
         .filter(|row| row.doing != Doing::Ended(Outcome::Done))
-        .map(|row| state(row.doing, |part| format!("used-subtask-{part}-{n}")).flex_none());
+        .map(|row| row_state(row, id("state"), |part| format!("used-subtask-{part}-{n}")).flex_none());
     let line = div()
         .max_w_full()
         .flex()

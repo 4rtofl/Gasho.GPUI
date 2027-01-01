@@ -28,6 +28,52 @@ viewer-reader-stopped = تعذّر فتح الملف. توقّفت العملي�
 viewer-timed-out = تعذّر فتح الملف. لم تنتهِ قراءة محتواه خلال 30 ثانية، ولذلك أُوقفت القراءة.
 viewer-given-up = أُوقفت قراءة الملف.
 
+## A 3D model
+
+viewer-model-broken = تعذّر فتح الملف لأنه تالف.
+viewer-model-empty = لا يمكن عرضه لأن الملف لا يحتوي على أسطح ثلاثية الأبعاد.
+viewer-model-too-fine = لا يمكن عرضه لأن النموذج مفصّل أكثر من اللازم.
+viewer-model-too-complex = لا يمكن عرضه لأن النموذج معقّد أكثر من اللازم.
+viewer-model-version = لا يمكن عرض ملفات glTF { $version }. الإصدار 2 وحده مدعوم.
+viewer-model-needs = لا يمكن عرضه لأن الملف يستخدم { $name }، وهو غير مدعوم.
+viewer-model-elsewhere = لا يمكن عرضه لأن جزءًا من المحتوى موجود في ملف آخر.
+viewer-model-size = العمق { $depth } × العرض { $width } × الارتفاع { $height }
+viewer-model-size-meters = العمق { $depth } × العرض { $width } × الارتفاع { $height } م
+viewer-model-size-tip = لا يذكر هذا الملف وحدة الأطوال ولا اتجاه الأعلى. تقرؤها معظم برامج الطباعة ثلاثية الأبعاد بوحدة mm. يُعرض النموذج بحيث يتجه المحور { $up } إلى الأعلى.
+viewer-model-size-meters-tip = تُقرأ الأطوال بالمتر كما يحدد glTF. تصدّرها بعض البرامج بوحدة mm دون تحويل.
+viewer-model-triangles = المثلثات: { $count }
+viewer-model-pictures-missing = تُعرض الأنسجة التي لا يمكن قراءتها بألوان بسيطة.
+viewer-model-front = الأمام
+viewer-model-front-tip = العرض من الأمام مع إظهار النموذج كاملًا
+viewer-model-top = الأعلى
+viewer-model-top-tip = العرض من الأعلى مع إظهار النموذج كاملًا
+viewer-model-side = الجانب
+viewer-model-side-tip = العرض من اليمين مع إظهار النموذج كاملًا
+viewer-model-flat-tip = النموذج مسطّح، ولذلك لا يظهر من هذه الجهة
+
+viewer-font-name = { "\u200F" }{ $name } ({ $english })
+viewer-font-no-name = الاسم غير مذكور
+viewer-font-weight = الوزن
+viewer-font-weights = { "\u2066" }{ $min }–{ $max }{ "\u2069" } (المعروض: { $shown })
+viewer-font-style = { "\u200F" }{ $style } ({ $weight })
+viewer-font-maker = من تصميم
+viewer-font-makers = { "\u200F" }{ $designer }، { $manufacturer }
+viewer-font-license = الترخيص
+viewer-font-not-said = غير مذكور
+viewer-font-field = اكتب نصًا للمعاينة
+viewer-font-absent = غير موجود في هذا الخط: { $kinds }.
+viewer-font-separator = ،{ " " }
+viewer-font-letters = الحروف اللاتينية
+viewer-font-digits = الأرقام
+viewer-font-hiragana = الهيراغانا
+viewer-font-kanji = الكانجي
+viewer-font-missing = □ يشير إلى حرف غير موجود في هذا الخط.
+viewer-font-colored = لا يمكن عرض الحروف المرسومة بالألوان أو كصور بشكل صحيح.
+viewer-font-broken = تعذّر فتح الملف. الملف تالف، أو أنه ليس ملف خط.
+viewer-font-only-images = لا يمكن عرض الخطوط التي حروفها صور.
+viewer-font-too-detailed = لا يمكن عرض هذا الخط لأن أشكال حروفه شديدة التفصيل.
+viewer-font-text-too-long = لا يمكن عرض نص بهذا الطول لأن أشكال حروف الخط كثيرة التفاصيل. جرّب نصًا أقصر.
+
 viewer-book-broken = تعذّر فتح الملف. الملف تالف، أو أنه ليس ملف EPUB.
 viewer-book-drm = لا يمكن فتح هذا الكتاب الإلكتروني لأنه محمي بنظام DRM الذي يمنع النسخ.
 viewer-book-no-chapter = لا يمكن عرض النص، لأن ملف هذا الفصل لا يُقرأ.
@@ -57,6 +103,66 @@ viewer-json-broken = صياغة JSON خاطئة في السطر { $line }. يُ�
 viewer-json-broken-large = صياغة JSON خاطئة في السطر { $line }. لا يمكن عرض غير الملفات التي لا تتجاوز 1 ميغابايت كنص.
 viewer-json-too-many = يحتوي هذا الملف على أكثر من 600,000 عنصر، لذا لا يُعرض محتواه.
 viewer-json-too-large = هذا الملف كبير جدًا، لذا لا يُعرض محتواه. يمكن أن يصل حجم JSON إلى 10 ميغابايت.
+viewer-diagram-name = مخطط Mermaid
+viewer-diagram-reading = جارٍ رسم المخطط…
+viewer-diagram-scale = نسبة التكبير
+viewer-diagram-fit = ملاءمة
+viewer-diagram-fit-tip = العودة إلى الحجم الذي يظهر به المخطط كاملًا
+viewer-diagram-large = تكبير
+viewer-diagram-large-tip = عرض على كامل النافذة
+viewer-diagram-save = حفظ كصورة
+viewer-diagram-save-tip = حفظ المخطط على هذا الجهاز كصورة PNG
+viewer-diagram-saved = تم الحفظ: { $file }
+viewer-diagram-not-saved = تعذّر الحفظ: { $error }
+viewer-diagram-no-picture = تعذّر تحويله إلى صورة
+viewer-diagram-no-dialog = تعذّر فتح نافذة الحفظ: { $error }
+viewer-diagram-not-painted = تعذّر رسم المخطط.
+viewer-diagram-too-large = هذا المخطط كبير جدًا، لذا لا يمكن رسمه. يُعرض كنص.
+viewer-diagram-too-long = استغرق رسم المخطط وقتًا طويلًا، ولذلك أُوقف. يُعرض كنص.
+viewer-diagram-failed = تعذّر رسم المخطط. يُعرض كنص.
+viewer-mermaid-no-kind = لا يمكن رسم المخطط، لأنه لا يبدأ بنوعه، مثل flowchart. يُعرض كنص.
+viewer-mermaid-other-kind = لا يمكن رسم سوى المخططات الانسيابية ومخططات التسلسل. يُعرض هذا المخطط ({ $kind }) كنص.
+viewer-mermaid-not-yet = لا يمكن رسم المخطط، لأنه يستخدم صياغة غير مدعومة بعد. يُعرض كنص.
+viewer-mermaid-broken = صياغة Mermaid خاطئة. يُعرض كنص.
+viewer-mermaid-broken-at = صياغة Mermaid خاطئة في السطر { $line }. يُعرض كنص.
+viewer-mermaid-too-large = هذا الملف كبير جدًا، لذا لا يُعرض محتواه. يمكن أن يصل حجم مخطط Mermaid إلى 1 ميغابايت.
+viewer-notebook-not-one = هذا ليس Jupyter Notebook صالحًا. يُعرض الملف كنص.
+viewer-notebook-not-one-large = هذا ليس Jupyter Notebook صالحًا. لا يمكن عرض غير الملفات التي لا تتجاوز 1 ميغابايت كنص.
+viewer-notebook-old = هذا الـ Jupyter Notebook بتنسيق قديم (nbformat 3 أو أقدم)، ولذلك لا يمكن عرضه كخلايا. يُعرض الملف كنص.
+viewer-notebook-old-large = هذا الـ Jupyter Notebook بتنسيق قديم (nbformat 3 أو أقدم)، ولذلك لا يمكن عرضه كخلايا. لا يمكن عرض غير الملفات التي لا تتجاوز 1 ميغابايت كنص.
+viewer-notebook-empty = لا توجد خلايا في هذا الدفتر.
+viewer-notebook-more-cells = { $count ->
+    [one] هذا الدفتر كبير، ولذلك لا تُعرض خلية واحدة متبقية.
+    [two] هذا الدفتر كبير، ولذلك لا تُعرض خليتان متبقيتان.
+    [few] هذا الدفتر كبير، ولذلك لا تُعرض { $count } خلايا متبقية.
+    [many] هذا الدفتر كبير، ولذلك لا تُعرض { $count } خلية متبقية.
+   *[other] هذا الدفتر كبير، ولذلك لا تُعرض { $count } خلية متبقية.
+}
+viewer-notebook-large-cell = هذه الخلية كبيرة جدًا، ولذلك لا تُعرض.
+viewer-notebook-more-results = { $count ->
+    [one] النتائج كثيرة جدًا، ولذلك لا تُعرض نتيجة واحدة متبقية.
+    [two] النتائج كثيرة جدًا، ولذلك لا تُعرض نتيجتان متبقيتان.
+    [few] النتائج كثيرة جدًا، ولذلك لا تُعرض { $count } نتائج متبقية.
+    [many] النتائج كثيرة جدًا، ولذلك لا تُعرض { $count } نتيجة متبقية.
+   *[other] النتائج كثيرة جدًا، ولذلك لا تُعرض { $count } نتيجة متبقية.
+}
+viewer-notebook-more-lines = { $count ->
+    [one] النص طويل جدًا، ولذلك لا يُعرض سطر واحد متبقٍ.
+    [two] النص طويل جدًا، ولذلك لا يُعرض سطران متبقيان.
+    [few] النص طويل جدًا، ولذلك لا تُعرض { $count } أسطر متبقية.
+    [many] النص طويل جدًا، ولذلك لا يُعرض { $count } سطرًا متبقيًا.
+   *[other] النص طويل جدًا، ولذلك لا يُعرض { $count } سطر متبقٍ.
+}
+viewer-notebook-html-cell = محتوى هذه الخلية بتنسيق HTML، ولذلك لا يمكن عرضه هنا.
+viewer-notebook-html-cell-pictures = محتوى هذه الخلية بتنسيق HTML، ولذلك تُعرض صوره فقط هنا.
+viewer-notebook-html-attachment = محتوى هذا المرفق بتنسيق HTML، ولذلك لا يمكن عرضه هنا.
+viewer-notebook-html-attachment-pictures = محتوى هذا المرفق بتنسيق HTML، ولذلك تُعرض صوره فقط هنا.
+viewer-notebook-html-result = محتوى هذه النتيجة بتنسيق HTML، ولذلك لا يمكن عرضه هنا.
+viewer-notebook-html-result-pictures = محتوى هذه النتيجة بتنسيق HTML، ولذلك تُعرض صوره فقط هنا.
+viewer-notebook-attachment-not-shown = لا يمكن عرض محتوى هذا المرفق ({ $type }) هنا.
+viewer-notebook-result-not-shown = لا يمكن عرض محتوى هذه النتيجة ({ $type }) هنا.
+viewer-notebook-picture-too-large = هذه الصورة كبيرة جدًا، ولذلك لا يمكن عرضها.
+viewer-notebook-picture-not-read = تعذّر عرض الصورة.
 viewer-frames-play = تشغيل
 viewer-frames-stop = إيقاف
 viewer-frame-previous = الإطار السابق
@@ -119,6 +225,30 @@ viewer-image-broken = تعذّر عرض الصورة. قد تكون تالفة.
 viewer-image-too-large = الصورة كبيرة جدًا، ولذلك لا تُعرض.
 viewer-inner-save-timed-out = لم ينتهِ الحفظ خلال 10 دقائق، ولذلك أُوقف.
 viewer-inner-save-stopped = توقفت العملية التي تستخرج الملف قبل أن تنتهي.
+viewer-video-press = { $name } (اضغط للتشغيل)
+viewer-full-screen = ملء الشاشة
+viewer-full-screen-leave = الخروج من ملء الشاشة
+viewer-video-broken = لا يمكن تشغيل هذا الفيديو. الملف تالف، أو أن تنسيقه غير مدعوم.
+viewer-video-no-picture = لا يحتوي هذا الملف على فيديو.
+viewer-video-codec = لا يمكن تشغيل هذا الفيديو. فيديو { $what } غير مدعوم.
+viewer-video-codec-in-webm = لا يمكن تشغيل هذا الفيديو. فيديو { $what } داخل ملف webm غير مدعوم.
+viewer-video-h264-not-here = لا يمكن تشغيل هذا الفيديو. لا يمكن تشغيل فيديو H.264 على نظام التشغيل هذا. قد يتمكن تطبيق آخر من فتحه.
+viewer-video-h264-no-media-foundation = لا يمكن تشغيل هذا الفيديو. لا يحتوي نظام Windows هذا على الميزة التي تشغّل فيديو H.264 (Media Foundation).
+viewer-video-h264-refused = لا يمكن تشغيل هذا الفيديو. لا يستطيع macOS تشغيل فيديو H.264 هذا ({ $what }).
+viewer-video-timed-out = لم تنتهِ قراءة الفيديو خلال 30 ثانية، ولذلك أُوقفت القراءة.
+viewer-video-reader-stopped = توقفت العملية التي تقرأ الفيديو قبل أن تنتهي.
+viewer-video-silent = لا يمكن تشغيل الصوت. { $why }
+viewer-video-sound-codec = لا يوجد صوت. صوت { $what } غير مدعوم.
+viewer-video-sound-unknown = لا يوجد صوت. تنسيق الصوت هذا غير مدعوم.
+viewer-video-sound-aac = لا يوجد صوت. هذا النوع من صوت AAC غير مدعوم.
+viewer-video-sound-aac-channels = لا يوجد صوت. صوت AAC بـ 3 قنوات أو أكثر غير مدعوم.
+viewer-video-sound-not-aac = لا يوجد صوت. لا يُدعم أي صوت غير AAC.
+viewer-video-sound-opus = لا يوجد صوت. صوت Opus هذا غير مدعوم.
+viewer-video-sound-opus-channels = لا يوجد صوت. صوت Opus بـ 3 قنوات أو أكثر غير مدعوم.
+viewer-video-sound-vorbis = لا يوجد صوت. صوت Vorbis هذا غير مدعوم.
+viewer-video-sound-in-webm = لا يوجد صوت. لا يُدعم أي صوت غير Opus وVorbis.
+viewer-part-whole = لم يسمح خادم Gasho بقراءة الملف من منتصفه
+viewer-part-changed = تغيّر الملف أثناء القراءة
 viewer-pdf-broken = تعذّر فتح الملف. لا يُقرأ كملف PDF، وقد يكون تالفًا.
 viewer-pdf-locked = لا يمكن فتحه لأنه محمي بكلمة مرور.
 viewer-pdf-unknown-lock = لا يمكن فتح ملف PDF هذا لأن طريقة تشفيره غير مدعومة.

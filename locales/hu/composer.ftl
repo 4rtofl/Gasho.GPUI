@@ -32,7 +32,6 @@ composer-tools-both = Ultracode és Fast
 composer-tools-simplify = Válaszok egyszerűsítése
 composer-tools-simplify-on = Válaszok egyszerűsítése (be)
 composer-tools-goal = Cél
-composer-tools-goal-about = A következő üzenet lesz a cél
 
 ## The message box
 

@@ -143,26 +143,87 @@ fn gasho_has_none_of_the_trial_features() {
 #[cfg(not(feature = "canary"))]
 #[test]
 fn gasho_shows_a_json_as_its_text_alone() {
+    for text in ["{\"a\":[1]}", "{\"a\":"] {
+        is_its_text_alone("a.json", text, "json-tree");
+    }
+}
+
+/// Gasho: so is a Jupyter Notebook (file-viewer, 4rtofl/Gasho.GPUI#741).
+#[cfg(not(feature = "canary"))]
+#[test]
+fn gasho_shows_a_notebook_as_its_text_alone() {
+    for text in [r#"{"cells":[{"cell_type":"markdown","source":"a"}]}"#, "{\"cells\":"] {
+        is_its_text_alone("a.ipynb", text, "notebook");
+    }
+}
+
+/// The file panel shows the file at `path` as its `text`, and not as `view`, which Gasho Canary draws it as.
+#[cfg(not(feature = "canary"))]
+fn is_its_text_alone(path: &str, text: &str, view: &'static str) {
     let mut app = TestAppContext::single();
     let (root, cx) = window(&mut app);
-    for text in ["{\"a\":[1]}", "{\"a\":"] {
-        let file = json!({"path": "a.json", "size": text.len(), "mtime": 1, "text": text, "writable": true});
-        root.update(cx, |root, cx| {
-            root.open_file("a.json".into(), cx);
-            root.panel_file_received(serde_json::from_value(file).expect("a file"), cx);
-        });
+    let file = json!({"path": path, "size": text.len(), "mtime": 1, "text": text, "writable": true});
+    root.update(cx, |root, cx| {
+        root.open_file(path.into(), cx);
+        root.panel_file_received(serde_json::from_value(file).expect("a file"), cx);
+    });
+    for _ in 0..2 {
+        cx.executor().advance_clock(Duration::from_secs(1));
+        root.update(cx, |_, cx| cx.notify());
+        cx.run_until_parked();
+    }
+    assert!(drawn(cx, "panel-file-text"), "{text}");
+    for part in [
+        "panel-file-view",
+        view,
+        "file-source-0",
+        "file-only-text JSON の文法が間違っています（1 行目）。テキストで表示しています。",
+    ] {
+        assert!(!drawn(cx, part), "{text}: {part}");
+    }
+}
+
+/// Gasho: a Mermaid is its text, in the file panel as any other file's and in the conversation as any other block of
+/// code, with nothing said of it (4rtofl/Gasho.GPUI#740).
+#[cfg(not(feature = "canary"))]
+#[test]
+fn gasho_shows_a_mermaid_as_its_text_alone() {
+    const PARTS: [&str; 5] = [
+        "panel-file-view",
+        "file-source-0",
+        "diagram-stage",
+        "diagram-picture",
+        "diagram-source-0",
+    ];
+    let mut app = TestAppContext::single();
+    let (root, cx) = window(&mut app);
+    let settle = |cx: &mut VisualTestContext| {
         for _ in 0..2 {
             cx.executor().advance_clock(Duration::from_secs(1));
-            root.update(cx, |_, cx| cx.notify());
+            root.update(cx, |root, cx| {
+                root.redraw_conversation(cx);
+                cx.notify();
+            });
             cx.run_until_parked();
         }
+    };
+    for text in ["flowchart LR\n  A --> B\n", "pie\n"] {
+        let entry = json!({"uuid": "a", "role": "assistant", "blocks": [
+            {"type": "text", "text": format!("```mermaid\n{text}```")}
+        ]});
+        let file = json!({"path": "a.mmd", "size": text.len(), "mtime": 1, "text": text, "writable": true});
+        root.update(cx, |root, cx| {
+            let mut transcript = root.detail_mut().expect("the session is open").transcript_mut();
+            transcript.entries = vec![serde_json::from_value(entry).expect("an entry")];
+            transcript.revision += 1;
+            drop(transcript);
+            root.open_file("a.mmd".into(), cx);
+            root.panel_file_received(serde_json::from_value(file).expect("a file"), cx);
+        });
+        settle(cx);
         assert!(drawn(cx, "panel-file-text"), "{text}");
-        for part in [
-            "panel-file-view",
-            "json-tree",
-            "file-source-0",
-            "file-only-text JSON の文法が間違っています（1 行目）。テキストで表示しています。",
-        ] {
+        assert!(drawn(cx, "code-copy"), "{text}");
+        for part in PARTS {
             assert!(!drawn(cx, part), "{text}: {part}");
         }
     }
@@ -205,10 +266,11 @@ fn gasho_draws_with_the_theme_plugin_enabled() {
 #[cfg(not(feature = "canary"))]
 #[test]
 fn gasho_is_in_japanese_with_no_languages_to_pick_from() {
-    let saved: gasho_gpui::config::Config =
-        serde_json::from_value(json!({"server": "http://127.0.0.1:7742", "language": "en"})).expect("the settings");
+    let saved = ["en", "tok"].map(|language| -> gasho_gpui::config::Config {
+        serde_json::from_value(json!({"server": "http://127.0.0.1:7742", "language": language})).expect("the settings")
+    });
     for os in [Some("en-US"), Some("ja-JP"), None] {
-        for saved in [Some(&saved), None] {
+        for saved in saved.iter().map(Some).chain([None]) {
             assert_eq!(language_at_start(saved, os), &JAPANESE, "{os:?}");
         }
     }
@@ -217,6 +279,18 @@ fn gasho_is_in_japanese_with_no_languages_to_pick_from() {
     root.update(cx, |root, cx| root.go(Route::Settings, cx));
     cx.run_until_parked();
     assert!(drawn(cx, "chat-text-size"), "「表示」 is the first category");
+    assert!(!drawn(cx, "settings-card-language"));
+    assert!(drawn(cx, "settings-category-0"), "「表示」 is listed in Gasho");
+    assert!(
+        !drawn(cx, format!("settings-category-{}", Category::Language as usize).leak()),
+        "「言語」 is not listed in Gasho"
+    );
+    root.update(cx, |root, cx| {
+        root.change_settings(cx, |settings| settings.nav.show(Category::Language));
+        cx.notify();
+    });
+    cx.run_until_parked();
+    assert!(drawn(cx, "chat-text-size"), "falls back to 「表示」");
     assert!(!drawn(cx, "settings-card-language"));
 }
 
@@ -417,8 +491,9 @@ fn gasho_canary_has_the_trial_features() {
 }
 
 /// Gasho (4rtofl/Gasho.GPUI#661): a zip Claude sent is saved as it is pressed, one the person sent opens nothing, and
-/// the file panel only says that it does not show one, or shows the text it is, of which gasho-hub is asked nothing.
-/// (Gasho Canary's Viewer is tried in `file_viewer/tests.rs`.)
+/// the file panel only says that it does not show one, or shows the text it is, of which gasho-hub is asked nothing; nor
+/// of a video Claude sent, which is listed as the file it is (4rtofl/Gasho.GPUI#742). (Gasho Canary's Viewer is tried in
+/// `file_viewer/tests.rs` and `file_viewer/video/tests.rs`.)
 #[cfg(not(feature = "canary"))]
 #[test]
 fn gasho_opens_no_viewer_of_a_file() {
@@ -485,6 +560,22 @@ fn gasho_opens_no_viewer_of_a_file() {
     assert!(drawn(cx, "panel-content"));
     assert!(!drawn(cx, "panel-file-viewer"));
 
+    root.update(cx, |root, cx| {
+        let Screen::Connected(live) = &mut root.screen else {
+            unreachable!("the tests' window is connected")
+        };
+        let detail = live.detail.as_mut().expect("the session is open");
+        let entry = json!({"uuid": "v", "role": "assistant", "blocks": [
+            {"type": "tool_use", "id": "t2", "name": "SendUserFile",
+             "sent": {"files": [{"path": "/repo/a.webm", "kind": "video"}]}}
+        ]});
+        detail.transcript_mut().entries = vec![serde_json::from_value(entry).expect("an entry")];
+        detail.transcript_mut().revision += 1;
+        root.fetch_media(cx);
+    });
+    redraw(&root, cx);
+    assert!(drawn(cx, "sent-file-chip"));
+    assert!(!drawn(cx, "sent-video"));
     // A PDF that is all text shows it.
     root.update(cx, |root, cx| {
         root.open_file("a.pdf".into(), cx);

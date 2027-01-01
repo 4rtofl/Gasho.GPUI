@@ -28,6 +28,52 @@ viewer-reader-stopped = Kunne ikke åpne filen. Prosessen som leser innholdet, s
 viewer-timed-out = Kunne ikke åpne filen. Innholdet var ikke lest etter 30 sekunder, så lesingen ble stoppet.
 viewer-given-up = Lesingen av filen ble stoppet.
 
+## A 3D model
+
+viewer-model-broken = Kunne ikke åpne filen fordi den er skadet.
+viewer-model-empty = Kan ikke vises fordi filen ikke inneholder 3D-flater.
+viewer-model-too-fine = Kan ikke vises fordi modellen er for detaljert.
+viewer-model-too-complex = Kan ikke vises fordi modellen er for kompleks.
+viewer-model-version = Kan ikke vise glTF { $version }-filer. Bare versjon 2 støttes.
+viewer-model-needs = Kan ikke vises fordi filen bruker { $name }, som ikke støttes.
+viewer-model-elsewhere = Kan ikke vises fordi en del av innholdet ligger i en annen fil.
+viewer-model-size = Dybde { $depth } × bredde { $width } × høyde { $height }
+viewer-model-size-meters = Dybde { $depth } × bredde { $width } × høyde { $height } m
+viewer-model-size-tip = Filen oppgir verken lengdeenheten eller hva som er opp. De fleste 3D-utskriftsprogrammer leser lengdene som mm. Modellen vises med { $up } opp.
+viewer-model-size-meters-tip = Lengder leses som meter, slik glTF angir. Noen programmer eksporterer dem i mm uten å regne om.
+viewer-model-triangles = Trekanter: { $count }
+viewer-model-pictures-missing = Teksturer som ikke kan leses, vises som ensfargede flater.
+viewer-model-front = Forfra
+viewer-model-front-tip = Se forfra med hele modellen synlig
+viewer-model-top = Ovenfra
+viewer-model-top-tip = Se ovenfra med hele modellen synlig
+viewer-model-side = Fra siden
+viewer-model-side-tip = Se fra høyre med hele modellen synlig
+viewer-model-flat-tip = Modellen er flat og kan ikke ses fra denne siden
+
+viewer-font-name = { $name } ({ $english })
+viewer-font-no-name = Navn ikke oppgitt
+viewer-font-weight = Vekt
+viewer-font-weights = { $min }–{ $max } (vist med { $shown })
+viewer-font-style = { $style } ({ $weight })
+viewer-font-maker = Laget av
+viewer-font-makers = { $designer }, { $manufacturer }
+viewer-font-license = Lisens
+viewer-font-not-said = Ikke oppgitt
+viewer-font-field = Skriv inn en prøvetekst
+viewer-font-absent = Finnes ikke i denne skrifttypen: { $kinds }.
+viewer-font-separator = { ", " }
+viewer-font-letters = latinske bokstaver
+viewer-font-digits = sifre
+viewer-font-hiragana = hiragana
+viewer-font-kanji = kanji
+viewer-font-missing = □ står for et tegn som skrifttypen ikke har.
+viewer-font-colored = Tegn som er tegnet i farger eller som bilder, kan ikke vises riktig.
+viewer-font-broken = Kunne ikke åpne filen. Den er skadet eller er ikke en skrifttypefil.
+viewer-font-only-images = Kan ikke vise skrifttyper der tegnene er bilder.
+viewer-font-too-detailed = Kan ikke vise skrifttypen fordi tegnene er for detaljerte.
+viewer-font-text-too-long = Kan ikke vise så lang tekst fordi tegnene i skrifttypen er detaljerte. Prøv en kortere tekst.
+
 viewer-book-broken = Kunne ikke åpne filen. Den er skadet eller er ikke en EPUB-fil.
 viewer-book-drm = E-boken kan ikke åpnes fordi den er beskyttet med DRM, som hindrer kopiering.
 viewer-book-no-chapter = Kan ikke vise teksten fordi filen til kapittelet ikke kan leses.
@@ -57,6 +103,57 @@ viewer-json-broken = JSON-syntaksen er feil på linje { $line }. Filen vises som
 viewer-json-broken-large = JSON-syntaksen er feil på linje { $line }. Bare filer på opptil 1 MB kan vises som tekst.
 viewer-json-too-many = Filen har mer enn 600 000 elementer, så innholdet vises ikke.
 viewer-json-too-large = Filen er for stor, så innholdet vises ikke. JSON kan være opptil 10 MB.
+viewer-diagram-name = Mermaid-diagram
+viewer-diagram-reading = Tegner diagrammet …
+viewer-diagram-scale = Zoom
+viewer-diagram-fit = Tilpass
+viewer-diagram-fit-tip = Tilbake til størrelsen der hele diagrammet får plass
+viewer-diagram-large = Forstørr
+viewer-diagram-large-tip = Vis i hele vinduet
+viewer-diagram-save = Lagre som bilde
+viewer-diagram-save-tip = Lagre diagrammet på denne enheten som et PNG-bilde
+viewer-diagram-saved = Lagret: { $file }
+viewer-diagram-not-saved = Kunne ikke lagre: { $error }
+viewer-diagram-no-picture = Kunne ikke gjøre det om til et bilde
+viewer-diagram-no-dialog = Kunne ikke åpne lagringsdialogen: { $error }
+viewer-diagram-not-painted = Kunne ikke tegne diagrammet.
+viewer-diagram-too-large = Det er for stort til å tegnes som diagram. Vises som tekst.
+viewer-diagram-too-long = Det tok for lang tid å tegne diagrammet, så tegningen ble stoppet. Vises som tekst.
+viewer-diagram-failed = Kunne ikke tegne diagrammet. Vises som tekst.
+viewer-mermaid-no-kind = Diagrammet kan ikke tegnes fordi det ikke begynner med typen, for eksempel flowchart. Vises som tekst.
+viewer-mermaid-other-kind = Bare flytskjemaer og sekvensdiagrammer kan tegnes. Dette diagrammet ({ $kind }) vises som tekst.
+viewer-mermaid-not-yet = Diagrammet kan ikke tegnes fordi det bruker syntaks som ikke støttes ennå. Vises som tekst.
+viewer-mermaid-broken = Mermaid-syntaksen er feil. Vises som tekst.
+viewer-mermaid-broken-at = Mermaid-syntaksen er feil på linje { $line }. Vises som tekst.
+viewer-mermaid-too-large = Filen er for stor, så innholdet vises ikke. Et Mermaid-diagram kan være opptil 1 MB.
+viewer-notebook-not-one = Dette er ikke en gyldig Jupyter Notebook. Filen vises som tekst.
+viewer-notebook-not-one-large = Dette er ikke en gyldig Jupyter Notebook. Bare filer på opptil 1 MB kan vises som tekst.
+viewer-notebook-old = Denne Jupyter Notebook-filen er i et gammelt format (nbformat 3 eller eldre), så den kan ikke vises som celler. Filen vises som tekst.
+viewer-notebook-old-large = Denne Jupyter Notebook-filen er i et gammelt format (nbformat 3 eller eldre), så den kan ikke vises som celler. Bare filer på opptil 1 MB kan vises som tekst.
+viewer-notebook-empty = Denne notatboken har ingen celler.
+viewer-notebook-more-cells = { $count ->
+    [one] Notatboken er stor, så { $count } celle til vises ikke.
+   *[other] Notatboken er stor, så { $count } celler til vises ikke.
+}
+viewer-notebook-large-cell = Denne cellen er for stor, så den vises ikke.
+viewer-notebook-more-results = { $count ->
+    [one] Det er for mange resultater, så { $count } resultat til vises ikke.
+   *[other] Det er for mange resultater, så { $count } resultater til vises ikke.
+}
+viewer-notebook-more-lines = { $count ->
+    [one] Teksten er for lang, så { $count } linje til vises ikke.
+   *[other] Teksten er for lang, så { $count } linjer til vises ikke.
+}
+viewer-notebook-html-cell = Denne cellen er HTML og kan ikke vises her.
+viewer-notebook-html-cell-pictures = Denne cellen er HTML, så bare bildene vises her.
+viewer-notebook-html-attachment = Dette vedlegget er HTML og kan ikke vises her.
+viewer-notebook-html-attachment-pictures = Dette vedlegget er HTML, så bare bildene vises her.
+viewer-notebook-html-result = Dette resultatet er HTML og kan ikke vises her.
+viewer-notebook-html-result-pictures = Dette resultatet er HTML, så bare bildene vises her.
+viewer-notebook-attachment-not-shown = Dette vedlegget ({ $type }) kan ikke vises her.
+viewer-notebook-result-not-shown = Dette resultatet ({ $type }) kan ikke vises her.
+viewer-notebook-picture-too-large = Bildet er for stort til å vises.
+viewer-notebook-picture-not-read = Kunne ikke vise bildet.
 viewer-frames-play = Spill av
 viewer-frames-stop = Stopp
 viewer-frame-previous = Forrige bilde
@@ -101,6 +198,30 @@ viewer-image-broken = Kunne ikke vise bildet. Det kan være skadet.
 viewer-image-too-large = Bildet er for stort, så det vises ikke.
 viewer-inner-save-timed-out = Lagringen var ikke ferdig etter 10 minutter, så den ble stoppet.
 viewer-inner-save-stopped = Prosessen som pakker ut filen, stoppet underveis.
+viewer-video-press = { $name } (trykk for å spille av)
+viewer-full-screen = Fullskjerm
+viewer-full-screen-leave = Avslutt fullskjerm
+viewer-video-broken = Denne videoen kan ikke spilles av. Filen er skadet, eller formatet støttes ikke.
+viewer-video-no-picture = Det er ingen video i denne filen.
+viewer-video-codec = Denne videoen kan ikke spilles av. { $what }-video støttes ikke.
+viewer-video-codec-in-webm = Denne videoen kan ikke spilles av. { $what }-video i en webm-fil støttes ikke.
+viewer-video-h264-not-here = Denne videoen kan ikke spilles av. H.264-video kan ikke spilles av på dette operativsystemet. En annen app kan kanskje åpne den.
+viewer-video-h264-no-media-foundation = Denne videoen kan ikke spilles av. Denne Windows-versjonen mangler funksjonen som spiller av H.264-video (Media Foundation).
+viewer-video-h264-refused = Denne videoen kan ikke spilles av. macOS kan ikke spille av H.264-videoen i filen ({ $what }).
+viewer-video-timed-out = Videoen var ikke lest etter 30 sekunder, så lesingen ble stoppet.
+viewer-video-reader-stopped = Prosessen som leser videoen, stoppet underveis.
+viewer-video-silent = Kan ikke spille av lyden. { $why }
+viewer-video-sound-codec = Ingen lyd. { $what }-lyd støttes ikke.
+viewer-video-sound-unknown = Ingen lyd. Lyd i dette formatet støttes ikke.
+viewer-video-sound-aac = Ingen lyd. Denne typen AAC-lyd støttes ikke.
+viewer-video-sound-aac-channels = Ingen lyd. AAC-lyd med 3 eller flere kanaler støttes ikke.
+viewer-video-sound-not-aac = Ingen lyd. Annen lyd enn AAC støttes ikke.
+viewer-video-sound-opus = Ingen lyd. Denne Opus-lyden støttes ikke.
+viewer-video-sound-opus-channels = Ingen lyd. Opus-lyd med 3 eller flere kanaler støttes ikke.
+viewer-video-sound-vorbis = Ingen lyd. Denne Vorbis-lyden støttes ikke.
+viewer-video-sound-in-webm = Ingen lyd. Annen lyd enn Opus og Vorbis støttes ikke.
+viewer-part-whole = Gasho-serveren tillot ikke at filen ble lest fra midten
+viewer-part-changed = Filen ble endret under lesingen
 viewer-pdf-broken = Kunne ikke åpne filen. Den kan ikke leses som PDF og kan være skadet.
 viewer-pdf-locked = Kan ikke åpnes fordi filen er beskyttet med passord.
 viewer-pdf-unknown-lock = Denne PDF-en kan ikke åpnes fordi krypteringen ikke støttes.

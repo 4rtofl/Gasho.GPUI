@@ -5,7 +5,10 @@
 //! What opens in the view of a plugin's settings where that is: in the plugin's detail, over the screen
 //! (4rtofl/Gasho.GPUI#851 (5) and (6)).
 
+use gpui::{Context, IntoElement, Render, Window, div, prelude::*, rgb};
+
 use super::super::super::dialogs::Dialog;
+use super::super::super::parts::Shell;
 use super::super::opening_tests::{dialog, go_around, goes_down, in_dialog, keys, popover, popovers, shortcut};
 use super::super::part_tests::{event, text};
 use super::super::typing_tests::{button, of, row, wait};
@@ -161,4 +164,56 @@ fn the_keys_press_the_settings_and_not_the_page_behind(app: &mut TestAppContext)
     go_around(&root, &behind, cx);
     keys(&root, "a", cx);
     assert_eq!(next_of(&sent, "plugin.view.event")["event"]["action"], "a-behind");
+}
+
+/// The window's view, painted after `quads` quads.
+struct After {
+    quads: usize,
+    shell: Entity<Shell>,
+}
+
+impl Render for After {
+    fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+        let quads = (0..self.quads).map(|_| div().absolute().size_1().bg(rgb(0xff0000)));
+        div().size_full().children(quads).child(self.shell.clone())
+    }
+}
+
+/// 4rtofl/Gasho.GPUI#1181: something under the detail changes, and then the detail is drawn again and the view in it is
+/// not: gpui draws that from its cache, from where it is in the last frame. It took it from where it was as it was last
+/// drawn itself, another part of the scene by then, and one that ended within a line of text left the scene's layers
+/// unbalanced, which gpui's debug build ends the app for.
+#[gpui::test]
+fn the_view_goes_on_from_the_last_frame_as_the_detail_alone_is_drawn_again(app: &mut TestAppContext) {
+    let (root, cx, sent) = with(app, json!([kanban()]));
+    go(&root, Route::Plugins, cx);
+    let tree = of(&[
+        text("a", "一つめ"),
+        button("b", json!({})),
+        text("c", "二つめ"),
+        button("d", json!({})),
+        row(&[0, 1, 2, 3]),
+    ]);
+    let view = in_detail(&root, &sent, tree, cx);
+    let after = cx.update(|window, cx| {
+        let shell = (window.root::<Shell>().flatten()).expect("the window draws the app's view");
+        window.replace_root(cx, |_, _| After { quads: 0, shell })
+    });
+    // The dialog has come in.
+    wait(&root, 1000, cx);
+    // Each number of quads puts the ends of what the view painted elsewhere in the scene.
+    for quads in 1..=16 {
+        after.update(cx, |after, _| after.quads = 0);
+        view.update(cx, |_, cx| cx.notify());
+        cx.run_until_parked();
+        let before = drawn::times(view.entity_id());
+
+        after.update(cx, |after, cx| {
+            after.quads = quads;
+            cx.notify();
+        });
+        cx.run_until_parked();
+        redraw(&root, cx);
+        assert_eq!(drawn::times(view.entity_id()), before, "from the cache: {quads}");
+    }
 }

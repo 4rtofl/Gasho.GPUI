@@ -32,7 +32,6 @@ composer-tools-both = Ultracode 和 Fast
 composer-tools-simplify = 简化回复
 composer-tools-simplify-on = 简化回复（开）
 composer-tools-goal = 目标
-composer-tools-goal-about = 将下一条消息设为目标
 
 ## The message box
 

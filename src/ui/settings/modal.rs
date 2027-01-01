@@ -199,7 +199,9 @@ impl Root {
             return false;
         }
         self.close_model_picker(window, cx);
-        round_until(back, window, cx, |window, cx| self.settings_focused(window, cx));
+        round_until(back, window, cx, |window, cx| {
+            self.settings_focused(window, cx) || super::super::trial::plugin_notice_focused(self, window, cx)
+        });
         let stops = &self.settings_page(cx).stops;
         let field = || stops.holding(&window.focused(cx)?, window);
         if let Some(stop) = stops.focused_stop(window).or_else(field) {
@@ -216,7 +218,13 @@ pub(in crate::ui) fn render(root: &Root, page: &Page, cx: &Context<Root>) -> Opt
     if !root.settings_modal_open() {
         return None;
     }
-    let rows = nav::categories(page.live, page.size, page.notify, page.ctrl_enter_send);
+    let rows = nav::categories(
+        page.live,
+        page.size,
+        page.notify,
+        page.ctrl_enter_send,
+        Some(language::summary(page.language)),
+    );
     let shown = page.settings.nav.shown(&rows, page.narrow);
     let column = || div().flex().flex_col().min_h_0();
     let held = if page.narrow {
@@ -452,7 +460,7 @@ fn categories(page: &Page, rows: &[Row], at: Option<Category>, cx: &Context<Root
                                                 .pb_1()
                                                 .tw_text_xs()
                                                 .text_color(MUTED_FG())
-                                                .child(title)
+                                                .child(i18n::text(title))
                                         }))
                                         .children(
                                             rows.into_iter().map(|row| category(row, at == Some(row.id), page, cx)),
@@ -468,11 +476,37 @@ fn categories(page: &Page, rows: &[Row], at: Option<Category>, cx: &Context<Root
 fn category(row: &Row, on: bool, page: &Page, cx: &Context<Root>) -> AnyElement {
     let (id, name, selector) = (row.id, row.name.clone(), row.name.clone());
     let color = if on { FOREGROUND() } else { MUTED_FG() };
+    let two_lines = id == Category::Language && !row.value.is_empty();
+    let label = if two_lines {
+        let value_selector = row.value.clone();
+        div().flex_1().min_w_0().child(div().truncate().child(name)).child(
+            div()
+                .debug_selector(move || format!("settings-category-value:{value_selector}"))
+                .truncate()
+                .text_size(px(11.))
+                .line_height(px(16.))
+                .font_weight(FontWeight::NORMAL)
+                .text_color(MUTED_FG())
+                .child(row.value.clone()),
+        )
+    } else {
+        div().flex_1().min_w_0().truncate().child(name)
+    };
     pressable(
         div()
             .id(("settings-category", id as usize))
             .debug_selector(move || format!("settings-category:{selector}"))
-            .h(px(if page.narrow { 44. } else { 36. }))
+            .when_else(
+                two_lines,
+                |b| {
+                    if page.narrow {
+                        b.min_h(px(52.)).py(px(6.))
+                    } else {
+                        b.min_h(px(44.)).py_1()
+                    }
+                },
+                |b| b.h(px(if page.narrow { 44. } else { 36. })),
+            )
             .flex()
             .items_center()
             .gap(px(10.))
@@ -482,7 +516,7 @@ fn category(row: &Row, on: bool, page: &Page, cx: &Context<Root>) -> AnyElement 
             .when(on, |b| b.bg(SURFACE_RAISED()).font_weight(FontWeight::MEDIUM))
             .hover_now(|b| if on { b } else { b.bg(SURFACE_HOVER()) })
             .child(icon(row.icon, 16., color))
-            .child(div().flex_1().min_w_0().truncate().child(name))
+            .child(label)
             .when(page.narrow, |b| b.child(icon("chevron-right", 16., MUTED_FG()))),
         &page.settings.stops.get(nav::category_stop(id), cx),
         BUTTON_KEYS,
