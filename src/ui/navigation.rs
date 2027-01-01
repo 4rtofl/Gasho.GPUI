@@ -590,6 +590,8 @@ impl Root {
         cx: &'a App,
     ) -> settings::Page<'a> {
         settings::Page {
+            #[cfg(feature = "canary")]
+            root: self,
             live,
             size: self.chat_text_size,
             notify: &self.notify,

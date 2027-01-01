@@ -155,13 +155,11 @@ fn tiles(root: &Root, live: &Live, items: &items::Items) -> Vec<Tile> {
             pick: Pick::More,
         });
     }
-    tiles.push(Tile::fixed(
-        "settings",
-        "sidebar-settings",
-        "settings",
-        Route::Settings,
-        live,
-    ));
+    tiles.push(Tile {
+        // 「更新」, where 端末 is in the settings.
+        mark: super::super::trial::settings_badge(live).map(|_| Mark::dot("sidebar-mark-update")),
+        ..Tile::fixed("settings", "sidebar-settings", "settings", Route::Settings, live)
+    });
     if root.sidebar.narrow {
         let login = accounts::needs_login(&live.machines.list, accounts::unified());
         tiles.push(Tile {
@@ -624,6 +622,13 @@ mod tests {
         live.machines.server = Some(serde_json::from_value(json!({ "sidebarItems": items })).unwrap());
     }
 
+    /// The pages there are at first. In Gasho Canary 端末 is in the settings, which have its mark.
+    const PAGES: &[&str] = if super::super::super::trial::DEVICES_IN_SETTINGS {
+        &["home", "plugins", "automations", "settings"]
+    } else {
+        &["home", "devices", "plugins", "automations", "settings"]
+    };
+
     // 完了の条件 1: a `gpui.json` that says nothing of how the items show, as every one written before.
     #[test]
     fn the_items_are_rows_with_their_names_until_tiles_are_picked() {
@@ -632,8 +637,8 @@ mod tests {
             root.restore_sidebar(serde_json::from_value(json!({})).unwrap(), cx);
         });
         assert!(!drawn(cx, "sidebar-tiles"));
-        let (home, devices) = (at(cx, "nav-home"), at(cx, "nav-devices"));
-        assert!(devices.top() > home.bottom(), "one under the other");
+        let (home, plugins) = (at(cx, "nav-home"), at(cx, "nav-plugins"));
+        assert!(plugins.top() > home.bottom(), "one under the other");
         // The keys do not come to a row.
         cx.simulate_keystrokes("tab");
         settle(&root, cx);
@@ -642,15 +647,14 @@ mod tests {
 
     // 完了の条件 4: ホーム・端末・プラグイン・自動処理・設定, in the narrowest sidebar and the widest.
     #[test]
-    fn five_tiles_are_in_one_row_in_the_narrowest_sidebar_and_the_widest() {
+    fn the_tiles_gasho_has_are_in_one_row_in_the_narrowest_sidebar_and_the_widest() {
         for width in [200., 360.] {
             let mut app = TestAppContext::single();
             let (_, cx) = home(&mut app, |root, cx| {
                 root.sidebar_view.as_mut(cx).item_tiles = true;
                 root.sidebar.width = width;
             });
-            let tiles =
-                ["home", "devices", "plugins", "automations", "settings"].map(|page| at(cx, &format!("nav-{page}")));
+            let tiles: Vec<_> = PAGES.iter().map(|page| at(cx, &format!("nav-{page}"))).collect();
             for pair in tiles.windows(2) {
                 assert_eq!(pair[0].top(), pair[1].top(), "in one row at {width}");
                 let gap = f32::from(pair[1].left() - pair[0].right());
@@ -658,14 +662,14 @@ mod tests {
             }
             assert!(tiles.iter().all(|tile| tile.size.height == px(36.)));
             assert_eq!(tiles[0].left(), px(8.));
-            let right = f32::from(tiles[4].right());
+            let right = f32::from(tiles.last().unwrap().right());
             assert!((right - (width - 9.)).abs() < 0.5, "they fill it at {width}: {right}");
         }
     }
 
     // 完了の条件 5: with three more than Gasho has.
     #[test]
-    fn eight_tiles_are_in_two_rows_and_each_opens_its_page() {
+    fn tiles_past_one_row_are_in_two_and_each_opens_its_page() {
         let added = |page: &'static str| Route::Worktree {
             machine: "m1".into(),
             path: format!("/{page}"),
@@ -680,6 +684,9 @@ mod tests {
             ("three", added("three")),
             ("settings", Route::Settings),
         ];
+        let pages: Vec<_> = (pages.into_iter())
+            .filter(|(page, _)| *page != "devices" || PAGES.contains(page))
+            .collect();
         ADDED.with(|tiles| {
             *tiles.borrow_mut() = ["one", "two", "three"]
                 .map(|page| Tile {
@@ -697,7 +704,9 @@ mod tests {
             root.sidebar_view.as_mut(cx).item_tiles = true;
             root.sidebar.width = 248.;
         });
-        let tops = pages.clone().map(|(page, _)| at(cx, &format!("nav-{page}")).top());
+        let tops: Vec<_> = (pages.iter())
+            .map(|(page, _)| at(cx, &format!("nav-{page}")).top())
+            .collect();
         assert!(tops[..6].iter().all(|top| *top == tops[0]), "{tops:?}");
         assert!(tops[6..].iter().all(|top| *top == tops[0] + px(40.)), "{tops:?}");
         for (page, opens) in pages {
@@ -727,35 +736,34 @@ mod tests {
     fn a_tile_s_name_shows_under_it_by_the_pointer_and_by_the_keys() {
         let mut app = TestAppContext::single();
         let (root, cx) = home(&mut app, |root, cx| root.sidebar_view.as_mut(cx).item_tiles = true);
-        let tile = at(cx, "nav-devices");
-        assert!(!drawn(cx, "tile-name-devices"));
+        let tile = at(cx, "nav-plugins");
+        assert!(!drawn(cx, "tile-name-plugins"));
         cx.simulate_mouse_move(tile.center(), None, Modifiers::none());
         settle(&root, cx);
-        let name = at(cx, "tile-name-devices");
+        let name = at(cx, "tile-name-plugins");
         assert_eq!((name.left(), name.top()), (tile.left(), tile.bottom() + px(6.)));
         cx.simulate_mouse_move(point(px(900.), px(600.)), None, Modifiers::none());
         settle(&root, cx);
-        assert!(!drawn(cx, "tile-name-devices"), "the pointer left it");
+        assert!(!drawn(cx, "tile-name-plugins"), "the pointer left it");
 
         let mut tab = |keys: &str, on: Option<&str>| {
             cx.simulate_keystrokes(keys);
             settle(&root, cx);
             assert_eq!(focused(&root, cx).as_deref(), on, "{keys}");
-            for page in ["home", "devices", "plugins", "automations", "settings"] {
+            for &page in PAGES {
                 let named = cx.debug_bounds(format!("tile-name-{page}").leak()).is_some();
                 assert_eq!(named, on == Some(page), "{page} after {keys}");
             }
         };
-        for page in ["home", "devices", "plugins", "automations", "settings"] {
+        for &page in PAGES {
             tab("tab", Some(page));
         }
         tab("tab", None);
         tab("shift-tab", Some("settings"));
         tab("shift-tab", Some("automations"));
         tab("shift-tab", Some("plugins"));
-        tab("shift-tab", Some("devices"));
-        tab("enter", Some("devices"));
-        assert_eq!(root.read_with(cx, |root, _| route(root)), Route::Devices);
+        tab("enter", Some("plugins"));
+        assert_eq!(root.read_with(cx, |root, _| route(root)), Route::Plugins);
     }
 
     // As with a control of the screen: once the screen changes but by a tile, its first field takes the keys.
@@ -795,6 +803,12 @@ mod tests {
             just_chat(live(root), json!({"order": [], "hidden": []}));
         });
         // Those drawn, from the left.
+        let there = |ids: &[&'static str]| -> Vec<&'static str> {
+            let devices = PAGES.contains(&"devices");
+            (ids.iter().copied())
+                .filter(|id| devices || *id != "nav-devices")
+                .collect()
+        };
         let shown = |cx: &mut VisualTestContext| {
             let ids = [
                 "nav-home",
@@ -813,14 +827,14 @@ mod tests {
         };
         assert_eq!(
             shown(cx),
-            [
+            there(&[
                 "nav-home",
                 "nav-chat",
                 "nav-devices",
                 "nav-plugins",
                 "nav-automations",
                 "nav-settings"
-            ]
+            ])
         );
         root.update(cx, |root, _| {
             just_chat(
@@ -831,14 +845,14 @@ mod tests {
         settle(&root, cx);
         assert_eq!(
             shown(cx),
-            [
+            there(&[
                 "nav-devices",
                 "nav-plugins",
                 "nav-automations",
                 "nav-home",
                 "sidebar-more",
                 "nav-settings"
-            ]
+            ])
         );
         assert!(drawn(cx, "tile-lit-home") && !drawn(cx, "tile-lit-more"));
 
@@ -883,8 +897,17 @@ mod tests {
                     .collect::<Vec<_>>()
             })
         };
-        assert_eq!(named(cx), ["端末、更新があります", "プラグイン、知らせが 1 件あります"]);
-        let (tile, dot) = (at(cx, "nav-devices"), at(cx, "tile-dot-devices"));
+        let updates = if PAGES.contains(&"devices") {
+            assert_eq!(named(cx), ["端末、更新があります", "プラグイン、知らせが 1 件あります"]);
+            "devices"
+        } else {
+            assert_eq!(named(cx), ["プラグイン、知らせが 1 件あります", "設定、更新があります"]);
+            "settings"
+        };
+        let (tile, dot) = (
+            at(cx, &format!("nav-{updates}")),
+            at(cx, &format!("tile-dot-{updates}")),
+        );
         assert_eq!((dot.top(), dot.right()), (tile.top() - px(4.), tile.right() + px(4.)));
         let (tile, count) = (at(cx, "nav-plugins"), at(cx, "tile-count-plugins"));
         assert_eq!(
@@ -900,18 +923,10 @@ mod tests {
         assert_eq!(at(cx, "nav-accounts").top(), at(cx, "nav-home").top());
         assert!(drawn(cx, "tile-dot-accounts"));
         // The keys go round the tiles alone while the drawer is over the screen.
-        for page in [
-            "home",
-            "devices",
-            "plugins",
-            "automations",
-            "settings",
-            "accounts",
-            "home",
-        ] {
+        for page in PAGES.iter().chain(&["accounts", "home"]) {
             cx.simulate_keystrokes("tab");
             settle(&root, cx);
-            assert_eq!(focused(&root, cx).as_deref(), Some(page));
+            assert_eq!(focused(&root, cx).as_deref(), Some(*page));
         }
     }
 }

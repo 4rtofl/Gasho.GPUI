@@ -344,7 +344,7 @@ fn software(
     let sent = root.update(cx, |root, cx| connect_to(root, KINDS.to_vec(), cx));
     let setup = root.update(cx, |root, cx| {
         let of = cx.weak_entity();
-        let setup = cx.new(|cx| Setup::new(of, temp_dir("setup-software").join("gpui.json"), cx));
+        let setup = cx.new(|cx| Setup::new(of, temp_dir("setup-software").join("gpui.json"), None, cx));
         setup.update(cx, |setup, _| {
             let mut install = Install::new(
                 (1, place("build", "Ubuntu 24.04")),
@@ -528,4 +528,48 @@ fn the_app_keeps_a_registration_the_relay_knows_alone(app: &mut TestAppContext) 
     setup.read_with(cx, |setup, _| assert_eq!(app_is(setup), Some(install::State::Done)));
     assert!(saved(&dir).device.is_some());
     end(&root, cx, dir);
+}
+
+// 設定 › 端末 (4rtofl/Gasho.Epic#2165): where this app added a machine it says how it is connected to, and starts its
+// gasho-daemon again; of any other it says neither.
+#[gpui::test]
+fn a_machine_this_app_added_shows_its_host_and_is_started_again(app: &mut TestAppContext) {
+    app.update(|cx| set_motion_reduced(cx, true));
+    let (root, cx) = window_for_test(app, |cx| root_for_test("m1", "s1", cx));
+    cx.simulate_resize(size(px(1200.), px(1200.)));
+    let machine = |id: &str| json!({"id": id, "name": id, "connected": false, "sessions": []});
+    let _sent = root.update(cx, |root, cx| connect_to(root, KINDS.to_vec(), cx));
+    tell(
+        &root,
+        json!({"type": "snapshot", "machines": [machine("m1"), machine("m2")]}),
+        cx,
+    );
+    root.update(cx, |root, cx| {
+        root.go(crate::ui::Route::Settings, cx);
+        root.show_machines(cx);
+        let over = setup_over(root).expect("the settings have one").clone();
+        over.update(cx, |setup, _| {
+            let id = setup.machines.joined(place("build", ""), "Ubuntu 24.04".into(), false);
+            setup.machines.registered(id, "m1");
+        });
+    });
+    let redraw = |cx: &mut VisualTestContext| {
+        root.update(cx, |root, cx| {
+            App::notify(cx, root.settings.entity_id());
+            cx.notify();
+        });
+        cx.run_until_parked();
+    };
+    redraw(cx);
+    press("machine-row-m1", cx);
+    redraw(cx);
+    assert!(is_drawn("machine-host", cx) && is_drawn("machine-restart", cx));
+    press("machine-edit", cx);
+    assert!(is_drawn("setup-add", cx), "the setup's own dialog, over the settings");
+    root.update(cx, |root, cx| {
+        assert!(setup_over_asks(root, cx), "which has the keys");
+        root.open_machine(Some(gasho_gpui::trial::machines::Part::Daemon("m2".into())), cx);
+    });
+    redraw(cx);
+    assert!(!is_drawn("machine-host", cx) && !is_drawn("machine-restart", cx));
 }

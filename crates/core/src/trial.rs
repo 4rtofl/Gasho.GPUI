@@ -10,6 +10,8 @@
 #[cfg(feature = "canary")]
 mod canary;
 #[cfg(feature = "canary")]
+pub mod machines;
+#[cfg(feature = "canary")]
 pub mod orchestration;
 #[cfg(not(feature = "canary"))]
 mod stable;

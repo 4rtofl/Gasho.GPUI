@@ -496,7 +496,7 @@ impl.Bind(ref.component("self_update")) {
 ael.Component("server_setup") {
     title = "サーバーセットアップ"
     statement = "SSH でマシンにつなぎ、gasho-hub と gasho-daemon を入れて登録し、エージェントなどの導入の進み具合を持つ。"
-    description = "Gasho Canary だけが持つ（4rtofl/Gasho.Epic#2166）。この機械の ssh を動かし、ssh が聞くことは crates/core/src/server_setup/askpass.rs が自分のアプリで受ける。つないだマシンは、アプリの設定の隣のファイルにだけ残す。画面は ui（src/ui/trial/server_setup/）が持つ。wasm32 と Android では組まない。"
+    description = "Gasho Canary だけが持つ（4rtofl/Gasho.Epic#2166）。この機械の ssh を動かし、ssh が聞くことは crates/core/src/server_setup/askpass.rs が自分のアプリで受ける。つないだマシンは、アプリの設定の隣のファイルにだけ残す。画面は ui（src/ui/trial/server_setup/）が持つ。設定の「端末」も、マシンを足すとき、足したマシンの gasho-daemon を起動し直すとき、ソフトを入れるときに使う（4rtofl/Gasho.Epic#2165）。wasm32 と Android では、ソフトの導入だけに使う。"
     parent = ref.component("core")
     uses = [
         ael.Use(ref.component("texts")) {purpose = "できなかったわけを、画面の文で返す。"}

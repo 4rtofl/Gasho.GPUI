@@ -29,26 +29,8 @@ together-summary-can-close = אפשר לעדכן: { $names }
 
 ## The dialog that asks before the updates start
 
-together-ask-all-to = { $count ->
-    [one] לעדכן פריט אחד לגרסה { $version }?
-    [two] לעדכן 2 פריטים לגרסה { $version }?
-   *[other] לעדכן { $count } פריטים לגרסה { $version }?
-}
-# Where they do not all go to one version.
-together-ask-all = { $count ->
-    [one] לעדכן פריט אחד?
-    [two] לעדכן 2 פריטים?
-   *[other] לעדכן { $count } פריטים?
-}
-together-ask-together = כולם מתעדכנים בו-זמנית. לא ניתן להשתמש ב-Gasho עד שהעדכון יסתיים (דקה או שתיים). הסשנים ממשיכים לפעול.
-together-ask-back = מה שלא יעלה כראוי יחזור אוטומטית לגרסה הקודמת שלו.
-# Only when this app is one of them.
-together-ask-app-last = האפליקציה הזאת תיפתח מחדש בסוף. אם יש טקסט שעדיין לא נשלח, תופיע קודם שאלה.
 # The last line of the dialog of one card's update.
 together-ask-lock = לא ניתן להשתמש ב-Gasho עד שהעדכון יסתיים.
-together-ask-senju = לעדכן את gasho-senju ב-"{ $name }" לגרסה { $version }?
-together-ask-senju-does = מתקין את גרסה { $version }, עובר אליה ומפעיל מחדש את gasho-senju. אם זה לא יצליח, דבר לא ישתנה.
-together-ask-senju-meanwhile = במהלך ההפעלה מחדש (כמה שניות), הסשנים לא יכולים לשלוט ב-Senju הזה.
 # Under a working server in the list, where something waits on it.
 together-ask-inputs = { $count ->
     [one] הנחיה אחת ממתינה לשליחה. המעבר יתבצע אחרי שהיא תישלח. אם היא עדיין תמתין אחרי 5 דקות, העדכון של שרת העבודה הזה יבוטל.
@@ -60,21 +42,10 @@ together-ask-requests = { $count ->
     [two] 2 בקשות הרשאה ממתינות. אחרי ההפעלה מחדש לא ניתן יהיה לענות עליהן מ-Gasho, ולכן יש לענות עליהן במסוף או באפליקציה הרשמית.
    *[other] { $count } בקשות הרשאה ממתינות. אחרי ההפעלה מחדש לא ניתן יהיה לענות עליהן מ-Gasho, ולכן יש לענות עליהן במסוף או באפליקציה הרשמית.
 }
-# The tooltip of the versions in the list, which open the changes.
-together-ask-changes = הצגת השינויים ב-GitHub
 together-ask-run = עדכון
 
 ## The panel over the whole window while the updates run
 
-together-lock-title = { $count ->
-    [one] מעדכן פריט אחד
-    [two] מעדכן 2 פריטים
-   *[other] מעדכן { $count } פריטים
-}
-# Of one card's update. { $name }: what is updated, which ends in Latin letters…
-together-lock-title-one = מעדכן את { $name }
-# …or does not.
-together-lock-title-one-close = מעדכן את { $name }
 together-lock-sub = לא ניתן להשתמש ב-Gasho עד שהעדכון יסתיים. הסשנים ממשיכים לפעול.
 together-lock-leaving = פותח מחדש בגרסה { $version }…
 together-lock-failed = חלק מהעדכונים לגרסה { $version } נכשלו

@@ -595,11 +595,11 @@ mod tests {
                 link.ws = Some((client, cx.spawn(async |_, _| {})));
                 let next = || -> Value { sent_rx.recv_timeout(Duration::from_secs(5)).unwrap() };
 
-                // 端末 up to the top: the board, which this app does not show, stays first.
-                root.move_sidebar_item("devices", 0, cx);
+                // プラグイン up to the top: the board, which this app does not show, stays first.
+                root.move_sidebar_item("plugins", 0, cx);
                 let wire = next();
                 assert_eq!(wire["type"], "sidebarItems.set");
-                let order = json!(["plugin:kanban:board", "devices", "home", CHAT, "plugins", "automations"]);
+                let order = json!(["plugin:kanban:board", "plugins", "home", CHAT, "automations"]);
                 assert_eq!(
                     (&wire["order"], &wire["hidden"]),
                     (&order, &json!(["plugin:kanban:board"]))
@@ -722,7 +722,7 @@ mod tests {
         let list = cx.debug_bounds("sidebar-items").expect("the card's items");
         let fixed = cx.debug_bounds("sidebar-items-fixed").expect("the rows that stay last");
         assert!(list.bottom() < fixed.top());
-        let rows: Vec<_> = ["home", CHAT, "devices", "plugins", "automations"]
+        let rows: Vec<_> = ["home", CHAT, "plugins", "automations"]
             .iter()
             .map(|id| {
                 cx.debug_bounds(format!("sidebar-item-{id}").leak())
@@ -746,7 +746,7 @@ mod tests {
         redraw(cx);
         assert!(cx.debug_bounds("sidebar-items-reset").is_some(), "Chat hidden");
         root.update(cx, |root, _| {
-            set_up(live(root), json!({"order": ["devices", "home"], "hidden": []}));
+            set_up(live(root), json!({"order": ["plugins", "home"], "hidden": []}));
         });
         redraw(cx);
         assert!(cx.debug_bounds("sidebar-items-reset").is_some(), "moved");
@@ -839,7 +839,7 @@ mod tests {
             let root = cx.new(|cx| root_for_test("m1", "s1", cx));
             root.update(cx, |root, cx| {
                 set_up_with(live(root), json!({}));
-                let first = ["home", "chat", "devices", "plugins", "automations"];
+                let first = ["home", "chat", "plugins", "automations"];
                 assert_eq!(shown(root, cx), SidebarItems::default(), "none sent: the first order");
                 assert_eq!(sidebar_pages(root), first);
                 let device = root.connection.connected_for_test().device.clone();
@@ -860,20 +860,17 @@ mod tests {
                 link.ws = Some((client, cx.spawn(async |_, _| {})));
                 let next = || -> Value { sent_rx.recv_timeout(Duration::from_secs(5)).unwrap() };
 
-                // 端末 up to the top.
-                root.move_sidebar_item("devices", 0, cx);
+                // プラグイン up to the top.
+                root.move_sidebar_item("plugins", 0, cx);
                 let wire = next();
                 assert_eq!(wire["type"], "sidebarItems.set");
-                let order = json!(["devices", "home", CHAT, "plugins", "automations"]);
+                let order = json!(["plugins", "home", CHAT, "automations"]);
                 assert_eq!((&wire["order"], &wire["hidden"]), (&order, &json!([])));
                 assert_eq!(json!(shown(root, cx).order), order, "shown so at once");
                 // gasho-hub sends what it keeps now: the sidebar shows it.
                 live(root).machines.server =
                     Some(serde_json::from_value(json!({ "sidebarItems": { "order": order, "hidden": [] } })).unwrap());
-                assert_eq!(
-                    sidebar_pages(root),
-                    ["devices", "home", "chat", "plugins", "automations"]
-                );
+                assert_eq!(sidebar_pages(root), ["plugins", "home", "chat", "automations"]);
 
                 // Put back: gasho-hub sends none again, and the card stays.
                 root.reset_sidebar_items(cx);

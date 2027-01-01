@@ -361,7 +361,7 @@ async function see(page: Page, seen: boolean): Promise<void> {
 const NOTIFY_SWITCH: [number, number] = [width - 34, 74];
 
 /** What is tapped to open the settings from the home: the sidebar and 「設定」. */
-const TO_SETTINGS = [[28, 24], [62, 234]];
+const TO_SETTINGS = [[28, 24], [62, 198]];
 /** 「表示」 in the settings' list. */
 const DISPLAY = [width / 2, 114];
 /** 「通知」 in the settings' list (below 「表示」 and 「言語」). */

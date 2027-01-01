@@ -21,32 +21,15 @@ together-summary-can-close = Sedia dikemas kini: { $names }
 
 ## The dialog that asks before the updates start
 
-together-ask-all-to = Kemas kini { $count } item kepada { $version }?
-# Where they do not all go to one version.
-together-ask-all = Kemas kini { $count } item?
-together-ask-together = Semuanya dikemas kini serentak. Gasho tidak boleh digunakan sehingga selesai (1–2 minit). Sesi terus berjalan.
-together-ask-back = Mana-mana yang tidak dapat dimulakan dengan betul dikembalikan kepada versi sebelumnya secara automatik.
-# Only when this app is one of them.
-together-ask-app-last = Aplikasi ini dibuka semula paling akhir. Jika ada teks yang belum dihantar, anda akan ditanya terlebih dahulu.
 # The last line of the dialog of one card's update.
 together-ask-lock = Gasho tidak boleh digunakan sehingga selesai.
-together-ask-senju = Kemas kini gasho-senju pada “{ $name }” kepada { $version }?
-together-ask-senju-does = Memasang { $version }, bertukar kepadanya, kemudian memulakan semula gasho-senju. Jika tidak berjaya, tiada apa-apa yang diubah.
-together-ask-senju-meanwhile = Semasa dimulakan semula (beberapa saat), sesi tidak boleh mengawal Senju ini.
 # Under a working server in the list, where something waits on it.
 together-ask-inputs = { $count } gesaan menunggu untuk dihantar. Pertukaran versi dibuat setelah semuanya dihantar. Jika masih ada yang menunggu selepas 5 minit, kemas kini pelayan kerja ini dibatalkan.
 together-ask-requests = { $count } permintaan kebenaran sedang menunggu. Selepas dimulakan semula, anda tidak boleh menjawabnya daripada Gasho, jadi jawab dalam terminal atau aplikasi rasmi.
-# The tooltip of the versions in the list, which open the changes.
-together-ask-changes = Lihat perubahan di GitHub
 together-ask-run = Kemas kini
 
 ## The panel over the whole window while the updates run
 
-together-lock-title = Mengemas kini { $count } item
-# Of one card's update. { $name }: what is updated, which ends in Latin letters…
-together-lock-title-one = Mengemas kini { $name }
-# …or does not.
-together-lock-title-one-close = Mengemas kini { $name }
 together-lock-sub = Gasho tidak boleh digunakan sehingga selesai. Sesi terus berjalan.
 together-lock-leaving = Membuka semula dengan versi { $version }…
 together-lock-failed = Ada yang tidak dapat dikemas kini kepada { $version }

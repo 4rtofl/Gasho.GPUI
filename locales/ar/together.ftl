@@ -33,30 +33,8 @@ together-summary-can-close = جاهز للتحديث: { $names }
 
 ## The dialog that asks before the updates start
 
-together-ask-all-to = { $count ->
-    [one] هل تريد تحديث عنصر واحد إلى { $version }؟
-    [two] هل تريد تحديث عنصرين إلى { $version }؟
-    [few] هل تريد تحديث { $count } عناصر إلى { $version }؟
-    [many] هل تريد تحديث { $count } عنصرًا إلى { $version }؟
-   *[other] هل تريد تحديث { $count } عنصر إلى { $version }؟
-}
-# Where they do not all go to one version.
-together-ask-all = { $count ->
-    [one] هل تريد تحديث عنصر واحد؟
-    [two] هل تريد تحديث عنصرين؟
-    [few] هل تريد تحديث { $count } عناصر؟
-    [many] هل تريد تحديث { $count } عنصرًا؟
-   *[other] هل تريد تحديث { $count } عنصر؟
-}
-together-ask-together = تُحدَّث كلها في الوقت نفسه. لا يمكنك استخدام Gasho حتى ينتهي التحديث (دقيقة أو دقيقتان). وتستمر الجلسات في العمل.
-together-ask-back = ما لا يبدأ كما ينبغي يعود إلى إصداره السابق تلقائيًا.
-# Only when this app is one of them.
-together-ask-app-last = يُعاد فتح هذا التطبيق في النهاية. إن كان لديك نص لم يُرسل، تُسأل أولًا.
 # The last line of the dialog of one card's update.
 together-ask-lock = لا يمكنك استخدام Gasho حتى ينتهي التحديث.
-together-ask-senju = هل تريد تحديث gasho-senju على «{ $name }» إلى { $version }؟
-together-ask-senju-does = يُثبَّت { $version } ثم يتم التبديل إليه ويُعاد تشغيل gasho-senju. إن لم ينجح ذلك، فلن يتغيّر شيء.
-together-ask-senju-meanwhile = أثناء إعادة التشغيل (بضع ثوانٍ)، لا تستطيع الجلسات التحكم في Senju هذا.
 # Under a working server in the list, where something waits on it.
 together-ask-inputs = { $count ->
     [one] هناك توجيه واحد بانتظار الإرسال. يتم التبديل بعد إرساله. إن بقي في الانتظار بعد 5 دقائق، يُلغى تحديث خادم العمل هذا.
@@ -72,23 +50,10 @@ together-ask-requests = { $count ->
     [many] هناك { $count } طلب إذن بانتظارك. بعد إعادة التشغيل لن تمكن الإجابة عنها من Gasho، فأجب عنها في الطرفية أو في التطبيق الرسمي.
    *[other] هناك { $count } طلب إذن بانتظارك. بعد إعادة التشغيل لن تمكن الإجابة عنها من Gasho، فأجب عنها في الطرفية أو في التطبيق الرسمي.
 }
-# The tooltip of the versions in the list, which open the changes.
-together-ask-changes = عرض التغييرات على GitHub
 together-ask-run = تحديث
 
 ## The panel over the whole window while the updates run
 
-together-lock-title = { $count ->
-    [one] جارٍ تحديث عنصر واحد
-    [two] جارٍ تحديث عنصرين
-    [few] جارٍ تحديث { $count } عناصر
-    [many] جارٍ تحديث { $count } عنصرًا
-   *[other] جارٍ تحديث { $count } عنصر
-}
-# Of one card's update. { $name }: what is updated, which ends in Latin letters…
-together-lock-title-one = جارٍ تحديث { $name }
-# …or does not.
-together-lock-title-one-close = جارٍ تحديث { $name }
 together-lock-sub = لا يمكنك استخدام Gasho حتى ينتهي التحديث. وتستمر الجلسات في العمل.
 together-lock-leaving = جارٍ إعادة الفتح بالإصدار { $version }…
 together-lock-failed = تعذّر تحديث بعضها إلى { $version }

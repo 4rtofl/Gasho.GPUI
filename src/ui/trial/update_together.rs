@@ -15,6 +15,7 @@ use gasho_gpui::bulk_update::{self, UpdateTarget};
 use gasho_gpui::devices_cards::{CardNote, Mark, Summary, Tone};
 use gasho_gpui::i18n;
 use gasho_gpui::state::{ClientToHub, CommandResult, SenjuInfo, not_connected};
+use gasho_gpui::trial::machines::{self, Line};
 use gasho_gpui::trial::update_together::{self as together, AppStand, End, Kind, Run, Stand, Target};
 use gpui::{
     AnyElement, Context, Div, Entity, FocusHandle, FontWeight, Hsla, InteractiveElement, KeyDownEvent, MouseButton,
@@ -22,19 +23,19 @@ use gpui::{
 };
 use web_time::Instant;
 
-use super::super::anim::HoverColorsExt;
 use super::super::devices::cards::CardItem;
-use super::super::devices::{UpdateAsk, listed, note, row};
+use super::super::devices::{UpdateAsk, listed, row};
 use super::super::dialogs::{Dialog, MenuAction, pressable_button, primary, secondary};
 use super::super::icons::icon;
 use super::super::parts::UPDATE_LOCK_PRIORITY;
 use super::super::screens;
 use super::super::theme::{
-    AMBER_400, BACKGROUND, EMERALD_400, FOREGROUND, MONO, MUTED_FG, RADIUS_2XL, RADIUS_XL, RED_400, SURFACE, TwText,
-    border, rgb, spinning,
+    AMBER_400, BACKGROUND, EMERALD_400, FOREGROUND, MUTED_FG, RADIUS_2XL, RADIUS_XL, RED_400, SURFACE, TwText, border,
+    rgb, spinning,
 };
 use super::super::touch::ScrollsDown as _;
-use super::super::{Link, Live, Root, Screen, ScrollFocus, tooltip};
+use super::super::{Link, Live, Root, Screen, ScrollFocus};
+use super::server_setup::{logo, system_mark};
 
 /// How often a run is looked at while no message of the Gasho server comes.
 const TICK: Duration = Duration::from_millis(250);
@@ -67,6 +68,8 @@ pub(in crate::ui) struct Together {
 
 struct Active {
     run: Run,
+    /// What the panel shows: a line to each machine, and one to this app.
+    lines: Vec<Line>,
     phase: Phase,
     /// Has the keys while no button of the panel has them.
     focus: FocusHandle,
@@ -142,26 +145,25 @@ fn all_targets(live: &Live, together: &Together) -> Vec<Target> {
     targets
 }
 
-/// What the dialog asks of `target` alone: a Senju's update is asked here; the others' as before.
-fn single_ask(target: Target) -> UpdateAsk {
-    let one = |machine: Option<String>, target: Target| {
-        UpdateAsk::One(UpdateTarget {
-            machine,
-            name: target.name,
-            version: target.to,
-            back: false,
-        })
-    };
-    match target.kind.clone() {
-        Kind::Hub => one(None, target),
-        Kind::Daemon(id) => one(Some(id), target),
-        #[cfg(not(any(target_family = "wasm", target_os = "android")))]
-        Kind::App => UpdateAsk::App(target.to),
-        // In a page and on Android, this app is not updated by itself, and so is not among them.
-        #[cfg(any(target_family = "wasm", target_os = "android"))]
-        Kind::App => UpdateAsk::Together(TogetherAsk { targets: vec![target] }),
-        Kind::Senju(_) => UpdateAsk::Together(TogetherAsk { targets: vec![target] }),
+/// All that 「すべて更新」 updates now.
+pub(in crate::ui) fn together_targets(root: &Root) -> Vec<Target> {
+    match &root.screen {
+        Screen::Connected(live) => all_targets(live, &root.together),
+        _ => vec![],
     }
+}
+
+/// What the dialog asks of this app alone, to `version`.
+#[cfg_attr(any(target_family = "wasm", target_os = "android"), allow(dead_code))]
+pub(in crate::ui) fn app_update_ask(version: String) -> UpdateAsk {
+    UpdateAsk::Together(TogetherAsk {
+        targets: vec![Target {
+            kind: Kind::App,
+            name: together::APP_NAME.into(),
+            from: Some(env!("CARGO_PKG_VERSION").into()),
+            to: version,
+        }],
+    })
 }
 
 /// 「すべて更新」 asks of all that can be updated at once. Whether it was asked here.
@@ -172,13 +174,10 @@ pub(in crate::ui) fn ask_update_together(root: &mut Root, window: &Window, cx: &
     if root.together.active.is_some() {
         return true;
     }
-    let mut targets = all_targets(live, &root.together);
-    let ask = match targets.len() {
-        0 => return true,
-        1 => single_ask(targets.remove(0)),
-        _ => UpdateAsk::Together(TogetherAsk { targets }),
-    };
-    root.confirm_device_action(ask, window, cx);
+    let targets = all_targets(live, &root.together);
+    if !targets.is_empty() {
+        root.confirm_device_action(UpdateAsk::Together(TogetherAsk { targets }), window, cx);
+    }
     true
 }
 
@@ -203,7 +202,7 @@ pub(in crate::ui) fn update_ask(root: &Root, target: UpdateTarget) -> UpdateAsk 
         _ => None,
     };
     match senju {
-        Some(senju) => single_ask(senju),
+        Some(senju) => UpdateAsk::Together(TogetherAsk { targets: vec![senju] }),
         None => UpdateAsk::One(target),
     }
 }
@@ -263,6 +262,7 @@ fn start(root: &mut Root, targets: Vec<Target>, cx: &mut Context<Root>) {
         return;
     };
     live.drop_dialog(cx);
+    let lines = lines_of(live, &targets);
     let run = Run::new(targets, &live.machines, Instant::now());
     root.menu = None;
     root.drop_palette(cx);
@@ -282,6 +282,7 @@ fn start(root: &mut Root, targets: Vec<Target>, cx: &mut Context<Root>) {
     together.failures.clear();
     together.active = Some(Active {
         run,
+        lines,
         phase: Phase::Running,
         focus: cx.focus_handle(),
         dismiss: ScrollFocus::stop(cx),
@@ -541,47 +542,42 @@ pub(in crate::ui) fn update_lock_line(back: bool) -> Option<String> {
     (!back).then(|| i18n::text("together-ask-lock").into_owned())
 }
 
-/// What the dialog asks before several are updated at once, or a Senju alone, and its button.
-pub(in crate::ui) fn together_text(ask: &TogetherAsk) -> (String, SharedString) {
-    let count = ask.targets.len();
+/// What of the machines and of this app `targets` update, a line each.
+fn lines_of(live: &Live, targets: &[Target]) -> Vec<Line> {
+    machines::lines(targets, &machines::rows(&live.machines, &[], true))
+}
+
+/// What the dialog asks before machines are updated, and its button.
+pub(in crate::ui) fn together_text(live: &Live, ask: &TogetherAsk) -> (String, SharedString) {
     let to = together::highest_to(&ask.targets);
-    let title = match ask.targets.as_slice() {
-        [target] => i18n::text_with(
-            "together-ask-senju",
-            [
-                ("name", target.name.as_str().into()),
-                ("version", target.to.as_str().into()),
-            ],
-        ),
-        targets if targets.iter().all(|target| target.to == to) => {
-            i18n::text_with("together-ask-all-to", [("count", count.into()), ("version", to.into())])
+    let lines = lines_of(live, &ask.targets);
+    let title = match lines.as_slice() {
+        [Line { name, os: Some(_), .. }] => {
+            // With no space after a name that does not end in Latin letters.
+            let id = if together::follows_closely(name) {
+                "machines-update-one-close"
+            } else {
+                "machines-update-one"
+            };
+            i18n::text_with(id, [("name", name.as_str().into()), ("version", to.into())])
         }
-        _ => i18n::text_with("together-ask-all", [("count", count.into())]),
+        _ => i18n::text_with("machines-update-to", [("version", to.into())]),
     };
     (title, i18n::text("together-ask-run").into_owned().into())
 }
 
-/// What the dialog says under its title.
-pub(in crate::ui) fn together_body(live: &Live, ask: &TogetherAsk, cx: &Context<Root>) -> Div {
-    let lines = |lines: Vec<String>| {
-        div()
-            .flex()
-            .flex_col()
-            .gap(px(6.))
-            .children(lines.into_iter().enumerate().map(|(i, line)| {
-                div()
-                    .debug_selector(move || format!("update-together-line-{i}"))
-                    .child(line)
-            }))
-    };
-    if let [target] = ask.targets.as_slice() {
-        let to = target.to.as_str();
-        return lines(vec![
-            i18n::text_with("together-ask-senju-does", [("version", to.into())]),
-            i18n::text("together-ask-senju-meanwhile").into_owned(),
-            i18n::text("together-ask-lock").into_owned(),
-        ]);
+/// The mark of a line: of the machine's system, or this app's logo.
+fn line_mark(line: &Line) -> AnyElement {
+    match &line.os {
+        Some(os) => system_mark(os.name(), 18.),
+        None => logo(18.).into_any_element(),
     }
+}
+
+/// What the dialog says under its title: the machines, with what of them is updated, and what it is like meanwhile.
+pub(in crate::ui) fn together_body(live: &Live, ask: &TogetherAsk, _: &Context<Root>) -> Div {
+    let lines = lines_of(live, &ask.targets);
+    let app = lines.iter().any(|line| line.os.is_none());
     let list = div()
         .flex()
         .flex_col()
@@ -589,105 +585,80 @@ pub(in crate::ui) fn together_body(live: &Live, ask: &TogetherAsk, cx: &Context<
         .border_1()
         .border_color(border())
         .bg(BACKGROUND())
-        .children(ask.targets.iter().enumerate().map(|(i, target)| {
-            let versions = note(versions(target))
-                .id(("update-all-versions", i))
-                .debug_selector(move || format!("update-all-versions-{i}"))
-                .flex_none()
-                .font_family(MONO);
-            let versions = match changes_url(target) {
-                Some(url) => versions
-                    .cursor_pointer()
-                    .tooltip(tooltip::text(i18n::text("together-ask-changes").into_owned()))
-                    .hover_now(|s| s.underline().text_color(FOREGROUND()))
-                    .on_click(cx.listener(move |_, _, _, cx| cx.open_url(&url)))
-                    .into_any_element(),
-                None => versions.into_any_element(),
+        .children(lines.iter().enumerate().map(|(i, line)| {
+            // What waits on its gasho-daemon.
+            let (inputs, requests) = (line.kinds.iter())
+                .find_map(|kind| match kind {
+                    Kind::Daemon(id) => live.machines.list.iter().find(|m| m.id == *id),
+                    _ => None,
+                })
+                .map(bulk_update::pending_work)
+                .unwrap_or_default();
+            let waits = |count: usize, part: &str, id: &str| {
+                let selector = format!("update-all-{part}-{i}");
+                (count > 0).then(|| {
+                    div()
+                        .debug_selector(move || selector)
+                        .tw_text_xs()
+                        .child(i18n::text_with(id, [("count", count.into())]))
+                })
             };
-            // What waits on a working server.
-            let (inputs, requests) = match &target.kind {
-                Kind::Daemon(id) => (live.machines.list.iter().find(|m| m.id == *id))
-                    .map(bulk_update::pending_work)
-                    .unwrap_or_default(),
-                _ => (0, 0),
-            };
-            let inputs = (inputs > 0).then(|| {
-                div()
-                    .debug_selector(move || format!("update-all-inputs-{i}"))
-                    .child(i18n::text_with("together-ask-inputs", [("count", inputs.into())]))
-            });
-            let requests = (requests > 0).then(|| {
-                div()
-                    .debug_selector(move || format!("update-all-requests-{i}"))
-                    .child(i18n::text_with("together-ask-requests", [("count", requests.into())]))
-            });
             div()
                 .flex()
                 .flex_col()
                 .gap_1()
-                .px(px(14.))
-                .py(px(10.))
+                .min_h(px(48.))
+                .justify_center()
+                .px(px(16.))
+                .py(px(8.))
                 .when(i > 0, |b| b.border_t_1().border_color(border()))
                 .child(
                     row()
                         .min_w_0()
-                        .gap(px(10.))
+                        .gap(px(12.))
+                        .child(div().flex_none().child(line_mark(line)))
                         .child(
                             div()
-                                .debug_selector(move || format!("update-all-icon-{i}"))
-                                .flex_none()
-                                .child(icon(glyph(&target.kind), 16., MUTED_FG())),
-                        )
-                        .child(
-                            div()
-                                .debug_selector(move || format!("update-all-name-{i}"))
                                 .flex_1()
                                 .min_w_0()
-                                .truncate()
-                                .text_color(FOREGROUND())
-                                .child(target.name.clone()),
-                        )
-                        .child(versions),
+                                .flex()
+                                .flex_wrap()
+                                .items_baseline()
+                                .gap_x(px(10.))
+                                .child(
+                                    div()
+                                        .debug_selector(move || format!("update-all-name-{i}"))
+                                        .min_w_0()
+                                        .truncate()
+                                        .text_size(px(14.))
+                                        .font_weight(FontWeight::MEDIUM)
+                                        .text_color(FOREGROUND())
+                                        .child(line.name.clone()),
+                                )
+                                .child(
+                                    div()
+                                        .debug_selector(move || format!("update-all-parts-{i}"))
+                                        .text_size(px(13.))
+                                        .child(line.parts()),
+                                ),
+                        ),
                 )
-                .children([inputs, requests].into_iter().flatten().map(|waits| waits.tw_text_xs()))
+                .children(waits(inputs as usize, "inputs", "together-ask-inputs"))
+                .children(waits(requests, "requests", "together-ask-requests"))
         }));
-    let mut says = vec![
-        i18n::text("together-ask-together").into_owned(),
-        i18n::text("together-ask-back").into_owned(),
-    ];
-    if ask.targets.iter().any(|target| target.kind == Kind::App) {
-        says.push(i18n::text("together-ask-app-last").into_owned());
-    }
-    listed().child(list).child(lines(says))
-}
-
-/// The versions a target goes from and to: 「1.133.1 → 1.134.0」.
-fn versions(target: &Target) -> String {
-    match &target.from {
-        Some(from) => format!("{from} → {}", target.to),
-        None => target.to.clone(),
-    }
-}
-
-/// Where the changes of a target's update are told, on GitHub.
-fn changes_url(target: &Target) -> Option<String> {
-    let from = target.from.as_deref()?;
-    match &target.kind {
-        Kind::Hub => Some(bulk_update::changes_url(true, from, &target.to)),
-        Kind::Daemon(_) => Some(bulk_update::changes_url(false, from, &target.to)),
-        Kind::App => Some(bulk_update::app_changes_url(from, &target.to)),
-        Kind::Senju(_) => None,
-    }
-}
-
-/// The icon of what a target is.
-fn glyph(kind: &Kind) -> &'static str {
-    match kind {
-        Kind::Hub => "server",
-        Kind::Daemon(_) => "monitor",
-        Kind::Senju(_) => "monitor-smartphone",
-        Kind::App => "app-window",
-    }
+    let meanwhile = if app {
+        "machines-update-app-last"
+    } else {
+        "machines-update-goes-on"
+    };
+    listed().child(list).child(
+        div()
+            .debug_selector(|| "update-together-note".into())
+            .flex()
+            .flex_col()
+            .child(i18n::text("machines-update-lock"))
+            .child(i18n::text(meanwhile)),
+    )
 }
 
 /// Whether the panel is over the window.
@@ -775,33 +746,75 @@ impl Root {
     }
 }
 
+/// Where a line of the panel stands: what it says, how far it is while something of it is under way, and whether
+/// something of it was not updated. `leaving`: this app is opening again.
+fn line_stands(line: &Line, run: &Run, leaving: bool) -> (String, Option<f64>, bool) {
+    let parts: Vec<(&Target, &Stand)> = run
+        .rows()
+        .filter(|(target, _)| line.kinds.contains(&target.kind))
+        .collect();
+    let under_way = parts.iter().find_map(|(_, stand)| match stand {
+        Stand::Running { label, .. } => Some(label.clone()),
+        _ => None,
+    });
+    if let Some(label) = under_way {
+        let far: f64 = (parts.iter())
+            .map(|(_, stand)| match stand {
+                Stand::Running { done, .. } => *done,
+                _ => 1.,
+            })
+            .sum();
+        return (label, Some(far / parts.len() as f64), false);
+    }
+    let failed: Vec<String> = (parts.iter())
+        .filter_map(|(target, stand)| match stand {
+            Stand::Failed(why) => Some((target, why)),
+            _ => None,
+        })
+        .map(|(target, why)| match machines::part_name(&target.kind) {
+            // Which of them it was.
+            Some(part) if parts.len() > 1 => i18n::text_with(
+                "devices-updating-step",
+                [("name", part.into()), ("step", why.as_str().into())],
+            ),
+            _ => why.clone(),
+        })
+        .collect();
+    if !failed.is_empty() {
+        return (failed.join("\n"), None, true);
+    }
+    let ready = parts.iter().find(|(_, stand)| matches!(stand, Stand::Ready));
+    let step = match ready {
+        Some((target, _)) => {
+            let to = target.to.as_str();
+            if leaving {
+                i18n::text_with("together-step-leaving", [("version", to.into())])
+            } else if run.end().is_some() {
+                i18n::text_with("together-step-ready", [("version", to.into())])
+            } else {
+                i18n::text("together-step-waiting").into_owned()
+            }
+        }
+        None => i18n::text("together-step-done").into_owned(),
+    };
+    (step, None, false)
+}
+
 /// The panel over the whole window while a run is under way or ended and not closed: its title, how many are done,
 /// and a line for each target with its versions, its step and how far it is. It takes every click under it.
 pub(in crate::ui) fn update_lock_panel(root: &Root, cx: &Context<Root>) -> Option<AnyElement> {
     let active = root.together.active.as_ref()?;
     let run = &active.run;
     let targets = run.targets();
-    let (finished, total) = run.finished();
     // The version the panel names: the highest they go to, and this app's.
     let highest = together::highest_to(&targets).to_owned();
     let app_to =
         (targets.iter().find(|target| target.kind == Kind::App)).map_or_else(String::new, |app| app.to.clone());
     let (title, sub) = match active.phase {
-        Phase::Running => {
-            let title = match targets.as_slice() {
-                [one] => {
-                    // With no space after a name that does not end in Latin letters.
-                    let id = if together::follows_closely(&one.name) {
-                        "together-lock-title-one-close"
-                    } else {
-                        "together-lock-title-one"
-                    };
-                    i18n::text_with(id, [("name", one.name.as_str().into())])
-                }
-                _ => i18n::text_with("together-lock-title", [("count", total.into())]),
-            };
-            (title, Some(i18n::text("together-lock-sub").into_owned()))
-        }
+        Phase::Running => (
+            i18n::text_with("devices-updating-to", [("version", highest.as_str().into())]),
+            Some(i18n::text("together-lock-sub").into_owned()),
+        ),
         Phase::Done => (
             i18n::text_with("together-lock-done", [("version", highest.as_str().into())]),
             None,
@@ -826,15 +839,6 @@ pub(in crate::ui) fn update_lock_panel(root: &Root, cx: &Context<Root>) -> Optio
             Some(i18n::text_with("together-lock-failed-sub", [("count", count.into())])),
         ),
     };
-    let counted = (total > 1 && active.phase == Phase::Running).then(|| {
-        div()
-            .debug_selector(|| "update-lock-count".into())
-            .flex_none()
-            .font_family(MONO)
-            .tw_text_xs()
-            .text_color(MUTED_FG())
-            .child(format!("{finished}/{total}"))
-    });
     // Before the title, as the prototype has it: whether it goes on, went well, or left something behind.
     let title_mark = match active.phase {
         Phase::Running | Phase::Leaving => spinning(
@@ -869,8 +873,7 @@ pub(in crate::ui) fn update_lock_panel(root: &Root, cx: &Context<Root>) -> Optio
                         .tw_text_base()
                         .font_weight(FontWeight::SEMIBOLD)
                         .child(title),
-                )
-                .children(counted),
+                ),
         )
         .children(sub.map(|sub| {
             div()
@@ -879,7 +882,6 @@ pub(in crate::ui) fn update_lock_panel(root: &Root, cx: &Context<Root>) -> Optio
                 .text_color(MUTED_FG())
                 .child(sub)
         }));
-    let ended = run.end().is_some();
     let list = div()
         .id("update-lock-list")
         .min_h_0()
@@ -890,23 +892,8 @@ pub(in crate::ui) fn update_lock_panel(root: &Root, cx: &Context<Root>) -> Optio
         .border_1()
         .border_color(border())
         .bg(BACKGROUND())
-        .children(run.rows().enumerate().map(|(i, (target, stand))| {
-            let (step, done, failed) = match stand {
-                Stand::Running { label, done } => (label.clone(), Some(*done), false),
-                Stand::Ready => {
-                    let to = target.to.as_str();
-                    let step = if active.phase == Phase::Leaving {
-                        i18n::text_with("together-step-leaving", [("version", to.into())])
-                    } else if ended {
-                        i18n::text_with("together-step-ready", [("version", to.into())])
-                    } else {
-                        i18n::text("together-step-waiting").into_owned()
-                    };
-                    (step, None, false)
-                }
-                Stand::Done => (i18n::text("together-step-done").into_owned(), None, false),
-                Stand::Failed(why) => (why.clone(), None, true),
-            };
+        .children(active.lines.iter().enumerate().map(|(i, line)| {
+            let (step, done, failed) = line_stands(line, run, active.phase == Phase::Leaving);
             let mark = match (done, failed) {
                 (Some(_), _) => spinning(
                     SharedString::from(format!("update-lock-busy-{i}")),
@@ -938,7 +925,7 @@ pub(in crate::ui) fn update_lock_panel(root: &Root, cx: &Context<Root>) -> Optio
                     row()
                         .min_w_0()
                         .gap(px(10.))
-                        .child(div().flex_none().child(icon(glyph(&target.kind), 16., MUTED_FG())))
+                        .child(div().flex_none().child(line_mark(line)))
                         .child(
                             div()
                                 .debug_selector(move || format!("update-lock-name-{i}"))
@@ -946,13 +933,7 @@ pub(in crate::ui) fn update_lock_panel(root: &Root, cx: &Context<Root>) -> Optio
                                 .min_w_0()
                                 .truncate()
                                 .text_color(FOREGROUND())
-                                .child(target.name.clone()),
-                        )
-                        .child(
-                            note(versions(target))
-                                .debug_selector(move || format!("update-lock-versions-{i}"))
-                                .flex_none()
-                                .font_family(MONO),
+                                .child(line.name.clone()),
                         )
                         .child(
                             div()
