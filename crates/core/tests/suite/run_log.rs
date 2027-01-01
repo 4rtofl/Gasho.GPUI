@@ -310,6 +310,47 @@ fn a_text_that_was_cut_within_a_letter_is_not_in_the_panic_s_line() {
     assert!(all.iter().all(|line| !line.text.contains("what was said")), "{all:?}");
 }
 
+// A page and the app of Android are given the line of a panic that `panicked` writes: on a computer gasho-log's own hook
+// does, whose place it takes here. Said in the words in which std quotes the text, whether the one of this build does.
+#[test]
+fn what_a_panic_quotes_of_a_conversation_is_not_in_the_line_that_a_page_or_android_is_given() {
+    const TOKEN: &str = "plain-words-that-are-a-token";
+    if is_again() {
+        runlog::start();
+        runlog::hide(TOKEN);
+        std::panic::set_hook(Box::new(runlog::panicked));
+        for why in [
+            "byte index 1 is not a char boundary; it is inside 'あ' (bytes 0..3) of `あの話は社外秘`".to_owned(),
+            "begin <= end (4 <= 1) when slicing `what was said`".to_owned(),
+            format!("not read with {TOKEN}"),
+        ] {
+            let ended = std::panic::catch_unwind(|| assert!(why.is_empty(), "{why}"));
+            assert!(ended.is_err());
+        }
+        return;
+    }
+    let dir = temp_dir("run-log-quoted");
+    let out = again(
+        "what_a_panic_quotes_of_a_conversation_is_not_in_the_line_that_a_page_or_android_is_given",
+        &dir,
+    );
+    assert!(out.status.success(), "{out:?}");
+    let all = lines(&dir);
+    let told = [
+        "byte index 1 is not a char boundary; it is inside 'あ' (bytes 0..3)",
+        "begin <= end (4 <= 1)",
+        "not read with …",
+    ];
+    assert_eq!(all.len(), 1 + told.len(), "{all:?}");
+    for (line, why) in all[1..].iter().zip(told) {
+        assert_eq!((line.level, line.from.as_str()), (Level::Error, "panic"));
+        assert!(
+            line.text.contains("run_log.rs:") && line.text.ends_with(&format!(": {why}")),
+            "{all:?}"
+        );
+    }
+}
+
 // 完了の条件 9。gpui が出すものは tests/run_log.rs、ファイルの中身を含むものは src/ui/media_tests.rs
 #[test]
 fn the_warnings_of_the_crates_are_kept_and_what_they_tell_besides_is_not() {
