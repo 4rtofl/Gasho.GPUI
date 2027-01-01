@@ -6,7 +6,7 @@
 //! leads to the form to register with, which registers this machine along with the app, or goes back to the way.
 //! Finding the way and speaking on it are in crates/core/src/direct.rs.
 
-use gasho_gpui::{config, i18n, trial::direct};
+use gasho_gpui::{config, direct, i18n};
 use gpui::{AnyElement, Context, div, prelude::*, px};
 
 use super::super::anim::Slots;

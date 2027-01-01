@@ -15,8 +15,8 @@ use std::time::Duration;
 
 use super::worker::{self, answer};
 use super::{MAX_REDIRECTS, Request, SendError, Times, connection_cut};
+use crate::direct;
 use crate::i18n;
-use crate::trial::direct;
 
 #[derive(Clone)]
 pub struct Agent(ureq::Agent);

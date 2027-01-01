@@ -23,11 +23,11 @@ use tungstenite::{Connector, Message, WebSocket};
 
 use super::{CLOSE_UNAUTHORIZED, Event, Options, Outgoing, PING, SILENT_WAIT, client_url, mismatch_of, read, silent};
 use crate::config::Device;
+use crate::direct::{self, Socket};
 use crate::http::block_on;
 use crate::hub::{self, Agent, Error, ProtocolMismatch};
 use crate::i18n;
 use crate::state::{ClientToHub, HubToClient, not_connected};
-use crate::trial::direct::{self, Socket};
 
 /// The largest message gasho-hub takes (`MaxMessage` in its `ws.go`): it cuts the connection at a larger one.
 const MAX_MESSAGE: usize = 16 << 20;

@@ -18,9 +18,9 @@ use std::path::Path;
 use std::time::Duration;
 
 use crate::auth_session::AuthenticatedSession;
+use crate::direct;
 use crate::hub::{Agent, Error};
 use crate::session::{self, Connected};
-use crate::trial::direct;
 use crate::ws;
 
 /// How long the Gasho server is left alone between two tries (gasho-web's `retryLater(start, 5000)`).

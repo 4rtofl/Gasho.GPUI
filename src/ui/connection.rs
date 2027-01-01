@@ -9,10 +9,10 @@
 use std::path::PathBuf;
 
 use gasho_gpui::connection_controller::{self, Attempt, ConnectionController, HubEndpoint, Phase, Step};
+use gasho_gpui::direct;
 use gasho_gpui::hub::{self, Error};
 use gasho_gpui::i18n;
 use gasho_gpui::session::{self, Connected};
-use gasho_gpui::trial::direct;
 use gasho_gpui::ws;
 use gpui::{Context, Task};
 

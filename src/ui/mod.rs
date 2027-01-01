@@ -2874,7 +2874,7 @@ impl Root {
             return;
         };
         self.written_belongs_to(&server, cx);
-        if !gasho_gpui::trial::direct::is_direct(&server) {
+        if !gasho_gpui::direct::is_direct(&server) {
             self.set_value(URL, &server, cx);
         }
         self.devices_reset(cx);

@@ -13,11 +13,11 @@ use std::time::{Duration, Instant};
 
 use gasho_gpui_core::config::{self, Config};
 use gasho_gpui_core::connection_controller::{HubEndpoint, check};
+use gasho_gpui_core::direct;
 use gasho_gpui_core::http::block_on;
 use gasho_gpui_core::hub::{self, Error};
 use gasho_gpui_core::session::Connected;
 use gasho_gpui_core::state::{ClientToHub, HubToClient, PermissionDecision};
-use gasho_gpui_core::trial::direct;
 use gasho_gpui_core::ws::{Client, Event, Options};
 use gasho_gpui_test_support::{DirectWay, HubSocket, Reply, Request, Server, health, not_found, temp_dir};
 use serde_json::{Value, json};

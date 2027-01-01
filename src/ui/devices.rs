@@ -6,10 +6,10 @@ use std::{borrow::Cow, cell::Cell, collections::HashMap, time::Duration};
 
 use gasho_gpui::{
     bulk_update::{self, UpdateAll, UpdateTarget},
+    direct,
     hub::{self, DeviceInfo, PairingCode},
     i18n,
     state::{ClientToHub, CommandResult, not_connected},
-    trial::direct,
     usage::now_ms,
 };
 use gasho_gpui_ui_kit::confirm::{ConfirmText, Confirmed};

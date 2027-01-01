@@ -9,8 +9,8 @@ use std::path::{Path, PathBuf};
 use std::sync::mpsc::Receiver;
 use std::time::Duration;
 
+use gasho_gpui::direct::is_direct;
 use gasho_gpui::i18n;
-use gasho_gpui::trial::direct::is_direct;
 use gpui::{Entity, Modifiers, SharedString, TestAppContext, VisualTestContext, px, size};
 use serde_json::{Value, json};
 

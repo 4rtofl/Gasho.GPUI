@@ -37,8 +37,11 @@ pub mod connection_controller;
 pub mod dashboard;
 pub mod devices_cards;
 pub mod digits;
-// gasho-daemon's direct way, over a Unix socket (4rtofl/Gasho.Epic#2164): Gasho Canary's alone, asked through `trial`.
+// gasho-daemon's direct way, over a Unix socket (4rtofl/Gasho.Epic#2164): Gasho Canary's alone.
 #[cfg(all(feature = "canary", unix))]
+pub mod direct;
+#[cfg(not(all(feature = "canary", unix)))]
+#[path = "no_direct.rs"]
 pub mod direct;
 pub mod edition;
 pub mod emoji;
