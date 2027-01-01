@@ -2,32 +2,22 @@
 //
 // SPDX-License-Identifier: MPL-2.0
 
-//! A 3D model as triangles, and what draws it into a picture (`model/draw.rs`). It knows nothing of the cards whose
-//! solids are made into one (`cards/scene.rs`). Gasho Canary's alone.
+//! A card's solids as triangles, and how they are looked at and painted (`model/draw.rs`) as [`crate::triangles`] draws
+//! them, which draws the Viewer's models too. It knows nothing of the cards whose solids are made into one
+//! (`cards/scene.rs`). Gasho Canary's alone.
 //!
-//! Copied from the Viewer's models (4rtofl/Gasho.GPUI#757, `src/ui/file_viewer/model.rs` and `model/draw.rs` at
-//! 083209286f39440959d331035479f7b8edf69e22), which are not in main yet: the names, the parts and their order are kept,
-//! for the two to be made one once both are. Of what was changed there since, up to
-//! efd004e41506985bfca2dc4eee954ab62b3ef449, what is drawn wrongly here too is as there: the order of what is seen
-//! through, and which of two that are as near is seen. What is different here:
+//! What is meant to be different from the Viewer's:
 //!
-//! - Nothing of the files is here: how they are read, written and measured, the pictures on a model (`Picture`,
-//!   `Pixels`, `Wrap`, the places on them) and the paints that hide from an amount on (`Hides::From`).
-//! - [`Part::shut`]: the back of a shut surface is not drawn, so that one seen through is seen through once.
 //! - It is seen from [`draw::EYE`] and not from far away, and 1 is half the width of the picture, not of its shorter
 //!   side.
-//! - [`draw::View`] is not panned, nor zoomed by the wheel.
-//! - [`draw::Camera`] is also asked where a point is seen, for what is pressed and written on the picture.
-//! - [`draw::spread_colors`], for a picture drawn larger than it is as the solids move.
-//! - [`draw::draw`] starts no thread where there is one alone, as on the web.
-//! - It is looked whether a picture is still wanted by the samples gone over too: a few triangles may be as large as
-//!   the picture, one over another.
-//!
-//! x goes to the right, y up, and z toward whoever looks at the front.
+//! - [`Part::shut`]: the back of a shut surface is not drawn, so that one seen through is seen through once.
+//! - Its colors are as they are told, black too: an agent chose them.
+//! - There are no pictures on it, and it is not panned, nor zoomed by the wheel.
+//! - It is also asked where a point is seen ([`draw::View::camera`]), for what is pressed and written on the picture.
 
 pub mod draw;
 
-use std::array::from_fn;
+use crate::triangles::{self, Back, Mesh, Painted, Seen, Spread};
 
 pub struct Model {
     /// The corners of the triangles.
@@ -64,18 +54,67 @@ pub enum Hides {
     Partly,
 }
 
-pub(super) const WHITE: [u8; 4] = [255; 4];
+impl Painted for Model {
+    type Part = Part;
+    // What is said to be seen through is, however little.
+    const SOLID: f32 = f32::INFINITY;
+    const CELL: Option<usize> = None;
 
-fn minus(a: [f32; 3], b: [f32; 3]) -> [f32; 3] {
-    from_fn(|axis| a[axis] - b[axis])
+    fn mesh(&self) -> Mesh<'_> {
+        Mesh {
+            points: &self.points,
+            normals: &self.normals,
+            colors: &self.colors,
+            triangles: &self.triangles,
+        }
+    }
+
+    fn parts(&self) -> &[Part] {
+        &self.parts
+    }
+
+    fn count(part: &Part) -> usize {
+        part.count
+    }
+
+    fn back(part: &Part) -> Back {
+        if part.shut { Back::Hidden } else { Back::Seen }
+    }
+
+    fn seen_through(part: &Part) -> Option<f32> {
+        (part.paint.hides == Hides::Partly).then_some(part.paint.color[3])
+    }
+
+    #[inline]
+    fn colors<'a>(&'a self, part: &'a Part, seen: &Seen) -> impl triangles::Colors {
+        let paint = part.paint.color;
+        let shades = seen.lit().map(|(color, light)| {
+            let [red, green, blue, hides] = color.map(f32::from);
+            [
+                paint[0] * red * light,
+                paint[1] * green * light,
+                paint[2] * blue * light,
+                paint[3] * hides / 255.,
+            ]
+        });
+        let shade = (shades[0] != shades[1] || shades[0] != shades[2]).then(|| seen.spread(shades));
+        Colors {
+            first: shades[0],
+            shade,
+        }
+    }
 }
 
-fn dot(a: [f32; 3], b: [f32; 3]) -> f32 {
-    a[0] * b[0] + a[1] * b[1] + a[2] * b[2]
+/// The colors of a triangle, lit.
+struct Colors {
+    /// That at its first corner, which all of it has where there is no `shade`.
+    first: [f32; 4],
+    shade: Option<Spread<4>>,
 }
 
-/// `a` made 1 long; none when it is of no length to tell which way it goes.
-pub(super) fn unit(a: [f32; 3]) -> Option<[f32; 3]> {
-    let length = dot(a, a).sqrt();
-    (length > 0. && length.is_finite()).then(|| a.map(|side| side / length))
+impl triangles::Colors for Colors {
+    #[inline(always)]
+    fn at(&self, x: f32, y: f32) -> Option<[f32; 4]> {
+        Some(self.shade.as_ref().map_or(self.first, |shade| shade.at(x, y)))
+    }
 }
