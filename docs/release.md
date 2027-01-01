@@ -35,6 +35,27 @@ SPDX-License-Identifier: MPL-2.0
 - アーカイブには provenance（artifact attestations）を付けます。`gh attestation verify <アーカイブ> -R 4rtofl/Gasho.GPUI` で確かめられます
 - linux-x64 は、Ubuntu 22.04 とそれより新しい Ubuntu で動きます（要るライブラリーは `libxkbcommon-x11-0` と Vulkan のドライバー）。新しい Ubuntu で組んだ実行ファイルは、その glibc の版を要し、古い Ubuntu では起動しないので、ubuntu:22.04 のコンテナ（glibc 2.35）で組みます。glibc 2.35 より新しい版を要する `gasho-gpui` は、`scripts/check-release.ts` が通しません（`scripts/elf.ts`）。PR の CI も同じコンテナで組み、できた `gasho-gpui` を Ubuntu 22.04 と 24.04 で起動して確かめます（`ci.yml` の `launch`）
 
+### apt・dnf・pacman のリポジトリと Homebrew の tap
+
+Gasho Canary のパッケージは、署名して `https://gasho.4rtofl.org/gpui/` の apt・dnf・pacman のリポジトリと、Homebrew の tap（4rtofl/homebrew-tap）から配ります（4rtofl/Gasho.Epic#2168）。入れ方は [README](../README.md#コマンドで入れる) にあります。
+
+- `.github/workflows/repositories.yml` が 1 日 1 回、最新のリリースを反映します（`scripts/repository.ts`）。手でも `gh workflow run repositories.yml -R 4rtofl/Gasho.GPUI` で流せます。動くのは main だけで、PR と fork からは動きません
+- 署名して変わるもの（署名の入った rpm と、pacman の `.sig`）は、リリース `gpui-packages-v<版>` に置きます。deb と pacman のパッケージは、アプリのリリースのものをそのまま使います
+- 目録・公開鍵・cask は、ブランチ `packages` の `repository.json` の 1 ファイルにまとめます。最後の 1 コミットで全部が切り替わるので、途中で失敗しても前の版のまま使え、次の回がはじめからやり直します。前の版に戻すときは、このブランチのコミットを revert します（次の回が、また最新を反映します）
+- 署名するのは、`release-build.yml` が作ったと `gh attestation verify` で確かめたファイルだけです。署名の job は、どこにも書き込めない権限で動き、公開は鍵を持たない別の job がします
+- 目録は Worker が `repository.json` から答え、パッケージは GitHub のリリースへ 302 します（[infra/install](../infra/install/README.md)）
+- 反映の前に、`.github/workflows/check-repositories.yml` が、README のコマンドをそのまま Ubuntu 22.04・24.04・Fedora・Arch Linux・Homebrew のコンテナで流して確かめます（`scripts/check-repository.ts`）。使い捨ての鍵と、代わりの小さいパッケージを使い、中身を変えたものが断られることも見ます。必須のチェックではありません
+
+要る設定は、environment `packages`（使えるブランチを main だけにする）の次の secret です。入れるのは人です（エージェントは鍵の値を扱わない）。無いあいだは、warning を出して何もしません。
+
+| secret | 中身 |
+| --- | --- |
+| `GASHO_PACKAGES_KEY` | 署名の秘密鍵（`gpg --armor --export-secret-keys` の出力）。フィンガープリントが `ED770E490FC311E8BBF64E4F2BB6856AD7C8B44B` でなければ止まる |
+| `GASHO_PACKAGES_PASSPHRASE` | 秘密鍵のパスフレーズ |
+| `GASHO_TAP_KEY` | 4rtofl/homebrew-tap に書き込める SSH の秘密鍵（deploy key） |
+
+Gasho（Stable）のパッケージを足すときは、`scripts/repository.ts` の `APPS` に足します。名前は `gasho` になり、同じリポジトリに並べられます。
+
 Gasho Canary のリリースに要る設定は、次の Variable と、署名の secret（下の「公開に要る設定」）です（タグは `GITHUB_TOKEN` で push するので、deploy key は要りません）。
 
 - Variable `GPUI_PRERELEASE`：`true` の間は pre-release として公開します

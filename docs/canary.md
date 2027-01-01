@@ -118,4 +118,4 @@ CI は、`ci.yml` の `clippy (linux-x64)`・`test (linux-x64)`・`windows-x64` 
 - Gasho Canary：`release.yml` が 15 分ごとに出します（タグ `gpui-v<版>`、`GASHO_NATIVE_FEATURES=canary`）。2 つのアプリに分ける前のリリースでは Beta の機能をみなが使えたので、同じ名前のファイルを Gasho に替えると、使っていた機能が消えます。そのため、これまでのタグとファイルの名前は Gasho Canary が使います
 - Gasho：人が Gasho Canary の版を選び、`stable.yml` で切り出します（タグ `gpui-stable-v<版>`）
 
-macOS では、裸の `gasho-gpui` の tar.gz のほかに、`Gasho Canary.app` か `Gasho.app` の zip も出します（`scripts/app.ts`）。Gasho Canary のリリースには、dmg と Linux のパッケージも入ります（[release.md](release.md)）。`scripts/check-release.ts` は、もう片方のアプリのものが混じったリリースを通しません。
+macOS では、裸の `gasho-gpui` の tar.gz のほかに、`Gasho Canary.app` か `Gasho.app` の zip も出します（`scripts/app.ts`）。Gasho Canary のリリースには、dmg と Linux のパッケージも入り、1 日 1 回、apt・dnf・pacman のリポジトリと Homebrew の tap に反映します（[release.md](release.md)）。`scripts/check-release.ts` は、もう片方のアプリのものが混じったリリースを通しません。

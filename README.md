@@ -79,21 +79,73 @@ SPDX-License-Identifier: MPL-2.0
 
 | OS | ダウンロード | 備考 |
 | --- | --- | --- |
-| **macOS**（Apple シリコン） | [`gasho-canary-darwin-arm64.dmg`](https://github.com/4rtofl/Gasho.GPUI/releases/latest/download/gasho-canary-darwin-arm64.dmg) | 署名・Apple 公証済み。開いて `Gasho Canary.app` をアプリケーションフォルダーへ入れます |
+| **macOS**（Apple シリコン） | [`gasho-canary-darwin-arm64.dmg`](https://gasho.4rtofl.org/gpui/latest/gasho-canary-darwin-arm64.dmg) | 署名・Apple 公証済み。開いて `Gasho Canary.app` をアプリケーションフォルダーへ入れます |
 | **Windows**（x64） | [`gasho-gpui-windows-x64.zip`](https://github.com/4rtofl/Gasho.GPUI/releases/latest/download/gasho-gpui-windows-x64.zip) | 展開して `gasho-gpui.exe` を開きます。エージェントの実行には別途 Mac か Linux のマシンが必要です |
-| **Linux**（x86_64） | [`gasho-canary-linux-x64.AppImage`](https://github.com/4rtofl/Gasho.GPUI/releases/latest/download/gasho-canary-linux-x64.AppImage) | Ubuntu 22.04 / Debian 12 以降（X11・Wayland）。`chmod +x` で実行の許可を付けて開きます。Vulkan ドライバーが必要です |
+| **Linux**（x86_64） | [`gasho-canary-linux-x64.AppImage`](https://gasho.4rtofl.org/gpui/latest/gasho-canary-linux-x64.AppImage) | Ubuntu 22.04 / Debian 12 以降（X11・Wayland）。`chmod +x` で実行の許可を付けて開きます。Vulkan ドライバーが必要です |
 
-Linux では、[GitHub Releases](https://github.com/4rtofl/Gasho.GPUI/releases/latest) の deb・rpm・pacman のパッケージも使えます。ファイルのあるフォルダーで、次のように入れます。
+### コマンドで入れる
 
-```sh
-sudo apt install ./gasho-canary_*_amd64.deb              # Ubuntu・Debian
-sudo dnf install ./gasho-canary-*.x86_64.rpm             # Fedora
-sudo pacman -U ./gasho-canary-*-x86_64.pkg.tar.zst       # Arch Linux
+パッケージの名前は `gasho-canary` です。どれにも `gasho-daemon` が同梱されています。新しい版は、1 日 1 回まとめて反映されます。取り除いても、設定と記録は残ります。
+
+apt・dnf・pacman のリポジトリとパッケージは、次の鍵で署名しています。
+
+```
+ED77 0E49 0FC3 11E8 BBF6  4E4F 2BB6 856A D7C8 B44B
 ```
 
-AppImage は FUSE（`fusermount3`。Ubuntu では `fuse3` に入っています）で動きます。FUSE の無いマシンでは、`./gasho-canary-linux-x64.AppImage --appimage-extract-and-run` で開けます。
+#### Homebrew（Mac・Linux）
 
-取り除くときは、パッケージなら `sudo apt remove gasho-canary`・`sudo dnf remove gasho-canary`・`sudo pacman -R gasho-canary` を流します。AppImage なら、ファイルと、アプリが置いたメニューの項目を消します。どちらでも、設定と記録は残ります。
+```sh
+brew install --cask 4rtofl/tap/gasho-canary
+```
+
+Mac では、アプリが自分で更新します。Linux では `brew update && brew upgrade --cask gasho-canary` で更新します。取り除くときは `brew uninstall --cask gasho-canary` を流します。Linux の Homebrew は、標準の場所（`/home/linuxbrew/.linuxbrew`）に入れたものを使います。
+
+#### Ubuntu・Debian（apt）
+
+```sh
+sudo mkdir -p /etc/apt/keyrings
+curl -fsSL https://gasho.4rtofl.org/gpui/gasho.asc | sudo tee /etc/apt/keyrings/gasho.asc >/dev/null
+echo "deb [arch=amd64 signed-by=/etc/apt/keyrings/gasho.asc] https://gasho.4rtofl.org/gpui/apt gasho main" |
+  sudo tee /etc/apt/sources.list.d/gasho.list
+sudo apt update
+sudo apt install gasho-canary
+```
+
+Ubuntu 22.04 / Debian 12 以降で使えます。更新は `sudo apt update && sudo apt upgrade`、取り除くときは `sudo apt remove gasho-canary` です。
+
+#### Fedora（dnf）
+
+```sh
+sudo curl -fsSL -o /etc/yum.repos.d/gasho.repo https://gasho.4rtofl.org/gpui/gasho.repo
+sudo dnf install gasho-canary
+```
+
+初めて入れるときに、鍵を取り込んでよいかを尋ねられます。フィンガープリントが上と同じことを確かめてください。更新は `sudo dnf upgrade`、取り除くときは `sudo dnf remove gasho-canary` です。
+
+#### Arch Linux（pacman）
+
+```sh
+curl -fsSL https://gasho.4rtofl.org/gpui/gasho.asc | sudo pacman-key --add -
+sudo pacman-key --lsign-key ED770E490FC311E8BBF64E4F2BB6856AD7C8B44B
+printf '\n[gasho]\nSigLevel = Required\nServer = https://gasho.4rtofl.org/gpui/arch/$arch\n' |
+  sudo tee -a /etc/pacman.conf
+sudo pacman -Syu gasho-canary
+```
+
+更新は `sudo pacman -Syu`、取り除くときは `sudo pacman -R gasho-canary` です。
+
+#### AppImage
+
+AppImage は、実行の許可を付けて開きます。アプリが自分で更新します。
+
+```sh
+curl -fLO https://gasho.4rtofl.org/gpui/latest/gasho-canary-linux-x64.AppImage
+chmod +x gasho-canary-linux-x64.AppImage
+./gasho-canary-linux-x64.AppImage
+```
+
+FUSE（`fusermount3`。Ubuntu では `fuse3` に入っています）で動きます。FUSE の無いマシンでは、`./gasho-canary-linux-x64.AppImage --appimage-extract-and-run` で開けます。取り除くときは、ファイルと、アプリが置いたメニューの項目を消します。
 
 ```sh
 rm gasho-canary-linux-x64.AppImage ~/.local/share/applications/gasho-gpui-canary.desktop

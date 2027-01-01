@@ -96,6 +96,14 @@ jobs:
           node scripts/check-launch.ts "dist/volume/Gasho Canary.app/Contents/MacOS/gasho-gpui"
           "dist/volume/Gasho Canary.app/Contents/Resources/gasho-daemon/gasho-daemon" version
           hdiutil detach dist/volume -force
+      # The .dmg again, by README.md's command of Homebrew, from a tap made here.
+      - name: Homebrew
+        run: |
+          if [ ! -f scripts/check-repository.ts ]; then
+            echo "::notice::a commit from before Gasho Canary had a cask"
+            exit 0
+          fi
+          node scripts/check-repository.ts mac dist/release/gasho-canary-darwin-arm64.dmg
       # The signed gasho-gpui (Gasho Canary) runs an app part, with the code wasmtime compiles, under the hardened
       # runtime: its entitlements let it (scripts/gasho-gpui.entitlements). It draws the tests' component's view and
       # handles an event of it (`gasho-gpui wasm-check`). This Mac runs it without allow-unsigned-executable-memory too,

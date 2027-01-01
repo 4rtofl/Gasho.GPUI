@@ -245,6 +245,15 @@ function bundleLibraries(dir: string): void {
   execFileSync("patchelf", ["--set-rpath", "$ORIGIN/lib", path.join(dir, "gasho-gpui")]);
 }
 
+/** Downloads nFPM into the folder `dir`, and gives its program. */
+export async function nfpmProgram(dir: string): Promise<string> {
+  fs.mkdirSync(dir);
+  const archive = path.join(dir, "nfpm.tar.gz");
+  fs.writeFileSync(archive, await pinned(NFPM));
+  execFileSync("tar", ["-xzf", archive, "-C", dir, "nfpm"]);
+  return path.join(dir, "nfpm");
+}
+
 /** Builds every package of Linux for `app` from native/linux-x64/gasho-gpui into native/linux-x64/packages/. */
 export async function buildPackages(app: MacApp, root = ROOT): Promise<void> {
   const native = path.join(root, NATIVE, "linux-x64");
@@ -259,10 +268,7 @@ export async function buildPackages(app: MacApp, root = ROOT): Promise<void> {
   const at = (...p: string[]) => path.join(tmp, ...p);
   try {
     const daemon = at("daemon");
-    const [daemonVersion, nfpm, runtime] = await Promise.all([fetchDaemon("linux-x64", daemon), pinned(NFPM), pinned(RUNTIME)]);
-    fs.mkdirSync(at("nfpm"));
-    fs.writeFileSync(at("nfpm.tar.gz"), nfpm);
-    execFileSync("tar", ["-xzf", at("nfpm.tar.gz"), "-C", at("nfpm"), "nfpm"]);
+    const [daemonVersion, nfpm, runtime] = await Promise.all([fetchDaemon("linux-x64", daemon), nfpmProgram(at("nfpm")), pinned(RUNTIME)]);
 
     const icon = path.join(root, app.icons, "icon-256.png");
     const entry = at("entry.desktop");
@@ -273,7 +279,7 @@ export async function buildPackages(app: MacApp, root = ROOT): Promise<void> {
       layOut(folder, { program, daemon, by, root });
       const config = at(`${kind}.json`);
       fs.writeFileSync(config, JSON.stringify(nfpmConfig(app, kind, version, { folder, entry, icon })));
-      return run(at("nfpm", "nfpm"), ["package", "--config", config, "--packager", kind, "--target", path.join(out, files[kind])]);
+      return run(nfpm, ["package", "--config", config, "--packager", kind, "--target", path.join(out, files[kind])]);
     });
 
     // The same files for both, but what each is installed by.
