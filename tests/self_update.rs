@@ -942,10 +942,22 @@ fn an_app_a_package_manager_keeps_is_updated_by_its_command_and_not_by_itself() 
         assert_eq!(place.by_hand(), Some(ByHand::Package(package)), "{by}");
         assert_eq!(package.command(), Some(command), "{by}");
         let (file, bytes) = packed(&app(APP_ID, NEW, "good"));
+        // The release is out, and the package manager's repository has not got it yet: its command would get nothing.
         let (server, _) = releasing(&installed.place, file, bytes);
-        let offer = self_update::look(&server.feed(), Some(&place), OLD).unwrap().unwrap();
-        assert_eq!(offer.how, How::ByHand(ByHand::Package(package)), "{by}");
-        assert_eq!(server.asked().len(), 1, "nothing is downloaded");
+        assert!(self_update::look(&server.feed(), Some(&place), OLD).is_err(), "{by}");
+        let told = format!("packages/{name}.json");
+        for (version, newer) in [(OLD, false), (NEW, true)] {
+            let said = format!(r#"{{"version":"{version}","platforms":{{}}}}"#);
+            let server = Server::start(vec![(told.clone(), 200, said.into_bytes(), None)]);
+            let offer = self_update::look(&server.feed(), Some(&place), OLD).unwrap();
+            let how = offer.map(|offer| offer.how);
+            assert_eq!(
+                how,
+                newer.then_some(How::ByHand(ByHand::Package(package))),
+                "{by} {version}"
+            );
+            assert_eq!(server.asked().len(), 1, "nothing is downloaded");
+        }
         installed.is_untouched();
     }
     // What a later version's package says is not known here: nothing of it is replaced.
