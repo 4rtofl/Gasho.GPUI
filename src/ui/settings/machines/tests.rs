@@ -463,3 +463,36 @@ fn the_dialog_to_add_a_machine_is_in_the_middle_of_the_window(app: &mut TestAppC
     assert!((panel.center().y - px(800.)).abs() < px(2.), "{panel:?}");
     assert!(add.bottom() <= panel.bottom(), "{add:?} in {panel:?}");
 }
+
+#[gpui::test]
+fn the_menu_of_this_app_stays_at_the_right_of_its_name(app: &mut TestAppContext) {
+    let (root, cx, _sent) = opened(app, &two(), NEW);
+    let names = [
+        "手元の Mac",
+        "とても長い名前を付けた手元の Mac の端末です",
+        "a-very-long-name-of-a-device-without-any-space-in-it",
+    ];
+    for (width, name) in [320., 600.]
+        .into_iter()
+        .flat_map(|width| names.map(|name| (width, name)))
+    {
+        cx.simulate_resize(size(px(width), px(1600.)));
+        let this = json!([{"id": "dev", "kind": "browser", "name": name, "createdAt": 1.0, "current": true}]);
+        root.update(cx, |root, cx| {
+            (root.devices).update(cx, |devices, _| {
+                devices.page.rows = serde_json::from_value(this).unwrap()
+            });
+        });
+        redraw(&root, cx);
+        let (card, menu) = (at(cx, "machines-app"), at(cx, "machine-menu-app"));
+        let (named, checked) = (at(cx, "machines-app-name"), at(cx, "machines-checked"));
+        let all = format!("{width} {name}: {card:?} {menu:?} {named:?} {checked:?}");
+        assert!(
+            card.right() - menu.right() <= px(16.),
+            "at the right of the card: {all}"
+        );
+        assert!(menu.bottom() <= checked.bottom(), "and in no row of its own: {all}");
+        assert!(named.right() <= menu.left(), "the name ends before it: {all}");
+        assert!(named.bottom() <= at(cx, "machines-app-version").top(), "{all}");
+    }
+}
