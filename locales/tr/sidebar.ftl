@@ -91,6 +91,8 @@ sidebar-launch-failed = Oturum başlatılamadı.
 sidebar-state-resuming = Sürdürülüyor
 sidebar-state-waiting = Bekliyor
 sidebar-state-failed = Hata
+sidebar-failed-tip-reason = { $name }: { $reason }
+sidebar-failed-tip-more = { $count } tane daha
 
 ## Why a worktree cannot be named so, or deleted, or a repository removed (src/worktree.rs)
 

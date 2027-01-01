@@ -232,7 +232,8 @@ pub struct Machines {
     pub sent: Option<Vec<f64>>,
     /// The machine and the id of each session whose last turn ended in an error ([`Self::stopped_by_error`]), as its
     /// hooks tell it: kept as they come, since [`Self::events`] holds only the latest of all the sessions together.
-    failures: HashSet<(String, String)>,
+    failures: HashMap<(String, String), TurnFailure>,
+    seen_failures: HashMap<(String, String), f64>,
     /// The ids of the notifications of a request not read yet whose session was seen waiting for an answer since they
     /// came ([`Self::request_settled`]): kept as the messages come, since several are taken before anyone looks.
     seen_waiting: HashSet<String>,
@@ -382,27 +383,89 @@ fn failed_turn(event: &str) -> Option<bool> {
     }
 }
 
+#[derive(Clone, Debug, PartialEq)]
+pub struct TurnFailure {
+    pub at: f64,
+    pub reason: Option<String>,
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct SidebarFailure {
+    pub machine_id: String,
+    pub session_id: String,
+    pub name: String,
+    pub at: f64,
+    pub reason: Option<String>,
+}
+
+fn finite_at(at: f64) -> f64 {
+    if at.is_finite() { at } else { 0.0 }
+}
+
+fn normalize_reason(text: Option<&str>) -> Option<String> {
+    text.map(str::trim).filter(|s| !s.is_empty()).map(str::to_owned)
+}
+
+pub fn living_parent_id<'a>(machine: &'a MachineInfo, session: &SessionInfo) -> Option<&'a str> {
+    let parent = session
+        .launched_by
+        .as_ref()
+        .filter(|p| p.session_id != session.session_id)?;
+    machine
+        .sessions
+        .iter()
+        .find(|s| {
+            s.session_id != session.session_id
+                && (s.session_id == parent.session_id || s.previous_session_ids.contains(&parent.session_id))
+        })
+        .map(|s| s.session_id.as_str())
+}
+
+pub fn has_living_parent(machine: &MachineInfo, session: &SessionInfo) -> bool {
+    living_parent_id(machine, session).is_some()
+}
+
 /// [`Machines::failures`] of what a snapshot brings: by the latest that tells of a turn, of the events and, where the
 /// event is not among the latest any more, of the notifications gasho-hub made of them.
-fn failures(notifications: &[GashoNotification], events: &[MachineHookEvent]) -> HashSet<(String, String)> {
+fn failures(
+    notifications: &[GashoNotification],
+    events: &[MachineHookEvent],
+) -> HashMap<(String, String), TurnFailure> {
     let notified = notifications.iter().filter_map(|n| {
         let failed = match n.kind.as_str() {
             "error" => true,
             "done" | "permission" => false,
             _ => return None,
         };
-        Some((n.at, &n.machine, &n.session_id, failed))
+        Some((finite_at(n.at), 0, &n.machine, &n.session_id, failed, n.body.as_deref()))
     });
-    let hooks = events
-        .iter()
-        .filter_map(|e| Some((e.at, &e.machine, &e.session_id, failed_turn(&e.event)?)));
+    let hooks = events.iter().filter_map(|e| {
+        Some((
+            finite_at(e.at),
+            1,
+            &e.machine,
+            &e.session_id,
+            failed_turn(&e.event)?,
+            e.summary.as_deref(),
+        ))
+    });
     let mut told: Vec<_> = notified.chain(hooks).collect();
-    told.sort_by(|a, b| a.0.total_cmp(&b.0));
-    let mut failures = HashSet::new();
-    for (_, machine, session_id, failed) in told {
+    told.sort_by(|a, b| a.0.total_cmp(&b.0).then(a.1.cmp(&b.1)));
+    let mut failures: HashMap<_, TurnFailure> = HashMap::new();
+    for (at, _, machine, session_id, failed, text) in told {
         let session = (machine.clone(), session_id.clone());
         if failed {
-            failures.insert(session);
+            let mut failure = TurnFailure {
+                at,
+                reason: normalize_reason(text),
+            };
+            if failure.reason.is_none()
+                && let Some(prev) = failures.get_mut(&session)
+                && prev.at.total_cmp(&at).is_eq()
+            {
+                failure.reason = prev.reason.take();
+            }
+            failures.insert(session, failure);
         } else {
             failures.remove(&session);
         }
@@ -512,6 +575,8 @@ impl Machines {
                 };
                 self.trim_operations();
                 self.failures = failures(&self.notifications, &events);
+                self.seen_failures
+                    .retain(|k, seen_at| self.failures.get(k).is_some_and(|f| seen_at.total_cmp(&f.at).is_ge()));
                 let mut events = events;
                 events.drain(..events.len().saturating_sub(MAX_EVENTS));
                 self.events = events;
@@ -535,6 +600,8 @@ impl Machines {
             } => self.apply_sessions(&machine, seq, &ids, sessions),
             HubToClient::MachineRemoved { id } => {
                 self.list.retain(|m| m.id != id);
+                self.failures.retain(|(machine, _), _| machine != &id);
+                self.seen_failures.retain(|(machine, _), _| machine != &id);
                 self.memory.remove(&id);
                 self.usage.remove(&id);
                 self.account_usage.retain(|(machine, ..), _| *machine != id);
@@ -569,6 +636,15 @@ impl Machines {
                 }
             }
             HubToClient::Notification { notification } => {
+                if notification.kind == "error"
+                    && let Some(failure) = self
+                        .failures
+                        .get_mut(&(notification.machine.clone(), notification.session_id.clone()))
+                    && failure.reason.is_none()
+                    && failure.at.total_cmp(&finite_at(notification.at)).is_eq()
+                {
+                    failure.reason = normalize_reason(notification.body.as_deref());
+                }
                 match self.notifications.iter_mut().find(|n| n.id == notification.id) {
                     Some(known) => *known = notification,
                     None => {
@@ -599,10 +675,26 @@ impl Machines {
                     self.operations.push(event.clone());
                     self.trim_operations();
                 }
-                match failed_turn(&event.event) {
-                    Some(true) => _ = (self.failures).insert((event.machine.clone(), event.session_id.clone())),
-                    Some(false) => _ = (self.failures).remove(&(event.machine.clone(), event.session_id.clone())),
-                    None => {}
+                if let Some(failed) = failed_turn(&event.event) {
+                    let key = (event.machine.clone(), event.session_id.clone());
+                    self.seen_failures.remove(&key);
+                    if failed {
+                        let at = finite_at(event.at);
+                        let reason = normalize_reason(event.summary.as_deref()).or_else(|| {
+                            self.notifications
+                                .iter()
+                                .find(|n| {
+                                    n.kind == "error"
+                                        && n.machine == event.machine
+                                        && n.session_id == event.session_id
+                                        && finite_at(n.at).total_cmp(&at).is_eq()
+                                })
+                                .and_then(|n| normalize_reason(n.body.as_deref()))
+                        });
+                        self.failures.insert(key, TurnFailure { at, reason });
+                    } else {
+                        self.failures.remove(&key);
+                    }
                 }
                 self.events.push(event);
                 let over = self.events.len().saturating_sub(MAX_EVENTS);
@@ -680,12 +772,79 @@ impl Machines {
     /// Whether the last turn of the session `session_id` of `machine` ended in an error, whatever it does now.
     pub fn last_turn_failed(&self, machine: &str, session_id: &str) -> bool {
         // Mostly none did.
-        !self.failures.is_empty() && (self.failures).contains(&(machine.to_owned(), session_id.to_owned()))
+        self.failure_of(machine, session_id).is_some()
     }
 
     /// The sessions [`Self::last_turn_failed`] is true of: what is worked out of it is kept while they are the same.
-    pub fn failures(&self) -> &HashSet<(String, String)> {
+    pub fn failures(&self) -> &HashMap<(String, String), TurnFailure> {
         &self.failures
+    }
+
+    pub fn failure_of(&self, machine: &str, session_id: &str) -> Option<&TurnFailure> {
+        if self.failures.is_empty() {
+            return None;
+        }
+        self.failures.get(&(machine.to_owned(), session_id.to_owned()))
+    }
+
+    pub fn seen_failures(&self) -> &HashMap<(String, String), f64> {
+        &self.seen_failures
+    }
+
+    pub fn mark_failure_seen(&mut self, machine: &str, session_id: &str) -> bool {
+        let key = (machine.to_owned(), session_id.to_owned());
+        let Some(failure) = self.failures.get(&key) else {
+            return false;
+        };
+        self.seen_failures
+            .insert(key, failure.at)
+            .is_none_or(|old| !old.total_cmp(&failure.at).is_eq())
+    }
+
+    pub fn is_failure_seen(&self, machine: &str, session_id: &str, at: f64) -> bool {
+        self.seen_failures
+            .get(&(machine.to_owned(), session_id.to_owned()))
+            .is_some_and(|seen| seen.total_cmp(&at).is_ge())
+    }
+
+    pub fn sidebar_failure(&self, machine: &MachineInfo, session: &SessionInfo) -> Option<&TurnFailure> {
+        if !self.stopped_by_error(machine, session) || has_living_parent(machine, session) {
+            return None;
+        }
+        self.failure_of(&machine.id, &session.session_id)
+            .filter(|f| !self.is_failure_seen(&machine.id, &session.session_id, f.at))
+    }
+
+    fn sidebar_sessions<'a>(
+        &'a self,
+        entry: &'a WorktreeEntry,
+    ) -> impl Iterator<Item = (&'a SessionInfo, &'a TurnFailure)> {
+        entry.sessions.iter().filter_map(move |s| {
+            if !entry.connected || !self.last_turn_failed(&entry.machine_id, &s.session_id) {
+                return None;
+            }
+            let (machine, session) = self.session(&entry.machine_id, &s.session_id)?;
+            Some((session, self.sidebar_failure(machine, session)?))
+        })
+    }
+
+    pub fn sidebar_failures_in(&self, entry: &WorktreeEntry) -> Vec<SidebarFailure> {
+        let mut failures: Vec<_> = self
+            .sidebar_sessions(entry)
+            .map(|(session, failure)| SidebarFailure {
+                machine_id: entry.machine_id.clone(),
+                session_id: session.session_id.clone(),
+                name: display_name(session),
+                at: failure.at,
+                reason: failure.reason.clone(),
+            })
+            .collect();
+        failures.sort_by(|a, b| b.at.total_cmp(&a.at).then_with(|| a.session_id.cmp(&b.session_id)));
+        failures
+    }
+
+    pub fn has_sidebar_failure_in(&self, entry: &WorktreeEntry) -> bool {
+        self.sidebar_sessions(entry).next().is_some()
     }
 
     /// The working servers a `machine.get` is to ask for, once each until its answer comes.

@@ -406,6 +406,31 @@ fn an_error_of_a_subtask_and_what_any_other_session_asked_stay_unread() {
     }
 }
 
+#[test]
+fn a_child_failure_is_left_to_the_parent_but_its_error_notification_still_rings() {
+    let mut app = TestAppContext::single();
+    let (root, cx) = window(&mut app, vec![rests(), ended("c1", "failed")], turn("t", &[]));
+    root.update(cx, |root, cx| {
+        root.ws_event(
+            hub_event(json!({"type":"event","event":{
+                "machine":"m1","sessionId":"c1","event":"StopFailure","at":1,"summary":"timeout"
+            }})),
+            cx,
+        )
+    });
+    settle(&root, cx);
+    root.read_with(cx, |root, _| {
+        let Screen::Connected(live) = &root.screen else {
+            unreachable!()
+        };
+        let entry = &live.machines.list.worktrees()[0];
+        assert!(!live.machines.has_sidebar_failure_in(entry));
+        assert_ne!(worktree_dot(entry, &Unread::of(&live.machines)), StatusDot::Failed);
+    });
+    notified(&root, cx, "error");
+    assert_eq!(rings(&root, cx, "/repo"), (true, 1));
+}
+
 // 4rtofl/Gasho.GPUI#1126 の完了の条件 7.
 #[cfg(not(feature = "canary"))]
 #[test]
@@ -661,6 +686,26 @@ mod canary {
         notified(&root, cx, "done");
         assert_eq!(next(), json!({"type": "notification.read", "ids": ["done"]}));
         no_more_read(&root, cx, &next);
+    }
+
+    #[test]
+    fn a_failed_child_alone_can_be_opened_from_the_fold_without_a_stop_button() {
+        let mut app = TestAppContext::single();
+        let (root, cx) = window(&mut app, vec![rests(), ended("c1", "failed")], turn("t", &[]));
+        event(
+            &root,
+            cx,
+            json!({"type":"event","event":{
+                "machine":"m1","sessionId":"c1","event":"StopFailure","at":1,"summary":"timeout"
+            }}),
+        );
+        assert!(!drawn(cx, "subtasks-over-box"));
+        press(&root, cx, "failed-subtasks");
+        assert!(drawn(cx, "subtask-failed-c1"));
+        assert!(!drawn(cx, "subtask-stop-c1"));
+        press(&root, cx, "subtask-open-c1");
+        assert!(drawn(cx, "subtask-panel"));
+        assert!(!drawn(cx, "subtask-panel-stop"));
     }
 
     // 完了の条件 2・3.

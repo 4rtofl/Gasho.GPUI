@@ -4148,3 +4148,132 @@ fn a_snapshot_tells_an_error_by_the_latest_of_its_events_and_notifications() {
         assert_eq!(stopped(&machines), want, "{told:?} {events:?}");
     }
 }
+
+#[test]
+fn a_failure_borrows_only_its_own_notifications_reason() {
+    use gasho_gpui_core::state::GashoNotification;
+    let mut machines = Machines::default();
+    let error = |at| GashoNotification {
+        at,
+        kind: "error".into(),
+        body: Some("  disk full\n".into()),
+        ..notification("n1", "s1", false)
+    };
+    let snapshot_at = |at| {
+        let mut message = snapshot(vec![with_status(SessionStatus::Idle)]);
+        let HubToClient::Snapshot {
+            notifications, events, ..
+        } = &mut message
+        else {
+            unreachable!()
+        };
+        notifications.push(error(2.));
+        events.push(hook("s1", "StopFailure", at));
+        message
+    };
+    machines.apply(snapshot_at(2.));
+    assert_eq!(
+        machines.failure_of("m1", "s1").unwrap().reason.as_deref(),
+        Some("disk full")
+    );
+    assert!(machines.mark_failure_seen("m1", "s1"));
+    machines.apply(snapshot_at(2.));
+    assert!(machines.is_failure_seen("m1", "s1", 2.));
+    machines.apply(snapshot_at(3.));
+    assert!(machines.seen_failures().is_empty());
+    assert_eq!(machines.failure_of("m1", "s1").unwrap().reason, None);
+    machines.apply(HubToClient::Event {
+        event: MachineHookEvent {
+            summary: Some("  \n".into()),
+            ..hook("s1", "StopFailure", 4.)
+        },
+    });
+    assert!(machines.mark_failure_seen("m1", "s1"));
+    machines.apply(HubToClient::Notification {
+        notification: error(3.),
+    });
+    assert_eq!(machines.failure_of("m1", "s1").unwrap().reason, None);
+    machines.apply(HubToClient::Notification {
+        notification: error(4.),
+    });
+    assert_eq!(
+        machines.failure_of("m1", "s1").unwrap().reason.as_deref(),
+        Some("disk full")
+    );
+    assert!(machines.is_failure_seen("m1", "s1", 4.));
+    machines.apply(HubToClient::Event {
+        event: MachineHookEvent {
+            summary: Some("  timeout ".into()),
+            ..hook("s1", "StopFailure", f64::NAN)
+        },
+    });
+    machines.apply(HubToClient::Notification {
+        notification: error(0.),
+    });
+    let failure = machines.failure_of("m1", "s1").unwrap();
+    assert_eq!((failure.at, failure.reason.as_deref()), (0., Some("timeout")));
+    machines.apply(HubToClient::Notification {
+        notification: error(5.),
+    });
+    machines.apply(HubToClient::Event {
+        event: hook("s1", "StopFailure", 5.),
+    });
+    assert_eq!(
+        machines.failure_of("m1", "s1").unwrap().reason.as_deref(),
+        Some("disk full")
+    );
+    assert!(machines.mark_failure_seen("m1", "s1"));
+    machines.apply(HubToClient::MachineRemoved { id: "m1".into() });
+    assert!(machines.failures().is_empty() && machines.seen_failures().is_empty());
+}
+
+#[test]
+fn only_unseen_failures_without_a_living_parent_are_listed_newest_first() {
+    use gasho_gpui_core::state::living_parent_id;
+    let mut desk: MachineInfo = serde_json::from_value(json!({
+        "id":"m1","name":"desk","connected":true,"sessions":[
+            {"sessionId":"s1","managed":true,"status":"idle","cwd":"/work","previousSessionIds":["old"]},
+            {"sessionId":"s2","managed":true,"status":"idle","cwd":"/work","launchedBy":{"sessionId":"old","cwd":"/work"}},
+            {"sessionId":"s3","managed":true,"status":"idle","cwd":"/work","launchedBy":{"sessionId":"s3","cwd":"/work"}}
+        ]
+    })).unwrap();
+    assert_eq!(living_parent_id(&desk, &desk.sessions[0]), None);
+    assert_eq!(living_parent_id(&desk, &desk.sessions[1]), Some("s1"));
+    assert_eq!(living_parent_id(&desk, &desk.sessions[2]), None);
+    let mut machines = Machines::default();
+    machines.list = vec![desk.clone()].into();
+    let listed = |m: &Machines| {
+        m.sidebar_failures_in(&m.list.worktrees()[0])
+            .into_iter()
+            .map(|f| f.session_id)
+            .collect::<Vec<_>>()
+    };
+    for (id, at) in [("s1", 1.), ("s2", 4.), ("s3", 2.)] {
+        machines.apply(HubToClient::Event {
+            event: hook(id, "StopFailure", at),
+        });
+    }
+    assert_eq!(listed(&machines), ["s3", "s1"]);
+    assert!(machines.mark_failure_seen("m1", "s3"));
+    assert!(!machines.mark_failure_seen("m1", "s3"));
+    assert_eq!(listed(&machines), ["s1"]);
+    assert!(machines.mark_failure_seen("m1", "s1"));
+    assert!(stopped(&machines));
+    assert!(listed(&machines).is_empty());
+    machines.apply(HubToClient::Event {
+        event: hook("s1", "UserPromptSubmit", 3.),
+    });
+    assert!(!stopped(&machines));
+    machines.apply(HubToClient::Event {
+        event: hook("s1", "StopFailure", 5.),
+    });
+    assert_eq!(listed(&machines), ["s1"]);
+    desk.sessions.remove(0);
+    assert_eq!(living_parent_id(&desk, &desk.sessions[0]), None);
+    machines.list = vec![desk].into();
+    assert_eq!(listed(&machines), ["s2"]);
+    machines.apply(HubToClient::Event {
+        event: hook("s3", "StopFailure", 4.),
+    });
+    assert_eq!(listed(&machines), ["s2", "s3"]);
+}
