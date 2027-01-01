@@ -17,8 +17,9 @@ use gasho_gpui::trial::update_together::Stand;
 use gpui::{Entity, Modifiers, SharedString, TestAppContext, VisualTestContext, px, size};
 use serde_json::{Value, json};
 
+use super::super::anim::set_motion_reduced;
 use super::super::connection_tests::{online, register, saved, to_register};
-use super::super::devices::cards::card_items;
+use super::super::dialogs::{MenuAction, menu_actions};
 use super::super::parts::{run_until, window_for_test};
 use super::super::reconnect::tests::{end, started, tried};
 use super::super::test_hub::{DirectWay, HubSocket, Reply, Request, Server, health, not_found, temp_dir};
@@ -498,39 +499,43 @@ fn a_terminal_takes_keys_and_its_size_and_is_opened_again_once_gasho_daemon_is_b
     end(&root, cx, machine.dir.clone());
 }
 
+/// What is of a Gasho server alone in 設定 › 端末.
+const OF_A_GASHO_SERVER: [&str; 4] = [
+    "machine-row-hub",
+    "machines-add",
+    "machines-devices",
+    "machines-add-device",
+];
+
+/// What of updates is drawn in the list of the machines.
+const OF_UPDATES: [&str; 4] = [
+    "machines-checked",
+    "machines-updates",
+    "machine-update-old-id",
+    "settings-update-badge",
+];
+
 // #1261, 3
 #[gpui::test]
 fn a_newer_gasho_daemon_is_offered_followed_as_it_updates_and_connected_to_again(app: &mut TestAppContext) {
+    app.update(|cx| set_motion_reduced(cx, true));
     let mut machine = Machine::new();
     let (root, cx) = open(app, &machine.dir);
     let mut socket = machine.accept_as(&newer_snapshot("1.90.0"), &root, cx);
-    go(&root, Route::Devices, cx);
-    assert!(drawn(cx, "devices-summary") && drawn(cx, "devices-card-direct"));
-    for of_a_gasho_server in [
-        "devices-card-hub",
-        "devices-heading-browsers",
-        "devices-register-machine",
-    ] {
+    to_devices(&root, cx);
+    for shown in OF_UPDATES.into_iter().chain(["devices-card-direct", "machines-check"]) {
+        assert!(drawn(cx, shown), "{shown}");
+    }
+    for of_a_gasho_server in OF_A_GASHO_SERVER {
         assert!(!drawn(cx, of_a_gasho_server), "{of_a_gasho_server}");
     }
 
-    // Its card offers the update alone: it is not a device registered anywhere, to be renamed or taken away.
-    let offered = root.read_with(cx, |root, _| {
-        let Screen::Connected(live) = &root.screen else {
-            unreachable!("the app is connected");
-        };
-        (card_items(live, Some("old-id"), false).into_iter())
-            .map(|item| item.label)
-            .collect::<Vec<_>>()
-    });
-    assert_eq!(
-        offered,
-        [i18n::text_with("devices-menu-update", [("version", "1.91.0".into())])]
-    );
-    click(&root, "devices-card-menu-old-id", cx);
-    cx.simulate_keystrokes("down enter");
-    cx.run_until_parked();
-    root.update(cx, |root, cx| root.run_device_update(cx));
+    click(&root, "machine-row-old-id", cx);
+    assert!(drawn(cx, "machine-page") && drawn(cx, "machine-version-daemon"));
+    // It is registered nowhere, to be renamed or taken away, and has no version to go back to.
+    assert!(!drawn(cx, "machine-version-hub") && !drawn(cx, "machine-menu-old-id"));
+    click(&root, "machine-update", cx);
+    click(&root, "confirm-run", cx);
     let update = last(&sent(&root, &mut socket, cx), "daemon.update");
     assert_eq!(
         (&update["machine"], &update["version"]),
@@ -560,11 +565,45 @@ fn a_newer_gasho_daemon_is_offered_followed_as_it_updates_and_connected_to_again
     machine.restarts(&root, cx);
     let _socket = machine.accept_as(&newer_snapshot("1.91.0"), &root, cx);
     run_until(cx, |cx| matches!(stand(&root, cx), Some(("done", Stand::Done))));
-    let offered = root.read_with(cx, |root, _| match &root.screen {
-        Screen::Connected(live) => !gasho_gpui::bulk_update::targets(&live.machines).is_empty(),
-        _ => unreachable!("the app is connected"),
+    // It is the newest.
+    run_until(cx, |cx| !drawn(cx, "machine-update"));
+    assert!(drawn(cx, "machine-page") && !drawn(cx, "settings-update-badge"));
+    end(&root, cx, machine.dir.clone());
+}
+
+// #1261, 3: what there is to do once it is updated, and while it is not there.
+#[gpui::test]
+fn an_updated_gasho_daemon_can_be_put_back_and_says_no_more_than_it_knows_while_it_is_gone(app: &mut TestAppContext) {
+    app.update(|cx| set_motion_reduced(cx, true));
+    let mut machine = Machine::new();
+    let (root, cx) = open(app, &machine.dir);
+    let mut updated = newer_snapshot("1.91.0");
+    updated["machines"][0]["update"]["previous"] = "1.90.0".into();
+    let _socket = machine.accept_as(&updated, &root, cx);
+    to_devices(&root, cx);
+    assert!(drawn(cx, "machines-checked") && !drawn(cx, "machines-updates"));
+
+    click(&root, "machine-row-old-id", cx);
+    click(&root, "machine-menu-old-id", cx);
+    let offered = root.read_with(cx, |root, _| {
+        let Screen::Connected(live) = &root.screen else {
+            unreachable!("the app is connected");
+        };
+        menu_actions(live, &root.menu.as_ref().expect("its menu is open").menu)
     });
-    assert!(!offered, "it is the newest");
+    assert!(
+        matches!(offered.as_slice(), [Some(MenuAction::DeviceUpdate(to))] if to.back && to.version == "1.90.0"),
+        "{offered:?}"
+    );
+    cx.simulate_keystrokes("escape");
+    cx.run_until_parked();
+
+    to_devices(&root, cx);
+    assert!(drawn(cx, "machines-checked"));
+    // What looks for the versions is gone with it: there is no Gasho server to name.
+    machine.way = None;
+    run_until(cx, |cx| !online(&root, cx) && !drawn(cx, "machines-checked"));
+    assert!(drawn(cx, "devices-card-direct"));
     end(&root, cx, machine.dir.clone());
 }
 
@@ -580,8 +619,12 @@ fn a_gasho_daemon_that_has_neither_on_its_direct_way_is_offered_neither(app: &mu
     go(&root, of_the_session(), cx);
     assert!(drawn(cx, "session-header") && drawn(cx, "meta-files"));
     assert!(!drawn(cx, "header-terminal-test"));
-    go(&root, Route::Devices, cx);
-    assert!(drawn(cx, "devices-machine-old-id"));
-    assert!(!drawn(cx, "devices-summary") && !drawn(cx, "devices-card-menu-old-id"));
+    to_devices(&root, cx);
+    for of_updates in OF_UPDATES {
+        assert!(!drawn(cx, of_updates), "{of_updates}");
+    }
+    click(&root, "machine-row-old-id", cx);
+    assert!(drawn(cx, "machine-version-daemon"));
+    assert!(!drawn(cx, "machine-update") && !drawn(cx, "machine-menu-old-id"));
     end(&root, cx, machine.dir.clone());
 }
