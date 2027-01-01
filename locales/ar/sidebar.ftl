@@ -123,6 +123,8 @@ sidebar-launch-failed = تعذّر بدء الجلسة.
 sidebar-state-resuming = جارٍ الاستئناف
 sidebar-state-waiting = بانتظارك
 sidebar-state-failed = خطأ
+sidebar-failed-tip-reason = { "\u200F" }{ $name }: { $reason }
+sidebar-failed-tip-more = المزيد: { $count }
 
 ## Why a worktree cannot be named so, or deleted, or a repository removed (src/worktree.rs)
 

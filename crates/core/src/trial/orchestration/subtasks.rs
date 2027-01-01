@@ -13,7 +13,7 @@ pub use gasho_gpui_protocol::orchestration::subtasks::*;
 use serde::Deserialize;
 use serde::de::DeserializeOwned;
 
-use crate::state::{MachineHookEvent, MachineInfo, SessionInfo, SessionStatus, display_name};
+use crate::state::{MachineInfo, Machines, SessionInfo, SessionStatus, TurnFailure, display_name, living_parent_id};
 use crate::working;
 
 /// What a subtask does, as its rows say it.
@@ -56,6 +56,7 @@ pub struct Row {
     pub agent: String,
     pub name: String,
     pub doing: Doing,
+    pub failure: Option<TurnFailure>,
     /// The tool it uses now, with what it is used on.
     pub tool: Option<String>,
     /// Since when it is at it (ms since the epoch).
@@ -145,36 +146,53 @@ fn listed_before(a: &SessionInfo, b: &SessionInfo) -> Ordering {
 }
 
 /// The subtasks on `machine`, but those another took over: the ones that ask first, then in the order they started.
-/// `hooks`: the hook events, for what each does.
-pub fn rows(machine: &MachineInfo, hooks: &[MachineHookEvent], stops: &Stops) -> Vec<Row> {
+pub fn rows(machine: &MachineInfo, machines: &Machines, stops: &Stops) -> Vec<Row> {
     let mut by_first: HashMap<&str, Vec<&String>> = HashMap::new();
-    let mut sessions: Vec<(&SessionInfo, &Subtask)> = Vec::new();
+    let mut sessions = Vec::new();
     for session in &machine.sessions {
-        let Some(subtask) = session.subtask.as_ref() else {
+        let parent = living_parent_id(machine, session);
+        if session.subtask.is_none() && parent.is_none() {
             continue;
-        };
-        by_first
-            .entry(subtask.first_session_id.as_str())
-            .or_default()
-            .push(&session.session_id);
-        if subtask.replaced_by.is_none() {
-            sessions.push((session, subtask));
         }
+        let failure = if machines.stopped_by_error(machine, session) {
+            machines.failure_of(&machine.id, &session.session_id).cloned()
+        } else {
+            None
+        };
+        if let Some(subtask) = &session.subtask {
+            by_first
+                .entry(subtask.first_session_id.as_str())
+                .or_default()
+                .push(&session.session_id);
+            if subtask.replaced_by.is_some() {
+                continue;
+            }
+        } else if failure.is_none() {
+            continue;
+        }
+        sessions.push((session, parent, failure));
     }
-    sessions.sort_by(|(a, _), (b, _)| listed_before(a, b));
+    sessions.sort_by(|(a, ..), (b, ..)| listed_before(a, b));
     (sessions.into_iter())
-        .map(|(session, subtask)| {
+        .map(|(session, parent, failure)| {
             let stop = stops.of(&machine.id, &session.session_id);
-            let work = working::shown(machine, session, hooks, &[]);
-            let first = &subtask.first_session_id;
+            let work = working::shown(machine, session, &machines.events, &[]);
+            let first = session
+                .subtask
+                .as_ref()
+                .map_or(&session.session_id, |s| &s.first_session_id);
             let had = by_first.get(first.as_str()).into_iter().flatten().copied();
             Row {
                 session_id: session.session_id.clone(),
                 sessions: std::iter::once(first).chain(had).cloned().collect(),
-                orchestrator: session.launched_by.as_ref().map(|by| by.session_id.clone()),
+                orchestrator: parent.map(str::to_owned),
                 agent: session.agent().to_owned(),
                 name: display_name(session),
-                doing: Doing::of(session, subtask, stop),
+                doing: match &session.subtask {
+                    Some(subtask) if failure.is_none() => Doing::of(session, subtask, stop),
+                    _ => Doing::Ended(Outcome::Failed),
+                },
+                failure,
                 tool: work.and_then(|work| work.tool),
                 since: session.work.as_ref().map(|work| work.started_at).or(session.started_at),
                 stopping: stop.is_some_and(|stop| matches!(stop.is, Is::Sent { .. } | Is::Taken { idle: false })),
@@ -192,6 +210,12 @@ pub fn at_work<'a>(rows: &'a [Row], session: &str) -> impl Iterator<Item = &'a R
     let session = session.to_owned();
     rows.iter()
         .filter(move |row| row.at_work() && row.orchestrator.as_deref() == Some(session.as_str()))
+}
+
+pub fn failed<'a>(rows: &'a [Row], session: &str) -> impl Iterator<Item = &'a Row> + use<'a> {
+    let session = session.to_owned();
+    rows.iter()
+        .filter(move |row| row.failure.is_some() && row.orchestrator.as_deref() == Some(session.as_str()))
 }
 
 fn asks(session: &SessionInfo) -> bool {
@@ -478,7 +502,7 @@ mod tests {
 
     fn listed(sessions: Vec<Value>, stops: &Stops) -> Vec<(String, Doing)> {
         let machines = machines(sessions);
-        let rows = rows(&machines[0], &[], stops);
+        let rows = rows(&machines[0], &Machines::default(), stops);
         at_work(&rows, "s1")
             .map(|row| (row.session_id.clone(), row.doing))
             .collect()
@@ -516,6 +540,52 @@ mod tests {
         let worktrees = crate::worktree::worktrees_with(&machines, &Default::default());
         assert_eq!(worktrees[0].session_to_open(None), Some("s1"));
         assert_eq!(worktrees[0].session_to_open(Some("c1")), Some("c1"), "it was open last");
+    }
+
+    #[test]
+    fn failed_children_follow_the_parent_after_clear_even_without_subtask_metadata() {
+        let mut parent = orchestrator();
+        parent["sessionId"] = json!("new");
+        parent["previousSessionIds"] = json!(["s1"]);
+        let list = machines(vec![
+            parent,
+            session(
+                "c1",
+                json!({"status":"idle","subtask":{"firstSessionId":"c1","replacedBy":"c2"}}),
+            ),
+            session(
+                "c2",
+                json!({"status":"idle","subtask":{"firstSessionId":"c1","outcome":"failed"}}),
+            ),
+            session("c3", json!({"status":"idle","subtask":null})),
+            session("c4", json!({"status":"idle","subtask":null})),
+        ]);
+        let mut live = Machines::default();
+        for id in ["c1", "c2", "c3"] {
+            live.apply(crate::state::HubToClient::Event {
+                event: crate::state::MachineHookEvent {
+                    machine: "m1".into(),
+                    session_id: id.into(),
+                    event: "StopFailure".into(),
+                    summary: Some("timeout".into()),
+                    ..Default::default()
+                },
+            });
+        }
+        live.mark_failure_seen("m1", "c2");
+        let rows = rows(&list[0], &live, &Stops::default());
+        assert_eq!(rows.len(), 2);
+        assert_eq!(at_work(&rows, "new").count(), 0);
+        assert_eq!(failed(&rows, "s1").count(), 0);
+        assert_eq!(
+            failed(&rows, "new").map(|r| r.session_id.as_str()).collect::<Vec<_>>(),
+            ["c2", "c3"]
+        );
+        for row in rows {
+            assert_eq!(row.doing, Doing::Ended(Outcome::Failed));
+            assert_eq!(row.failure.unwrap().reason.as_deref(), Some("timeout"));
+            assert_eq!(row.error, None);
+        }
     }
 
     #[test]
@@ -613,7 +683,10 @@ mod tests {
         assert!(!stops.answered("r2", None), "another's");
         assert!(stops.answered("r1", None));
         stops.follow(&list);
-        assert!(rows(&list[0], &[], &stops)[0].stopping, "taken, and still at work");
+        assert!(
+            rows(&list[0], &Machines::default(), &stops)[0].stopping,
+            "taken, and still at work"
+        );
 
         stops.follow(&machines(at("idle", Value::Null)));
         assert!(listed(at("idle", Value::Null), &stops).is_empty());
@@ -642,7 +715,7 @@ mod tests {
     #[test]
     fn why_one_was_not_stopped_is_said_until_it_is_stopped_again() {
         let list = machines(vec![orchestrator(), session("c1", json!({}))]);
-        let error = |stops: &Stops| rows(&list[0], &[], stops)[0].error.clone();
+        let error = |stops: &Stops| rows(&list[0], &Machines::default(), stops)[0].error.clone();
         let mut stops = Stops::default();
         stops.sent("m1", &list[0].sessions[1], Ok("r1".into()));
         stops.answered("r1", Some("止められません".into()));
@@ -713,7 +786,7 @@ mod tests {
         let replaced = json!({"subtask": {"firstSessionId": "c1", "replacedBy": "c2"}});
         let goes_on = json!({"subtask": {"firstSessionId": "c1", "outcome": "done"}});
         let machines = machines(vec![orchestrator(), session("c1", replaced), session("c2", goes_on)]);
-        let rows = rows(&machines[0], &[], &Stops::default());
+        let rows = rows(&machines[0], &Machines::default(), &Stops::default());
         let [task, gone] = ["c1", "c9"].map(|id| Task {
             name: "調べる".into(),
             agent: None,
@@ -739,7 +812,7 @@ mod tests {
     #[test]
     fn a_turn_used_what_it_handed_out_and_what_it_took_the_results_of() {
         let machines = machines(["c1", "c2", "c3", "c4"].map(|id| session(id, json!({}))).to_vec());
-        let rows = rows(&machines[0], &[], &Stops::default());
+        let rows = rows(&machines[0], &Machines::default(), &Stops::default());
         let delegated = json!({"tasks": [{"name": "調べる", "status": "started", "session": "c1"}]}).to_string();
         let collected = json!({"subtasks": [
             {"session": "c2", "name": "c2", "agent": "codex", "model": "m", "status": "done", "reply": "\"済み\"], ["},
@@ -764,7 +837,7 @@ mod tests {
             |id: &str, by: &str| session(id, json!({"subtask": {"firstSessionId": "c1", "replacedBy": by}}));
         let goes_on = session("c3", json!({"subtask": {"firstSessionId": "c1", "outcome": "done"}}));
         let here = machines(vec![took_over("c1", "c2"), took_over("c2", "c3"), goes_on]);
-        let rows = rows(&here[0], &[], &Stops::default());
+        let rows = rows(&here[0], &Machines::default(), &Stops::default());
         let delegated = |task: Value| json!({ "tasks": [task] }).to_string();
         let collected = |id: &str, status: &str| {
             json!({"subtasks": [{"session": id, "name": "調べる", "status": status}]}).to_string()
@@ -834,7 +907,7 @@ mod tests {
         all.extend(chain_a);
         all.extend(chain_b);
         let list = machines(all);
-        let rows = rows(&list[0], &[], &Stops::default());
+        let rows = rows(&list[0], &Machines::default(), &Stops::default());
         assert_eq!(rows.len(), 2);
         assert_eq!(rows[0].session_id, "b2");
         assert_eq!(rows[0].sessions, ["b1", "b1", "b2"]);

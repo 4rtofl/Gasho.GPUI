@@ -2986,7 +2986,7 @@ impl Root {
                 .iter()
                 .any(|e| e.key == key && !e.sessions.is_empty())
             {
-                self.replacing(cx, |this, cx| this.open_worktree(&key, cx));
+                self.replacing(cx, |this, cx| this.visit_worktree(&key, true, cx));
             }
         }
         self.leave_closed_session(cx);
@@ -3296,7 +3296,7 @@ impl Root {
                 let open_next = live.detail.as_mut().and_then(|d| d.open_next.take());
                 if let Some(route) = leave_to {
                     live.hand_tab_launch(&route);
-                    self.replacing(cx, |this, cx| this.go(route, cx));
+                    self.replacing(cx, |this, cx| this.restore_route(route, cx));
                 }
                 if after.machines_changed {
                     self.follow_cleared(cx);
@@ -3747,6 +3747,20 @@ impl Root {
     }
 
     fn show_session(&mut self, machine: &str, session_id: &str, route: Route, cx: &mut Context<Self>) {
+        self.see_failure(machine, session_id, cx);
+        self.display_session(machine, session_id, route, cx);
+    }
+
+    fn see_failure(&mut self, machine: &str, session_id: &str, cx: &mut Context<Self>) {
+        if let Screen::Connected(live) = &mut self.screen
+            && live.machines.mark_failure_seen(machine, session_id)
+        {
+            self.sidebar_shows(cx);
+            cx.notify();
+        }
+    }
+
+    fn display_session(&mut self, machine: &str, session_id: &str, route: Route, cx: &mut Context<Self>) {
         let ordinary = matches!(route, Route::Session { .. });
         if ordinary {
             self.reactions.show_run = None;
@@ -5829,7 +5843,8 @@ struct ListInputs {
     /// [`session_tabs::unread_notified`]: with the machines, which of the palette's dots are bells.
     unread: Vec<(String, String)>,
     /// [`Machines::failures`]: with the machines, which of them have the mark of an error.
-    failures: HashSet<(String, String)>,
+    failures: HashMap<(String, String), gasho_gpui::state::TurnFailure>,
+    seen_failures: HashMap<(String, String), f64>,
     /// The order of the sidebar's items the palette lists its pages in, while the trial feature `sidebar-items` is on.
     sidebar_items: Option<gasho_gpui::state::SidebarItems>,
     /// [`reactions::shown`]: the palette has 「Reactions」 in place of 「自動処理」.
@@ -5870,6 +5885,7 @@ impl ListInputs {
                 .map(|(machine, session_id)| (machine.to_owned(), session_id.to_owned()))
                 .collect(),
             failures: live.machines.failures().clone(),
+            seen_failures: live.machines.seen_failures().clone(),
             sidebar_items: sidebar::items::kept(live).cloned(),
             reactions: reactions::shown(live),
             language: i18n::in_use(),
@@ -5900,6 +5916,7 @@ impl ListInputs {
             held,
             unread,
             failures,
+            seen_failures,
             sidebar_items,
             reactions,
             language,
@@ -5933,6 +5950,7 @@ impl ListInputs {
             && *row_order == sidebar.row_order
             && *held == sidebar.held
             && failures == live.machines.failures()
+            && seen_failures == live.machines.seen_failures()
             && unread
                 .iter()
                 .map(|(machine, session_id)| (machine.as_str(), session_id.as_str()))
@@ -6490,12 +6508,16 @@ impl Root {
         // The place the app starts at, as gasho-web's page loaded: none before it.
         self.replacing(cx, |this, cx| match tab {
             Some(tab) => this.go(tab, cx),
-            None => this.open_worktree(&key, cx),
+            None => this.visit_worktree(&key, true, cx),
         });
     }
 
     /// Opens a worktree of the sidebar: the session it had open last, or the one used last, or its page without one.
     fn open_worktree(&mut self, key: &str, cx: &mut Context<Self>) {
+        self.visit_worktree(key, false, cx);
+    }
+
+    fn visit_worktree(&mut self, key: &str, restoring: bool, cx: &mut Context<Self>) {
         let Screen::Connected(live) = &self.screen else {
             return;
         };
@@ -6517,7 +6539,22 @@ impl Root {
                 path: entry.path.clone(),
             },
         };
-        self.go(route, cx);
+        if restoring {
+            self.restore_route(route, cx);
+        } else {
+            self.go(route, cx);
+        }
+    }
+
+    /// Automatic navigation does not acknowledge a failure, even when it brings the session into view.
+    fn restore_route(&mut self, route: Route, cx: &mut Context<Self>) {
+        if let Route::Session { machine, session_id } = &route {
+            if !trial::go_over(self, &route, cx) {
+                self.display_session(machine, session_id, route.clone(), cx);
+            }
+        } else {
+            self.go(route, cx);
+        }
     }
 
     /// The keys of the worktrees' rows as the sidebar shows them, and the key of the open one among them.

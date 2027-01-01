@@ -2014,6 +2014,8 @@ sidebar-delete-outdated e4863090 643c799a
 sidebar-delete-outside df6b1da7 88f2a0da
 sidebar-devices 4b6f69a2 238a17ed
 sidebar-devices-update 3055a035 49ef9aa5
+sidebar-failed-tip-more 03f614f2 54cf7745
+sidebar-failed-tip-reason 1d4697d4 20bf585e
 sidebar-filter-button 364c0d01 a3c835d2
 sidebar-filter-button-on 5d7b04db 5b47e50a
 sidebar-filter-by-hand 8b6be7d4 3e96b4dc

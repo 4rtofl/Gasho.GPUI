@@ -18,7 +18,7 @@ use super::super::Live;
 use super::super::anim::{HoverColorsExt, Hovered, Slots};
 use super::super::badge::status_badge;
 use super::super::session_tabs::{Unread, mark_of};
-use super::super::sidebar::{slot, worktree_dot};
+use super::super::sidebar::{slot, worktree_mark};
 use super::super::theme::*;
 use super::super::tooltip;
 use super::inputs::turned_on;
@@ -118,7 +118,7 @@ pub(in crate::ui) fn worktree_row(
 ) -> Hovered<Stateful<Div>> {
     let mark = status_dot(
         SharedString::from(format!("{id}-state")),
-        worktree_dot(entry, unread),
+        worktree_mark(entry, unread, unread.stopped_in(entry)),
         8.,
         Some(over),
     );

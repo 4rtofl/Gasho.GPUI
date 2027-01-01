@@ -3952,7 +3952,7 @@ impl Root {
             },
         };
         // As gasho-web's `leave`: the page of the session that ended is replaced.
-        self.replacing(cx, |this, cx| this.go(route, cx));
+        self.replacing(cx, |this, cx| this.restore_route(route, cx));
     }
 
     pub(super) fn confirm_end_outside(&mut self, cx: &mut Context<Self>) -> Confirmed {
