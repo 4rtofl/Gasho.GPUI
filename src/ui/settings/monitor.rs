@@ -615,7 +615,7 @@ fn gpu_tile(key: &str, gpu: &MonitorGpu, line: Vec<Piece>, height: f32) -> State
         }
     });
     let used = gpu.usage.map(whole);
-    let unreadable = used.is_none().then(|| match gpu.unreadable {
+    let unreadable = used.is_none().then_some(match gpu.unreadable {
         Some(GpuUnreadable::Driver) => "settings-monitor-gpu-driver",
         Some(GpuUnreadable::Permission) => "settings-monitor-gpu-permission",
         Some(GpuUnreadable::Unsupported) => "settings-monitor-gpu-unsupported",
