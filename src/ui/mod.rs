@@ -561,6 +561,9 @@ struct Live {
     /// So are the cards of who goes on for an orchestrator, of the sessions left while they waited.
     #[cfg(feature = "canary")]
     handoffs_left: Vec<composer::handoff::Left>,
+    /// The answers to whether to trust the folders of subtasks, of whichever session.
+    #[cfg(feature = "canary")]
+    trusts: gasho_gpui::trial::orchestration::trust::Answers,
     /// The `session.remove`s not answered yet, kept after their sessions are closed, for a failure that comes after
     /// the list no longer has the session (and to drop its draft on success).
     removing: Vec<dialogs::Removal>,
@@ -2899,6 +2902,8 @@ impl Root {
             launch_left: Vec::new(),
             #[cfg(feature = "canary")]
             handoffs_left: Vec::new(),
+            #[cfg(feature = "canary")]
+            trusts: Default::default(),
             removing: Vec::new(),
             remove_in_turn: dialogs::RemoveInTurn::default(),
             tab_launch: None,
@@ -3383,6 +3388,7 @@ impl Root {
                         g2rusl::answered(self, &request_id, &result, cx);
                         self.scheduled_result(&request_id, &result, cx);
                         self.handoff_result(&request_id, &result, cx);
+                        self.trust_result(&request_id, &result, cx);
                         self.add_repo_result(&request_id, &result, cx);
                     }
                     self.handle_input_result(&request_id, &result, cx);
@@ -9191,6 +9197,8 @@ mod tests {
             launch_left: Vec::new(),
             #[cfg(feature = "canary")]
             handoffs_left: Vec::new(),
+            #[cfg(feature = "canary")]
+            trusts: Default::default(),
             removing: Vec::new(),
             remove_in_turn: dialogs::RemoveInTurn::default(),
             tab_launch: None,

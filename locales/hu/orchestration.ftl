@@ -42,6 +42,15 @@ orchestration-handoff-going = Átadás…
 orchestration-handoff-failed = Nem sikerült. Próbálja újra.
 orchestration-handoff-notice = „{ $session }” átadása: { $says }
 orchestration-rerouted = Modellváltás: { $from } → { $to }
+orchestration-trust = A mappa megbízhatósága
+orchestration-trust-asks = Megbízhatónak jelöli ezt a mappát, és elindítja ezt: „{ $name }”?
+orchestration-trust-about = Ha megbízhatónak jelöli, a Claude Code olvashatja és írhatja a mappa fájljait, és parancsokat futtathat. A mappa beállításai és hookjai kérdés nélkül is lefuthatnak. A Claude Code megjegyzi a választását, és többé nem kérdez rá.
+orchestration-trust-changed = A Claude Code figyelmeztetései megváltoztak, ezért a mappa még nem megbízható. Nézze át az új figyelmeztetéseket, és válaszoljon újra.
+orchestration-trust-refusing = „Nem megbízható”: a feladat nem indul el, és az orkesztrátor értesül róla
+orchestration-trust-refuse = Nem megbízható
+orchestration-trust-go = Megjelölés megbízhatóként és indítás
+orchestration-trust-going = Indítás…
+orchestration-trust-notice = „{ $name }” mappájának megbízhatósága: { $says }
 
 ## Why a model cannot be used (src/trial/orchestration/settings.rs)
 

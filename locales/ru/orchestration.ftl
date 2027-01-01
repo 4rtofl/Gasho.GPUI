@@ -42,6 +42,15 @@ orchestration-handoff-going = Передача…
 orchestration-handoff-failed = Не получилось. Попробуйте ещё раз.
 orchestration-handoff-notice = Передача из сеанса «{ $session }»: { $says }
 orchestration-rerouted = Переключено с { $from } на { $to }
+orchestration-trust = Доверие к папке
+orchestration-trust-asks = Доверять этой папке и запустить «{ $name }»?
+orchestration-trust-about = Если отметить папку как доверенную, Claude Code сможет читать и изменять в ней файлы и выполнять команды. Настройки и хуки из папки могут срабатывать без вашего подтверждения. Claude Code запомнит ваш выбор и больше не будет спрашивать.
+orchestration-trust-changed = Предупреждения от Claude Code изменились, поэтому папка пока не отмечена как доверенная. Проверьте новые предупреждения и ответьте ещё раз.
+orchestration-trust-refusing = «Не доверять»: задача не запустится, и оркестратор узнает об этом
+orchestration-trust-refuse = Не доверять
+orchestration-trust-go = Доверять и запустить
+orchestration-trust-going = Запуск…
+orchestration-trust-notice = Доверие к папке для «{ $name }»: { $says }
 
 ## Why a model cannot be used (src/trial/orchestration/settings.rs)
 

@@ -12,6 +12,10 @@ use crate::state::{ANTIGRAVITY, CODEX, MachineInfo, QWEN};
 /// (4rtofl/Gasho.Epic#2072) go right after its orchestrator's.
 pub use super::orchestration::subtasks::{in_tabs, orchestrator_beside};
 
+/// …and an orchestrator's conversation asks whether to trust the folder of a subtask (4rtofl/Gasho.Epic#2185), which
+/// gasho-daemon has wait for the answer only while an app says so.
+pub const FEATURES: &[&str] = &["machine.sessions", "session.trustFolder"];
+
 /// chat-attachments (4rtofl/Gasho.Epic#1002): a chat's box (Just Chat) attaches files as a session's does
 /// ([`crate::attachment::allows_attachments`]).
 pub const CHAT_ATTACHMENTS: bool = true;
