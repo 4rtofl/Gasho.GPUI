@@ -454,7 +454,7 @@ impl Panel {
         let menu = Menu::Terminal {
             panel: cx.weak_entity(),
             can_copy: self.has_selection(cx),
-            can_paste: self.id(cx).is_some(),
+            paste_id: self.id(cx).map(str::to_owned),
         };
         let focus = self.focus.clone();
         (self.root)
@@ -462,9 +462,11 @@ impl Panel {
             .ok();
     }
 
-    /// Ctrl+C that copied is let go of, or is as good as: the next one is a press of its own.
-    fn key_up(&mut self, _: &KeyUpEvent, _: &mut Window, _: &mut Context<Self>) {
-        self.ctrl_c_copied = false;
+    /// The C of the Ctrl+C that copied is let go of, before Ctrl or after it: the next one is a press of its own.
+    fn key_up(&mut self, event: &KeyUpEvent, _: &mut Window, _: &mut Context<Self>) {
+        if event.keystroke.key == "c" {
+            self.ctrl_c_copied = false;
+        }
     }
 
     fn key_down(&mut self, event: &KeyDownEvent, window: &mut Window, cx: &mut Context<Self>) {
@@ -518,9 +520,9 @@ impl Panel {
                 cx.stop_propagation();
             }
             // The browser gives what it pastes on the others itself ([`EntityInputHandler::paste`]), unless they are taken
-            // from it here.
+            // from it here. It does not while the IME converts: gpui keeps the key from it then.
             #[cfg(target_family = "wasm")]
-            if key.key == "paste" {
+            if key.key == "paste" || !self.composing.is_empty() {
                 self.paste_as_read(cx);
                 cx.stop_propagation();
             }
@@ -771,7 +773,6 @@ impl Render for Panel {
                     MouseButton::Right,
                     cx.listener(|panel, event: &MouseDownEvent, window, cx| {
                         panel.open_context_menu(event.position, window, cx);
-                        // Nor does gpui give the terminal the focus, which an open menu has.
                         cx.stop_propagation();
                     }),
                 )
@@ -2400,6 +2401,32 @@ mod tests {
         assert_eq!(typed, "\x1b[D\x03");
     }
 
+    // 4rtofl/Gasho.GPUI#1290's 完了の条件 1: a key held since before is let go of while C is held still.
+    #[gpui::test]
+    fn ctrl_c_is_held_until_c_itself_is_let_go_of(app: &mut TestAppContext) {
+        let (root, cx) = terminal_window(app, "hello world");
+        on_os(cx, OperatingSystem::Linux);
+        let copied = |cx: &VisualTestContext| panel_of(&root, cx).read_with(cx, |panel, _| panel.ctrl_c_copied);
+        // Ctrl is let go of before C, or after it.
+        for released in ["c", "ctrl-c"] {
+            select_first_word(&root, cx);
+            let typed = sent(&root, cx, |cx| {
+                press_key(cx, "ctrl-c", false);
+                for other in ["left", "ctrl-v"] {
+                    let_go(cx, other);
+                    assert!(copied(cx), "{other} is let go of");
+                    press_key(cx, "ctrl-c", true);
+                    press_key(cx, "ctrl-c", false);
+                }
+            });
+            assert_eq!(typed, "", "held still");
+            let_go(cx, released);
+            assert!(!copied(cx), "{released} is let go of");
+            assert_eq!(sent(&root, cx, |cx| press_key(cx, "ctrl-c", false)), "\x03");
+            let_go(cx, released);
+        }
+    }
+
     // 4rtofl/Gasho.GPUI#1290's 完了の条件 2.
     #[gpui::test]
     fn the_keys_of_linux_and_windows_paste_as_the_shell_takes_it(app: &mut TestAppContext) {
@@ -2563,9 +2590,17 @@ mod tests {
         assert!(has_selection(&root, cx));
         assert!(has_keys(&root, cx));
 
-        // Opened again elsewhere while it is open.
-        right_click(&root, place, cx);
+        // A press out of it only closes it, as of the other menus.
         let elsewhere = place - point(px(20.), px(20.));
+        for button in [MouseButton::Left, MouseButton::Right] {
+            right_click(&root, place, cx);
+            cx.simulate_mouse_down(elsewhere, button, Modifiers::none());
+            cx.simulate_mouse_up(elsewhere, button, Modifiers::none());
+            drawn(&root, cx);
+            assert_eq!(offered(&root, cx), None, "{button:?}");
+            assert!(has_selection(&root, cx), "{button:?}");
+            assert!(has_keys(&root, cx), "{button:?}");
+        }
         right_click(&root, elsewhere, cx);
         assert_eq!(offered(&root, cx), Some(vec![true, true]));
         let opened_at = root.read_with(cx, |root, _| root.menu.as_ref().map(|open| open.at));
@@ -2607,6 +2642,29 @@ mod tests {
         });
         drawn(&root, cx);
         assert_eq!(offers(cx), Some(vec![true, false]), "its shell opens");
+    }
+
+    // 4rtofl/Gasho.GPUI#1290's 完了の条件 4 and 5: what is pasted is for the shell the menu was opened on.
+    #[gpui::test]
+    fn the_menu_pastes_in_no_other_shell_than_the_one_it_was_opened_on(app: &mut TestAppContext) {
+        let (root, cx) = terminal_window(app, "$ ");
+        let inputs = root.update(cx, |root, cx| connect_to(root, vec!["terminal.input"], cx));
+        let place = at("terminal-host", cx).origin + point(px(60.), px(60.));
+        put_in_clipboard(cx, COPIED);
+        for status in [Status::Open("t2".into()), Status::Exited("exited".into())] {
+            let becomes = format!("{status:?}");
+            panel_of(&root, cx).update(cx, |panel, cx| open_as_t1(panel, cx));
+            right_click(&root, place, cx);
+            assert_eq!(offered(&root, cx), Some(vec![false, true]));
+            panel_of(&root, cx).update(cx, |panel, cx| {
+                panel.own.change(cx, |terminal| terminal.status = status);
+            });
+            cx.simulate_keystrokes("down enter");
+            drawn(&root, cx);
+            assert_eq!(offered(&root, cx), None, "{becomes}");
+            assert_eq!(inputs(), None, "{becomes}");
+            assert!(has_keys(&root, cx), "{becomes}");
+        }
     }
 
     // 4rtofl/Gasho.GPUI#1290's 完了の条件 5: as a browser gives a paste.

@@ -977,12 +977,12 @@ pub enum Menu {
     /// A machine's 「…」 in 「端末」 of the settings (4rtofl/Gasho.Epic#2165).
     #[cfg(feature = "canary")]
     Machine(super::settings::machines::MachineMenu),
-    /// A terminal, beside the conversation or in a plugin's view: whether anything was selected in it, and whether its
-    /// shell was open, as the menu opened.
+    /// A terminal, beside the conversation or in a plugin's view: whether anything was selected in it, and gasho-hub's ID
+    /// of its shell, if one was open, as the menu opened.
     Terminal {
         panel: WeakEntity<super::terminal::Panel>,
         can_copy: bool,
-        can_paste: bool,
+        paste_id: Option<String>,
     },
 }
 
@@ -2191,8 +2191,11 @@ pub enum MenuAction {
     MachineEdit(String),
     /// Copies what is selected in the terminal.
     TerminalCopy(WeakEntity<super::terminal::Panel>),
-    /// Pastes the clipboard in the terminal.
-    TerminalPaste(WeakEntity<super::terminal::Panel>),
+    /// Pastes the clipboard in the terminal, while its shell is the one gasho-hub knows as `terminal_id`.
+    TerminalPaste {
+        panel: WeakEntity<super::terminal::Panel>,
+        terminal_id: String,
+    },
 }
 
 /// What the items of `menu` do, in the order they show: `None` for one that cannot be used now. Empty once what it
@@ -2337,10 +2340,13 @@ pub fn menu_actions(live: &Live, menu: &Menu) -> Vec<Option<MenuAction>> {
         Menu::Terminal {
             panel,
             can_copy,
-            can_paste,
+            paste_id,
         } => vec![
             can_copy.then(|| MenuAction::TerminalCopy(panel.clone())),
-            can_paste.then(|| MenuAction::TerminalPaste(panel.clone())),
+            paste_id.clone().map(|terminal_id| MenuAction::TerminalPaste {
+                panel: panel.clone(),
+                terminal_id,
+            }),
         ],
     }
 }
@@ -2903,9 +2909,7 @@ pub fn render_menu(live: &Live, open: &OpenMenu, cx: &Context<Root>) -> AnyEleme
         Menu::DeviceCard { card, running } => card_menu(devices::cards::card_items(live, card.as_deref(), *running)),
         #[cfg(feature = "canary")]
         Menu::Machine(menu) => card_menu(super::settings::machines::menu_items(live, menu)),
-        Menu::Terminal {
-            can_copy, can_paste, ..
-        } => div()
+        Menu::Terminal { can_copy, paste_id, .. } => div()
             .child(entry(
                 menu_item(
                     "menu-terminal-copy",
@@ -2923,7 +2927,7 @@ pub fn render_menu(live: &Live, open: &OpenMenu, cx: &Context<Root>) -> AnyEleme
                     "menu-terminal-paste",
                     "clipboard",
                     i18n::text("common-paste"),
-                    *can_paste,
+                    paste_id.is_some(),
                     false,
                     lit(1),
                 )
@@ -2972,15 +2976,15 @@ pub fn render_menu(live: &Live, open: &OpenMenu, cx: &Context<Root>) -> AnyEleme
     .into_any_element()
 }
 
-/// Pastes the clipboard in the terminal `panel`, if the shell open in it now still is as it does: once [`Root`], which
-/// the terminal sends what is typed by, is no longer being updated.
-fn paste_in_terminal(panel: WeakEntity<super::terminal::Panel>, cx: &mut Context<Root>) {
-    let id = (panel.upgrade()).and_then(|panel| panel.read(cx).id(cx).map(str::to_owned));
-    let Some(id) = id else { return };
+/// Pastes the clipboard in the terminal `panel`, if its shell is still `terminal_id` as it does: once [`Root`], which the
+/// terminal sends what is typed by, is no longer being updated.
+fn paste_in_terminal(panel: WeakEntity<super::terminal::Panel>, terminal_id: String, cx: &mut Context<Root>) {
     #[cfg(not(target_family = "wasm"))]
     if let Some(text) = cx.read_from_clipboard().and_then(|item| item.text()) {
         cx.defer(move |cx| {
-            panel.update(cx, |panel, cx| panel.paste_if_id(&id, &text, cx)).ok();
+            panel
+                .update(cx, |panel, cx| panel.paste_if_id(&terminal_id, &text, cx))
+                .ok();
         });
     }
     // The browser lets the clipboard be read as the item is pressed, and gives it later.
@@ -2992,7 +2996,9 @@ fn paste_in_terminal(panel: WeakEntity<super::terminal::Panel>, cx: &mut Context
             if let Ok(Some(item)) = read.await
                 && let Some(text) = item.text()
             {
-                panel.update(cx, |panel, cx| panel.paste_if_id(&id, &text, cx)).ok();
+                panel
+                    .update(cx, |panel, cx| panel.paste_if_id(&terminal_id, &text, cx))
+                    .ok();
             }
         })
         .detach();
@@ -3063,7 +3069,7 @@ impl Root {
                     });
                 }
             }
-            MenuAction::TerminalPaste(panel) => paste_in_terminal(panel, cx),
+            MenuAction::TerminalPaste { panel, terminal_id } => paste_in_terminal(panel, terminal_id, cx),
         }
         cx.notify();
     }
