@@ -9,9 +9,14 @@
 setup-start = Inizia
 setup-method = Metodo di configurazione
 setup-method-note = Puoi eseguire la configurazione dei server in qualsiasi momento.
+setup-quick = Configurazione rapida
+setup-quick-note-mac = Configura Gasho su questo Mac.
+setup-quick-note-pc = Configura Gasho su questo PC.
 setup-servers = Configurazione dei server
 setup-servers-note = Si connette ai tuoi server via SSH e vi configura Gasho.
 setup-have-server = Hai già un server Gasho?
+setup-daemon-stopped = Daemon non è in esecuzione
+setup-daemon-not-ready = Impossibile preparare Daemon.
 setup-back = Torna alla configurazione
 
 ## The machines
@@ -114,6 +119,16 @@ setup-relay-shut-out = Il server relay su { $host } non accetta connessioni da T
 setup-relay-another = { $server } non è il server relay scelto. Verifica l’indirizzo.
 setup-daemon-left = Impossibile revocare la registrazione di Daemon su { $machine }. Arresta lì Daemon da un terminale.
 setup-open = Apri Gasho
+setup-quick-title-mac = Gasho su questo Mac
+setup-quick-title-pc = Gasho su questo PC
+setup-quick-installing-mac = Installazione su questo Mac…
+setup-quick-installing-pc = Installazione su questo PC…
+setup-quick-agent = Installa un agente
+setup-quick-failed = { $count ->
+    [one] Installazione di { $count } elemento non riuscita
+    [many] Installazione di { $count } di elementi non riuscita
+   *[other] Installazione di { $count } elementi non riuscita
+}
 
 ## The terms agreed to before a product is installed
 
@@ -129,6 +144,7 @@ setup-agree = Accetta e installa
 ## Logging in, and Git
 
 setup-login-title = Accedi a { $product } su { $machine }
+setup-quick-login = Accedi a { $product }
 setup-login-next = Poi accederai su { $machines }.
 setup-git-title = Configura Git
 setup-git-note = Questo nome e questo indirizzo email vengono registrati nei tuoi commit.

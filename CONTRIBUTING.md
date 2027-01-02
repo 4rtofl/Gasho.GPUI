@@ -32,6 +32,8 @@ Gasho（Stable）の `stable` ブランチのルールセットは、`epic-appro
 
 linux-x64 は、リリースと同じ ubuntu:22.04 のコンテナで組みます。`test (linux-x64)` は、Gasho Canary の dev ビルドをリリースと同じアーカイブにして、要る glibc の版（2.35 まで）も `scripts/check-release.ts` で確かめます。そのアーカイブの `gasho-gpui` を、`launch (ubuntu-22.04)`・`launch (ubuntu-24.04)` が、それぞれの Ubuntu の素のコンテナで起動し、偽の gasho-hub につなぎ、窓を開き、動き続けることを確かめます（`scripts/check-launch.ts`）。`launch` の 2 つは、必須のチェックに入っていません。
 
+Linux のパッケージ（AppImage・deb・rpm・pacman・Homebrew 用の tar.gz）を変える PR では、`packages.yml` も流れます。リリースと同じように組み、Ubuntu 22.04・24.04・Fedora・Arch Linux のコンテナで、入れる・開く・取り除くを確かめます（`scripts/check-install.ts`、[docs/release.md](docs/release.md)）。必須のチェックに入っていません。ほかのブランチでは `gh workflow run packages.yml -R 4rtofl/Gasho.GPUI --ref <ブランチ>` で流します。
+
 AEL の `ael`（`ael.yml`）は、必須のチェックに入っていません（下の「AEL」）。
 
 必須のチェックや、下の「手元で確かめる」のコマンドを変えたときは、このファイルを同じ PR で直します。[Gasho.Epic の CONTRIBUTING.md](https://github.com/4rtofl/Gasho.Epic/blob/main/CONTRIBUTING.md) の必須のチェックの表も、同じ親の Issue の中で直します（[この決まりを変えるとき](https://github.com/4rtofl/Gasho.Epic/blob/main/CONTRIBUTING.md#この決まりを変えるとき)）。

@@ -7,12 +7,7 @@
 
 ## What is updated, as the sentence at the top names it
 
-together-hub-name = Gasho-palvelin
 # In a list of what can be updated: 「Gasho サーバー・working server 2 台・Senju 1 台・GPUI」.
-together-names-daemons = { $count ->
-    [one] { $count } työpalvelin
-   *[other] { $count } työpalvelinta
-}
 together-names-senju = { $count ->
     [one] { $count } Senju
    *[other] { $count } Senjua
@@ -31,8 +26,8 @@ together-summary-can-close = Päivitettävissä: { $names }
 together-ask-lock = Gashoa ei voi käyttää, ennen kuin päivitys on valmis.
 # Under a working server in the list, where something waits on it.
 together-ask-inputs = { $count ->
-    [one] { $count } kehote odottaa lähetystä. Vaihto tehdään, kun se on lähetetty. Jos se odottaa vielä 5 minuutin kuluttua, tämän työpalvelimen päivitys perutaan.
-   *[other] { $count } kehotetta odottaa lähetystä. Vaihto tehdään, kun ne on lähetetty. Jos yksikin odottaa vielä 5 minuutin kuluttua, tämän työpalvelimen päivitys perutaan.
+    [one] { $count } kehote odottaa lähetystä. Vaihto tehdään, kun se on lähetetty. Jos se odottaa vielä 5 minuutin kuluttua, tämän koneen päivitys perutaan.
+   *[other] { $count } kehotetta odottaa lähetystä. Vaihto tehdään, kun ne on lähetetty. Jos yksikin odottaa vielä 5 minuutin kuluttua, tämän koneen päivitys perutaan.
 }
 together-ask-requests = { $count ->
     [one] { $count } lupapyyntö odottaa. Uudelleenkäynnistyksen jälkeen siihen ei voi vastata Gashosta, joten vastaa päätteessä tai virallisessa sovelluksessa.

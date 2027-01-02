@@ -300,7 +300,8 @@ impl Ssh {
     pub fn connect(&self, to: &Target, mut ask: impl FnMut(Ask) -> Answer) -> Result<String, Trouble> {
         let mut again = false;
         loop {
-            let ended = (self.talk(to, &["sh", "-s"], PROBE, again, &mut ask)).map_err(Trouble::Unreachable)?;
+            let ended =
+                (self.talk(to, &["sh", "-s"], PROBE, again, &mut ask, &mut |_| {})).map_err(Trouble::Unreachable)?;
             if ended.given_up {
                 return Err(Trouble::GivenUp);
             }
@@ -323,9 +324,10 @@ impl Ssh {
         self.run_command(to, &["sh", "-s"], script)
     }
 
-    /// [`Self::run`], with what the script printed where it failed too.
-    pub fn run_heard(&self, to: &Target, script: &str) -> (String, Result<(), String>) {
-        match self.talk(to, &["sh", "-s"], script, false, &mut |_| Answer::GiveUp) {
+    /// [`Self::run`], with what the script printed where it failed too. `hears` is given all it has printed so far, each time
+    /// it printed more while it runs.
+    pub fn run_heard(&self, to: &Target, script: &str, hears: &mut dyn FnMut(&str)) -> (String, Result<(), String>) {
+        match self.talk(to, &["sh", "-s"], script, false, &mut |_| Answer::GiveUp, hears) {
             Ok(ended) => {
                 let came = if ended.ok { Ok(()) } else { Err(ended.why()) };
                 (ended.out, came)
@@ -336,7 +338,7 @@ impl Ssh {
 
     /// Runs the command of these words on `to`, as its login shell reads them, as [`Self::run`] does a script.
     pub fn run_command(&self, to: &Target, words: &[&str], input: &str) -> Result<String, String> {
-        let ended = self.talk(to, words, input, false, &mut |_| Answer::GiveUp)?;
+        let ended = self.talk(to, words, input, false, &mut |_| Answer::GiveUp, &mut |_| {})?;
         if ended.ok { Ok(ended.out) } else { Err(ended.why()) }
     }
 
@@ -347,6 +349,7 @@ impl Ssh {
         input: &str,
         again: bool,
         ask: &mut dyn FnMut(Ask) -> Answer,
+        hears: &mut dyn FnMut(&str),
     ) -> Result<Ended, String> {
         let said = |e: io::Error| e.to_string();
         let channel = Channel::open().map_err(said)?;
@@ -382,6 +385,7 @@ impl Ssh {
             asked_password: false,
             again,
         };
+        let mut heard = 0;
         let status = loop {
             if self.stopped.load(Ordering::Relaxed) {
                 end(&mut child);
@@ -399,7 +403,12 @@ impl Ssh {
             }
             match child.try_wait() {
                 Ok(Some(status)) => break Some(status),
-                Ok(None) => a_moment(),
+                Ok(None) => {
+                    if let Some(more) = out.more_than(&mut heard) {
+                        hears(&more);
+                    }
+                    a_moment();
+                }
                 Err(e) => {
                     end(&mut child);
                     return Err(e.to_string());
@@ -527,6 +536,14 @@ impl Words {
             });
         }
         Self { read, ended }
+    }
+
+    /// All there is so far, where that is more than `heard` bytes, which it then is.
+    fn more_than(&self, heard: &mut usize) -> Option<String> {
+        let read = self.read.lock().unwrap_or_else(PoisonError::into_inner);
+        let more = read.len() > *heard;
+        *heard = read.len();
+        more.then(|| String::from_utf8_lossy(&read).into_owned())
     }
 
     /// All of it, once the program has ended.

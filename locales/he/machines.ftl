@@ -58,3 +58,21 @@ machines-update-app-last = { "\u200F" }Gasho App ייפתח מחדש בסוף.
 ## The category of the settings (src/ui/settings/nav.rs)
 
 machines-words = מחשבים עדכון Gasho App Daemon Senju סוכנים התחברות קוד רישום
+machines-shown-once-connected = יוצג אחרי החיבור לשרת הממסר.
+machines-none = אין עדיין מחשבים
+machines-count = { $count ->
+    [one] מחשב אחד
+    [two] 2 מחשבים
+   *[other] { $count } מחשבים
+}
+machines-lost-relay = אין תקשורת עם שרת הממסר
+machines-offline = אין חיבור לשרת הממסר
+machines-db-failing = שרת הממסר לא מצליח לכתוב למסד הנתונים שלו
+machines-does-not-check = שרת הממסר הזה לא בודק אם יש גרסאות חדשות
+machines-lost-note = הוא הופעל מחדש לפני יותר משתי דקות, ועדיין אין איתו תקשורת. יש לבדוק את הלוג של המחשב.
+machines-lost-relay-note = הוא הופעל מחדש לפני יותר משתי דקות, ועדיין אין איתו תקשורת. יש לבדוק את הלוג במחשב של שרת הממסר.
+machines-db-failed = לא ניתן לכתוב למסד הנתונים (hub.db) כבר { $elapsed } (הכישלון האחרון: { $ago }). המסכים ממשיכים להתעדכן ואפשר להמשיך לעבוד, אבל אירועים, התראות ופעולות לא נרשמים בינתיים. במחשב של שרת הממסר, יש לבדוק את המקום הפנוי בדיסק ואם אפשר לכתוב ל-hub.db.
+machines-agy-needs-relay = כדי להשתמש בו, יש לעדכן את שרת הממסר לגרסה { $version } ומעלה
+machines-update-relay-title = לעדכן את שרת הממסר לגרסה { $version }?
+machines-revert-relay-title = להחזיר את שרת הממסר לגרסה { $version }?
+machines-restart-note = הסשנים ממשיכים לפעול. במהלך ההפעלה מחדש (כ-10 שניות), Gasho לא מקבל מידע מהמחשב הזה.

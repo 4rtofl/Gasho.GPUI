@@ -9,9 +9,14 @@
 setup-start = Bắt đầu
 setup-method = Cách thiết lập
 setup-method-note = Bạn có thể thiết lập máy chủ bất cứ lúc nào.
+setup-quick = Thiết lập nhanh
+setup-quick-note-mac = Thiết lập Gasho trên máy Mac này.
+setup-quick-note-pc = Thiết lập Gasho trên máy PC này.
 setup-servers = Thiết lập máy chủ
 setup-servers-note = Kết nối với máy chủ qua SSH và thiết lập Gasho trên đó.
 setup-have-server = Đã có máy chủ Gasho?
+setup-daemon-stopped = Daemon không chạy
+setup-daemon-not-ready = Không thể chuẩn bị Daemon.
 setup-back = Quay lại thiết lập
 
 ## The machines
@@ -111,6 +116,12 @@ setup-relay-shut-out = Máy chủ chuyển tiếp tại { $host } không nhận 
 setup-relay-another = { $server } không phải máy chủ chuyển tiếp đã chọn. Hãy kiểm tra địa chỉ.
 setup-daemon-left = Không thể hủy đăng ký Daemon trên { $machine }. Hãy dừng Daemon trong terminal trên máy đó.
 setup-open = Mở Gasho
+setup-quick-title-mac = Gasho trên máy Mac này
+setup-quick-title-pc = Gasho trên máy PC này
+setup-quick-installing-mac = Đang cài trên máy Mac này
+setup-quick-installing-pc = Đang cài trên máy PC này
+setup-quick-agent = Cài agent
+setup-quick-failed = Không thể cài { $count } mục
 
 ## The terms agreed to before a product is installed
 
@@ -126,6 +137,7 @@ setup-agree = Đồng ý và cài
 ## Logging in, and Git
 
 setup-login-title = Đăng nhập vào { $product } trên { $machine }
+setup-quick-login = Đăng nhập vào { $product }
 setup-login-next = Tiếp theo, đăng nhập trên { $machines }.
 setup-git-title = Thiết lập Git
 setup-git-note = Tên và địa chỉ email này được ghi lại trong các commit.

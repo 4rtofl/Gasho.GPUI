@@ -56,3 +56,20 @@ machines-update-app-last = आखिर में Gasho App फिर से ख
 ## The category of the settings (src/ui/settings/nav.rs)
 
 machines-words = मशीन अपडेट Gasho App Daemon Senju एजेंट लॉग इन रजिस्ट्रेशन कोड
+machines-shown-once-connected = रिले सर्वर से कनेक्ट होने पर दिखेगा।
+machines-none = अभी कोई मशीन नहीं है
+machines-count = { $count ->
+    [one] { $count } मशीन
+   *[other] { $count } मशीनें
+}
+machines-lost-relay = रिले सर्वर से कनेक्ट नहीं हो पा रहा है
+machines-offline = रिले सर्वर से कनेक्ट नहीं है
+machines-db-failing = रिले सर्वर अपने डेटाबेस में लिख नहीं पा रहा है
+machines-does-not-check = यह रिले सर्वर सबसे नए वर्शन की जाँच नहीं करता
+machines-lost-note = इसे रीस्टार्ट हुए 2 मिनट से ज़्यादा हो गए हैं और अब भी इससे कनेक्ट नहीं हो पा रहा है। मशीन का लॉग देखें।
+machines-lost-relay-note = इसे रीस्टार्ट हुए 2 मिनट से ज़्यादा हो गए हैं और अब भी इससे कनेक्ट नहीं हो पा रहा है। रिले सर्वर की मशीन पर लॉग देखें।
+machines-db-failed = { $elapsed } से डेटाबेस (hub.db) में लिखा नहीं जा पा रहा है (पिछली नाकाम कोशिश: { $ago })। स्क्रीन अपडेट होती रहती हैं और काम भी करती हैं, लेकिन इस दौरान इवेंट, नोटिफ़िकेशन और कार्रवाइयाँ रिकॉर्ड नहीं होतीं। देखें कि रिले सर्वर की मशीन पर डिस्क में कितनी जगह खाली है और hub.db में लिखा जा सकता है या नहीं।
+machines-agy-needs-relay = इसे इस्तेमाल करने के लिए रिले सर्वर को { $version } या उसके बाद के वर्शन पर अपडेट करें
+machines-update-relay-title = रिले सर्वर को { $version } पर अपडेट करें?
+machines-revert-relay-title = रिले सर्वर के वर्शन { $version } पर वापस जाएँ?
+machines-restart-note = सेशन चलते रहते हैं। रीस्टार्ट के दौरान (करीब 10 सेकंड) Gasho को इस मशीन से कोई जानकारी नहीं मिलती।

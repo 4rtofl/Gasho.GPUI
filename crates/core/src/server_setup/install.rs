@@ -19,13 +19,13 @@ use super::ssh::Ssh;
 use crate::i18n;
 
 /// Where Gasho's releases are.
-const RELEASES: &str = "https://gasho.4rtofl.org";
+pub(super) const RELEASES: &str = "https://gasho.4rtofl.org";
 /// The port gasho-hub listens on.
 pub const HUB_PORT: u16 = 7742;
 
 /// Turns on lingering for the user where it may: without it, the services end as the ssh connection does. Where only an
 /// administrator may, it fails with what they are to run.
-const LINGER: &str = r#"if [ "$(uname -s)" = Linux ] && command -v loginctl >/dev/null 2>&1; then
+pub(super) const LINGER: &str = r#"if [ "$(uname -s)" = Linux ] && command -v loginctl >/dev/null 2>&1; then
   u=$(id -un)
   if [ "$(loginctl show-user "$u" -p Linger --value 2>/dev/null)" != yes ]; then
     loginctl enable-linger "$u" >/dev/null 2>&1
@@ -61,7 +61,7 @@ done
 "#;
 
 /// Stopped or not, the gasho-daemon runs after this. launchd may have let the agent go, and is then given it again.
-const START_AGAIN: &str = r#"{
+pub(super) const START_AGAIN: &str = r#"{
 if [ "$(uname -s)" = Darwin ]; then
   user="gui/$(id -u)"
   launchctl kickstart -k "$user/local.gasho.daemon" 2>/dev/null ||
@@ -369,7 +369,7 @@ impl Work {
             Part::Daemon => {
                 let server = self.server(ssh)?;
                 let code = self.code(ssh, "machine")?;
-                let (id, came) = install_daemon(ssh, &self.place, &server, &code)?;
+                let (id, came) = install_daemon(ssh, &self.place, &server, &code, |_| {})?;
                 match check_registered(ssh, &self.relay, &id, &server) {
                     Ok(()) => came.map(|()| Outcome::Registered(id)),
                     Err(why) => Err(take_back(ssh, &self.place, &id, why)),
@@ -406,14 +406,35 @@ impl Work {
 
 /// Installs a gasho-daemon on `place`, registered with the gasho-hub at `server` by `code`: the id it is known by there.
 /// It is registered from there on, even where the script failed at what comes after (its service, lingering), which is
-/// told beside it.
-fn install_daemon(ssh: &Ssh, place: &Place, server: &str, code: &str) -> Result<(String, Result<(), String>), String> {
+/// told beside it. `registered` is told the id as soon as it is known: one that was there before is waited for until the
+/// new version's trial ends, a minute after it connected.
+fn install_daemon(
+    ssh: &Ssh,
+    place: &Place,
+    server: &str,
+    code: &str,
+    registered: impl FnOnce(&str),
+) -> Result<(String, Result<(), String>), String> {
     let env = format!("GASHO_CODE={}", quote(code));
     let args = format!("--server {} --name {}", quote(server), quote(place.shown()));
     let script = format!("{{\n{}{LINGER}}}\n", fetch_and_run("daemon", "", &env, &args));
-    let (said, came) = ssh.run_heard(&place.target(), &script);
+    let mut registered = Some(registered);
+    let mut hears = |said: &str| {
+        // The last line may be half of one.
+        let lines = said.rfind('\n').map_or("", |end| &said[..end]);
+        if registered.is_some()
+            && let Some(id) = registered_id(lines)
+            && let Some(registered) = registered.take()
+        {
+            registered(&id);
+        }
+    };
+    let (said, came) = ssh.run_heard(&place.target(), &script, &mut hears);
     match registered_id(&said) {
-        Some(id) => Ok((id, came)),
+        Some(id) => {
+            hears(&said);
+            Ok((id, came))
+        }
         None => Err(came.err().unwrap_or_else(|| last_of(&said))),
     }
 }
@@ -443,10 +464,16 @@ pub struct TakenIn {
 
 /// Installs a gasho-daemon on `place`, one more machine of the gasho-hub this app is registered with at `server`, by a
 /// `code` of that gasho-hub. That this gasho-hub knows its id is the caller's to check, however the rest came, and
-/// [`take_back`] where it does not.
-pub fn take_in(ssh: &Ssh, place: &Place, server: &str, code: &str) -> Result<TakenIn, String> {
+/// [`take_back`] where it does not. `registered` is told that id before the rest is waited for.
+pub fn take_in(
+    ssh: &Ssh,
+    place: &Place,
+    server: &str,
+    code: &str,
+    registered: impl FnOnce(&str),
+) -> Result<TakenIn, String> {
     let server = reached_from(ssh, place, server)?;
-    let (id, came) = install_daemon(ssh, place, &server, code)?;
+    let (id, came) = install_daemon(ssh, place, &server, code, registered)?;
     Ok(TakenIn { id, server, came })
 }
 

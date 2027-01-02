@@ -7,9 +7,7 @@
 
 ## What is updated, as the sentence at the top names it
 
-together-hub-name = Gasho-szerver
 # In a list of what can be updated: 「Gasho サーバー・working server 2 台・Senju 1 台・GPUI」.
-together-names-daemons = { $count } munkaszerver
 together-names-senju = { $count } Senju
 # Between the names of that list.
 together-names-separator = ,{ " " }
@@ -25,8 +23,8 @@ together-summary-can-close = Frissíthető: { $names }
 together-ask-lock = Amíg a frissítés be nem fejeződik, a Gasho nem használható.
 # Under a working server in the list, where something waits on it.
 together-ask-inputs = { $count ->
-    [one] { $count } utasítás küldésre vár. A váltás az elküldése után történik meg. Ha 5 perc múlva is vár, ennek a munkaszervernek a frissítése elmarad.
-   *[other] { $count } utasítás küldésre vár. A váltás az elküldésük után történik meg. Ha 5 perc múlva is marad várakozó, ennek a munkaszervernek a frissítése elmarad.
+    [one] { $count } utasítás küldésre vár. A váltás az elküldése után történik meg. Ha 5 perc múlva is vár, ennek a gépnek a frissítése elmarad.
+   *[other] { $count } utasítás küldésre vár. A váltás az elküldésük után történik meg. Ha 5 perc múlva is marad várakozó, ennek a gépnek a frissítése elmarad.
 }
 together-ask-requests = { $count ->
     [one] { $count } engedélykérés válaszra vár. Az újraindítás után a Gashóból már nem lehet rá válaszolni, ezért a terminálban vagy a hivatalos alkalmazásban válaszoljon.

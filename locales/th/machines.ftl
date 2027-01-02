@@ -48,3 +48,17 @@ machines-update-app-last = สุดท้ายจะเปิด Gasho App อ
 ## The category of the settings (src/ui/settings/nav.rs)
 
 machines-words = เครื่อง อัปเดต Gasho App Daemon Senju เอเจนต์ เข้าสู่ระบบ ล็อกอิน รหัสลงทะเบียน
+machines-shown-once-connected = จะแสดงเมื่อเชื่อมต่อกับเซิร์ฟเวอร์รีเลย์แล้ว
+machines-none = ยังไม่มีเครื่อง
+machines-count = { $count } เครื่อง
+machines-lost-relay = เชื่อมต่อกับเซิร์ฟเวอร์รีเลย์ไม่ได้
+machines-offline = ไม่ได้เชื่อมต่อกับเซิร์ฟเวอร์รีเลย์
+machines-db-failing = เซิร์ฟเวอร์รีเลย์เขียนฐานข้อมูลไม่ได้
+machines-does-not-check = เซิร์ฟเวอร์รีเลย์นี้ไม่ได้ตรวจหาเวอร์ชันล่าสุด
+machines-lost-note = รีสตาร์ตไปนานกว่า 2 นาทีแล้ว แต่ยังเชื่อมต่อไม่ได้ ให้ตรวจสอบ log ของเครื่อง
+machines-lost-relay-note = รีสตาร์ตไปนานกว่า 2 นาทีแล้ว แต่ยังเชื่อมต่อไม่ได้ ให้ตรวจสอบ log ในเครื่องของเซิร์ฟเวอร์รีเลย์
+machines-db-failed = เขียนฐานข้อมูล (hub.db) ไม่ได้มา { $elapsed } แล้ว (ล้มเหลวล่าสุด { $ago }) หน้าจอยังอัปเดตและใช้งานได้ แต่ระหว่างนี้จะไม่บันทึกเหตุการณ์ การแจ้งเตือน และการดำเนินการ โปรดตรวจสอบพื้นที่ว่างของดิสก์ ในเครื่องของเซิร์ฟเวอร์รีเลย์และตรวจสอบว่าเขียน hub.db ได้ไหม
+machines-agy-needs-relay = อัปเดตเซิร์ฟเวอร์รีเลย์เป็น { $version } ขึ้นไป จึงจะใช้ได้
+machines-update-relay-title = อัปเดตเซิร์ฟเวอร์รีเลย์เป็น { $version } ไหม
+machines-revert-relay-title = ย้อนเซิร์ฟเวอร์รีเลย์กลับเป็น { $version } ไหม
+machines-restart-note = เซสชันจะทำงานต่อโดยไม่หยุด ระหว่างรีสตาร์ต (ประมาณ 10 วินาที) Gasho จะไม่ได้รับข้อมูลจากเครื่องนี้

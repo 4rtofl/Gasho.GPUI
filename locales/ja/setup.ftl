@@ -9,9 +9,16 @@
 setup-start = 始める
 setup-method = セットアップの方法
 setup-method-note = サーバーセットアップはいつでもすることができます。
+# The quick setup: Gasho on the computer the app runs on, with no server. What it does, on a Mac and elsewhere.
+setup-quick = クイックセットアップ
+setup-quick-note-mac = この Mac 上で Gasho をセットアップします。
+setup-quick-note-pc = この PC 上で Gasho をセットアップします。
 setup-servers = サーバーセットアップ
 setup-servers-note = SSH でサーバーに接続して、Gasho をセットアップします。
 setup-have-server = Gasho サーバーを構築済み？
+# The app was used with the gasho-daemon of this computer, which does not run. A button under it starts it again.
+setup-daemon-stopped = Daemon が止まっています
+setup-daemon-not-ready = Daemon を準備できませんでした。
 # A link from the screen to register at, back to the setup.
 setup-back = セットアップに戻る
 
@@ -129,6 +136,15 @@ setup-relay-another = { $server } は、選んだ中継サーバーではあり�
 # Under the one before, where it was not.
 setup-daemon-left = { $machine } の Daemon の登録を取り消せませんでした。{ $machine } の端末で Daemon を止めてください。
 setup-open = Gasho を開く
+# The heading of its page, once there is an agent, and while something is installed there.
+setup-quick-title-mac = この Mac で Gasho
+setup-quick-title-pc = この PC で Gasho
+setup-quick-installing-mac = この Mac にインストール中
+setup-quick-installing-pc = この PC にインストール中
+# The heading before there is an agent.
+setup-quick-agent = エージェントをインストール
+# { $count }: how many of the agents, Git and the GitHub CLI.
+setup-quick-failed = { $count } つをインストールできませんでした
 
 ## The terms agreed to before a product is installed
 
@@ -145,6 +161,7 @@ setup-agree = 同意してインストール
 ## Logging in, and Git
 
 setup-login-title = { $machine } の { $product } にログイン
+setup-quick-login = { $product } にログイン
 setup-login-next = 次は { $machines } にログインします。
 setup-git-title = Git を設定
 setup-git-note = この名前とメールアドレスは、コミットに記録されます。

@@ -59,6 +59,8 @@ app-list-unread = 一覧を読めませんでした。
 
 # Where the app can't replace itself: as it was installed by a package manager, for one.
 app-update-by-hand = { $version } が出ています。入れたときと同じ方法で上げてください。
+# Over the command of the package manager that keeps the app.
+app-update-by-package = { $version } が出ています。次のコマンドで更新できます。
 app-update-move-app = { $version } が出ています。{ $app }.app をアプリケーションフォルダに移して開き直すと、ここから更新できます。
 app-update-downloading = { $version } をダウンロードしています（{ $percent }%）
 app-update-checking = { $version } を確かめています…

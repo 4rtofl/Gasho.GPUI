@@ -48,3 +48,17 @@ machines-update-app-last = 最后会重新打开 Gasho App。
 ## The category of the settings (src/ui/settings/nav.rs)
 
 machines-words = 机器 更新 Gasho App Daemon Senju 智能体 登录 注册码
+machines-shown-once-connected = 连接到中继服务器后显示。
+machines-none = 还没有机器
+machines-count = { $count } 台机器
+machines-lost-relay = 无法连接到中继服务器
+machines-offline = 未连接到中继服务器
+machines-db-failing = 中继服务器无法写入数据库
+machines-does-not-check = 此中继服务器不检查最新版本
+machines-lost-note = 重启后已超过 2 分钟，仍无法连接。请查看该机器的日志。
+machines-lost-relay-note = 重启后已超过 2 分钟，仍无法连接。请在中继服务器所在的机器上查看日志。
+machines-db-failed = 数据库（hub.db）已有 { $elapsed }无法写入（最近一次失败：{ $ago }）。界面会继续更新，操作也照常可用，但在此期间，事件、通知和操作不会被记录。请在中继服务器所在的机器上检查可用磁盘空间，以及 hub.db 是否可写入。
+machines-agy-needs-relay = 将中继服务器更新到 { $version } 或更高版本后即可使用
+machines-update-relay-title = 要将中继服务器更新到 { $version } 吗？
+machines-revert-relay-title = 要将中继服务器回退到 { $version } 吗？
+machines-restart-note = 会话会继续运行。重启期间（约 10 秒），Gasho 收不到此机器的状态。

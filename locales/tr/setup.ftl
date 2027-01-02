@@ -9,9 +9,14 @@
 setup-start = Başla
 setup-method = Kurulum yöntemi
 setup-method-note = Sunucu kurulumunu istediğiniz zaman yapabilirsiniz.
+setup-quick = Hızlı kurulum
+setup-quick-note-mac = Gasho’yu bu Mac’e kurar.
+setup-quick-note-pc = Gasho’yu bu PC’ye kurar.
 setup-servers = Sunucu kurulumu
 setup-servers-note = Sunucularınıza SSH ile bağlanır ve Gasho’yu kurar.
 setup-have-server = Zaten bir Gasho sunucunuz var mı?
+setup-daemon-stopped = Daemon çalışmıyor
+setup-daemon-not-ready = Daemon hazırlanamadı.
 setup-back = Kuruluma dön
 
 ## The machines
@@ -111,6 +116,15 @@ setup-relay-shut-out = { $host } adresindeki aktarma sunucusu Tailscale üzerind
 setup-relay-another = { $server }, seçtiğiniz aktarma sunucusu değil. Adresi denetleyin.
 setup-daemon-left = { $machine } üzerindeki Daemon kaydı kaldırılamadı. Daemon’u oradaki bir terminalde durdurun.
 setup-open = Gasho’yu aç
+setup-quick-title-mac = Bu Mac’te Gasho
+setup-quick-title-pc = Bu PC’de Gasho
+setup-quick-installing-mac = Bu Mac’e yükleniyor
+setup-quick-installing-pc = Bu PC’ye yükleniyor
+setup-quick-agent = Bir ajan yükle
+setup-quick-failed = { $count ->
+    [one] { $count } öğe yüklenemedi
+   *[other] { $count } öğe yüklenemedi
+}
 
 ## The terms agreed to before a product is installed
 
@@ -126,6 +140,7 @@ setup-agree = Kabul et ve yükle
 ## Logging in, and Git
 
 setup-login-title = { $machine } üzerinde { $product } için giriş yap
+setup-quick-login = { $product } için giriş yap
 setup-login-next = Sırada { $machines } üzerinde giriş yapmak var.
 setup-git-title = Git’i ayarla
 setup-git-note = Bu ad ve e-posta adresi commit’lerinize kaydedilir.

@@ -7,14 +7,7 @@
 
 ## What is updated, as the sentence at the top names it
 
-together-hub-name = Serwer Gasho
 # In a list of what can be updated: 「Gasho サーバー・working server 2 台・Senju 1 台・GPUI」.
-together-names-daemons = { $count ->
-    [one] { $count } serwer roboczy
-    [few] { $count } serwery robocze
-    [many] { $count } serwerów roboczych
-   *[other] { $count } serwerów roboczych
-}
 together-names-senju = { $count } Senju
 # Between the names of that list.
 together-names-separator = ,{ " " }
@@ -30,10 +23,10 @@ together-summary-can-close = Można zaktualizować: { $names }
 together-ask-lock = Do zakończenia nie można korzystać z Gasho.
 # Under a working server in the list, where something waits on it.
 together-ask-inputs = { $count ->
-    [one] { $count } prompt czeka na wysłanie. Przełączenie nastąpi po jego wysłaniu. Jeśli po 5 minutach nadal będzie czekać, aktualizacja tego serwera roboczego zostanie anulowana.
-    [few] { $count } prompty czekają na wysłanie. Przełączenie nastąpi po ich wysłaniu. Jeśli po 5 minutach któryś nadal będzie czekać, aktualizacja tego serwera roboczego zostanie anulowana.
-    [many] { $count } promptów czeka na wysłanie. Przełączenie nastąpi po ich wysłaniu. Jeśli po 5 minutach któryś nadal będzie czekać, aktualizacja tego serwera roboczego zostanie anulowana.
-   *[other] { $count } promptów czeka na wysłanie. Przełączenie nastąpi po ich wysłaniu. Jeśli po 5 minutach któryś nadal będzie czekać, aktualizacja tego serwera roboczego zostanie anulowana.
+    [one] { $count } prompt czeka na wysłanie. Przełączenie nastąpi po jego wysłaniu. Jeśli po 5 minutach nadal będzie czekać, aktualizacja tej maszyny zostanie anulowana.
+    [few] { $count } prompty czekają na wysłanie. Przełączenie nastąpi po ich wysłaniu. Jeśli po 5 minutach któryś nadal będzie czekać, aktualizacja tej maszyny zostanie anulowana.
+    [many] { $count } promptów czeka na wysłanie. Przełączenie nastąpi po ich wysłaniu. Jeśli po 5 minutach któryś nadal będzie czekać, aktualizacja tej maszyny zostanie anulowana.
+   *[other] { $count } promptów czeka na wysłanie. Przełączenie nastąpi po ich wysłaniu. Jeśli po 5 minutach któryś nadal będzie czekać, aktualizacja tej maszyny zostanie anulowana.
 }
 together-ask-requests = { $count ->
     [one] { $count } prośba o zgodę czeka. Po ponownym uruchomieniu nie będzie można na nią odpowiedzieć z Gasho, więc odpowiedz w terminalu lub oficjalnej aplikacji.

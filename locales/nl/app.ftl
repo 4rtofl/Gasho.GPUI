@@ -50,6 +50,7 @@ app-list-unread = Kon de lijst niet lezen.
 ## A newer version of the app, on its card in the 端末 screen (src/ui/app_update.rs)
 
 app-update-by-hand = { $version } is beschikbaar. Werk de app bij op dezelfde manier als waarop je die hebt geïnstalleerd.
+app-update-by-package = { $version } is beschikbaar. Werk de app bij met deze opdracht.
 app-update-move-app = { $version } is beschikbaar. Verplaats { $app }.app naar de map Apps en start de app opnieuw om hier te kunnen bijwerken.
 app-update-downloading = { $version } downloaden ({ $percent }%)
 app-update-checking = { $version } controleren…

@@ -193,6 +193,6 @@ devices-outside-ended = { $count ->
     [one] Claude Code lopetettiin { $count } keskustelussa. Voit avata sen uudelleen Gashossa aiemmista keskusteluista, välilehtien vasemmalta puolelta.
    *[other] Claude Code lopetettiin { $count } keskustelussa. Voit avata ne uudelleen Gashossa aiemmista keskusteluista, välilehtien vasemmalta puolelta.
 }
-devices-direct-state = Yhdistetty suoraan gasho-daemoniin
-devices-direct-note = Rekisteröidy Gasho-palvelimeen, jos haluat käyttää lisäosia ja Senjua tai käyttää Gashoa muilta laitteilta.
-devices-direct-register = Rekisteröi Gasho-palvelimeen
+devices-direct-state = Yhdistetty suoraan tähän koneeseen
+devices-direct-note = Tarvitset relepalvelimen, jos haluat käyttää lisäosia ja Senjua tai käyttää Gashoa muilta laitteilta.
+devices-direct-register = Rekisteröi relepalvelimeen

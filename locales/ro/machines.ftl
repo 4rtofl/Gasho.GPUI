@@ -58,3 +58,21 @@ machines-update-app-last = La final, Gasho App se redeschide.
 ## The category of the settings (src/ui/settings/nav.rs)
 
 machines-words = computere actualizare Gasho App Daemon Senju agenți autentificare cod de înregistrare
+machines-shown-once-connected = Se afișează după conectarea la serverul de retransmisie.
+machines-none = Niciun computer deocamdată
+machines-count = { $count ->
+    [one] { $count } computer
+    [few] { $count } computere
+   *[other] { $count } de computere
+}
+machines-lost-relay = Nu se poate contacta serverul de retransmisie
+machines-offline = Nu există conexiune la serverul de retransmisie
+machines-db-failing = Serverul de retransmisie nu poate scrie în baza sa de date
+machines-does-not-check = Acest server de retransmisie nu caută cele mai noi versiuni
+machines-lost-note = A repornit în urmă cu peste 2 minute și încă nu poate fi contactat. Verificați jurnalul computerului.
+machines-lost-relay-note = A repornit în urmă cu peste 2 minute și încă nu poate fi contactat. Verificați jurnalul pe computerul serverului de retransmisie.
+machines-db-failed = De { $elapsed } nu se poate scrie în baza de date (hub.db) (ultima eroare: { $ago }). Ecranele se actualizează și funcționează în continuare, dar evenimentele, notificările și acțiunile nu sunt înregistrate între timp. Pe computerul serverului de retransmisie, verificați spațiul liber de pe disc și dacă se poate scrie în hub.db.
+machines-agy-needs-relay = Pentru a-l folosi, actualizați serverul de retransmisie la { $version } sau la o versiune ulterioară
+machines-update-relay-title = Actualizați serverul de retransmisie la { $version }?
+machines-revert-relay-title = Reveniți la { $version } pentru serverul de retransmisie?
+machines-restart-note = Sesiunile rulează în continuare. În timpul repornirii (circa 10 secunde), Gasho nu primește nimic de la acest computer.

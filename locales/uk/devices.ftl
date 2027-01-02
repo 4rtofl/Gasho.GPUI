@@ -201,6 +201,6 @@ devices-outside-ended = { $count ->
     [many] Claude Code завершено в { $count } розмовах. Відкрити знову в Gasho можна з минулих розмов ліворуч від вкладок.
    *[other] Claude Code завершено в { $count } розмовах. Відкрити знову в Gasho можна з минулих розмов ліворуч від вкладок.
 }
-devices-direct-state = Пряме підключення до gasho-daemon
-devices-direct-note = Щоб користуватися плагінами й Senju або відкривати Gasho на інших пристроях, зареєструйтеся на сервері Gasho.
-devices-direct-register = Зареєструвати на сервері Gasho
+devices-direct-state = Пряме підключення до цієї машини
+devices-direct-note = Щоб користуватися плагінами й Senju або відкривати Gasho на інших пристроях, потрібен сервер-ретранслятор.
+devices-direct-register = Зареєструвати на сервері-ретрансляторі

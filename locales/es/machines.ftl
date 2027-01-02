@@ -56,3 +56,20 @@ machines-update-app-last = Al final se reabre Gasho App.
 ## The category of the settings (src/ui/settings/nav.rs)
 
 machines-words = equipos máquinas actualizar actualización Gasho App Daemon Senju agentes iniciar sesión código de registro
+machines-shown-once-connected = Se mostrará cuando haya conexión con el servidor de retransmisión.
+machines-none = Aún no hay equipos
+machines-count = { $count ->
+    [one] { $count } equipo
+   *[other] { $count } equipos
+}
+machines-lost-relay = No se puede conectar con el servidor de retransmisión
+machines-offline = Sin conexión con el servidor de retransmisión
+machines-db-failing = El servidor de retransmisión no puede escribir en su base de datos
+machines-does-not-check = Este servidor de retransmisión no busca las versiones más recientes
+machines-lost-note = Se reinició hace más de 2 minutos y sigue sin conexión. Revisa el log del equipo.
+machines-lost-relay-note = Se reinició hace más de 2 minutos y sigue sin conexión. Revisa el log en el equipo del servidor de retransmisión.
+machines-db-failed = No se puede escribir en la base de datos (hub.db) desde hace { $elapsed } (último fallo: { $ago }). Las pantallas se siguen actualizando y puedes seguir usándolas, pero mientras tanto no se registran eventos, notificaciones ni acciones. En el equipo del servidor de retransmisión, comprueba el espacio libre en disco y si se puede escribir en hub.db.
+machines-agy-needs-relay = Actualiza el servidor de retransmisión a { $version } o posterior para usarlo
+machines-update-relay-title = ¿Actualizar el servidor de retransmisión a { $version }?
+machines-revert-relay-title = ¿Revertir el servidor de retransmisión a { $version }?
+machines-restart-note = Las sesiones siguen en marcha. Durante el reinicio (unos 10 segundos), Gasho no recibe información de este equipo.

@@ -13,6 +13,8 @@ mod this {
     pub const NAME: &str = "Gasho";
     /// The windows' `app_id` on Linux (Wayland's, X11's `WM_CLASS`), and the name of the desktop entry and its icon.
     pub const APP_ID: &str = "gasho-gpui";
+    /// The name of the package it comes in on Linux, for apt, dnf, pacman and Homebrew (scripts/app.ts).
+    pub const PACKAGE: &str = "gasho";
     /// The bundle id on macOS, for the app bundle the release is to make (4rtofl/Gasho.Epic#1017), and the id Windows
     /// knows the app's notifications by (its AppUserModelID).
     pub const BUNDLE_ID: &str = "org.4rtofl.gasho-gpui";
@@ -48,6 +50,7 @@ mod this {
 mod this {
     pub const NAME: &str = "Gasho Canary";
     pub const APP_ID: &str = "gasho-gpui-canary";
+    pub const PACKAGE: &str = "gasho-canary";
     pub const BUNDLE_ID: &str = "org.4rtofl.gasho-gpui-canary";
     pub const TOAST_ACTIVATOR: u128 = 0x9c3fc8ae_ebc6_4aca_b800_00956b71a743;
     pub const CONFIG_FILE: &str = "gpui-canary.json";

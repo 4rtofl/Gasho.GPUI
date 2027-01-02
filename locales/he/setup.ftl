@@ -9,9 +9,14 @@
 setup-start = התחלה
 setup-method = אופן ההגדרה
 setup-method-note = אפשר לבצע את הגדרת השרת בכל עת.
+setup-quick = הגדרה מהירה
+setup-quick-note-mac = הגדרת Gasho ב-Mac הזה.
+setup-quick-note-pc = הגדרת Gasho ב-PC הזה.
 setup-servers = הגדרת שרת
 setup-servers-note = חיבור לשרתים שלך ב-SSH והגדרת Gasho בהם.
 setup-have-server = כבר יש לך שרת Gasho?
+setup-daemon-stopped = { "\u200F" }Daemon לא פועל
+setup-daemon-not-ready = הכנת Daemon נכשלה.
 setup-back = חזרה להגדרה
 
 ## The machines
@@ -115,6 +120,16 @@ setup-relay-shut-out = שרת הממסר ב-{ $host } לא מקבל חיבורי
 setup-relay-another = { $server } אינו שרת הממסר שנבחר. יש לבדוק את הכתובת.
 setup-daemon-left = לא ניתן היה לבטל את הרישום של Daemon ב-{ $machine }. יש לעצור שם את Daemon במסוף.
 setup-open = פתיחת Gasho
+setup-quick-title-mac = { "\u200F" }Gasho ב-Mac הזה
+setup-quick-title-pc = { "\u200F" }Gasho ב-PC הזה
+setup-quick-installing-mac = מתקין ב-Mac הזה
+setup-quick-installing-pc = מתקין ב-PC הזה
+setup-quick-agent = התקנת סוכן
+setup-quick-failed = { $count ->
+    [one] ההתקנה של פריט אחד נכשלה
+    [two] ההתקנה של 2 פריטים נכשלה
+   *[other] ההתקנה של { $count } פריטים נכשלה
+}
 
 ## The terms agreed to before a product is installed
 
@@ -130,6 +145,7 @@ setup-agree = הסכמה והתקנה
 ## Logging in, and Git
 
 setup-login-title = התחברות ל-{ $product } ב-{ $machine }
+setup-quick-login = התחברות ל-{ $product }
 setup-login-next = השלב הבא: התחברות ב-{ $machines }.
 setup-git-title = הגדרת Git
 setup-git-note = השם וכתובת האימייל האלה נרשמים ב-commits שלך.

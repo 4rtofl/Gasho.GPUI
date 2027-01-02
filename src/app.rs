@@ -34,7 +34,7 @@ pub fn run(app: Application, back: Option<Back>, opened: impl FnOnce() + 'static
         tell_the_end(cx);
         // The Dock's and the taskbar's icon on macOS and Linux; Windows has it from the exe, and a page and Android none.
         #[cfg(target_os = "macos")]
-        crate::app_icon::show();
+        crate::app_icon::show(None);
         #[cfg(target_os = "windows")]
         crate::notify::register();
         ui::fonts::load(cx, crate::trial::LANGUAGES.iter().map(|language| language.tag));
@@ -51,7 +51,10 @@ pub fn run(app: Application, back: Option<Back>, opened: impl FnOnce() + 'static
             let shell = cx.new(|cx| ui::Shell::new(back, window, cx));
             // Its entry on Linux says what the app is in the language that the shell read from the settings.
             #[cfg(target_os = "linux")]
-            crate::app_icon::show();
+            crate::app_icon::show(
+                (crate::self_update::place::Place::here().ok())
+                    .and_then(|place| place.menu_program().map(std::path::Path::to_owned)),
+            );
             shell
         });
         cx.spawn(async move |cx| {

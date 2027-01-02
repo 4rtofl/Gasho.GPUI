@@ -9,6 +9,7 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { GASHO_CANARY, type MacApp, makeApp } from "./app.ts";
+import { DAEMON_PROGRAMS } from "./daemon.ts";
 import { ROOT } from "./native.ts";
 
 export interface FakeEntry {
@@ -27,13 +28,22 @@ function entriesOf(dir: string, rel = ""): FakeEntry[] {
   });
 }
 
+/** Puts a stand-in for what gasho-daemon's release has (daemon.ts) in the folder `dir`. */
+export function fakeDaemon(dir: string): string {
+  fs.mkdirSync(path.join(dir, "claude-plugin"), { recursive: true });
+  for (const name of DAEMON_PROGRAMS) fs.writeFileSync(path.join(dir, name), `${name}\n`, { mode: 0o755 });
+  fs.writeFileSync(path.join(dir, "claude-plugin/plugin.json"), "{}\n");
+  return dir;
+}
+
 export function fakeApp(version = "1.8.0", program: string | Buffer = "the program for darwin-arm64\n", app: MacApp = GASHO_CANARY): FakeEntry[] {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), "gasho-gpui-fake-app-"));
   try {
     const built = path.join(dir, "gasho-gpui");
     fs.writeFileSync(built, program);
     const into = path.join(dir, "app");
-    makeApp({ app, program: built, dir: into, version, root: ROOT });
+    const daemon = app === GASHO_CANARY ? fakeDaemon(path.join(dir, "daemon")) : undefined;
+    makeApp({ app, program: built, dir: into, version, root: ROOT, daemon });
     return [...entriesOf(into), { name: `${app.bundle}/Contents/_CodeSignature/CodeResources`, data: Buffer.from("the signature\n"), mode: 0o644 }];
   } finally {
     fs.rmSync(dir, { recursive: true, force: true });

@@ -9,9 +9,14 @@
 setup-start = Έναρξη
 setup-method = Τρόπος ρύθμισης
 setup-method-note = Μπορείτε να κάνετε τη ρύθμιση διακομιστών οποιαδήποτε στιγμή.
+setup-quick = Γρήγορη ρύθμιση
+setup-quick-note-mac = Ρυθμίζει το Gasho σε αυτό το Mac.
+setup-quick-note-pc = Ρυθμίζει το Gasho σε αυτό το PC.
 setup-servers = Ρύθμιση διακομιστών
 setup-servers-note = Συνδέεται με τους διακομιστές μέσω SSH και ρυθμίζει το Gasho σε αυτούς.
 setup-have-server = Έχετε ήδη διακομιστή Gasho;
+setup-daemon-stopped = Το Daemon δεν εκτελείται
+setup-daemon-not-ready = Δεν ήταν δυνατή η προετοιμασία του Daemon.
 setup-back = Πίσω στη ρύθμιση
 
 ## The machines
@@ -114,6 +119,15 @@ setup-relay-shut-out = Ο διακομιστής αναμετάδοσης στο
 setup-relay-another = Το { $server } δεν είναι ο διακομιστής αναμετάδοσης που επιλέξατε. Ελέγξτε τη διεύθυνση.
 setup-daemon-left = Δεν ήταν δυνατή η κατάργηση της καταχώρισης του Daemon στο { $machine }. Σταματήστε εκεί το Daemon από ένα τερματικό.
 setup-open = Άνοιγμα του Gasho
+setup-quick-title-mac = Το Gasho σε αυτό το Mac
+setup-quick-title-pc = Το Gasho σε αυτό το PC
+setup-quick-installing-mac = Εγκατάσταση σε αυτό το Mac…
+setup-quick-installing-pc = Εγκατάσταση σε αυτό το PC…
+setup-quick-agent = Εγκατάσταση πράκτορα
+setup-quick-failed = { $count ->
+    [one] Δεν ήταν δυνατή η εγκατάσταση { $count } στοιχείου
+   *[other] Δεν ήταν δυνατή η εγκατάσταση { $count } στοιχείων
+}
 
 ## The terms agreed to before a product is installed
 
@@ -129,6 +143,7 @@ setup-agree = Αποδοχή και εγκατάσταση
 ## Logging in, and Git
 
 setup-login-title = Σύνδεση στον λογαριασμό του { $product } στο { $machine }
+setup-quick-login = Σύνδεση στον λογαριασμό του { $product }
 setup-login-next = Επόμενη σύνδεση στον λογαριασμό σε: { $machines }
 setup-git-title = Ρύθμιση του Git
 setup-git-note = Αυτό το όνομα και η διεύθυνση email καταγράφονται στα commit.

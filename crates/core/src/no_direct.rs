@@ -49,3 +49,15 @@ pub fn is_direct(_server: &str) -> bool {
 pub async fn pair(agent: &Agent, config: &Path, url: &str, name: &str, code: &str) -> Result<Connected, Error> {
     session::pair(agent, config, url, name, code).await
 }
+
+/// [`session::pair_if`].
+pub async fn pair_if(
+    agent: &Agent,
+    config: &Path,
+    url: &str,
+    name: &str,
+    code: &str,
+    allows: impl FnOnce(&str) -> Result<(), Error>,
+) -> Result<Connected, Error> {
+    session::pair_if(agent, config, url, name, code, allows).await
+}

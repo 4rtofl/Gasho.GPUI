@@ -48,3 +48,17 @@ machines-update-app-last = Gasho App dibuka kembali paling akhir.
 ## The category of the settings (src/ui/settings/nav.rs)
 
 machines-words = mesin perbarui pembaruan Gasho App Daemon Senju agen masuk login kode pendaftaran
+machines-shown-once-connected = Ditampilkan setelah terhubung ke server relai.
+machines-none = Belum ada mesin
+machines-count = { $count } mesin
+machines-lost-relay = Tidak dapat menjangkau server relai
+machines-offline = Tidak terhubung ke server relai
+machines-db-failing = Server relai tidak dapat menulis ke databasenya
+machines-does-not-check = Server relai ini tidak memeriksa versi terbaru
+machines-lost-note = Sudah lebih dari 2 menit sejak dimulai ulang, tetapi mesin masih tidak dapat dijangkau. Periksa log mesin.
+machines-lost-relay-note = Sudah lebih dari 2 menit sejak dimulai ulang, tetapi server relai masih tidak dapat dijangkau. Periksa log di mesin server relai.
+machines-db-failed = Database (hub.db) tidak dapat ditulisi selama { $elapsed } (kegagalan terakhir: { $ago }). Tampilan tetap diperbarui dan tetap berfungsi, tetapi peristiwa, notifikasi, dan tindakan selama itu tidak dicatat. Di mesin server relai, periksa sisa ruang disk dan apakah hub.db dapat ditulisi.
+machines-agy-needs-relay = Perbarui server relai ke { $version } atau yang lebih baru untuk menggunakannya
+machines-update-relay-title = Perbarui server relai ke { $version }?
+machines-revert-relay-title = Kembalikan server relai ke { $version }?
+machines-restart-note = Sesi tetap berjalan. Selama dimulai ulang (sekitar 10 detik), Gasho tidak menerima kabar apa pun dari mesin ini.

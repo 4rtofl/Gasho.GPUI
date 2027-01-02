@@ -60,7 +60,9 @@ impl Archive {
         let plain = |b: u8| b.is_ascii_alphanumeric() || matches!(b, b'.' | b'-' | b'_');
         self.file.bytes().all(plain)
             && !self.file.starts_with('.')
-            && (self.file.ends_with(".zip") || self.file.ends_with(".tar.gz"))
+            && [".zip", ".tar.gz", ".AppImage"]
+                .iter()
+                .any(|kind| self.file.ends_with(kind))
             && self.sha256.len() == 64
             && self.sha256.bytes().all(|b| b.is_ascii_hexdigit())
             && (1..=MAX_ARCHIVE).contains(&self.size)
@@ -145,6 +147,12 @@ impl Feed {
     /// The newest release's `manifest.json`: Gasho's or Gasho Canary's ([`edition::LATEST`]).
     pub fn latest(&self) -> String {
         format!("{}/{}", self.base, edition::LATEST)
+    }
+
+    /// The version the repositories of the package managers have, in the form of a `manifest.json` (scripts/repository.ts):
+    /// a release is in them up to a day later.
+    pub fn packaged(&self) -> String {
+        format!("{}/packages/{}.json", self.base, edition::PACKAGE)
     }
 
     pub fn archive(&self, version: Version, archive: &Archive) -> String {

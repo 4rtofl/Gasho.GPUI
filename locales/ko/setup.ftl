@@ -9,9 +9,14 @@
 setup-start = 시작하기
 setup-method = 구축 방법
 setup-method-note = 서버 구축은 언제든지 할 수 있습니다.
+setup-quick = 빠른 구축
+setup-quick-note-mac = 이 Mac에 Gasho를 구축합니다.
+setup-quick-note-pc = 이 PC에 Gasho를 구축합니다.
 setup-servers = 서버 구축
 setup-servers-note = SSH로 서버에 연결하여 Gasho를 구축합니다.
 setup-have-server = 이미 Gasho 서버가 있습니까?
+setup-daemon-stopped = Daemon이 중지되어 있습니다
+setup-daemon-not-ready = Daemon을 준비하지 못했습니다.
 setup-back = 서버 구축으로 돌아가기
 
 ## The machines
@@ -111,6 +116,12 @@ setup-relay-shut-out = { $host }의 중계 서버가 Tailscale에서 들어오�
 setup-relay-another = { $server }은(는) 선택한 중계 서버가 아닙니다. 주소를 확인하세요.
 setup-daemon-left = { $machine }의 Daemon 등록을 해제하지 못했습니다. 해당 머신의 터미널에서 Daemon을 중지하세요.
 setup-open = Gasho 열기
+setup-quick-title-mac = 이 Mac에서 Gasho
+setup-quick-title-pc = 이 PC에서 Gasho
+setup-quick-installing-mac = 이 Mac에 설치 중
+setup-quick-installing-pc = 이 PC에 설치 중
+setup-quick-agent = 에이전트 설치
+setup-quick-failed = { $count }개를 설치하지 못했습니다
 
 ## The terms agreed to before a product is installed
 
@@ -126,6 +137,7 @@ setup-agree = 동의하고 설치
 ## Logging in, and Git
 
 setup-login-title = { $machine }에서 { $product }에 로그인
+setup-quick-login = { $product }에 로그인
 setup-login-next = 다음은 { $machines }에서 로그인합니다.
 setup-git-title = Git 설정
 setup-git-note = 이 이름과 이메일 주소는 커밋에 기록됩니다.
