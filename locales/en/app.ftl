@@ -59,6 +59,8 @@ app-list-unread = Couldn’t read the list.
 
 # Where the app can't replace itself: as it was installed by a package manager, for one.
 app-update-by-hand = { $version } is available. Update it the same way you installed it.
+# Over the command of the package manager that keeps the app.
+app-update-by-package = { $version } is available. Update it with this command.
 app-update-move-app = { $version } is available. To update from here, move { $app }.app to the Applications folder and reopen it.
 app-update-downloading = Downloading { $version } ({ $percent }%)
 app-update-checking = Checking { $version }…
@@ -373,3 +375,15 @@ app-page-version = The versions of gashoHost don’t match (the page: { $page },
 app-page-stopped = The app stopped: { $error }
 app-page-no-reason = The page gave no reason
 app-page-no-answer = The page didn’t answer
+
+## On gasho-daemon’s direct way, with no Gasho server (4rtofl/Gasho.Epic#2164)
+
+app-direct-registers-both = This also registers gasho-daemon on this machine and keeps your headings and settings.
+app-direct-back = Use without registering
+app-direct-moved = gasho-daemon on this machine was registered with a Gasho server. Register this device too to pick up where you left off.
+app-direct-not-registered = Couldn’t register gasho-daemon on this machine: { $error }
+
+## Errors of the app of Android that holds this app (src/android_host.rs)
+
+# The host: what the app of Android gives this app, to keep the settings and to show the notifications.
+app-shell-no-host = The Android app gave no host

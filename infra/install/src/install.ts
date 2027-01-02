@@ -11,6 +11,10 @@
 //   /gpui/stable/latest.json                  manifest.json of the release stable.json names (Gasho)
 //   /gpui/<version>/manifest.json             manifest.json of the release of the version (pre-releases too)
 //   /gpui/<version>/gasho-gpui-<platform>.*   302 to the file on GitHub (the archives do not pass through here)
+//   /gpui/<version>/gasho-canary-*            302 to a package of Gasho Canary (Gasho.Epic#2168): its .dmg, its AppImage,
+//                                             the archive Homebrew unpacks on Linux, and its MSI
+//   /gpui/latest/gasho-canary-*               302 to the same of the latest release
+//   /gpui/apt/, rpm/, arch/, gasho.asc, …     the repositories of apt, dnf and pacman (repository.ts)
 //
 // The JSON is fetched from GitHub and answered with 200, kept for a few minutes in Cloudflare's cache. Anything else is
 // 404, and so is what GitHub has not got: the latest release while there are only pre-releases (GitHub's
@@ -29,6 +33,8 @@
 // nor Gasho Canary answered as Gasho. Once the version is known, its manifest.json is answered like the other files, a
 // 302 to it included.
 
+import { fromRepository, repositoryRoute } from "./repository.ts";
+
 /** The versions: x.y.z, the way scripts/release.ts makes them. */
 export const VERSION_RE = /^\d{1,9}\.\d{1,9}\.\d{1,9}$/;
 /** The least z of a Stable version. */
@@ -42,6 +48,9 @@ export const MISSING_TTL = 60;
 /** How long GitHub is waited for, until the whole file is here, in milliseconds. */
 const TIMEOUT_MS = 5_000;
 
+/** The packages of a release whose name is the same in every version (scripts/app.ts, packageFiles). */
+export const PACKAGES = ["gasho-canary-darwin-arm64.dmg", "gasho-canary-linux-x64.AppImage", "gasho-canary-linux-x64.tar.gz", "gasho-canary-windows-x64.msi"];
+
 export const TEXT = "text/plain; charset=utf-8";
 export const JSON_TYPE = "application/json";
 
@@ -50,10 +59,12 @@ export interface Env {
 	RELEASES: string;
 	/** Gasho.Epic's stable.json, e.g. https://raw.githubusercontent.com/4rtofl/Gasho.Epic/main/stable.json. */
 	STABLE: string;
+	/** repository.json, e.g. https://raw.githubusercontent.com/4rtofl/Gasho.GPUI/packages/repository.json. */
+	PACKAGES: string;
 }
 
 /** What a path is answered with: a file fetched from GitHub, a redirect to one, or the manifest.json of the Stable release. */
-export type Route = { kind: "fetch"; url: string; type: string } | { kind: "redirect"; url: string } | { kind: "stable" };
+export type Route = { kind: "fetch"; url: string; type: string } | { kind: "redirect"; url: string } | { kind: "stable" } | { kind: "index"; file: string };
 
 /** Whether the version (x.y.z) is one of Gasho (Stable), not of Gasho Canary. */
 function isStable(version: string): boolean {
@@ -61,7 +72,7 @@ function isStable(version: string): boolean {
 }
 
 /** Where the files of the release of the version are. */
-function releaseFiles(version: string, releases: string): string {
+export function releaseFiles(version: string, releases: string): string {
 	return `${releases}/download/${isStable(version) ? "gpui-stable-v" : "gpui-v"}${version}`;
 }
 
@@ -69,12 +80,16 @@ function releaseFiles(version: string, releases: string): string {
 export function route(pathname: string, releases: string): Route | null {
 	if (pathname === "/gpui/latest.json") return { kind: "fetch", url: `${releases}/latest/download/manifest.json`, type: JSON_TYPE };
 	if (pathname === "/gpui/stable/latest.json") return { kind: "stable" };
+	const ofRepository = repositoryRoute(pathname, releases);
+	if (ofRepository) return ofRepository;
+	const latest = /^\/gpui\/latest\/([^/]+)$/.exec(pathname)?.[1];
+	if (latest !== undefined) return PACKAGES.includes(latest) ? { kind: "redirect", url: `${releases}/latest/download/${latest}` } : null;
 	const m = /^\/gpui\/([^/]+)\/([^/]+)$/.exec(pathname);
 	if (!m || !VERSION_RE.test(m[1]!)) return null;
 	const [, version, file] = m as unknown as [string, string, string];
 	const at = releaseFiles(version, releases);
 	if (file === "manifest.json") return { kind: "fetch", url: `${at}/manifest.json`, type: JSON_TYPE };
-	if (ARCHIVES.includes(file)) return { kind: "redirect", url: `${at}/${file}` };
+	if (ARCHIVES.includes(file) || (PACKAGES.includes(file) && !isStable(version))) return { kind: "redirect", url: `${at}/${file}` };
 	return null;
 }
 
@@ -174,6 +189,8 @@ export async function handle(request: Request, env: Env, deps: Deps = {}, log: (
 	let res: Response;
 	if (r === null) {
 		res = notFound(FOUND_TTL);
+	} else if (r.kind === "index") {
+		res = await fromRepository(r.file, env.PACKAGES, { fetcher, cache, waitUntil }, log);
 	} else if (r.kind === "redirect") {
 		res = new Response(null, { status: 302, headers: { Location: r.url, "Cache-Control": cacheControl(FOUND_TTL) } });
 	} else {

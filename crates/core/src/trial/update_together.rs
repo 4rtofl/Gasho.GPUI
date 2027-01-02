@@ -90,7 +90,7 @@ pub fn targets(machines: &Machines, app: Option<(&str, &str)>) -> Vec<Target> {
     let earlier = bulk_update::targets(machines);
     let hub = earlier.iter().filter(|t| t.machine.is_none()).map(|t| Target {
         kind: Kind::Hub,
-        name: i18n::text("together-hub-name").into_owned(),
+        name: i18n::text("setup-relay").into_owned(),
         from: machines.server.as_ref().map(|s| s.version.clone()),
         to: t.version.clone(),
     });
@@ -128,17 +128,17 @@ pub fn highest_to(targets: &[Target]) -> &str {
     highest(targets.iter().map(|t| t.to.as_str())).unwrap_or_default()
 }
 
-/// The targets as the sentence at the top names them together: 「Gasho サーバー・working server 2 台・Senju 1 台・GPUI」.
+/// The targets as the sentence at the top names them together: 「中継サーバー・マシン 2 台・Senju 1 台・GPUI」.
 pub fn names(targets: &[Target]) -> String {
     let count = |of: fn(&Kind) -> bool| targets.iter().filter(|t| of(&t.kind)).count();
     let daemons = count(|kind| matches!(kind, Kind::Daemon(_)));
     let senju = count(|kind| matches!(kind, Kind::Senju(_)));
     let mut names = vec![];
     if count(|kind| *kind == Kind::Hub) > 0 {
-        names.push(i18n::text("together-hub-name").into_owned());
+        names.push(i18n::text("setup-relay").into_owned());
     }
     if daemons > 0 {
-        names.push(i18n::text_with("together-names-daemons", [("count", daemons.into())]));
+        names.push(i18n::text_with("machines-count", [("count", daemons.into())]));
     }
     if senju > 0 {
         names.push(i18n::text_with("together-names-senju", [("count", senju.into())]));

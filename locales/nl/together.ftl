@@ -7,12 +7,7 @@
 
 ## What is updated, as the sentence at the top names it
 
-together-hub-name = Gasho-server
 # In a list of what can be updated: 「Gasho サーバー・working server 2 台・Senju 1 台・GPUI」.
-together-names-daemons = { $count ->
-    [one] { $count } werkserver
-   *[other] { $count } werkservers
-}
 together-names-senju = { $count } Senju
 # Between the names of that list.
 together-names-separator = ,{ " " }
@@ -24,47 +19,21 @@ together-summary-can-close = Bij te werken: { $names }
 
 ## The dialog that asks before the updates start
 
-together-ask-all-to = { $count ->
-    [one] { $count } onderdeel bijwerken naar { $version }?
-   *[other] { $count } onderdelen bijwerken naar { $version }?
-}
-# Where they do not all go to one version.
-together-ask-all = { $count ->
-    [one] { $count } onderdeel bijwerken?
-   *[other] { $count } onderdelen bijwerken?
-}
-together-ask-together = Alles wordt tegelijk bijgewerkt. Tot het klaar is (1–2 minuten), kun je Gasho niet gebruiken. Sessies blijven draaien.
-together-ask-back = Wat niet goed start, wordt automatisch teruggezet naar de vorige versie.
-# Only when this app is one of them.
-together-ask-app-last = Als laatste wordt deze app opnieuw gestart. Als je niet-verstuurde tekst hebt, krijg je eerst een vraag.
 # The last line of the dialog of one card's update.
 together-ask-lock = Tot het klaar is, kun je Gasho niet gebruiken.
-together-ask-senju = gasho-senju op “{ $name }” bijwerken naar { $version }?
-together-ask-senju-does = Installeert { $version }, schakelt dan over en start gasho-senju opnieuw. Als dat niet lukt, verandert er niets.
-together-ask-senju-meanwhile = Tijdens het herstarten (een paar seconden) kunnen sessies deze Senju niet bedienen.
 # Under a working server in the list, where something waits on it.
 together-ask-inputs = { $count ->
-    [one] Er wacht { $count } prompt om verstuurd te worden. Pas daarna wordt overgeschakeld. Als de prompt na 5 minuten nog steeds wacht, wordt de update van deze werkserver geannuleerd.
-   *[other] Er wachten { $count } prompts om verstuurd te worden. Pas daarna wordt overgeschakeld. Als er na 5 minuten nog steeds prompts wachten, wordt de update van deze werkserver geannuleerd.
+    [one] Er wacht { $count } prompt om verstuurd te worden. Pas daarna wordt overgeschakeld. Als de prompt na 5 minuten nog steeds wacht, wordt de update van deze machine geannuleerd.
+   *[other] Er wachten { $count } prompts om verstuurd te worden. Pas daarna wordt overgeschakeld. Als er na 5 minuten nog steeds prompts wachten, wordt de update van deze machine geannuleerd.
 }
 together-ask-requests = { $count ->
     [one] Er wacht { $count } toestemmingsverzoek. Na het herstarten kun je het niet meer vanuit Gasho beantwoorden, dus doe dat in de terminal of de officiële app.
    *[other] Er wachten { $count } toestemmingsverzoeken. Na het herstarten kun je ze niet meer vanuit Gasho beantwoorden, dus doe dat in de terminal of de officiële app.
 }
-# The tooltip of the versions in the list, which open the changes.
-together-ask-changes = Wijzigingen bekijken op GitHub
 together-ask-run = Bijwerken
 
 ## The panel over the whole window while the updates run
 
-together-lock-title = { $count ->
-    [one] { $count } onderdeel wordt bijgewerkt
-   *[other] { $count } onderdelen worden bijgewerkt
-}
-# Of one card's update. { $name }: what is updated, which ends in Latin letters…
-together-lock-title-one = { $name } bijwerken…
-# …or does not.
-together-lock-title-one-close = { $name } bijwerken…
 together-lock-sub = Tot het klaar is, kun je Gasho niet gebruiken. Sessies blijven draaien.
 together-lock-leaving = Opnieuw starten met { $version }…
 together-lock-failed = Niet alles kon worden bijgewerkt naar { $version }

@@ -624,6 +624,7 @@ fn input(request_id: &str, text: &str) -> ClientToHub {
         goal: None,
         orchestration: None,
         simplify: None,
+        gassho_mode: None,
         agent_model: None,
         agent_effort: None,
         files: None,
@@ -1119,6 +1120,7 @@ fn sends_the_session_commands_and_reads_their_results() {
             browser: false,
             g2rusl: false,
             orchestration: false,
+            gassho_mode: None,
         },
         ClientToHub::SessionInterrupt {
             request_id: "r2".into(),
@@ -1189,7 +1191,7 @@ fn sends_the_session_commands_and_reads_their_results() {
             name: None,
             agent: Some("codex".into()),
         }
-        .message("r10", false, &Machines::default()),
+        .message("r10", false, &Machines::default(), false),
     ];
     for command in &commands {
         client.send(command).unwrap();
@@ -1246,7 +1248,7 @@ fn sends_the_session_commands_and_reads_their_results() {
 /// Sends the launch as the launcher does: through the flow.
 fn send_launch(client: &Client, flow: &mut LaunchFlow, launch: Launch, request_id: &str, trust: bool) {
     client
-        .send(&launch.message(request_id, trust, &Machines::default()))
+        .send(&launch.message(request_id, trust, &Machines::default(), false))
         .unwrap();
     flow.sent(launch, request_id.into(), trust);
 }
@@ -1346,6 +1348,7 @@ fn sends_the_commands_of_the_session_controls_and_takes_their_skills() {
             goal: None,
             orchestration: None,
             simplify: None,
+            gassho_mode: None,
             agent_model: None,
             agent_effort: None,
             files: Some(vec![InputFile {

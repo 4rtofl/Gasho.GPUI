@@ -157,7 +157,7 @@ impl Browser {
 
     /// Whether a comment is in the bubble or in a session's stack, not sent. One on its way, or whose result was lost, is
     /// with the message it went in ([`super::super::composer::view::ComposerView`]).
-    #[cfg(not(target_family = "wasm"))]
+    #[cfg(not(any(target_family = "wasm", target_os = "android")))]
     pub(in crate::ui) fn comments_written(&self, cx: &App) -> bool {
         let comments = &self.comments;
         comments.stacks.values().any(|stack| stack.kept().next().is_some())

@@ -8,7 +8,7 @@ use std::path::Path;
 
 use crate::config::{self, Config};
 use crate::hub::{self, Agent, Error};
-use crate::i18n;
+use crate::{i18n, runlog};
 
 /// A device gasho-hub knows.
 #[derive(Debug, Clone, PartialEq)]
@@ -19,7 +19,7 @@ pub struct Connected {
     pub device: config::Device,
 }
 
-fn file_error(e: std::io::Error) -> Error {
+pub(crate) fn file_error(e: std::io::Error) -> Error {
     Error::Other(i18n::text_with("app-config-failed", [("error", e.to_string().into())]))
 }
 
@@ -43,6 +43,7 @@ async fn connect_via(agent: &Agent, path: &Path, url: Option<&str>) -> Result<Op
     let Some(device) = config.device.clone() else {
         return Ok(None);
     };
+    runlog::hide(&device.token);
     let server = hub::resolve(agent, url.unwrap_or(&config.server)).await?;
     // Only a hub that knows the token replaces the saved one: another that answers while ours is down must not.
     let me = hub::me(agent, &server, &device).await?;
@@ -55,8 +56,30 @@ async fn connect_via(agent: &Agent, path: &Path, url: Option<&str>) -> Result<Op
 
 /// Pairs with the gasho-hub `url` leads to and saves the token.
 pub async fn pair(agent: &Agent, path: &Path, url: &str, name: &str, code: &str) -> Result<Connected, Error> {
+    pair_if(agent, path, url, name, code, |_| Ok(())).await
+}
+
+/// [`pair`], where `allows` is given the device's id before any of it is saved, and may take its time on this thread. A
+/// registration it does not allow is taken back at that gasho-hub, if it can be, and nothing of it is saved.
+pub async fn pair_if(
+    agent: &Agent,
+    path: &Path,
+    url: &str,
+    name: &str,
+    code: &str,
+    allows: impl FnOnce(&str) -> Result<(), Error>,
+) -> Result<Connected, Error> {
     let server = hub::resolve_to_pair(agent, url).await?;
     let device = hub::pair(agent, &server, name, code).await?;
+    if let Err(why) = allows(&device.device_id) {
+        hub::logout(agent, &server, &device).await.ok();
+        return Err(why);
+    }
+    keep(path, server, device).await
+}
+
+/// Saves the token of `device`, paired with the gasho-hub at `server`.
+pub(crate) async fn keep(path: &Path, server: String, device: config::Device) -> Result<Connected, Error> {
     let me = hub::Me {
         id: device.device_id.clone(),
         name: device.name.clone(),
@@ -82,6 +105,7 @@ pub async fn pair(agent: &Agent, path: &Path, url: &str, name: &str, code: &str)
         ctrl_enter_send: saved.as_ref().is_some_and(|c| c.ctrl_enter_send),
         sent_cards: saved.as_ref().map(|c| c.sent_cards.clone()).unwrap_or_default(),
         island_header: saved.as_ref().is_some_and(|c| c.island_header),
+        gassho_mode: saved.as_ref().is_some_and(|c| c.gassho_mode),
         language: saved.as_ref().and_then(|c| c.language.clone()),
         plugin_kept: saved.as_ref().map(|c| c.plugin_kept.clone()).unwrap_or_default(),
         #[cfg(feature = "canary")]

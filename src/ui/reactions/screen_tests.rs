@@ -1379,10 +1379,7 @@ fn the_palette_has_the_reactions_and_on_a_narrow_window_the_accounts(app: &mut T
     let (root, cx) = window(app, 1280., true, Route::Home);
     let labels = |pages: Vec<(String, &'static str)>| pages.into_iter().map(|(label, _)| label).collect::<Vec<_>>();
     let pages = palette_pages(&root, cx);
-    assert_eq!(
-        labels(pages.clone()),
-        ["ホーム", "端末", "プラグイン", "Reactions", "設定"]
-    );
+    assert_eq!(labels(pages.clone()), ["ホーム", "プラグイン", "Reactions", "設定"]);
     assert!(pages.contains(&("Reactions".into(), "smile")));
     root.update(cx, |root, _| root.reactions.pane = Pane::Runs);
     pick_in_palette(&root, cx, "Reactions");
@@ -1396,7 +1393,7 @@ fn the_palette_has_the_reactions_and_on_a_narrow_window_the_accounts(app: &mut T
     let pages = palette_pages(&root, cx);
     assert_eq!(
         labels(pages.clone()),
-        ["ホーム", "端末", "プラグイン", "Reactions", "設定", "アカウント"]
+        ["ホーム", "プラグイン", "Reactions", "設定", "アカウント"]
     );
     assert!(pages.contains(&("アカウント".into(), "circle-user-round")));
     pick_in_palette(&root, cx, "アカウント");

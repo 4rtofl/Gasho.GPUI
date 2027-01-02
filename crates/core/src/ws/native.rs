@@ -21,12 +21,16 @@ use tungstenite::protocol::frame::coding::CloseCode;
 use tungstenite::stream::MaybeTlsStream;
 use tungstenite::{Connector, Message, WebSocket};
 
-use super::{CLOSE_UNAUTHORIZED, Event, Options, Outgoing, PING, SILENT_WAIT, client_url, mismatch_of, read, silent};
+use super::polled::{Polled, SOCKET};
+use super::{
+    CLOSE_UNAUTHORIZED, Event, Lost, Options, Outgoing, PING, SILENT_WAIT, client_url, mismatch_of, read, silent,
+};
 use crate::config::Device;
+use crate::direct::{self, Socket};
 use crate::http::block_on;
 use crate::hub::{self, Agent, Error, ProtocolMismatch};
-use crate::i18n;
 use crate::state::{ClientToHub, HubToClient, not_connected};
+use crate::{i18n, runlog};
 
 /// The largest message gasho-hub takes (`MaxMessage` in its `ws.go`): it cuts the connection at a larger one.
 const MAX_MESSAGE: usize = 16 << 20;
@@ -276,10 +280,10 @@ fn tls_config() -> rustls::ClientConfig {
 /// How a connection ended.
 enum End {
     Stopped,
-    Unauthorized,
+    Unauthorized(Lost),
     /// Lost, after a snapshot came on it (`true`) or before: only then does the wait start again from the shortest, so
     /// that a gasho-hub that cuts every connection at once is not asked again each second.
-    Lost(String, bool),
+    Lost(Lost, bool),
     /// Lost, as nothing came after a ping: it seemed open, and gasho-hub is likely there.
     Silent,
 }
@@ -306,23 +310,20 @@ struct Worker {
     wakes: Arc<AtomicU64>,
 }
 
-/// The key of the socket in the poller, the only source registered in it.
-const SOCKET: usize = 0;
-
 /// A connection's socket, registered in the poller from [`Registered::new`] until it is dropped: polling requires it to
 /// be deleted from the poller before it is closed.
 struct Registered {
-    socket: WebSocket<MaybeTlsStream<TcpStream>>,
+    socket: WebSocket<MaybeTlsStream<Socket>>,
     poller: Arc<Poller>,
 }
 
 impl Registered {
     /// Makes the socket non-blocking, so that a read or a write that would wait returns WouldBlock, and registers it.
-    fn new(socket: WebSocket<MaybeTlsStream<TcpStream>>, poller: Arc<Poller>) -> io::Result<Self> {
+    fn new(socket: WebSocket<MaybeTlsStream<Socket>>, poller: Arc<Poller>) -> io::Result<Self> {
         let tcp = tcp_of(socket.get_ref())?;
         tcp.set_nonblocking(true)?;
         // SAFETY: deleted in Drop, before the socket is dropped (fields drop after it).
-        unsafe { poller.add(tcp, polling::Event::none(SOCKET))? };
+        unsafe { tcp.add_to(&poller)? };
         Ok(Self { socket, poller })
     }
 
@@ -334,12 +335,7 @@ impl Registered {
         deadline: Option<Instant>,
         events: &mut polling::Events,
     ) -> io::Result<()> {
-        let tcp = tcp_of(self.socket.get_ref())?;
-        self.poller.modify(tcp, interest)?;
-        events.clear();
-        let timeout = deadline.map(|d| d.saturating_duration_since(Instant::now()));
-        self.poller.wait(events, timeout)?;
-        Ok(())
+        tcp_of(self.socket.get_ref())?.wait_in(&self.poller, interest, deadline, events)
     }
 
     /// Writes what is buffered, for `limit` at most: for the last frames, the close, which would be lost if the socket
@@ -360,7 +356,7 @@ impl Registered {
 impl Drop for Registered {
     fn drop(&mut self) {
         if let Ok(tcp) = tcp_of(self.socket.get_ref()) {
-            self.poller.delete(tcp).ok();
+            tcp.delete_from(&self.poller).ok();
         }
     }
 }
@@ -377,8 +373,17 @@ impl Worker {
 
     fn emit(&mut self, event: Event) {
         if !self.stopped() {
+            runlog::link(&event);
             (self.emit)(event);
         }
+    }
+
+    /// Tells the run log why the connection is gone, which was `opened` or was not yet, and the screen `event`.
+    fn gone(&mut self, lost: &Lost, opened: bool, event: Event) {
+        if !self.stopped() {
+            runlog::lost(&lost.logged(opened));
+        }
+        self.emit(event);
     }
 
     fn run(mut self) {
@@ -386,19 +391,19 @@ impl Worker {
         self.emit(Event::Connecting);
         loop {
             let end = self.connect();
-            self.online.store(false, Ordering::SeqCst);
+            let opened = self.online.swap(false, Ordering::SeqCst);
             self.discard_outbox();
             match end {
                 End::Stopped => return,
-                End::Unauthorized => {
-                    self.emit(Event::Unauthorized);
+                End::Unauthorized(lost) => {
+                    self.gone(&lost, opened, Event::Unauthorized);
                     return;
                 }
-                End::Lost(error, settled) => {
+                End::Lost(lost, settled) => {
                     if settled {
                         backoff = self.options.min_backoff;
                     }
-                    self.emit(Event::Reconnecting { error });
+                    self.gone(&lost, opened, Event::Reconnecting { error: lost.told() });
                     backoff = match self.sleep(backoff) {
                         Slept::Through => (backoff * 2).min(self.options.max_backoff),
                         Slept::Checked => self.options.min_backoff,
@@ -407,7 +412,7 @@ impl Worker {
                 }
                 End::Silent => {
                     backoff = self.options.min_backoff;
-                    self.emit(Event::Reconnecting { error: silent() });
+                    self.gone(&silent().into(), opened, Event::Reconnecting { error: silent() });
                     if matches!(self.sleep(SILENT_WAIT.min(backoff)), Slept::Stopped) {
                         return;
                     }
@@ -440,16 +445,18 @@ impl Worker {
             return Ok(None);
         };
         let answer = block_on(hub::check_health(agent, server));
-        let mismatch = mismatch_of(answer).map_err(|error| End::Lost(error, false))?;
+        let mismatch = mismatch_of(answer).map_err(|error| End::Lost(error.into(), false))?;
         if self.stopped() {
             return Err(End::Stopped);
         }
         Ok(mismatch)
     }
 
-    fn open(&self) -> Result<WebSocket<MaybeTlsStream<TcpStream>>, End> {
-        let lost = |e: String| End::Lost(e, false);
-        let tcp = tcp_connect(self.request.uri(), self.options.connect_timeout).map_err(|e| lost(e.to_string()))?;
+    fn open(&self) -> Result<WebSocket<MaybeTlsStream<Socket>>, End> {
+        let lost = |e: String| End::Lost(e.into(), false);
+        let uri = self.request.uri();
+        let tcp =
+            direct::open(uri, || tcp_connect(uri, self.options.connect_timeout)).map_err(|e| lost(e.to_string()))?;
         let timeout = Some(self.options.connect_timeout);
         tcp.set_read_timeout(timeout).map_err(|e| lost(e.to_string()))?;
         tcp.set_write_timeout(timeout).map_err(|e| lost(e.to_string()))?;
@@ -460,10 +467,19 @@ impl Worker {
             Some(Connector::Rustls(self.tls.clone())),
         ) {
             Ok((socket, _)) => Ok(socket),
-            Err(HandshakeError::Failure(tungstenite::Error::Http(response))) if response.status() == 401 => {
-                Err(End::Unauthorized)
+            Err(HandshakeError::Failure(e)) => {
+                let message = e.to_string();
+                let tungstenite::Error::Http(response) = e else {
+                    return Err(lost(message));
+                };
+                let status = response.status().as_u16();
+                let refused = Lost::Refused { status, message };
+                Err(if status == 401 {
+                    End::Unauthorized(refused)
+                } else {
+                    End::Lost(refused, false)
+                })
             }
-            Err(HandshakeError::Failure(e)) => Err(lost(e.to_string())),
             Err(HandshakeError::Interrupted(_)) => Err(lost(i18n::text("app-ws-handshake").into())),
         }
     }
@@ -485,7 +501,7 @@ impl Worker {
         // queued to send, it is asked to stop, or the heartbeat is due.
         let mut conn = match Registered::new(socket, self.poller.clone()) {
             Ok(conn) => conn,
-            Err(e) => return End::Lost(e.to_string(), false),
+            Err(e) => return End::Lost(e.to_string().into(), false),
         };
         let mut events = polling::Events::new();
         // Queued by a sender that saw the last connection open just before it ended.
@@ -529,7 +545,7 @@ impl Worker {
                     // long taken nothing: it is asked all the same, and has as long to say something.
                     Err(e) if would_block(&e) => unwritten = true,
                     Err(tungstenite::Error::WriteBufferFull(_)) => unwritten = true,
-                    Err(e) => return End::Lost(e.to_string(), settled),
+                    Err(e) => return End::Lost(e.to_string().into(), settled),
                 }
                 ping_sent = Some(now);
             }
@@ -537,7 +553,7 @@ impl Worker {
                 match socket.flush() {
                     Ok(()) => unwritten = false,
                     Err(e) if would_block(&e) => {}
-                    Err(e) => return End::Lost(e.to_string(), settled),
+                    Err(e) => return End::Lost(e.to_string().into(), settled),
                 }
             }
             while !unwritten {
@@ -551,7 +567,7 @@ impl Worker {
                 // Only one made here: its sender has been told that it is queued, so that the connection ends, as
                 // gasho-hub would end it.
                 if text.len() > MAX_MESSAGE {
-                    return End::Lost(i18n::text("app-ws-too-large").into(), settled);
+                    return End::Lost(Lost::Failed(i18n::text("app-ws-too-large").into()), settled);
                 }
                 match socket.send(Message::text(text)) {
                     Ok(()) => {}
@@ -559,7 +575,7 @@ impl Worker {
                         unwritten = true;
                         writing = Some(room);
                     }
-                    Err(e) => return End::Lost(e.to_string(), settled),
+                    Err(e) => return End::Lost(e.to_string().into(), settled),
                 }
             }
             match socket.read() {
@@ -581,24 +597,16 @@ impl Worker {
                 Ok(Message::Close(frame)) => {
                     // tungstenite has queued the answering close: without it gasho-hub sees the socket reset.
                     conn.flush_within(self.options.connect_timeout, &mut events);
-                    let code = frame.as_ref().map(|f| u16::from(f.code));
-                    if code == Some(CLOSE_UNAUTHORIZED) {
-                        return End::Unauthorized;
+                    let (code, reason) = frame.map_or_else(
+                        || (u16::from(CloseCode::Status), String::new()),
+                        |f| (u16::from(f.code), f.reason.to_string()),
+                    );
+                    let moved = direct::moved(self.request.uri(), Some(code), &reason);
+                    let lost = Lost::Closed { code, reason };
+                    if code == CLOSE_UNAUTHORIZED || moved {
+                        return End::Unauthorized(lost);
                     }
-                    let error = match frame {
-                        Some(f) if !f.reason.is_empty() => i18n::text_with(
-                            "app-ws-closed-why",
-                            [
-                                ("code", f.code.to_string().into()),
-                                ("reason", f.reason.to_string().into()),
-                            ],
-                        ),
-                        Some(f) if f.code != CloseCode::Status => {
-                            i18n::text_with("app-ws-closed-code", [("code", f.code.to_string().into())])
-                        }
-                        _ => i18n::text("app-ws-closed").into(),
-                    };
-                    return End::Lost(error, settled);
+                    return End::Lost(lost, settled);
                 }
                 // tungstenite queues the answer to a WebSocket Ping itself; it goes out with the flush below.
                 Ok(_) => {}
@@ -610,7 +618,7 @@ impl Worker {
                         match socket.flush() {
                             Ok(()) => {}
                             Err(e) if would_block(&e) => unwritten = true,
-                            Err(e) => return End::Lost(e.to_string(), settled),
+                            Err(e) => return End::Lost(e.to_string().into(), settled),
                         }
                     }
                     // The next ping, or the end of the wait for its pong; none before a snapshot asks for the
@@ -620,18 +628,18 @@ impl Worker {
                         None => heartbeat,
                     };
                     if let Err(e) = conn.wait(polling::Event::new(SOCKET, true, unwritten), deadline, &mut events) {
-                        return End::Lost(e.to_string(), settled);
+                        return End::Lost(e.to_string().into(), settled);
                     }
                     self.wakes.fetch_add(1, Ordering::SeqCst);
                 }
-                Err(e) => return End::Lost(e.to_string(), settled),
+                Err(e) => return End::Lost(e.to_string().into(), settled),
             }
         }
     }
 }
 
-/// The TCP socket under the TLS, if any.
-fn tcp_of(stream: &MaybeTlsStream<TcpStream>) -> io::Result<&TcpStream> {
+/// The socket under the TLS, if any.
+fn tcp_of(stream: &MaybeTlsStream<Socket>) -> io::Result<&Socket> {
     match stream {
         MaybeTlsStream::Plain(tcp) => Ok(tcp),
         MaybeTlsStream::Rustls(tls) => Ok(tls.get_ref()),

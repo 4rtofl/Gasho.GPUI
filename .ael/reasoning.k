@@ -56,6 +56,32 @@ ael.Decision("page_does_the_io") {
     }
 }
 
+ael.Decision("screens_in_the_library") {
+    title = "画面をライブラリに入れる"
+    statement = "画面（src/ui）をライブラリの crate のモジュールにし、gpui の Application を受け取って始める入口（src/app.rs の run）と、デスクトップの Gasho Canary が起動のときに呼ぶものだけを公開する。バイナリは、それを呼ぶだけにする。"
+    description = "4rtofl/Gasho.Epic#1767、4rtofl/Gasho.GPUI#902。画面のファイルは動かさず、画面の中の `gasho_gpui::…` の書き方も変えない（src/gasho_gpui.rs の `extern crate self as gasho_gpui`）。画面を小さな crate に分けることは、4rtofl/Gasho.Epic#1322 で決める。"
+    rationale = "Android のアプリは cdylib の android_main から画面を始めるので、バイナリの中の画面を呼べない。1 つのコードを使えば、デスクトップ・iPhone・Android の表示に差が出ない。"
+    governs = [ref.component("ui"), ref.component("library")]
+    motivated_by = [ref.requirement("runs_in_an_android_app")]
+    rejected_alternatives = {
+        a_crate_of_the_screens = "画面を別の crate に移すと約 16 万行のファイルが動き、core の分離（4rtofl/Gasho.Epic#1729）や、開いている PR とぶつかる。"
+        screens_written_again_for_android = "Gasho.Mobile の画面のように、デスクトップに追いつけない。"
+    }
+}
+
+ael.Decision("android_shell_keeps_and_tells") {
+    title = "Android の保存と通知は殻に頼む"
+    statement = "Android では、端末の名前・設定の保存・通知・バッジを、殻が渡す Rust の trait（android_host::Host）に頼む。通信はデスクトップと同じものを使い、ライブラリは gpui-mobile にも JNI にも依らない。"
+    description = "4rtofl/Gasho.Epic#1767、4rtofl/Gasho.GPUI#902。約束の正は docs/android-host.md。"
+    rationale = "設定の置き場と通知は、Android では Context と許可が要り、アプリの殻しか扱えない。trait にすれば、偽のホストを渡して、デスクトップの cargo test で確かめられ、殻の作りを変えてもライブラリは変わらない。"
+    governs = [ref.component("android_host"), ref.component("local_config"), ref.component("platform")]
+    motivated_by = [ref.requirement("runs_in_an_android_app"), ref.invariant("android_asks_the_shell")]
+    rejected_alternatives = {
+        jni_in_the_library = "ライブラリが Android の Activity と gpui-mobile の版に結び付き、デスクトップの CI で確かめられない。"
+        the_desktop_s_ways = "notify-rust は Android では D-Bus の側が選ばれて動かず、設定の置き場も、デスクトップのフォルダーの決まりでは決まらない。"
+    }
+}
+
 ael.Decision("state_without_io") {
     title = "状態は通信をしない"
     statement = "画面に出す状態と設定は、届いたメッセージを当てて値を求めるだけで、自分では gasho-hub と通信しない。"
@@ -127,8 +153,8 @@ ael.Decision("primitives_below_core") {
 
 ael.Decision("ui_kit_without_core") {
     title = "画面の見た目の土台は core を知らない crate に"
-    statement = "テーマ・字体・アイコン・基本の動き（theme・fonts・icons・anim）と、入力欄（input・md_input）、Markdown の表示と文字の選択（markdown_view・rich_text・text_picks）、キーで回る部品の枠とスクロールバーと説明の吹き出し（tab_stops・focus_ring・scrollbar・tooltip）、ダイアログの枠と確認ダイアログとその出方（modal・confirm・enter）、キーで選ぶ一覧（selectable_list）、画面の下の通知と画面の中の知らせ（toast・inline_notice）、指で使う端末でのふるまい（touch）は、gasho-gpui-core にも画面にも依らない crate gasho-gpui-ui-kit（crates/ui-kit）に置き、ui が元の名前のまま再輸出する。core や画面の要るものは ui に残し、ui_kit には値を渡す。"
-    description = "4rtofl/Gasho.Epic#1876 で決め、4rtofl/Gasho.GPUI#973 で動かした。ui に残したのは、プラグインのテーマの読み（src/ui/theme/plugins.rs）、組み込みのテーマ（src/ui/theme/builtin.rs）、ツールチップを出すコマンドの行（src/ui/theme/command_line.rs）、OS の「動きを減らす」の読み（src/ui/anim/reduced_motion.rs）、使う言語の読む向きと画面の文（src/ui/reading.rs が渡す）。入力欄と、入力欄が使う touch は 4rtofl/Gasho.GPUI#984 で動かし（4rtofl/Gasho.Epic#1882）、端末の見分け（src/ui/touch/device.rs）と、メッセージの入力欄の高さとボタンの行（src/ui/touch/prompt.rs・row.rs）を ui に残した。Markdown の表示と、それが使う部品は 4rtofl/Gasho.GPUI#985 で動かし（4rtofl/Gasho.Epic#1882）、読んだ Markdown を表示の値に変えるところと返信だけのもの（src/ui/markdown_view/shown.rs）、会話のどこで文字を選べるか（src/ui/conversation_pick.rs）、画面ごとの Tab の順（src/ui/tab_stops.rs）を ui に残した。ダイアログの部品は 4rtofl/Gasho.GPUI#1001 で作り（4rtofl/Gasho.Epic#1888）、画面のダイアログの枠は 4rtofl/Gasho.GPUI#1130・4rtofl/Gasho.GPUI#1131 で置き換えた（4rtofl/Gasho.Epic#2036）。ダイアログの中身（src/ui/dialogs.rs）と、コマンドパレットの見た目のもの（src/ui/clone_palette.rs）は ui に残した。キーで選ぶ一覧の表示は 4rtofl/Gasho.GPUI#1002 で作った（4rtofl/Gasho.Epic#1888）。画面の 4 つの一覧（コマンドパレット、clone するリポジトリのパレット、入力欄の「/」と「:」の候補）は、選択の動きだけを 4rtofl/Gasho.GPUI#1129 で core の SelectableList に置き換え、表示は egpui の部品のまま ui に残す（4rtofl/Gasho.Epic#2036）。通知の表示は 4rtofl/Gasho.GPUI#1003 で作り（4rtofl/Gasho.Epic#1888）、プラグインの通知と画面の中の案内は 4rtofl/Gasho.GPUI#1128 で置き換えた（4rtofl/Gasho.Epic#2036）。形の違うもの（src/ui/undo_toast.rs など）は ui に残した。通知の列の期限と上限（4rtofl/Gasho.GPUI#983 の NoticeQueue）も、一覧の強調の動きと同じわけで core に置いたまま、画面が値と出来事でつなぐ。"
+    statement = "テーマ・字体・アイコン・基本の動き（theme・fonts・icons・anim）と、入力欄（input・md_input）、Markdown の表示と文字の選択（markdown_view・rich_text・text_picks）、キーで回る部品の枠とスクロールバーと説明の吹き出し（tab_stops・focus_ring・scrollbar・tooltip）、ダイアログの枠と確認ダイアログとその出方（modal・confirm・enter）、画面の下の通知と画面の中の知らせ（toast・inline_notice）、指で使う端末でのふるまい（touch）は、gasho-gpui-core にも画面にも依らない crate gasho-gpui-ui-kit（crates/ui-kit）に置き、ui が元の名前のまま再輸出する。core や画面の要るものは ui に残し、ui_kit には値を渡す。"
+    description = "4rtofl/Gasho.Epic#1876 で決め、4rtofl/Gasho.GPUI#973 で動かした。ui に残したのは、プラグインのテーマの読み（src/ui/theme/plugins.rs）、組み込みのテーマ（src/ui/theme/builtin.rs）、ツールチップを出すコマンドの行（src/ui/theme/command_line.rs）、OS の「動きを減らす」の読み（src/ui/anim/reduced_motion.rs）、使う言語の読む向きと画面の文（src/ui/reading.rs が渡す）。入力欄と、入力欄が使う touch は 4rtofl/Gasho.GPUI#984 で動かし（4rtofl/Gasho.Epic#1882）、端末の見分け（src/ui/touch/device.rs）と、メッセージの入力欄の高さとボタンの行（src/ui/touch/prompt.rs・row.rs）を ui に残した。Markdown の表示と、それが使う部品は 4rtofl/Gasho.GPUI#985 で動かし（4rtofl/Gasho.Epic#1882）、読んだ Markdown を表示の値に変えるところと返信だけのもの（src/ui/markdown_view/shown.rs）、会話のどこで文字を選べるか（src/ui/conversation_pick.rs）、画面ごとの Tab の順（src/ui/tab_stops.rs）を ui に残した。ダイアログの部品は 4rtofl/Gasho.GPUI#1001 で作り（4rtofl/Gasho.Epic#1888）、画面のダイアログの枠は 4rtofl/Gasho.GPUI#1130・4rtofl/Gasho.GPUI#1131 で置き換えた（4rtofl/Gasho.Epic#2036）。ダイアログの中身（src/ui/dialogs.rs）と、コマンドパレットの見た目のもの（src/ui/clone_palette.rs）は ui に残した。キーで選ぶ一覧の表示は 4rtofl/Gasho.GPUI#1002 で作った（4rtofl/Gasho.Epic#1888）が、画面の 4 つの一覧（コマンドパレット、clone するリポジトリのパレット、入力欄の「/」と「:」の候補）は選択の動きだけを 4rtofl/Gasho.GPUI#1129 で core の SelectableList に置き換えて表示は egpui の部品のまま ui に残した（4rtofl/Gasho.Epic#2036）ため、未使用だった ui-kit 側の selectable_list は 4rtofl/Gasho.GPUI#1172 で削除した。通知の表示は 4rtofl/Gasho.GPUI#1003 で作り（4rtofl/Gasho.Epic#1888）、プラグインの通知と画面の中の案内は 4rtofl/Gasho.GPUI#1128 で置き換えた（4rtofl/Gasho.Epic#2036）。形の違うもの（src/ui/undo_toast.rs など）は ui に残した。通知の列の期限と上限（4rtofl/Gasho.GPUI#983 の NoticeQueue）も、一覧の強調の動きと同じわけで core に置いたまま、画面が値と出来事でつなぐ。"
     rationale = "どの画面も使う見た目を、アプリの状態や通信を知らない層として独立させ、画面と別に組めるようにする。"
     governs = [ref.component("ui_kit")]
     rejected_alternatives = {
@@ -162,5 +188,18 @@ ael.Decision("self_update_reads_releases") {
     motivated_by = [ref.constraint("three_platforms")]
     rejected_alternatives = {
         through_the_hub = "gasho-hub がアプリのリリースを中継する口が要り、つながらないときに更新できない。"
+    }
+}
+
+ael.Decision("setup_by_the_machines_ssh") {
+    title = "サーバーセットアップは、この機械の ssh で行う"
+    statement = "初めて開いたときのサーバーセットアップだけは、この機械の ssh でマシンにつなぎ、配布元の install.sh を動かして gasho-hub と gasho-daemon を入れる。SSH の接続先は gasho-hub に送らず、パスワードは引数・環境変数・ファイルに置かない。入れたあとのやりとりは、いつもどおり gasho-hub を通す。"
+    description = "SSH の接続先をアプリの中にだけ残すこと、パスワードを保存しないことは、4rtofl/Gasho.Epic#2166 で決めた。ssh を動かす形は 4rtofl/Gasho.GPUI#1236 の実装で選んだ。constraint.hub_only が決めている、gasho-hub と gasho-daemon へのつなぎ方は変えない。"
+    rationale = "gasho-hub がまだ無いので、gasho-hub を通しては入れられない。利用者の ssh を使えば、鍵・ssh-agent・~/.ssh/config がそのまま効く。窓と HTTP を知らない形にして、偽の ssh で確かめる（crates/core/tests/server_setup.rs）。"
+    governs = [ref.component("server_setup"), ref.component("ui")]
+    motivated_by = [ref.requirement("pair_and_stay_connected")]
+    rejected_alternatives = {
+        ssh_library = "SSH の実装をアプリに入れると、利用者の鍵と設定の読み方を作り直すことになり、暗号の部品の更新も抱える。"
+        password_in_environment = "環境変数や引数のパスワードは、同じ機械のほかのプロセスから見える。"
     }
 }

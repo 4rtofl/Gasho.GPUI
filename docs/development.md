@@ -22,6 +22,8 @@ SPDX-License-Identifier: MPL-2.0
 
 Gasho Canary は、同じフォルダーの `gpui-canary.json` に保存します。初めて開いたときに `gpui-canary.json` が無ければ、Gasho の `gpui.json` を写して始めます（[canary.md](canary.md)）。
 
+Gasho Canary は、動いているあいだに起きたことを、ログのファイルに残します。場所と中身は [run-log.md](run-log.md) にあります。`GASHO_GPUI_CONFIG` を指定すると、ログもその隣に置きます。
+
 ## 開発
 
 Rust は `rust-toolchain.toml` の版を使います。

@@ -5,12 +5,17 @@
 //! Gasho Canary's side of [`crate::trial`]: the trial features outside the screens.
 
 use crate::i18n::{self, Language};
-use crate::state::{ANTIGRAVITY, CODEX, MachineInfo, QWEN};
+use crate::model::supports;
+use crate::state::{ANTIGRAVITY, CODEX, GashoNotification, MachineInfo, Machines, QWEN, SessionInfo, living_parent_id};
 
 /// orchestration (4rtofl/Gasho.Epic#1941): the tabs of a worktree leave out the subtasks beside their orchestrator, whose
 /// conversation shows them. The tabs of those at work (4rtofl/Gasho.Epic#2083) and of one open over the whole window
 /// (4rtofl/Gasho.Epic#2072) go right after its orchestrator's.
 pub use super::orchestration::subtasks::{in_tabs, orchestrator_beside};
+
+/// …and an orchestrator's conversation asks whether to trust the folder of a subtask (4rtofl/Gasho.Epic#2185), which
+/// gasho-daemon has wait for the answer only while an app says so.
+pub const FEATURES: &[&str] = &["machine.sessions", "session.trustFolder"];
 
 /// chat-attachments (4rtofl/Gasho.Epic#1002): a chat's box (Just Chat) attaches files as a session's does
 /// ([`crate::attachment::allows_attachments`]).
@@ -28,6 +33,29 @@ pub fn asks_for_tables(machine: Option<&MachineInfo>) -> bool {
 /// ([`MachineInfo::can_launch_g2rusl`]). A reply's cards are drawn in place of their tickets (`src/ui/g2rusl.rs`).
 pub fn asks_for_g2rusl(machine: Option<&MachineInfo>) -> bool {
     machine.is_some_and(|machine| machine.can_launch_g2rusl)
+}
+
+/// gassho-mode (4rtofl/Gasho.Epic#2263): what an input and a launch tell `agent` of 合掌モード (`gasshoMode`), which is `on` or
+/// not. An agent that takes it is told that it is off too, for a session told before that it is on. None is said where the
+/// working server or the agent does not take it: gasho-hub refuses the whole message then.
+pub fn gassho_mode(machine: Option<&MachineInfo>, agent: &str, on: bool) -> Option<bool> {
+    const TAKES: &str = "gasshoMode";
+    let machine = machine?;
+    let operations = machine.agents.get(agent)?.operations.as_ref()?;
+    (supports(&machine.features, TAKES) && operations.iter().any(|o| o == TAKES)).then_some(on)
+}
+
+/// worker-notices (4rtofl/Gasho.Epic#2278): whether `notification` is one the desktop leaves out while the workers are
+/// muted ([`crate::config::Notify::workers_muted`]): that a session another one started ended its turn or waits for
+/// input. One that started a session in the list itself is an orchestrator, and no worker.
+pub fn can_be_muted(machines: &Machines, notification: &GashoNotification) -> bool {
+    matches!(notification.kind.as_str(), "done" | "idle")
+        && machines
+            .session_told_of(notification)
+            .is_some_and(|(machine, session)| {
+                let started = |s: &SessionInfo| living_parent_id(machine, s) == Some(session.session_id.as_str());
+                session.launched_by.is_some() && !machine.sessions.iter().any(started)
+            })
 }
 
 /// …and a reply's `data-table` block is a figure ([`crate::reply_visual::read_block`]).
@@ -192,4 +220,25 @@ pub fn stopped_event(state: Option<&str>, name: Option<&str>) -> Option<String> 
         Some(name) => i18n::text_with("reactions-event", [("kind", what.into()), ("what", name.into())]),
         None => what.into(),
     })
+}
+
+/// devices-in-settings (4rtofl/Gasho.GPUI#1268): what 「端末」 says in the place of the shared text `id`. It calls the
+/// Gasho server 「中継サーバー」 and a working server 「マシン」, as the setup does; the shared texts are Gasho's too.
+pub fn devices_text(id: &'static str) -> &'static str {
+    match id {
+        "common-gasho-server" => "setup-relay",
+        "devices-agy-needs-hub" => "machines-agy-needs-relay",
+        "devices-db-failed" => "machines-db-failed",
+        "devices-db-failing" => "machines-db-failing",
+        "devices-does-not-check" => "machines-does-not-check",
+        "devices-lost-hub" => "machines-lost-relay",
+        "devices-lost-hub-note" => "machines-lost-relay-note",
+        "devices-lost-machine-note" => "machines-lost-note",
+        "devices-machine-count" => "machines-count",
+        "devices-machine-restart" => "machines-restart-note",
+        "devices-offline" => "machines-offline",
+        "devices-revert-hub-title" => "machines-revert-relay-title",
+        "devices-update-hub-title" => "machines-update-relay-title",
+        id => id,
+    }
 }

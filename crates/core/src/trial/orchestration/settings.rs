@@ -11,9 +11,9 @@ use std::collections::HashSet;
 pub use gasho_gpui_protocol::orchestration::settings::*;
 
 use crate::i18n;
-use crate::model::{MODELS, arrange};
+use crate::model::{MODELS, arrange, numbers};
 use crate::plugin::compare_versions;
-use crate::state::{CLAUDE, MachineAgents as _, MachineInfo, OTHER_AGENTS, agent_name};
+use crate::state::{ANTIGRAVITY, CLAUDE, CODEX, MachineAgents as _, MachineInfo, OTHER_AGENTS, agent_name};
 
 /// The effort levels a role or a candidate can be kept to, lowest first.
 pub const LEVELS: [&str; 6] = ["none", "low", "medium", "high", "xhigh", "max"];
@@ -156,18 +156,47 @@ pub fn known(machines: &[MachineInfo]) -> Vec<Known> {
         .collect()
 }
 
-/// Claude Code's models that are in 「その他のモデル」 ([`arrange`]) on every working server that lists them.
+/// The family of a model of Codex or Antigravity by its id, and its version: "gpt-astra" and [6, 2] of
+/// "gpt-6.2-astra".
+fn family_and_version(id: &str) -> (Vec<&str>, Option<Vec<u64>>) {
+    let mut words: Vec<&str> = id.split('-').collect();
+    let at = words.iter().position(|word| numbers(word).is_some());
+    let version = at.and_then(|at| numbers(words.remove(at)));
+    (words, version)
+}
+
+/// Whether `of` is among the other models of Codex or Antigravity, which has it in `listed`: a newer one of its family
+/// is there too, or it is one of Antigravity's orchestrators or of Claude's models.
+fn is_other(of: &ModelRef, listed: &[Known]) -> bool {
+    let (family, version) = family_and_version(&of.model);
+    let newer = |known: &Known| {
+        let (its_family, its_version) = family_and_version(&known.of.model);
+        its_family == family && its_version > version
+    };
+    let apart = of.model.contains("orchestrator") || of.model.starts_with("claude-");
+    (of.agent == ANTIGRAVITY && apart) || (version.is_some() && listed.iter().any(newer))
+}
+
+/// The models in 「その他のモデル」 on every working server that lists them: Claude Code's as [`arrange`] has them, and
+/// those of Codex and Antigravity that are so by their ids.
 pub fn others(machines: &[MachineInfo]) -> HashSet<ModelRef> {
     let (mut main, mut others) = (HashSet::new(), HashSet::new());
-    for machine in orchestrating(machines).filter(|m| status(m, CLAUDE) == Some("available")) {
+    for machine in orchestrating(machines) {
         let (_, more) = arrange(machine.model_catalog.as_deref().unwrap_or_default());
-        for Known { of, .. } in listed(machine, CLAUDE) {
-            let among = if more.iter().any(|m| m.value == of.model) {
-                &mut others
-            } else {
-                &mut main
-            };
-            among.insert(of);
+        for agent in [CLAUDE, CODEX, ANTIGRAVITY] {
+            if status(machine, agent) != Some("available") {
+                continue;
+            }
+            let listed = listed(machine, agent);
+            for Known { of, .. } in &listed {
+                let other = if agent == CLAUDE {
+                    more.iter().any(|m| m.value == of.model)
+                } else {
+                    is_other(of, &listed)
+                };
+                let among = if other { &mut others } else { &mut main };
+                among.insert(of.clone());
+            }
         }
     }
     others.retain(|of| !main.contains(of));

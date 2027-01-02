@@ -226,3 +226,9 @@ devices-outside-ended = { $count ->
     [one] Ended Claude Code in { $count } conversation. You can reopen it in Gasho from the past conversations, to the left of the tabs.
    *[other] Ended Claude Code in { $count } conversations. You can reopen them in Gasho from the past conversations, to the left of the tabs.
 }
+
+## On gasho-daemon’s direct way, with no Gasho server (4rtofl/Gasho.Epic#2164)
+
+devices-direct-state = Connected directly to this machine
+devices-direct-note = To use plugins and Senju, or to use Gasho from other devices, you need a relay server.
+devices-direct-register = Register with a relay server

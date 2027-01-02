@@ -15,6 +15,8 @@ pub mod automation;
 pub mod browser;
 pub mod messages;
 #[cfg(feature = "canary")]
+pub mod monitor;
+#[cfg(feature = "canary")]
 pub mod orchestration;
 pub mod plugin;
 pub mod read;

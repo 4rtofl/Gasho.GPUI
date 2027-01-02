@@ -275,7 +275,7 @@ impl Root {
     }
 
     fn set_commander(&mut self, commander: Option<Commander>, cx: &mut Context<Self>) {
-        self.change_orchestration(Place::Roles, cx, |set, _| set.commander = commander);
+        self.change_orchestration(Place::Roles, cx, |set, defaults| set.set_commander(defaults, commander));
     }
 
     fn toggle_role(&mut self, name: &str, cx: &mut Context<Self>) {
@@ -917,10 +917,35 @@ fn roles_card(drawn: &Drawn) -> Div {
 /// The agents, in the order their models are listed.
 const AGENTS: [&str; 4] = [CLAUDE, CODEX, ANTIGRAVITY, QWEN];
 
+/// The model `commander` starts with, "" for its agent's default, and what it is called.
+fn commanding(commander: &Commander, known: &[Known]) -> (ModelRef, String) {
+    let of = ModelRef {
+        agent: commander.agent.clone(),
+        account: commander.account.clone(),
+        model: commander.model.clone().unwrap_or_default(),
+    };
+    let name = match commander.model {
+        Some(_) => kept::name(known, &of),
+        None => i18n::text("orchestration-own-model").into(),
+    };
+    (of, name)
+}
+
+/// What none set is called: by the orchestrator built in, where there is one.
+pub(super) fn no_commander(defaults: &Defaults, known: &[Known]) -> Cow<'static, str> {
+    match &defaults.commander {
+        Some(built_in) => {
+            let (_, name) = commanding(built_in, known);
+            i18n::text_with("composer-model-default-on", [("model", name.into())]).into()
+        }
+        None => i18n::text("orchestration-commander-none"),
+    }
+}
+
 /// 「司令塔」 over the roles: the model the launch form picks as orchestration is switched on.
 fn commander_row(drawn: &Drawn) -> Div {
     let mut picks: Vec<Option<Commander>> = vec![None];
-    let mut options = vec![SelectOption::new(i18n::text("orchestration-commander-none"))];
+    let mut options = vec![SelectOption::new(no_commander(drawn.defaults, &drawn.known))];
     for agent in AGENTS.into_iter().filter(|agent| orchestrates(agent)) {
         let of_agent: Vec<&Known> = drawn.known.iter().filter(|k| k.of.agent == agent).collect();
         if of_agent.is_empty() {
@@ -945,29 +970,22 @@ fn commander_row(drawn: &Drawn) -> Div {
         picks.push(Some(own.clone()));
         picks.extend(models.map(Some));
     }
-    let mut why = None;
     let selected = picks.iter().position(|pick| *pick == drawn.set.commander);
     // One that cannot be used now is shown as it is set, with why.
     let selected = selected.unwrap_or_else(|| {
         if let Some(set) = &drawn.set.commander {
-            let of = ModelRef {
-                agent: set.agent.clone(),
-                account: set.account.clone(),
-                model: set.model.clone().unwrap_or_default(),
-            };
-            let name = set
-                .model
-                .as_ref()
-                .map_or_else(|| i18n::text("orchestration-own-model").into(), |_| drawn.name(&of));
+            let (of, name) = commanding(set, &drawn.known);
             options.push(SelectOption::new(full_name(&of, &name)));
-            // Its agent's default model has no name to be listed by.
-            let standing = kept::standing(drawn.machines, &of);
-            why = standing
-                .why(&of)
-                .filter(|_| set.model.is_some() || standing != Standing::NotListed);
         }
         picks.push(drawn.set.commander.clone());
         picks.len() - 1
+    });
+    let commander = drawn.set.commander.as_ref().or(drawn.defaults.commander.as_ref());
+    let why = commander.and_then(|commander| {
+        let (of, _) = commanding(commander, &drawn.known);
+        let standing = kept::standing(drawn.machines, &of);
+        // Its agent's default model has no name to be listed by.
+        (standing.why(&of)).filter(|_| commander.model.is_some() || standing != Standing::NotListed)
     });
     let field = drawn
         .select("orchestration-commander", options, selected, move |root, i, cx| {
@@ -990,7 +1008,7 @@ fn commander_row(drawn: &Drawn) -> Div {
                     .place("orchestration-commander", div().w(px(260.)).max_w_full())
                     .child(field),
             )
-            .children(why)
+            .children(why.map(|why| div().debug_selector(|| "orchestration-commander-why".into()).child(why)))
             .child(
                 div()
                     .text_color(MUTED_FG())

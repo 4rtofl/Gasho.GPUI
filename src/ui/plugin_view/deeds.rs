@@ -45,7 +45,9 @@ impl Root {
     /// Sends `text` to the session `of` for `plugin`, where it may.
     pub(super) fn send_plugin_input(&mut self, plugin: &str, of: SessionRef, text: String, cx: &mut Context<Self>) {
         let request_id = format!("plugin-{}", self.request_id());
+        let gassho = crate::ui::trial::gassho_mode(self);
         let Some(live) = self.live_mut() else { return };
+        let gassho_mode = live.gassho_mode_for(&of.machine, &of.session_id, gassho);
         let refused = match (may_not_send(live, plugin), talkable(live, &of)) {
             (Some(why), _) | (None, Err(why)) => Some(why),
             (None, Ok((machine, _))) if !machine.connected => Some(i18n::text("common-working-server-offline").into()),
@@ -66,6 +68,7 @@ impl Root {
                 goal: None,
                 orchestration: None,
                 simplify: None,
+                gassho_mode,
                 agent_model: None,
                 agent_effort: None,
                 files: None,

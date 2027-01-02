@@ -26,6 +26,8 @@ export default defineConfig({
 			RELEASES: bindings.text("https://github.com/4rtofl/Gasho.GPUI/releases"),
 			// Gasho（Stable）の版（4rtofl/Gasho.Epic#1017）。gpui の版のリリースを /gpui/stable/latest.json で返す。トークンは持たない（公開）
 			STABLE: bindings.text("https://raw.githubusercontent.com/4rtofl/Gasho.Epic/main/stable.json"),
+			// apt・dnf・pacman のリポジトリの目録（4rtofl/Gasho.Epic#2168）。scripts/repository.ts が、ブランチ packages に書く
+			PACKAGES: bindings.text("https://raw.githubusercontent.com/4rtofl/Gasho.GPUI/packages/repository.json"),
 		},
 	},
 });

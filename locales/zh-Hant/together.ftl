@@ -7,9 +7,7 @@
 
 ## What is updated, as the sentence at the top names it
 
-together-hub-name = Gasho 伺服器
 # In a list of what can be updated: 「Gasho サーバー・working server 2 台・Senju 1 台・GPUI」.
-together-names-daemons = { $count } 台工作伺服器
 together-names-senju = { $count } 台 Senju
 # Between the names of that list.
 together-names-separator = 、
@@ -21,32 +19,15 @@ together-summary-can-close = 可以更新：{ $names }
 
 ## The dialog that asks before the updates start
 
-together-ask-all-to = 要將 { $count } 個項目更新到 { $version } 嗎？
-# Where they do not all go to one version.
-together-ask-all = 要更新 { $count } 個項目嗎？
-together-ask-together = 會同時更新。完成前（1–2 分鐘）無法操作 Gasho。工作階段會繼續執行。
-together-ask-back = 無法正常啟動的項目，會自動還原到先前的版本。
-# Only when this app is one of them.
-together-ask-app-last = 最後會重新開啟這個應用程式。如果有尚未傳送的文字，會先詢問你。
 # The last line of the dialog of one card's update.
 together-ask-lock = 完成前無法操作 Gasho。
-together-ask-senju = 要將「{ $name }」的 gasho-senju 更新到 { $version } 嗎？
-together-ask-senju-does = 會安裝 { $version }，切換後重新啟動 gasho-senju。如果不成功，就不會做任何變更。
-together-ask-senju-meanwhile = 重新啟動期間（數秒），工作階段無法控制這台 Senju。
 # Under a working server in the list, where something waits on it.
-together-ask-inputs = 有 { $count } 個提示詞正在等待傳送。傳送完畢後才會切換。如果 5 分鐘後仍有提示詞未傳送，就會取消這台工作伺服器的更新。
+together-ask-inputs = 有 { $count } 個提示詞正在等待傳送。傳送完畢後才會切換。如果 5 分鐘後仍有提示詞未傳送，就會取消這台機器的更新。
 together-ask-requests = 有 { $count } 個權限要求在等你回應。重新啟動後就無法從 Gasho 回應，請在終端機或官方應用程式中回應。
-# The tooltip of the versions in the list, which open the changes.
-together-ask-changes = 在 GitHub 上查看變更
 together-ask-run = 更新
 
 ## The panel over the whole window while the updates run
 
-together-lock-title = 正在更新 { $count } 個項目
-# Of one card's update. { $name }: what is updated, which ends in Latin letters…
-together-lock-title-one = 正在更新 { $name }
-# …or does not.
-together-lock-title-one-close = 正在更新 { $name }
 together-lock-sub = 完成前無法操作 Gasho。工作階段會繼續執行。
 together-lock-leaving = 正在以 { $version } 重新開啟…
 together-lock-failed = 有些項目無法更新到 { $version }

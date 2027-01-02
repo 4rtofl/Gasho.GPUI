@@ -7,9 +7,7 @@
 
 ## What is updated, as the sentence at the top names it
 
-together-hub-name = Gasho-szerver
 # In a list of what can be updated: 「Gasho サーバー・working server 2 台・Senju 1 台・GPUI」.
-together-names-daemons = { $count } munkaszerver
 together-names-senju = { $count } Senju
 # Between the names of that list.
 together-names-separator = ,{ " " }
@@ -21,38 +19,21 @@ together-summary-can-close = Frissíthető: { $names }
 
 ## The dialog that asks before the updates start
 
-together-ask-all-to = Frissít { $count } elemet { $version } verzióra?
-# Where they do not all go to one version.
-together-ask-all = Frissít { $count } elemet?
-together-ask-together = A frissítések egyszerre futnak. Amíg be nem fejeződnek (1–2 perc), a Gasho nem használható. A munkamenetek tovább futnak.
-together-ask-back = Ami nem indul el rendesen, az automatikusan visszaáll az előző verzióra.
-# Only when this app is one of them.
-together-ask-app-last = Utoljára ez az alkalmazás nyílik meg újra. Ha van el nem küldött szöveg, előtte megerősítést kér.
 # The last line of the dialog of one card's update.
 together-ask-lock = Amíg a frissítés be nem fejeződik, a Gasho nem használható.
-together-ask-senju = Frissíti a gasho-senjut { $version } verzióra itt: „{ $name }”?
-together-ask-senju-does = Telepíti az új verziót ({ $version }), átvált rá, és újraindítja a gasho-senjut. Ha ez nem sikerül, semmi sem változik.
-together-ask-senju-meanwhile = Az újraindítás alatt (néhány másodperc) a munkamenetek nem tudják vezérelni ezt a Senjut.
 # Under a working server in the list, where something waits on it.
 together-ask-inputs = { $count ->
-    [one] { $count } utasítás küldésre vár. A váltás az elküldése után történik meg. Ha 5 perc múlva is vár, ennek a munkaszervernek a frissítése elmarad.
-   *[other] { $count } utasítás küldésre vár. A váltás az elküldésük után történik meg. Ha 5 perc múlva is marad várakozó, ennek a munkaszervernek a frissítése elmarad.
+    [one] { $count } utasítás küldésre vár. A váltás az elküldése után történik meg. Ha 5 perc múlva is vár, ennek a gépnek a frissítése elmarad.
+   *[other] { $count } utasítás küldésre vár. A váltás az elküldésük után történik meg. Ha 5 perc múlva is marad várakozó, ennek a gépnek a frissítése elmarad.
 }
 together-ask-requests = { $count ->
     [one] { $count } engedélykérés válaszra vár. Az újraindítás után a Gashóból már nem lehet rá válaszolni, ezért a terminálban vagy a hivatalos alkalmazásban válaszoljon.
    *[other] { $count } engedélykérés válaszra vár. Az újraindítás után a Gashóból már nem lehet rájuk válaszolni, ezért a terminálban vagy a hivatalos alkalmazásban válaszoljon.
 }
-# The tooltip of the versions in the list, which open the changes.
-together-ask-changes = A változások megtekintése a GitHubon
 together-ask-run = Frissítés
 
 ## The panel over the whole window while the updates run
 
-together-lock-title = { $count } elem frissítése folyamatban
-# Of one card's update. { $name }: what is updated, which ends in Latin letters…
-together-lock-title-one = Frissítés folyamatban: { $name }
-# …or does not.
-together-lock-title-one-close = Frissítés folyamatban: { $name }
 together-lock-sub = Amíg a frissítés be nem fejeződik, a Gasho nem használható. A munkamenetek tovább futnak.
 together-lock-leaving = Újranyitás az új verzióval ({ $version })…
 together-lock-failed = Nem mindent sikerült erre frissíteni: { $version }

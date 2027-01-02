@@ -82,11 +82,6 @@ impl QuestionDraft {
         }
     }
 
-    /// Whether a question takes several answers (`multiSelect`).
-    pub fn takes_several(&self, question: usize) -> bool {
-        self.questions.get(question).is_some_and(|q| q.multi_select)
-    }
-
     /// Chooses the answer written, or no more (`chooseOther`): of a question that takes one, in place of its option.
     pub fn choose_other(&mut self, question: usize, on: bool) {
         if let Some(asked) = self.questions.get_mut(question) {

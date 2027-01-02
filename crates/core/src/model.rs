@@ -321,13 +321,12 @@ fn family(name: &str) -> String {
 /// The version of a model by Claude Code's name for it, as its numbers: [5, 2] of "Mythos 5.2", [1, 10] of
 /// "Zephyr 1.10" (after [1, 9]). None where the name has none.
 fn version(name: &str) -> Vec<u64> {
-    name.split_whitespace()
-        .skip(1)
-        .find_map(|word| {
-            let numbers: Option<Vec<u64>> = word.split('.').map(|n| n.parse().ok()).collect();
-            numbers.filter(|n| !n.is_empty())
-        })
-        .unwrap_or_default()
+    name.split_whitespace().skip(1).find_map(numbers).unwrap_or_default()
+}
+
+/// The numbers of a version, [5, 2] of "5.2": none where `word` is not one.
+pub(crate) fn numbers(word: &str) -> Option<Vec<u64>> {
+    word.split('.').map(|n| n.parse().ok()).collect()
 }
 
 /// Claude Code's models in two (4rtofl/Gasho.Epic#1159), as gasho-web and this app list them: the upper rows, those not

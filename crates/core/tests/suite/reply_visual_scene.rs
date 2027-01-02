@@ -13,7 +13,8 @@ use std::sync::atomic::AtomicBool;
 use g2rusl::tree::{Body, Color, Part, Press, Scene, Solid, Theme};
 use g2rusl::{Now, Tree, check};
 use gasho_gpui_core::reply_visual::cards::scene::{MOST, Made, around, beside, kind, marks, numbers, presses, view};
-use gasho_gpui_core::reply_visual::model::draw::{Camera, Frame, View, draw, draw_on, spread_colors};
+use gasho_gpui_core::reply_visual::model::draw::{Frame, View, draw, draw_on, spread_colors};
+use gasho_gpui_test_support::is_the_picture_kept;
 
 const HELIX: &str = include_str!("../../../../tests/fixtures/g2rusl/helix.g2");
 const PLANE: &str = include_str!("../../../../tests/fixtures/g2rusl/plane.g2");
@@ -112,7 +113,7 @@ fn front(scene: &Scene) -> View {
 /// The press at a place of the picture, 200 pixels wide.
 fn pressed(scene: &Scene, view: View, at: [f32; 2]) -> Option<Option<String>> {
     let made = Made::new(scene, Theme::Ink, 200.);
-    let camera = Camera::new(view, [200., 200.]);
+    let camera = view.camera([200., 200.]);
     let press = made.at(&camera, at)?;
     Some(press.map(|press| format!("{:?}", presses(scene)[press].value)))
 }
@@ -244,7 +245,7 @@ fn each_solid_is_where_and_as_large_as_it_says() {
         // Of a solid in a mirror, what is seen is its front too: as light as it is seen elsewhere.
         let once = scene(&format!("<Body scale={{-1}}>{solid}</Body>"));
         let made = Made::new(&once, Theme::Ink, 200.);
-        let camera = Camera::new(front(&once), [200., 200.]);
+        let camera = front(&once).camera([200., 200.]);
         let model = &made.model;
         let middle: [f32; 3] = from_fn(|axis| {
             let sides = || model.points.iter().map(|point| point[axis]);
@@ -308,7 +309,7 @@ fn a_body_is_turned_around_z_then_x_then_y() {
 fn a_scene_is_looked_at_as_it_says_and_as_it_was_turned() {
     let mut scene = scene(r##"<Sphere x={0} y={0} z={4} r={0.5} color="#ff0000" />"##);
     let at = |scene: &Scene, by| {
-        let camera = Camera::new(view(scene, by), [200., 200.]);
+        let camera = view(scene, by).camera([200., 200.]);
         let [x, y, _] = camera.sample([0., 0., 0.8]);
         [x, y]
     };
@@ -463,7 +464,7 @@ fn goes_through(scene: &Scene) {
             smooth: 1,
         };
         assert!(draw(&made.model, view, frame, &AtomicBool::new(false)).is_some());
-        made.at(&Camera::new(view, [64., 48.]), [32., 24.]);
+        made.at(&view.camera([64., 48.]), [32., 24.]);
         around(scene, view);
         marks(scene, view);
     }
@@ -704,4 +705,43 @@ fn one_thread_draws_the_picture_that_several_do() {
     }
     let unwanted = AtomicBool::new(true);
     assert_eq!(draw_on(1, &made.model, view, frame, &unwanted), None);
+}
+
+/// Solids seen through, in front of one another and of some that are not, one of them in a mirror, and a land that goes
+/// through them.
+const GLASS: &str = r##"
+  <Box x={-2} y={-1} z={-2} w={3} h={3} d={3} color="#101010" />
+  <Sphere x={0} y={0} z={2} r={2.2} color="#ff3020" opacity={0.5} />
+  <Sphere x={1.5} y={1} z={0} r={2} color="#2050ff" opacity={0.3} />
+  <Body x={-1} turnX={20} turnY={30} turnZ={10} scale={-1.1}>
+    <Box x={0} y={0} z={-1} w={2} h={3} d={1} color="#20c040" opacity={0.7} />
+    <Tube x1={-3} y1={-2} z1={0} x2={3} y2={2} z2={1} r={0.5} r2={0} color="#ffd000" opacity={0.6} />
+  </Body>
+  <Surface heights={[[-3, -1, 0], [-2, 1, -1], [0, -2, 2]]} w={9} d={9} color="#8030c0" color2="#ffffff" opacity={0.8} />
+  <Tube x1={3} y1={-4} z1={3} x2={3} y2={4} z2={-3} r={0.3} color="#ffffff" />"##;
+
+// 4rtofl/Gasho.GPUI#1243: what draws a card's solids draws the Viewer's models too, and they are seen as before.
+#[test]
+fn solids_are_drawn_as_before_they_were_drawn_as_the_viewer_s_models() {
+    let of = |source: &str| scene_of(&tree(source, &[]));
+    let cases = [
+        ("card-helix", of(HELIX), Theme::Ink, [0.; 2], 2),
+        ("card-plane", of(PLANE), Theme::Paper, [0.4, 0.2], 2),
+        ("card-valley", of(VALLEY), Theme::Ink, [-0.3, 0.1], 2),
+        ("card-glass", scene(GLASS), Theme::Ink, [0.5, 0.3], 2),
+        ("card-glass-moving", scene(GLASS), Theme::Paper, [2.5, -0.4], 1),
+    ];
+    for (name, scene, theme, by, smooth) in cases {
+        let frame = Frame {
+            width: 80,
+            height: 60,
+            smooth,
+        };
+        let made = Made::new(&scene, theme, frame.width as f32);
+        let mut pixels = draw(&made.model, view(&scene, by), frame, &AtomicBool::new(false)).expect("a picture");
+        if smooth == 1 {
+            spread_colors(&mut pixels, frame.width);
+        }
+        is_the_picture_kept(name, frame.width, &pixels);
+    }
 }

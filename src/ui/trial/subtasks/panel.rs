@@ -12,7 +12,7 @@ use gpui::{AnyElement, Context, Div, MouseButton, MouseDownEvent, SharedString, 
 
 use super::super::super::anim::{HoverColorsExt as _, Slots, mix_oklab};
 use super::super::super::clock::Clock;
-use super::super::super::composer::{render_requests, screen_cards};
+use super::super::super::composer::render_requests;
 use super::super::super::detail::{TranscriptLook, offline_over_box, render_transcript_area};
 use super::super::super::dock_panel::{Heading, panel_button};
 use super::super::super::reply_card::{CardsOf, cards_of_post};
@@ -163,15 +163,7 @@ fn conversation(
             .border_color(border())
             .px_2()
             .py_1()
-            .child(render_requests(
-                machine,
-                session,
-                detail,
-                None,
-                tall,
-                screen_cards(live),
-                cx,
-            ))
+            .child(render_requests(live, machine, session, detail, None, tall, cx))
     });
     div()
         .flex_1()

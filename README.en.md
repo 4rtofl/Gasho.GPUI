@@ -124,6 +124,7 @@ Gasho uses a polyrepo layout; issues and cross-repo workflows are managed in [4r
 - Building from source, config paths & technical notes: [docs/development.md](./docs/development.md)
 - Gasho vs. Gasho Canary: [docs/canary.md](./docs/canary.md)
 - Self-update mechanism: [docs/self-update.md](./docs/self-update.md)
+- Run log: [docs/run-log.md](./docs/run-log.md)
 - Release process, signing & notarization: [docs/release.md](./docs/release.md)
 
 ## License

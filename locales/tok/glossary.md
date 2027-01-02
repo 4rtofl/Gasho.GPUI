@@ -160,6 +160,7 @@ toki pona（トキポナ）の訳は、下の「単語」と「名前」だけ�
 | 記録（会話・動いた記録） | `lipu toki`・`lipu pali` | |
 | キャッシュ | `poki awen` | 取っておく入れ物 |
 | 絵文字 | `sitelen pilin` | |
+| 合掌モード | `nasin luka` | 手のしかた |
 
 ## Git
 

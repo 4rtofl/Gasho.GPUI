@@ -9,7 +9,8 @@
 //! 2. Once a person says to, [`prepare`] downloads its archive into a folder beside the app, checks it ([`check`]) and
 //!    unpacks it ([`unpack`]). The app goes on as it is.
 //! 3. [`Ready::hand_over`] starts this same program as the process that replaces it ([`replace`]), and the app ends.
-//!    That process puts the new version in, and the one before back again when the new one does not open.
+//!    That process puts the new version in, and the one before back again when the new one does not open. An app that
+//!    Windows Installer keeps is replaced by the release's MSI instead ([`msi`]).
 //!
 //! Two locks on files in [`Place::work`] let one update run at a time, whatever windows and processes ask for one:
 //! [`HELD`] is the app's, from the download to its end, and [`APPLYING`] the process', from before the app ends.
@@ -18,6 +19,7 @@
 
 pub mod check;
 pub mod feed;
+pub mod msi;
 pub mod place;
 pub mod replace;
 pub mod run;
@@ -36,7 +38,7 @@ use sha2::{Digest, Sha256};
 use crate::hub::Releases;
 use crate::{edition, i18n, not_shown};
 use feed::{Archive, Feed, Malformed, Release, Version};
-use place::{ByHand, Place};
+use place::{ByHand, Package, Place};
 use replace::{Limits, Plan};
 
 /// The arguments one version of the app starts another with, which every version has to keep taking: the one before
@@ -197,12 +199,17 @@ pub enum How {
     ByHand(ByHand),
 }
 
-/// The newer release than the version `current`, if there is one. A release that is not newer, or has not its form, or
+/// The newer release than the version `current`, if there is one: for an app a package manager keeps, the one its command
+/// gets. A release that is not newer, or has not its form, or
 /// whose archive for this app has not, is none; one that cannot be read (there is none yet, the machine is offline) is
 /// an error, to look again later.
 pub fn look(feed: &Feed, place: Option<&Place>, current: &str) -> Result<Option<Offer>, Error> {
+    let told = match place.and_then(Place::by_hand) {
+        Some(ByHand::Package(_)) => feed.packaged(),
+        _ => feed.latest(),
+    };
     let text = Releases::new(feed.https_only())
-        .text(&feed.latest())
+        .text(&told)
         .map_err(|e| Error::Download(e.to_string()))?;
     let newer = Version::parse(current)
         .zip(Release::read(&text))
@@ -336,6 +343,7 @@ pub fn prepare(
         plan: Plan {
             target: place.target.clone(),
             inner: place.inner.clone(),
+            package: place.package,
             new: PathBuf::new(),
             old: run.join("old").join(name(&place.target)),
             started: run.join("started.json"),
@@ -367,20 +375,39 @@ pub fn prepare(
         .try_for_each(|check| check(&got))
         .map_err(Error::Refused)?;
     let new = run.join("new");
-    unpack::unpack(&file, &new).map_err(|e| {
+    let not_unpacked = |e: io::Error| {
         Error::Refused(i18n::text_with(
             "app-update-not-unpacked",
             [("file", archive.file.as_str().into()), ("error", e.to_string().into())],
         ))
-    })?;
-    fs::remove_file(&file).ok();
-    ready.plan.new = unpacked(place, &new).ok_or_else(|| {
-        Error::Refused(i18n::text_with(
-            "app-update-without-app",
-            [("file", archive.file.as_str().into())],
-        ))
-    })?;
-    let program = place.program_in(&ready.plan.new);
+    };
+    let program = match place.package {
+        // The app itself, with nothing to unpack.
+        Some(Package::AppImage) => {
+            ready.plan.new = new.join(name(&place.target));
+            fs::rename(&file, &ready.plan.new)
+                .and_then(|()| runnable(&ready.plan.new))
+                .map_err(here("app-update-not-written"))?;
+            ready.plan.new.clone()
+        }
+        // Windows Installer unpacks it once more as it installs it: this is to see what it has.
+        Some(Package::Msi) => {
+            let program = msi::take_out(&file, &new).map_err(not_unpacked)?;
+            ready.plan.new = file;
+            program
+        }
+        _ => {
+            unpack::unpack(&file, &new).map_err(not_unpacked)?;
+            fs::remove_file(&file).ok();
+            ready.plan.new = unpacked(place, &new).ok_or_else(|| {
+                Error::Refused(i18n::text_with(
+                    "app-update-without-app",
+                    [("file", archive.file.as_str().into())],
+                ))
+            })?;
+            place.program_in(&ready.plan.new)
+        }
+    };
     let app = check::Unpacked {
         program: &program,
         told: &ready.plan.to,
@@ -391,7 +418,19 @@ pub fn prepare(
         .iter()
         .try_for_each(|check| check(&app))
         .map_err(Error::Refused)?;
+    if place.package == Some(Package::Msi) {
+        fs::remove_dir_all(&new).ok();
+    }
     Ok(ready)
+}
+
+/// Lets the file `program` be run, by whom it can be read.
+fn runnable(program: &Path) -> io::Result<()> {
+    #[cfg(unix)]
+    fs::set_permissions(program, std::os::unix::fs::PermissionsExt::from_mode(0o755))?;
+    #[cfg(not(unix))]
+    let _ = program;
+    Ok(())
 }
 
 /// The app in the folder `new` an archive was unpacked into: the one `.app` at its top, or the program there.
@@ -452,7 +491,14 @@ impl Ready {
             .and_then(|json| fs::write(&plan, json))
             .map_err(here(WHAT))?;
         let out = File::create(&log).map_err(here(WHAT))?;
-        let mut child = run::on_its_own(&self.place.program(), replace::args(&plan))
+        let mut program = self.place.program();
+        if self.place.package == Some(Package::Msi) {
+            // Windows Installer cannot replace a program that runs.
+            let copy = self.run.join("gasho-gpui.exe");
+            fs::copy(&program, &copy).map_err(here(WHAT))?;
+            program = copy;
+        }
+        let mut child = run::on_its_own(&program, replace::args(&plan))
             .stdout(out)
             .spawn()
             .map_err(here(WHAT))?;

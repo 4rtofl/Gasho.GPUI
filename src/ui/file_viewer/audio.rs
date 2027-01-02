@@ -62,6 +62,12 @@ pub(super) fn read(bytes: Vec<u8>, part: usize) -> Contents {
     read.unwrap_or_else(|| Contents::Refused(BROKEN.into()))
 }
 
+/// All of a short sound, and its frames a second: the left and the right of each.
+pub(super) fn whole(bytes: Vec<u8>) -> Option<(u32, Vec<i16>)> {
+    let rate = Sound::open(bytes.clone())?.rate;
+    Some((rate, samples(bytes, 0..PART)?))
+}
+
 /// How long the sound is, and how loud all along; none when nothing of it can be decoded.
 fn facts(bytes: Vec<u8>) -> Option<Contents> {
     // From where the first of it is decoded, once all of it is read.

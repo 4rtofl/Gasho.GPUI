@@ -5,7 +5,7 @@
 //! Gasho's side of [`crate::trial`]: none of the trial features.
 
 use crate::i18n::{JAPANESE, Language};
-use crate::state::{ANTIGRAVITY, CODEX, MachineInfo, QWEN, SessionInfo};
+use crate::state::{ANTIGRAVITY, CODEX, GashoNotification, MachineInfo, Machines, QWEN, SessionInfo};
 
 /// The tabs of a worktree have each session in it, whatever started it (no orchestration).
 pub fn in_tabs(_machine: &MachineInfo, _session: &SessionInfo) -> bool {
@@ -16,6 +16,9 @@ pub fn in_tabs(_machine: &MachineInfo, _session: &SessionInfo) -> bool {
 pub fn orchestrator_beside<'a>(_machine: &'a MachineInfo, _session: &SessionInfo) -> Option<&'a SessionInfo> {
     None
 }
+
+/// …nor does any conversation ask whether to trust a folder: a subtask given in one not trusted fails.
+pub const FEATURES: &[&str] = &["machine.sessions"];
 
 /// A chat's box (Just Chat) takes no files: a session's alone does ([`crate::attachment::allows_attachments`]).
 pub const CHAT_ATTACHMENTS: bool = false;
@@ -29,6 +32,17 @@ pub fn asks_for_tables(_machine: Option<&MachineInfo>) -> bool {
 /// Sessions are started without asking gasho-daemon to tell the agent of the cards of a reply (`session.launch`'s
 /// `g2rusl`), whatever the working server takes: a ticket in a reply stays a line of it.
 pub fn asks_for_g2rusl(_machine: Option<&MachineInfo>) -> bool {
+    false
+}
+
+/// No agent is told of 合掌モード (`gasshoMode`), whatever it takes, and whatever Gasho Canary left in the settings.
+pub fn gassho_mode(_machine: Option<&MachineInfo>, _agent: &str, _on: bool) -> Option<bool> {
+    None
+}
+
+/// No notification is left out for the session it is of, whatever Gasho Canary left in the settings (no
+/// worker-notices).
+pub fn can_be_muted(_machines: &Machines, _notification: &GashoNotification) -> bool {
     false
 }
 
@@ -115,4 +129,9 @@ pub const STOPPED_FOLDER: &str = "reactions-worktree-of-pr";
 /// …and a run of it has no words of its own: its event is written as gasho-daemon told it.
 pub fn stopped_event(_state: Option<&str>, _name: Option<&str>) -> Option<String> {
     None
+}
+
+/// devices-in-settings: 「端末」 calls the Gasho server and the working servers as the rest of the screens do.
+pub fn devices_text(id: &'static str) -> &'static str {
+    id
 }

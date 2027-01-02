@@ -166,3 +166,6 @@ devices-register-copy = 등록 코드 복사
 ## Claude Codes started outside Gasho (src/outside.rs)
 
 devices-outside-ended = 대화 { $count }개의 Claude Code를 종료했습니다. 탭 왼쪽의 지난 대화에서 Gasho로 다시 열 수 있습니다.
+devices-direct-state = 이 머신에 직접 연결됨
+devices-direct-note = 플러그인과 Senju를 쓰거나 다른 기기에서도 쓰려면 중계 서버가 필요합니다.
+devices-direct-register = 중계 서버에 등록

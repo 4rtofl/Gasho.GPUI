@@ -118,6 +118,8 @@ pub struct Settings {
 /// What gasho-daemon has built in (`orchestrationDefaults`): the effort level of each role is [`RECOMMENDED`].
 #[derive(Debug, Clone, Default, PartialEq, Deserialize)]
 pub struct Defaults {
+    /// Absent from a gasho-daemon that has none, and where gasho-hub does not keep it.
+    pub commander: Option<Commander>,
     #[serde(default)]
     pub models: Vec<Profile>,
     #[serde(default)]
@@ -131,6 +133,19 @@ pub struct DefaultRole {
     pub name: String,
     pub recommended: Option<Recommended>,
     pub candidates: Vec<Candidate>,
+}
+
+impl DefaultRole {
+    /// Who takes it while it is worked on at `effort`: one that is set is that of them all.
+    fn candidates_at(&self, effort: &str) -> Vec<Candidate> {
+        let mut candidates = self.candidates.clone();
+        if effort != RECOMMENDED {
+            for candidate in &mut candidates {
+                candidate.effort = None;
+            }
+        }
+        candidates
+    }
 }
 
 /// The effort level the work of a role starts at where the orchestrator asks for none.
@@ -162,6 +177,11 @@ impl Settings {
         *self == Self::default()
     }
 
+    /// Sets who orchestrates; none for the one built in.
+    pub fn set_commander(&mut self, defaults: &Defaults, commander: Option<Commander>) {
+        self.commander = commander.filter(|set| defaults.commander.as_ref() != Some(set));
+    }
+
     /// The roles: those built in, then one's own.
     pub fn roles_over(&self, defaults: &Defaults) -> Vec<Role> {
         let effort = |set: Option<&RoleSettings>| {
@@ -170,15 +190,16 @@ impl Settings {
         };
         let built_in = defaults.roles.iter().map(|role| {
             let set = self.roles.iter().find(|set| set.name == role.name);
+            let effort = effort(set);
             Role {
                 name: role.name.clone(),
                 built_in: true,
                 changed: set.is_some(),
-                effort: effort(set),
                 recommended: role.recommended.clone(),
                 candidates: set
                     .and_then(|set| set.candidates.clone())
-                    .unwrap_or_else(|| role.candidates.clone()),
+                    .unwrap_or_else(|| role.candidates_at(&effort)),
+                effort,
             }
         });
         let own = self.roles.iter().filter_map(|set| {
@@ -203,8 +224,12 @@ impl Settings {
 
     /// Sets who takes `role`, the best first.
     pub fn set_candidates(&mut self, defaults: &Defaults, role: &str, candidates: Vec<Candidate>) {
-        let built_in = (defaults.roles.iter()).any(|r| r.name == role && r.candidates == candidates);
-        self.change_role(role, |set| set.candidates = (!built_in).then_some(candidates));
+        let built_in = defaults.roles.iter().find(|built_in| built_in.name == role);
+        self.change_role(role, |set| {
+            let effort = set.effort.as_deref().unwrap_or(RECOMMENDED);
+            let as_built_in = built_in.is_some_and(|built_in| built_in.candidates_at(effort) == candidates);
+            set.candidates = (!as_built_in).then_some(candidates);
+        });
     }
 
     fn change_role(&mut self, name: &str, change: impl FnOnce(&mut RoleSettings)) {

@@ -83,6 +83,8 @@ settings-notify-idle = इनपुट के लिए तैयार
 settings-notify-idle-note = जब जवाब के बाद कुछ देर तक कोई इनपुट न मिले
 settings-notify-error = गड़बड़ी
 settings-notify-error-note = जब कोई सेशन गड़बड़ी की वजह से रुक जाए
+settings-notify-workers = दूसरे सेशन के शुरू किए सेशन
+settings-notify-workers-note = इसे बंद रखने पर, किसी दूसरे सेशन के शुरू किए सेशन से “पूरा हुआ” और “इनपुट के लिए तैयार” के नोटिफ़िकेशन नहीं आते। “आपका इंतज़ार” और “गड़बड़ी” के नोटिफ़िकेशन तब भी आते हैं।
 
 ## The agents' defaults
 
@@ -194,6 +196,36 @@ settings-versions-copied = कॉपी हो गया
 settings-versions-update = { $version } पर अपडेट करें
 settings-versions-newer = { $version } आ गया है
 settings-versions-open-updates = “डिवाइस” स्क्रीन पर अपडेट खोलें
+
+## モニタ
+
+settings-monitor = मॉनिटर
+settings-monitor-words = हार्डवेयर मॉनिटर CPU GPU मेमोरी डिस्क नेटवर्क लोड इस्तेमाल
+settings-monitor-every = हर 2 सेकंड में अपडेट
+settings-monitor-outdated = इसे देखने के लिए gasho-daemon और Gasho सर्वर अपडेट करें।
+settings-monitor-outdated-direct = इसे देखने के लिए gasho-daemon अपडेट करें।
+settings-monitor-behind = विंडो के पीछे रहने तक अपडेट रुका रहता है।
+settings-monitor-stopped = अपडेट रुक गया है।
+settings-monitor-cores = { $count } कोर
+settings-monitor-load = लोड { $load }
+settings-monitor-disk = डिस्क
+settings-monitor-network = नेटवर्क
+settings-monitor-read = रीड { $speed }
+settings-monitor-written = राइट { $speed }
+settings-monitor-received = प्राप्त { $speed }
+settings-monitor-sent = भेजा { $speed }
+settings-monitor-speed = { $amount }/से॰
+settings-monitor-highest = अधिकतम { $speed }
+settings-monitor-graph = पिछले 5 मिनट: { $values }
+settings-monitor-range = { $low } से { $high }
+settings-monitor-gpus-unreadable = GPU की वैल्यू नहीं पढ़ी जा सकतीं
+settings-monitor-no-gpu = कोई GPU नहीं है
+settings-monitor-gpu-driver = nvidia-smi उपलब्ध नहीं है, इसलिए इस्तेमाल नहीं पढ़ा जा सकता
+settings-monitor-gpu-permission = अनुमति नहीं है, इसलिए इस्तेमाल नहीं पढ़ा जा सकता
+settings-monitor-gpu-unsupported = इस GPU का इस्तेमाल नहीं पढ़ा जा सकता
+settings-monitor-unreadable = नहीं पढ़ा जा सकता
+settings-monitor-disk-space-unreadable = इस्तेमाल की गई जगह नहीं पढ़ी जा सकती
+settings-monitor-disk-speed-unreadable = रीड और राइट की स्पीड नहीं पढ़ी जा सकती
 
 ## Errors
 

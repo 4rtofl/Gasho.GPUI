@@ -5,7 +5,7 @@
 //! The left pane, as gasho-web's sidebar: the logo, the pages, the worktrees of all working servers (nested under the
 //! worktree they were started from, narrowed to some repositories), and the button that folds it to its icons.
 
-use crate::ui::theme::{AMBER_400, Shade, is_light, overlay, rgb, shadow};
+use crate::ui::theme::{AMBER_200, AMBER_400, Shade, is_light, overlay, rgb, shadow};
 use crate::ui::theme::{NEUTRAL_300, NEUTRAL_900, NEUTRAL_950};
 #[cfg(feature = "canary")]
 use std::borrow::Cow;
@@ -42,7 +42,7 @@ use super::tab_stops::{self, BUTTON_KEYS, KeyedExt, Stop, Stops, act, on_keys};
 use super::theme::{
     AMBER, CARD, DESTRUCTIVE, EMERALD, FOREGROUND, NEUTRAL_400, NEUTRAL_DOT, Ping, RADIUS_LG, RADIUS_MD, RED_200,
     RED_500, RING, SECONDARY, SIDEBAR_BG, SIDEBAR_BORDER, SUBTLE_FG, SUBTLE_ON_GRAY, StatusDot, Tint, TwShadow, TwText,
-    UNKNOWN_DOT, alpha, dot, status_dot,
+    UNKNOWN_DOT, alpha, dot, row_hover_bg, selected_bg, selected_fg, selected_subtle_fg, status_dot,
 };
 use super::{Command, Live, Root, Route, Screen, settings, touch, trial, window_controls};
 use sorting::SortList;
@@ -134,7 +134,7 @@ pub struct List<'a> {
 
 /// 端末's badge: gasho-daemon on a working server, or the Gasho server itself, can be updated (gasho-web's
 /// `updateToTell`, `hubUpdateToTell`), or a newer version of this app is out.
-fn devices_badge(live: &Live) -> Option<String> {
+pub(super) fn devices_badge(live: &Live) -> Option<String> {
     (live.app_update
         || !gasho_gpui::bulk_update::targets(&live.machines).is_empty()
         || super::trial::senju_update_out(live))
@@ -183,13 +183,18 @@ fn fold_chevron(folded: bool) -> impl IntoElement {
 
 /// An icon of a row of the sidebar, lit with its text under the pointer, and while its row is `active`.
 fn row_icon(name: &'static str, active: bool) -> impl IntoElement {
-    icon(name, 18., rgb(if active { FOREGROUND() } else { row_text() }))
-        .group_hover_now(ROW, |icon| icon.text_color(FOREGROUND()))
+    icon(
+        name,
+        18.,
+        rgb(if active { selected_fg(FOREGROUND()) } else { row_text() }),
+    )
+    .group_hover_now(ROW, |icon| if active { icon } else { icon.text_color(FOREGROUND()) })
 }
 
 /// How the rows of the list are drawn in this frame.
 #[derive(Clone, Copy)]
 struct Look<'a> {
+    active: bool,
     collapsed: bool,
     /// The labels' opacity: they fade out as the sidebar folds, and in as it unfolds.
     labels: f32,
@@ -372,13 +377,20 @@ fn section(
 }
 
 /// The icon of a row of the sidebar, in the color its text has now.
-fn lit_icon(name: &'static str) -> impl FnOnce(Hsla) -> AnyElement + 'static {
-    move |color| slot(icon(name, 18., color)).into_any_element()
+fn lit_icon(name: &'static str, active: bool) -> impl FnOnce(Hsla) -> AnyElement + 'static {
+    move |color| {
+        let color = if active {
+            selected_fg(FOREGROUND()).into()
+        } else {
+            color
+        };
+        slot(icon(name, 18., color)).into_any_element()
+    }
 }
 
 /// The pages: those set in the order set, 「その他のツール」, 設定, and, below the sidebar's width, アカウント; folded to
 /// icons, the Reactions have a row under them too.
-fn pages(root: &Root, live: &Live, look: &SidebarLook, cx: &Context<Root>) -> AnyElement {
+fn pages(root: &Root, live: &Live, active: &str, look: &SidebarLook, cx: &Context<Root>) -> AnyElement {
     if let Some(tiles) = super::trial::item_tiles(root, live, look, cx) {
         return tiles;
     }
@@ -396,12 +408,31 @@ fn pages(root: &Root, live: &Live, look: &SidebarLook, cx: &Context<Root>) -> An
             )
     };
     let row = |id: String, label: SharedString, name: &'static str, badge: Option<String>| {
+        let current = active == id;
         item_row(look, id, collapsed.then(|| label.clone()))
-            .content(lit_icon(name))
+            .content(lit_icon(name, current))
             .when(labelled, |b| {
-                b.child(div().flex_1().min_w_0().truncate().opacity(labels).child(label))
+                b.child(
+                    div()
+                        .flex_1()
+                        .min_w_0()
+                        .truncate()
+                        .opacity(labels)
+                        .when(current, |b| b.text_color(selected_fg(FOREGROUND())))
+                        .child(label),
+                )
             })
-            .when(!collapsed, |b| b.when_some(badge, |b, badge| b.child(count(badge))))
+            .when(!collapsed, |b| {
+                // What is out for the machines, on 「設定」 in Gasho Canary, is as its category there has it.
+                let out = name == "settings";
+                b.when_some(badge, |b, badge| {
+                    b.child(if out {
+                        tinted_count(badge, alpha(AMBER_400, 0x29), AMBER_200)
+                    } else {
+                        count(badge)
+                    })
+                })
+            })
     };
     // In the order set, without those hidden in 「その他のツール」 (the trial feature `sidebar-items`).
     let items = items::items(live);
@@ -417,6 +448,7 @@ fn pages(root: &Root, live: &Live, look: &SidebarLook, cx: &Context<Root>) -> An
         more::render(
             more::More {
                 items: &items,
+                active: active == "nav-more",
                 open: state.more_open,
                 below: root.sidebar.narrow,
                 highlight: state.more_highlight,
@@ -441,7 +473,7 @@ fn pages(root: &Root, live: &Live, look: &SidebarLook, cx: &Context<Root>) -> An
                 "nav-settings".into(),
                 i18n::text("sidebar-settings").into(),
                 "settings",
-                None,
+                super::trial::settings_badge(live),
             ),
             "nav-settings".into(),
             Command::Go(Route::Settings),
@@ -617,14 +649,16 @@ fn title_frame(heading: Option<Div>, failed: Option<SharedString>, refused: Opti
 }
 
 /// The worktrees, with the categories' headings among them.
-fn rows(root: &Root, live: &Live, sidebar_look: &SidebarLook, cx: &Context<Root>) -> AnyElement {
-    if let Some(rows) = trial::plugin_list_rows(root, live, sidebar_look, cx) {
+fn rows(root: &Root, live: &Live, active: &str, sidebar_look: &SidebarLook, cx: &Context<Root>) -> AnyElement {
+    if let Some(rows) = trial::plugin_list_rows(root, live, active, sidebar_look, cx) {
         return rows;
     }
     let state = root.sidebar_view.read(cx);
     let lists = root.lists(live, cx);
     let list = root.shown_list(live, &lists, cx);
+    let active = active.strip_prefix("worktree-");
     let look = Look {
+        active: false,
         collapsed: sidebar_look.collapsed,
         labels: sidebar_look.labels,
         row: sidebar_look,
@@ -652,8 +686,12 @@ fn rows(root: &Root, live: &Live, sidebar_look: &SidebarLook, cx: &Context<Root>
             .flex_col()
             .gap(px(2.))
             .children(nest(rows, list.entries, look.collapsed, &mut |r| {
-                let row = render_row(&list, r, look, several, &unread, state, cx);
                 let key = &list.entries[r.index].key;
+                let look = Look {
+                    active: active == Some(key.as_str()),
+                    ..look
+                };
+                let row = render_row(&list, r, look, several, &unread, state, cx);
                 let row = if list.open == Some(key.as_str()) {
                     state.reveal.at_open_row(row)
                 } else {
@@ -900,19 +938,33 @@ pub fn render(root: &Root, live: &Live, accounts_open: bool, cx: &mut Context<Ro
         sections.push(section(&entity, true, |root, live, look, cx| {
             settings::sidebar_top(&root.settings_drawn(live, root.settings.read(cx), cx), look, cx)
         }));
-        sections.push(section(&entity, false, |root, live, look, cx| {
-            settings::sidebar_list(&root.settings_drawn(live, root.settings.read(cx), cx), look, cx)
+        let active = settings::open_row(&page).unwrap_or_default();
+        let category = active.clone();
+        sections.push(section(&entity, false, move |root, live, look, cx| {
+            settings::sidebar_list(
+                &root.settings_drawn(live, root.settings.read(cx), cx),
+                &category,
+                look,
+                cx,
+            )
         }));
-        settings::open_row(&page).unwrap_or_default()
+        active
     } else {
-        sections.push(section(&entity, true, pages));
+        let active = trial::plugin_row_id(root, live, cx)
+            .unwrap_or_else(|| active_id(live, lists.open.as_deref(), trial::shows_item_tiles(root, cx)));
+        let page = active.clone();
+        sections.push(section(&entity, true, move |root, live, look, cx| {
+            pages(root, live, &page, look, cx)
+        }));
         if super::reactions::shown(live) && !collapsed {
             sections.push(section(&entity, true, reactions_section));
         }
         sections.push(section(&entity, true, title));
-        sections.push(section(&entity, false, rows));
-        trial::plugin_row_id(root, live, cx)
-            .unwrap_or_else(|| active_id(live, lists.open.as_deref(), trial::shows_item_tiles(root, cx)))
+        let row = active.clone();
+        sections.push(section(&entity, false, move |root, live, look, cx| {
+            rows(root, live, &row, look, cx)
+        }));
+        active
     };
     let width = place.drawn_width;
     let login = super::accounts::needs_login(&live.machines.list, super::accounts::unified());
@@ -982,8 +1034,8 @@ pub fn render(root: &Root, live: &Live, accounts_open: bool, cx: &mut Context<Ro
             c.border = SIDEBAR_BORDER().into();
             c.primary = FOREGROUND().into();
             c.muted = row_text().into();
-            c.hover_background = row_hover().into();
-            c.active_background = SECONDARY().into();
+            c.hover_background = row_hover_bg(row_hover()).into();
+            c.active_background = selected_bg(SECONDARY()).into();
             c.badge_background = SECONDARY().into();
             c.title = SUBTLE_FG().into();
             c.faint = SUBTLE_FG().into();
@@ -1182,17 +1234,16 @@ fn nav_row(id: impl Into<ElementId>, active: bool) -> Hovered<Stateful<Div>> {
         .px(px(10.))
         .rounded(px(RADIUS_LG))
         .cursor_pointer()
-        .text_color(rgb(if active { FOREGROUND() } else { row_text() }))
+        .text_color(rgb(if active { selected_fg(FOREGROUND()) } else { row_text() }))
 }
 
-/// A row of the sidebar's top or foot, the open one and the hovered one on the same ground of their own (gasho-web's
-/// `AccountsButton`, `data-[state=open]:bg-neutral-900`).
+/// A row of the sidebar's top or foot.
 pub(super) fn button_row(id: impl Into<ElementId>, active: bool) -> Hovered<Stateful<Div>> {
     nav_row(id, active)
-        .when(active, |b| b.bg(row_hover()))
+        .when(active, |b| b.bg(selected_bg(row_hover())))
         .hover_now(move |b| {
             if !active {
-                b.bg(row_hover()).text_color(FOREGROUND())
+                b.bg(row_hover_bg(row_hover())).text_color(FOREGROUND())
             } else {
                 b
             }
@@ -1480,7 +1531,8 @@ fn render_row(
     let entries = list.entries.clone();
     let row = row.clone();
     let over = look.over.cloned();
-    let (collapsed, labels, lit, sidebar_look) = (look.collapsed, look.labels, look.lit, look.row.clone());
+    let (collapsed, labels, active, lit, sidebar_look) =
+        (look.collapsed, look.labels, look.active, look.lit, look.row.clone());
     let root = cx.entity();
     canvas(
         move |bounds, window, cx| {
@@ -1489,6 +1541,7 @@ fn render_row(
             }
             let mut body = root.update(cx, |_, cx| {
                 let look = Look {
+                    active,
                     collapsed,
                     labels,
                     row: &sidebar_look,
@@ -1581,6 +1634,7 @@ fn row_body(entry: &WorktreeEntry, row: &Row, look: Look, style: RowStyle, cx: &
                         div()
                             .id(SharedString::from(format!("worktree-label-{}", entry.key)))
                             .truncate()
+                            .when(look.active, |b| b.text_color(selected_fg(FOREGROUND())))
                             .child(entry.title().to_owned())
                             .when_some(branch, |label, branch| label.tooltip(super::tooltip::text(branch))),
                     )
@@ -1590,7 +1644,11 @@ fn row_body(entry: &WorktreeEntry, row: &Row, look: Look, style: RowStyle, cx: &
                                 .truncate()
                                 .text_size(px(11.))
                                 .line_height(px(16.))
-                                .text_color(SUBTLE_ON_GRAY())
+                                .text_color(if look.active {
+                                    selected_subtle_fg(SUBTLE_ON_GRAY())
+                                } else {
+                                    SUBTLE_ON_GRAY()
+                                })
                                 .child(description),
                         )
                     }),
@@ -3159,6 +3217,14 @@ pub(super) mod tests {
         });
     }
 
+    /// The height of a window whose sidebar leaves its list just room enough to scroll alone. In Gasho Canary 端末 is in the
+    /// settings: a row less.
+    const LIST_ALONE: f32 = if cfg!(feature = "canary") {
+        518. - ROW_HEIGHT
+    } else {
+        518.
+    };
+
     // gasho-web's `scrolled`: once the list is scrolled more than 2px under the part of the sidebar that stays, that part
     // casts a 1px line of white at 7% and a shadow `0 8px 16px -12px` of black at 25% on it, over `transition-shadow`.
     #[test]
@@ -3168,7 +3234,7 @@ pub(super) mod tests {
         let mut app = gpui::TestAppContext::single();
         let (root, cx) = super::super::parts::window_for_test(&mut app, |cx| saving_root(&paired(), cx).0);
         // Low enough for the list to scroll, with room enough for it to scroll alone.
-        cx.simulate_resize(size(px(1400.), px(518.)));
+        cx.simulate_resize(size(px(1400.), px(LIST_ALONE)));
         cx.run_until_parked();
         let overflows = root.read_with(cx, |root, cx| root.sidebar_view.read(cx).list_scroll.max_offset().y);
         assert!(overflows > px(3.), "{overflows:?}");
@@ -3226,7 +3292,7 @@ pub(super) mod tests {
             "the part that stays scrolled up with the list: {moved:?}"
         );
         assert_eq!(shadow, None);
-        let (moved, shadow) = scrolled(518., cx);
+        let (moved, shadow) = scrolled(LIST_ALONE, cx);
         assert_eq!(moved, px(0.), "the part that stays stays");
         assert!(shadow.is_some());
     }

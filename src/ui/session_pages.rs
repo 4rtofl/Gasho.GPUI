@@ -3306,8 +3306,8 @@ fn turn_list(
                                     .py(px(6.))
                                     .rounded(px(RADIUS_LG))
                                     .cursor_pointer()
-                                    .when(i == cur, |b| b.bg(overlay(0x0f)))
-                                    .hover_now(move |b| if i != cur { b.bg(overlay(0x0a)) } else { b })
+                                    .when(i == cur, |b| b.bg(selected_bg(overlay(0x0f))))
+                                    .hover_now(move |b| if i != cur { b.bg(row_hover_bg(overlay(0x0a))) } else { b })
                                     .child(
                                         div()
                                             .flex_none()
@@ -3336,10 +3336,13 @@ fn turn_list(
                                                 div()
                                                     .truncate()
                                                     .tw_text_sm()
-                                                    .text_color(if turn.title.is_some() {
-                                                        FOREGROUND()
-                                                    } else {
-                                                        alpha(FOREGROUND(), 0x99)
+                                                    .text_color({
+                                                        let title = if turn.title.is_some() {
+                                                            FOREGROUND()
+                                                        } else {
+                                                            alpha(FOREGROUND(), 0x99)
+                                                        };
+                                                        if i == cur { selected_fg(title) } else { title }
                                                     })
                                                     .child(turns::heading_of(turn).to_owned()),
                                             )

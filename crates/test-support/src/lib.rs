@@ -13,6 +13,14 @@ use std::sync::mpsc::{self, Receiver, Sender};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
+#[cfg(any(unix, windows))]
+#[cfg_attr(windows, path = "direct_windows.rs")]
+mod direct;
+#[cfg(any(unix, windows))]
+pub use direct::DirectWay;
+#[cfg(windows)]
+pub use direct::{give_away, pipe_name};
+
 use tungstenite::protocol::CloseFrame;
 use tungstenite::{Message, WebSocket};
 
@@ -139,6 +147,15 @@ impl HubSocket {
 
     /// What the app sent, in its order, up to the first of the type `kind`, which is left out.
     pub fn sent_before(&mut self, kind: &str) -> Vec<serde_json::Value> {
+        self.sent_to(kind).0
+    }
+
+    /// The first message of the type `kind` the app sent: what it sent before is left out.
+    pub fn sent(&mut self, kind: &str) -> serde_json::Value {
+        self.sent_to(kind).1
+    }
+
+    fn sent_to(&mut self, kind: &str) -> (Vec<serde_json::Value>, serde_json::Value) {
         self.0.get_ref().set_read_timeout(Some(Duration::from_secs(5))).unwrap();
         let mut sent = Vec::new();
         loop {
@@ -147,20 +164,35 @@ impl HubSocket {
             };
             let message: serde_json::Value = serde_json::from_str(text.as_str()).unwrap();
             if message["type"] == kind {
-                return sent;
+                return (sent, message);
             }
             sent.push(message);
         }
     }
 
     /// Ends the device's registration, as gasho-hub does.
-    pub fn close_4401(mut self) {
-        let refused = CloseFrame {
-            code: 4401.into(),
-            reason: "".into(),
+    pub fn close_4401(self) {
+        self.close_with(4401, "");
+    }
+
+    /// Ends the connection with the close code `code`, and why, of 123 bytes at most.
+    pub fn close_with(mut self, code: u16, reason: &str) {
+        let close = CloseFrame {
+            code: code.into(),
+            reason: reason.into(),
         };
-        self.0.close(Some(refused)).unwrap();
+        self.0.close(Some(close)).unwrap();
         // What the app sent is read, or the close would be lost with it.
+        while self.0.read().is_ok() {}
+    }
+
+    /// Closes it as gasho-daemon does its direct way once the Gasho server at `hub` has taken what it kept.
+    pub fn close_handed_over(mut self, hub: &str) {
+        let over = CloseFrame {
+            code: 4010.into(),
+            reason: hub.to_owned().into(),
+        };
+        self.0.close(Some(over)).unwrap();
         while self.0.read().is_ok() {}
     }
 
@@ -286,6 +318,39 @@ pub fn ws_hub(kinds: &'static [&'static str]) -> (String, impl Fn() -> serde_jso
     (format!("http://{addr}"), move || {
         sent_rx.recv_timeout(Duration::from_secs(5)).unwrap()
     })
+}
+
+/// Tries that `pixels`, a picture `width` wide of four bytes to a pixel, is the one kept as
+/// `tests/fixtures/pictures/<name>.bgra`, which was drawn before its code was changed (4rtofl/Gasho.GPUI#1243). With
+/// `GASHO_KEEP_PICTURES` set, it is kept instead: where a change is meant to be seen.
+///
+/// The sines, cosines and roots of the OSes differ in their last digit, by which a sample may be in a triangle or beside
+/// it: a few pixels may be off by more than rounding.
+pub fn is_the_picture_kept(name: &str, width: usize, pixels: &[u8]) {
+    /// How far a channel is off by rounding, and how many of a thousand pixels may be further.
+    const ROUNDED: u8 = 1;
+    const FURTHER: usize = 2;
+    let path = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join(format!("../../tests/fixtures/pictures/{name}.bgra"));
+    if std::env::var_os("GASHO_KEEP_PICTURES").is_some() {
+        std::fs::create_dir_all(path.parent().expect("a folder")).expect("a folder to keep it in");
+        std::fs::write(&path, pixels).expect("kept");
+        return;
+    }
+    let kept = std::fs::read(&path).unwrap_or_else(|error| panic!("{}: {error}", path.display()));
+    assert_eq!(kept.len(), pixels.len(), "{name}: as large as it was");
+    let off: Vec<(usize, u8)> = (kept.chunks(4).zip(pixels.chunks(4)).enumerate())
+        .filter_map(|(at, (kept, pixel))| {
+            let most = kept.iter().zip(pixel).map(|(a, b)| a.abs_diff(*b)).max()?;
+            (most > ROUNDED).then_some((at, most))
+        })
+        .collect();
+    let first = off.first().map(|(at, by)| (at % width, at / width, *by));
+    assert!(
+        off.len() * 1000 <= kept.len() / 4 * FURTHER,
+        "{name}: {} of {} pixels are not as they were, the first (x, y, by) {first:?}",
+        off.len(),
+        kept.len() / 4,
+    );
 }
 
 #[cfg(test)]

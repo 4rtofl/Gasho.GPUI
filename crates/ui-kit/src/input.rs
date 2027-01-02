@@ -22,8 +22,8 @@ use crate::fonts::cjk_in_sans;
 use crate::md_input::{self, DisplayLine};
 use crate::theme::{
     BACKGROUND, FOREGROUND, HIGHLIGHT, MONO, MUTED_FG, MUTED_ON_GRAY, NEUTRAL_500, RADIUS_LG, RADIUS_MD, RADIUS_XL,
-    RING, SUBTLE_FG, SUBTLE_ON_GRAY, SURFACE, TwText, alpha, border, border_hover, input_border, overlay, rgb, well,
-    with_ring,
+    RING, SUBTLE_FG, SUBTLE_ON_GRAY, SURFACE, TwText, alpha, border, border_hover, has_input_focus_border,
+    input_border, input_focus_border, overlay, rgb, well, with_ring,
 };
 use crate::touch::{self, ScrollsAcross as _, ScrollsDown as _};
 use crate::{focus_ring, reading, texts};
@@ -2604,7 +2604,11 @@ impl Render for TextInput {
             .py_2()
             .rounded(px(RADIUS_MD))
             .border_1()
-            .border_color(if focused { border_hover() } else { input_border() })
+            .border_color(if focused {
+                input_focus_border(border_hover())
+            } else {
+                input_border()
+            })
             .bg(BACKGROUND())
             .text_color(FOREGROUND())
             .tw_text_sm()
@@ -2614,11 +2618,14 @@ impl Render for TextInput {
             })
             // 28 high, the 20 of a line in the middle of its border.
             .when(self.chat_name, |b| {
-                b.h(px(28.))
-                    .px_2()
-                    .py(px(3.))
-                    .border_color(border())
-                    .when(focused, |b| b.shadow(with_ring(Vec::new(), 2., alpha(RING(), 0x80))))
+                b.h(px(28.)).px_2().py(px(3.)).map(|b| {
+                    if focused && has_input_focus_border() {
+                        b.border_color(input_focus_border(border()))
+                    } else {
+                        b.border_color(border())
+                            .when(focused, |b| b.shadow(with_ring(Vec::new(), 2., alpha(RING(), 0x80))))
+                    }
+                })
             })
             .when(self.bare, |b| {
                 b.px_0().border_0().bg(gpui::transparent_black()).tw_text_base()
@@ -2636,11 +2643,18 @@ impl Render for TextInput {
                 b.px(px(10.))
                     .py(px(6.))
                     .rounded(px(RADIUS_LG))
-                    .border_color(if focused { border_hover() } else { border() })
+                    .border_color(if focused {
+                        input_focus_border(border_hover())
+                    } else {
+                        border()
+                    })
             })
             .when(self.form, |b| {
-                b.rounded(px(RADIUS_LG))
-                    .border_color(if focused { border_hover() } else { border() })
+                b.rounded(px(RADIUS_LG)).border_color(if focused {
+                    input_focus_border(border_hover())
+                } else {
+                    border()
+                })
             })
             .when(self.mono, |b| b.font_family(MONO).tw_text_xs())
             .when(self.font_mono, |b| b.font_family(MONO))
@@ -2652,7 +2666,11 @@ impl Render for TextInput {
                     .px(px(10.))
                     .py(px(6.))
                     .rounded(px(RADIUS_LG))
-                    .border_color(overlay(if focused { 0x33 } else { 0x14 }))
+                    .border_color(if focused {
+                        input_focus_border(overlay(0x33))
+                    } else {
+                        overlay(0x14)
+                    })
                     .bg(well(0x4d))
                     .text_size(px(13.5))
                     .line_height(px(20.))

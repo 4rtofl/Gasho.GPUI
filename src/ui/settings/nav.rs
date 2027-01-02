@@ -8,7 +8,7 @@
 //! shows the sections of the one picked. On a narrow one the page lists them first, with 「戻る」 over them, and a
 //! category's sections go back to the list with 「設定」. The sections are those of the page of them all, always open.
 
-use crate::ui::theme::{HIGHLIGHT, NEUTRAL_300, rgb};
+use crate::ui::theme::{HIGHLIGHT, NEUTRAL_300, rgb, row_hover_bg, selected_fg, selected_subtle_fg};
 use crate::ui::touch::ScrollsDown as _;
 use egpui::{SidebarLook, SidebarRow};
 use gasho_gpui::config;
@@ -55,6 +55,10 @@ pub(in crate::ui) enum Category {
     Orchestration,
     /// Gasho Canary's alone (the trial feature display-language), and after the last for the reason above.
     Language,
+    /// Gasho Canary's alone, in place of 「バージョン」 (4rtofl/Gasho.Epic#2165), and after the last for the reason above.
+    Devices,
+    /// Gasho Canary's alone (the trial feature monitor), and after the last for the reason above.
+    Monitor,
 }
 
 impl Category {
@@ -95,12 +99,14 @@ impl Category {
             Self::Plugins => "settings-plugins-words",
             Self::Orchestration => "settings-orchestration-words",
             Self::About => "settings-versions-words",
+            Self::Devices => return trial::devices_words(),
+            Self::Monitor => "settings-monitor-words",
         };
         i18n::text(id)
     }
 }
 
-/// neutral-600: the tiles of 「一般」 and 「バージョン」.
+/// neutral-600: the tiles of 「一般」, 「バージョン」 and 「モニタ」.
 const NEUTRAL_600: u32 = 0x525252;
 
 /// fuchsia-700: the tile of 「プラグイン」.
@@ -120,6 +126,8 @@ const GROUPS: [(Option<&str>, &[Category]); 5] = [
             Category::Display,
             Category::Language,
             Category::Notify,
+            Category::Devices,
+            Category::Monitor,
         ],
     ),
     (
@@ -235,7 +243,7 @@ pub(super) fn categories(
             i18n::text("settings-notifications-off").into()
         },
         default: false,
-        words: String::new(),
+        words: trial::worker_notices_words(),
     });
     let agents = agent_rows(live);
     if trial::SETTINGS_MODAL {
@@ -295,7 +303,7 @@ pub(super) fn categories(
                 .join(" "),
         });
     }
-    rows.push(Row {
+    let about = Row {
         id: Category::About,
         name: i18n::text("settings-versions").into(),
         icon: "info",
@@ -303,7 +311,26 @@ pub(super) fn categories(
         value: format!("gasho-gpui {}", env!("CARGO_PKG_VERSION")),
         default: false,
         words: String::new(),
+    };
+    rows.push(if trial::DEVICES_IN_SETTINGS {
+        Row {
+            id: Category::Devices,
+            name: i18n::text("devices-title").into(),
+            icon: "key-round",
+            ..about
+        }
+    } else {
+        about
     });
+    rows.extend(trial::monitor_name().map(|name| Row {
+        id: Category::Monitor,
+        name,
+        icon: "gauge",
+        tile: NEUTRAL_600,
+        value: String::new(),
+        default: false,
+        words: String::new(),
+    }));
     rows
 }
 
@@ -499,12 +526,14 @@ pub(super) fn query(fields: &SettingsFields, cx: &App) -> String {
 impl Root {
     pub(super) fn pick_settings_category(&mut self, category: Category, cx: &mut Context<Self>) {
         self.change_settings(cx, |settings| settings.nav.category = Some(category));
+        trial::settings_category_picked(self, cx);
         cx.notify();
     }
 
     /// From a category's sections back to the list, on a narrow window.
     pub(super) fn settings_list(&mut self, cx: &mut Context<Self>) {
         self.change_settings(cx, |settings| settings.nav.category = None);
+        trial::settings_category_picked(self, cx);
         cx.notify();
     }
 
@@ -681,7 +710,7 @@ fn list_row(row: &Row, page: &Page, cx: &Context<Root>) -> AnyElement {
         .py(px(6.))
         .rounded(px(RADIUS_XL))
         .cursor_pointer()
-        .hover_now(|b| b.bg(HIGHLIGHT()))
+        .hover_now(|b| b.bg(row_hover_bg(HIGHLIGHT())))
         .child(tile(row, 32., 18.))
         .child(
             div()
@@ -808,7 +837,7 @@ fn pressed_row(row: SidebarRow, focus: &FocusHandle, act: impl Fn(&mut Window, &
 
 /// The categories as searched for, in the list of the sidebar while the settings are open on a wide window; they move
 /// as the sidebar's rows do.
-pub(super) fn render_sidebar_list(page: &Page, look: &SidebarLook, cx: &Context<Root>) -> AnyElement {
+pub(super) fn render_sidebar_list(page: &Page, active: &str, look: &SidebarLook, cx: &Context<Root>) -> AnyElement {
     let (collapsed, labels) = (look.collapsed, look.labels);
     let rows = categories(
         page.live,
@@ -822,7 +851,9 @@ pub(super) fn render_sidebar_list(page: &Page, look: &SidebarLook, cx: &Context<
     let item = |row: &Row| {
         let id = row.id;
         // gasho-web's sidebar item with a description (`min-h-9 py-1`), its badge at its right end.
-        let row = item_row(look, category_stop(id), None)
+        let key = category_stop(id);
+        let current = active == key;
+        let row = item_row(look, key, None)
             .py_1()
             // Into the row's padding, as gasho-web's tile (`-mx-1`): folded, it stays where the row's icons are.
             .child(tile(row, 28., 16.).mx(px(-4.)))
@@ -832,13 +863,22 @@ pub(super) fn render_sidebar_list(page: &Page, look: &SidebarLook, cx: &Context<
                         .flex_1()
                         .min_w_0()
                         .opacity(labels)
-                        .child(div().truncate().child(row.name.clone()))
+                        .child(
+                            div()
+                                .truncate()
+                                .when(current, |b| b.text_color(selected_fg(FOREGROUND())))
+                                .child(row.name.clone()),
+                        )
                         .child(
                             div()
                                 .truncate()
                                 .text_size(px(11.))
                                 .line_height(px(16.))
-                                .text_color(SUBTLE_ON_GRAY())
+                                .text_color(if current {
+                                    selected_subtle_fg(SUBTLE_ON_GRAY())
+                                } else {
+                                    SUBTLE_ON_GRAY()
+                                })
                                 .child(row.value.clone()),
                         ),
                 )
@@ -1246,7 +1286,15 @@ mod tests {
                     // In one category with the other agents, in the settings Gasho Canary has in a dialog.
                     ("default model", Category::Claude.listed()),
                     ("headings", Category::Sidebar),
-                    ("version", Category::About),
+                    // 「バージョン」 is in 「端末」 there too.
+                    (
+                        "version",
+                        if trial::DEVICES_IN_SETTINGS {
+                            Category::Devices
+                        } else {
+                            Category::About
+                        },
+                    ),
                 ] {
                     assert!(found(query).contains(&category), "{query}: {:?}", found(query));
                 }
@@ -1351,6 +1399,8 @@ mod tests {
             .filter(|(category, _)| cfg!(feature = "canary") || !matches!(category, Category::Language))
             .filter(|(category, _)| gasho_gpui::trial::offers_agent(QWEN) || !matches!(category, Category::Qwen))
             .filter(|(category, _)| category.listed() == *category)
+            // 「端末」 has its own (`machines::tests`).
+            .filter(|(category, _)| !trial::DEVICES_IN_SETTINGS || !matches!(category, Category::About))
             .collect();
         // A card's padding is 16px on each side, and its border, which Gasho Canary's has none of, 1px.
         let beside = if trial::SETTINGS_MODAL { 32. } else { 34. };

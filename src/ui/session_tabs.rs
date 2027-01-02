@@ -1332,6 +1332,7 @@ fn render_tab(
     };
     let background = session.background.len();
     let id = &session.session_id;
+    let color = if active { selected_fg(FOREGROUND()) } else { MUTED_FG() };
     div()
         .id(SharedString::from(format!("tab-{}", session.session_id)))
         .debug_selector(|| format!("tab-{id}"))
@@ -1342,8 +1343,8 @@ fn render_tab(
         .flex()
         .items_center()
         .tw_text_xs()
-        .text_color(rgb(if active { FOREGROUND() } else { MUTED_FG() }))
-        .hover_colors(HoverColors::default().text(rgb(if active { FOREGROUND() } else { MUTED_FG() }), FOREGROUND()))
+        .text_color(color)
+        .hover_colors(HoverColors::default().text(color, if active { color } else { FOREGROUND() }))
         .on_mouse_down(
             MouseButton::Right,
             cx.listener(move |this, event: &gpui::MouseDownEvent, _, cx| {
@@ -1502,7 +1503,7 @@ fn render_tab(
                     .bottom_0()
                     .h(px(2.))
                     .rounded_full()
-                    .bg(FOREGROUND()),
+                    .bg(color),
             )
         })
 }
@@ -2707,7 +2708,7 @@ mod history {
             live(root).machines.list = vec![machine()].into();
             let unsent = live(root);
             let why = unsent
-                .send(&gasho_gpui::launch::Launch::at("m1", "/app-wt").message("r", false, &unsent.machines))
+                .send(&gasho_gpui::launch::Launch::at("m1", "/app-wt").message("r", false, &unsent.machines, false))
                 .expect_err("no gasho-hub in a test")
                 .to_string();
             let why = Some(why.as_str());
@@ -2961,6 +2962,7 @@ mod dragging {
             ctrl_enter_send: false,
             sent_cards: Vec::new(),
             island_header: false,
+            gassho_mode: false,
             language: None,
             plugin_kept: Default::default(),
             #[cfg(feature = "canary")]
@@ -4234,6 +4236,7 @@ mod header_tests {
             ctrl_enter_send: false,
             sent_cards: Vec::new(),
             island_header: false,
+            gassho_mode: false,
             language: None,
             plugin_kept: Default::default(),
             #[cfg(feature = "canary")]

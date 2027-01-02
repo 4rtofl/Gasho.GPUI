@@ -7,9 +7,7 @@
 
 ## What is updated, as the sentence at the top names it
 
-together-hub-name = Gasho sunucusu
 # In a list of what can be updated: 「Gasho サーバー・working server 2 台・Senju 1 台・GPUI」.
-together-names-daemons = { $count } iş sunucusu
 together-names-senju = { $count } Senju
 # Between the names of that list.
 together-names-separator = ,{ " " }
@@ -21,32 +19,15 @@ together-summary-can-close = Güncellenebilir: { $names }
 
 ## The dialog that asks before the updates start
 
-together-ask-all-to = { $count } öğe { $version } sürümüne güncellensin mi?
-# Where they do not all go to one version.
-together-ask-all = { $count } öğe güncellensin mi?
-together-ask-together = Hepsi aynı anda güncellenir. Bitene kadar (1–2 dakika) Gasho’yu kullanamazsınız. Oturumlar çalışmaya devam eder.
-together-ask-back = Düzgün başlatılamayanlar otomatik olarak önceki sürüme geri döndürülür.
-# Only when this app is one of them.
-together-ask-app-last = Son olarak bu uygulama yeniden açılır. Göndermediğiniz metin varsa önce size sorulur.
 # The last line of the dialog of one card's update.
 together-ask-lock = Bitene kadar Gasho’yu kullanamazsınız.
-together-ask-senju = “{ $name }” üzerindeki gasho-senju { $version } sürümüne güncellensin mi?
-together-ask-senju-does = { $version } sürümünü yükler, bu sürüme geçip gasho-senju’yu yeniden başlatır. Bu başarısız olursa hiçbir şey değiştirilmez.
-together-ask-senju-meanwhile = Yeniden başlatma sırasında (birkaç saniye) oturumlar bu Senju’yu kontrol edemez.
 # Under a working server in the list, where something waits on it.
-together-ask-inputs = { $count } istem gönderilmeyi bekliyor. Geçiş, gönderme bitince yapılır. 5 dakika sonra hâlâ bekleyen istem varsa bu iş sunucusunun güncellemesi iptal edilir.
+together-ask-inputs = { $count } istem gönderilmeyi bekliyor. Geçiş, gönderme bitince yapılır. 5 dakika sonra hâlâ bekleyen istem varsa bu makinenin güncellemesi iptal edilir.
 together-ask-requests = { $count } izin isteği cevap bekliyor. Yeniden başlatma sonrasında Gasho’dan cevaplanamayacağından terminalde veya resmî uygulamada cevaplayın.
-# The tooltip of the versions in the list, which open the changes.
-together-ask-changes = Değişiklikleri GitHub’da gör
 together-ask-run = Güncelle
 
 ## The panel over the whole window while the updates run
 
-together-lock-title = { $count } öğe güncelleniyor
-# Of one card's update. { $name }: what is updated, which ends in Latin letters…
-together-lock-title-one = { $name } güncelleniyor
-# …or does not.
-together-lock-title-one-close = { $name } güncelleniyor
 together-lock-sub = Bitene kadar Gasho’yu kullanamazsınız. Oturumlar çalışmaya devam eder.
 together-lock-leaving = { $version } sürümüyle yeniden açılıyor…
 together-lock-failed = Bazıları { $version } sürümüne güncellenemedi

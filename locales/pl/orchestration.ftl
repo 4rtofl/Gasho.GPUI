@@ -42,6 +42,15 @@ orchestration-handoff-going = Przekazywanie…
 orchestration-handoff-failed = Nie udało się. Spróbuj ponownie.
 orchestration-handoff-notice = Przekazywanie z sesji „{ $session }”: { $says }
 orchestration-rerouted = Przełączono z { $from } na { $to }
+orchestration-trust = Zaufanie do folderu
+orchestration-trust-asks = Zaufać temu folderowi i uruchomić „{ $name }”?
+orchestration-trust-about = Jeśli mu zaufasz, Claude Code będzie móc odczytywać i zapisywać pliki w tym folderze oraz uruchamiać polecenia. Ustawienia i hooki z folderu mogą działać bez pytania. Claude Code zapamięta ten wybór i nie zapyta ponownie.
+orchestration-trust-changed = Ostrzeżenia od Claude Code się zmieniły, więc folder nie jest jeszcze zaufany. Sprawdź nowe ostrzeżenia i odpowiedz ponownie.
+orchestration-trust-refusing = „Nie ufaj”: zadanie się nie uruchomi, a orkiestrator się o tym dowie
+orchestration-trust-refuse = Nie ufaj
+orchestration-trust-go = Zaufaj i uruchom
+orchestration-trust-going = Uruchamianie…
+orchestration-trust-notice = Zaufanie do folderu zadania „{ $name }”: { $says }
 
 ## Why a model cannot be used (src/trial/orchestration/settings.rs)
 

@@ -42,6 +42,15 @@ orchestration-handoff-going = กำลังส่งต่อ…
 orchestration-handoff-failed = ทำไม่สำเร็จ โปรดลองอีกครั้ง
 orchestration-handoff-notice = การส่งต่อ “{ $session }”: { $says }
 orchestration-rerouted = สลับจาก { $from } ไปใช้ { $to } แล้ว
+orchestration-trust = การเชื่อถือโฟลเดอร์
+orchestration-trust-asks = เชื่อถือโฟลเดอร์นี้และเริ่ม “{ $name }” ไหม
+orchestration-trust-about = ถ้าเชื่อถือโฟลเดอร์นี้ Claude Code จะอ่านและเขียนไฟล์ในโฟลเดอร์ และรันคำสั่งได้ การตั้งค่าและ hooks ในโฟลเดอร์อาจทำงานโดยไม่ถามคุณก่อน Claude Code จะจำตัวเลือกนี้ไว้ และไม่ถามอีก
+orchestration-trust-changed = คำเตือนจาก Claude Code เปลี่ยนไป จึงยังไม่ได้เชื่อถือโฟลเดอร์นี้ ตรวจดูคำเตือนใหม่ แล้วตอบอีกครั้ง
+orchestration-trust-refusing = “ไม่เชื่อถือ”: งานนี้จะไม่เริ่ม และจะแจ้งให้ออร์เคสเตรเตอร์ทราบ
+orchestration-trust-refuse = ไม่เชื่อถือ
+orchestration-trust-go = เชื่อถือและเริ่ม
+orchestration-trust-going = กำลังเริ่ม…
+orchestration-trust-notice = การเชื่อถือโฟลเดอร์ของ “{ $name }”: { $says }
 
 ## Why a model cannot be used (src/trial/orchestration/settings.rs)
 

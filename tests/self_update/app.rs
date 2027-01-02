@@ -35,6 +35,10 @@ fn mark() -> [String; 3] {
 fn main() -> ExitCode {
     let [app, version, behavior] = mark();
     let me = Identity { app, version };
+    #[cfg(all(windows, feature = "canary"))]
+    if let Some(code) = gasho_gpui::server_setup::msi::done_if_asked() {
+        return ExitCode::from(code);
+    }
     let args: Vec<_> = std::env::args_os().skip(1).collect();
     if args.first().is_some_and(|arg| arg == IDENTIFY) {
         match behavior.as_str() {
@@ -53,6 +57,11 @@ fn main() -> ExitCode {
         Command::Done(code) => return code.into(),
         Command::Open(opening) => opening,
     };
+    // Where a test says alone: never this machine's own.
+    #[cfg(feature = "canary")]
+    if std::env::var_os(gasho_gpui::runlog::DIR_VAR).is_some() {
+        gasho_gpui::runlog::start();
+    }
     let place = Place::here().expect("where the program is");
     let folder = place.folder().to_owned();
     if behavior == "crash" {
@@ -72,6 +81,8 @@ fn main() -> ExitCode {
         ),
     );
     opening.opened(&me);
+    #[cfg(all(windows, feature = "canary"))]
+    gasho_gpui::server_setup::msi::opened();
     if behavior == "late" {
         thread::sleep(Duration::from_millis(300));
         return ExitCode::from(3);

@@ -73,8 +73,9 @@ pub(in crate::ui) enum HeaderButton {
         lit: bool,
         acting: Option<String>,
     },
-    /// The terminal of the plugin the terminals are tried with.
-    TerminalTest,
+    /// The terminal of the session's folder, and what the button says: where gasho-daemon opens it on its direct way,
+    /// or of the plugin the terminals are tried with, by that one's id.
+    Terminal(String),
     /// The files of the session's folder; `lit` while they are open.
     Files {
         lit: bool,
@@ -177,14 +178,18 @@ pub(in crate::ui) fn buttons(
     let files = daemon_at_least(machine.daemon_version.as_deref(), 0, 11).then_some(HeaderButton::Files {
         lit: matches!(open, SidePanel::Folder { .. } | SidePanel::File { .. }),
     });
-    let test = terminal::added(TERMINAL_TEST, plugins).then_some(HeaderButton::TerminalTest);
+    let terminal = if live.direct {
+        machine.can_terminal.then(|| i18n::text("files-terminal-title").into())
+    } else {
+        terminal::added(TERMINAL_TEST, plugins).then(|| TERMINAL_TEST.id().to_owned())
+    };
     let browser = browser_panel::offered().then(|| {
         let lit = *open == SidePanel::Browser;
         let acting = (!lit && browser_panel::at_work(session)).then(|| session.agent().to_owned());
         HeaderButton::Browser { lit, acting }
     });
     (browser.into_iter())
-        .chain(test)
+        .chain(terminal.map(HeaderButton::Terminal))
         .chain(before.into_iter().map(button))
         .chain(files)
         .chain(after.into_iter().map(button))
@@ -305,10 +310,10 @@ pub(super) fn draw(
                     .into_any_element(),
             }
         }
-        HeaderButton::TerminalTest => single(
+        HeaderButton::Terminal(says) => single(
             "header-terminal-test".into(),
             "terminal",
-            TERMINAL_TEST.id().into(),
+            says,
             false,
             Box::new(|root, window, cx| root.open_terminal(TERMINAL_TEST, window, cx)),
         ),

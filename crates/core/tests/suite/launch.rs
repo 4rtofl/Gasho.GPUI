@@ -43,7 +43,7 @@ fn started(session_id: &str) -> CommandResult {
 #[test]
 fn the_first_launch_carries_no_trust_and_the_agreed_one_trust_true() {
     assert_eq!(
-        web().message("r1", false, &Machines::default()),
+        web().message("r1", false, &Machines::default(), false),
         ClientToHub::SessionLaunch {
             account: None,
             request_id: "r1".into(),
@@ -59,9 +59,10 @@ fn the_first_launch_carries_no_trust_and_the_agreed_one_trust_true() {
             browser: false,
             g2rusl: false,
             orchestration: false,
+            gassho_mode: None,
         }
     );
-    let ClientToHub::SessionLaunch { trust, .. } = web().message("r2", true, &Machines::default()) else {
+    let ClientToHub::SessionLaunch { trust, .. } = web().message("r2", true, &Machines::default(), false) else {
         panic!()
     };
     assert_eq!(trust, Some(true));
@@ -165,7 +166,7 @@ fn qwen_code_can_be_picked_only_while_the_daemon_offers_it() {
     assert_eq!(launch_agent(&machine, None, Some(QWEN)), QWEN);
     let mut launch = web();
     launch.agent = Some(launch_agent(&machine, Some(QWEN), None).into());
-    let message = serde_json::to_value(launch.message("r1", false, &Machines::default())).unwrap();
+    let message = serde_json::to_value(launch.message("r1", false, &Machines::default(), false)).unwrap();
     assert_eq!(message["agent"], "qwen");
 
     machine.agents.remove(QWEN);
@@ -216,7 +217,7 @@ fn a_launch_uses_the_shared_default_until_an_agent_is_picked() {
             agent: Some(launch_agent(&machine, picked, default).into()),
             ..web()
         };
-        serde_json::to_value(launch.message("r1", false, &Machines::default())).unwrap()
+        serde_json::to_value(launch.message("r1", false, &Machines::default(), false)).unwrap()
     };
     let claude = json!({"type":"session.launch","requestId":"r1","machine":"m1","cwd":"/a/web","name":"web"});
     assert_eq!(message(None, None), claude);
@@ -379,7 +380,7 @@ fn a_launch_carries_the_account_picked_while_it_is_offered() {
         ..web()
     };
     assert_eq!(
-        serde_json::to_value(launch.message("r1", false, &Machines::default())).unwrap(),
+        serde_json::to_value(launch.message("r1", false, &Machines::default(), false)).unwrap(),
         json!({"type":"session.launch","requestId":"r1","machine":"m1","cwd":"/a/web","name":"web","agent":"codex","account":"a1"})
     );
     let launch = Launch {
@@ -387,7 +388,7 @@ fn a_launch_carries_the_account_picked_while_it_is_offered() {
         ..web()
     };
     assert_eq!(
-        serde_json::to_value(launch.message("r1", true, &Machines::default())).unwrap()["account"],
+        serde_json::to_value(launch.message("r1", true, &Machines::default(), false)).unwrap()["account"],
         "a1"
     );
 }
@@ -427,7 +428,7 @@ fn an_api_connection_alone_is_offered_and_a_session_is_started_with_it() {
         ..web()
     };
     assert_eq!(
-        serde_json::to_value(launch.message("r1", false, &Machines::default())).unwrap()["account"],
+        serde_json::to_value(launch.message("r1", false, &Machines::default(), false)).unwrap()["account"],
         "q1"
     );
     // The 「＋」's menu and the past conversations send the one picked.
@@ -533,7 +534,7 @@ fn a_launch_asks_for_tables_in_gasho_canary_only_where_gasho_daemon_takes_them()
                 .unwrap(),
         ]
         .into();
-        serde_json::to_value(web().message("r1", false, &machines)).unwrap()
+        serde_json::to_value(web().message("r1", false, &machines, false)).unwrap()
     };
     let takes = on(json!(true));
     if cfg!(feature = "canary") {
@@ -546,7 +547,7 @@ fn a_launch_asks_for_tables_in_gasho_canary_only_where_gasho_daemon_takes_them()
     }
     // A working server not known.
     assert!(
-        serde_json::to_value(web().message("r1", false, &Machines::default()))
+        serde_json::to_value(web().message("r1", false, &Machines::default(), false))
             .unwrap()
             .get("tables")
             .is_none()
@@ -563,7 +564,7 @@ fn a_launch_asks_for_the_browser_s_tools_in_gasho_canary_only_where_gasho_daemon
         (machine.as_object_mut().unwrap()).extend(more.as_object().unwrap().clone());
         let mut machines = Machines::default();
         machines.list = vec![serde_json::from_value(machine).unwrap()].into();
-        serde_json::to_value(web().message("r1", false, &machines)).unwrap()
+        serde_json::to_value(web().message("r1", false, &machines, false)).unwrap()
     };
     let takes = on(json!({"canLaunchBrowser": true}));
     if cfg!(feature = "canary") {
@@ -578,7 +579,7 @@ fn a_launch_asks_for_the_browser_s_tools_in_gasho_canary_only_where_gasho_daemon
     ] {
         assert_eq!(
             on(older.clone()),
-            serde_json::to_value(web().message("r1", false, &Machines::default())).unwrap(),
+            serde_json::to_value(web().message("r1", false, &Machines::default(), false)).unwrap(),
             "{older}: as on a working server not known, which is asked for nothing"
         );
     }
@@ -587,7 +588,7 @@ fn a_launch_asks_for_the_browser_s_tools_in_gasho_canary_only_where_gasho_daemon
     let machine = json!({"id": "m1", "name": "box", "connected": true, "canBrowser": true, "canLaunchBrowser": true,
         "canLaunchOrchestration": true, "canLaunchAgentModel": true});
     machines.list = vec![serde_json::from_value(machine).unwrap()].into();
-    let sent = serde_json::to_value(orchestrator(CLAUDE, Some("opus")).message("r1", false, &machines)).unwrap();
+    let sent = serde_json::to_value(orchestrator(CLAUDE, Some("opus")).message("r1", false, &machines, false)).unwrap();
     assert_eq!(sent["orchestration"], true);
     assert_eq!(sent.get("browser").is_some(), cfg!(feature = "canary"));
 }
@@ -604,7 +605,7 @@ fn a_launch_asks_for_cards_in_gasho_canary_only_where_gasho_daemon_takes_them() 
                 .unwrap(),
         ]
         .into();
-        serde_json::to_value(web().message("r1", false, &machines)).unwrap()
+        serde_json::to_value(web().message("r1", false, &machines, false)).unwrap()
     };
     let takes = on(json!(true));
     if cfg!(feature = "canary") {
@@ -618,7 +619,7 @@ fn a_launch_asks_for_cards_in_gasho_canary_only_where_gasho_daemon_takes_them() 
         assert!(on(older.clone()).get("g2rusl").is_none(), "{older}");
     }
     assert!(
-        serde_json::to_value(web().message("r1", false, &Machines::default()))
+        serde_json::to_value(web().message("r1", false, &Machines::default(), false))
             .unwrap()
             .get("g2rusl")
             .is_none()
@@ -649,7 +650,7 @@ fn a_launch_says_orchestration_and_its_model_only_when_it_asks_for_them() {
         .unwrap(),
     ]
     .into();
-    let sent = |launch: Launch| serde_json::to_value(launch.message("r1", false, &machines)).unwrap();
+    let sent = |launch: Launch| serde_json::to_value(launch.message("r1", false, &machines, false)).unwrap();
     let before = json!({"type":"session.launch","requestId":"r1","machine":"m1","cwd":"/a/web","name":"web"});
     assert_eq!(sent(web()), before);
 
@@ -671,7 +672,7 @@ fn a_launch_sent_again_once_trusted_keeps_orchestration_and_its_model() {
     flow.sent(orchestrator(CLAUDE, Some("opus")), "r1".into(), false);
     assert_eq!(flow.result("r1", &needs_trust()), Some(LaunchOutcome::NeedsTrust));
     let again = flow.to_trust().expect("asked whether to trust the folder");
-    let sent = serde_json::to_value(again.message("r2", true, &Machines::default())).unwrap();
+    let sent = serde_json::to_value(again.message("r2", true, &Machines::default(), false)).unwrap();
     assert_eq!(
         (&sent["trust"], &sent["orchestration"], &sent["model"]),
         (&json!(true), &json!(true), &json!("opus"))

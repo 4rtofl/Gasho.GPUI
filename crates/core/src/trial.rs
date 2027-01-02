@@ -10,6 +10,10 @@
 #[cfg(feature = "canary")]
 mod canary;
 #[cfg(feature = "canary")]
+pub mod machines;
+#[cfg(feature = "canary")]
+pub mod monitor;
+#[cfg(feature = "canary")]
 pub mod orchestration;
 #[cfg(not(feature = "canary"))]
 mod stable;
@@ -21,9 +25,9 @@ pub use canary::*;
 #[cfg(not(feature = "canary"))]
 pub use stable::*;
 
-#[cfg(all(feature = "canary", not(target_family = "wasm")))]
+#[cfg(all(feature = "canary", not(any(target_family = "wasm", target_os = "android"))))]
 mod app_parts;
-#[cfg(not(all(feature = "canary", not(target_family = "wasm"))))]
+#[cfg(not(all(feature = "canary", not(any(target_family = "wasm", target_os = "android")))))]
 #[path = "trial/no_app_parts.rs"]
 mod app_parts;
 

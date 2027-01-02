@@ -50,6 +50,7 @@ app-list-unread = Liste okunamadı.
 ## A newer version of the app, on its card in the 端末 screen (src/ui/app_update.rs)
 
 app-update-by-hand = { $version } sürümü kullanılabilir. Uygulamayı, yüklerken kullandığınız yöntemle güncelleyin.
+app-update-by-package = { $version } sürümü kullanılabilir. Uygulamayı bu komutla güncelleyebilirsiniz.
 app-update-move-app = { $version } sürümü kullanılabilir. Buradan güncellemek için { $app }.app uygulamasını Uygulamalar klasörüne taşıyıp yeniden açın.
 app-update-downloading = { $version } sürümü indiriliyor (%{ $percent })
 app-update-checking = { $version } sürümü denetleniyor…
@@ -313,3 +314,12 @@ app-page-version = gashoHost sürümleri uyuşmuyor (sayfa: { $page }, bu uygula
 app-page-stopped = Uygulama durdu: { $error }
 app-page-no-reason = Sayfa bir neden bildirmedi
 app-page-no-answer = Sayfa yanıt vermedi
+app-direct-registers-both = Bu makinedeki gasho-daemon da birlikte kaydedilir; başlıklarınız ve ayarlarınız korunur.
+app-direct-back = Kaydetmeden kullan
+app-direct-moved = Bu makinedeki gasho-daemon bir Gasho sunucusuna kaydedildi. Kaldığınız yerden devam etmek için bu cihazı da kaydedin.
+app-direct-not-registered = Bu makinedeki gasho-daemon kaydedilemedi: { $error }
+
+## Errors of the app of Android that holds this app (src/android_host.rs)
+
+# The host: what the app of Android gives this app, to keep the settings and to show the notifications.
+app-shell-no-host = Android uygulaması bir host sağlamadı

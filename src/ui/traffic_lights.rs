@@ -92,20 +92,20 @@ pub(super) fn place_for_test(place: Option<Place>) {
 }
 
 /// Whether macOS draws the three buttons over the app: there, where the system's titlebar is hidden.
-#[cfg(not(target_family = "wasm"))]
+#[cfg(not(any(target_family = "wasm", target_os = "android")))]
 fn over_the_app() -> bool {
     cfg!(target_os = "macos") && shown()
 }
 
 /// The window's titlebar: the system's hidden on Windows, where the app draws its own, and on macOS, which is told where
 /// its buttons are.
-#[cfg(not(target_family = "wasm"))]
+#[cfg(not(any(target_family = "wasm", target_os = "android")))]
 pub fn titlebar(title: SharedString) -> TitlebarOptions {
     titlebar_for(title, window_controls::hides_system_titlebar(), over_the_app())
 }
 
 /// [`titlebar`] on Windows (`windows`), on macOS (`lights`) or elsewhere.
-#[cfg_attr(target_family = "wasm", allow(dead_code))]
+#[cfg_attr(any(target_family = "wasm", target_os = "android"), allow(dead_code))]
 fn titlebar_for(title: SharedString, windows: bool, lights: bool) -> TitlebarOptions {
     TitlebarOptions {
         title: Some(title),
@@ -116,7 +116,7 @@ fn titlebar_for(title: SharedString, windows: bool, lights: bool) -> TitlebarOpt
 
 /// Whether the app moves the window itself, and AppKit by nothing: it would move it by all of the titlebar's height at
 /// the window's top, by a tab pressed there too, which is put in order by dragging it.
-#[cfg(not(target_family = "wasm"))]
+#[cfg(not(any(target_family = "wasm", target_os = "android")))]
 pub fn owns_titlebar_drag() -> bool {
     over_the_app()
 }

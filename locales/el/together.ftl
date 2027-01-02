@@ -7,12 +7,7 @@
 
 ## What is updated, as the sentence at the top names it
 
-together-hub-name = Διακομιστής Gasho
 # In a list of what can be updated: 「Gasho サーバー・working server 2 台・Senju 1 台・GPUI」.
-together-names-daemons = { $count ->
-    [one] { $count } διακομιστής εργασίας
-   *[other] { $count } διακομιστές εργασίας
-}
 together-names-senju = { $count } Senju
 # Between the names of that list.
 together-names-separator = ,{ " " }
@@ -24,47 +19,21 @@ together-summary-can-close = Έτοιμα για ενημέρωση: { $names }
 
 ## The dialog that asks before the updates start
 
-together-ask-all-to = { $count ->
-    [one] Ενημέρωση { $count } στοιχείου στην έκδοση { $version };
-   *[other] Ενημέρωση { $count } στοιχείων στην έκδοση { $version };
-}
-# Where they do not all go to one version.
-together-ask-all = { $count ->
-    [one] Ενημέρωση { $count } στοιχείου;
-   *[other] Ενημέρωση { $count } στοιχείων;
-}
-together-ask-together = Η ενημέρωση γίνεται ταυτόχρονα. Μέχρι να ολοκληρωθεί (1–2 λεπτά), δεν μπορείτε να χρησιμοποιήσετε το Gasho. Οι συνεδρίες συνεχίζουν να εκτελούνται.
-together-ask-back = Ό,τι δεν ξεκινήσει σωστά επανέρχεται αυτόματα στην προηγούμενη έκδοση.
-# Only when this app is one of them.
-together-ask-app-last = Στο τέλος γίνεται επανεκκίνηση αυτής της εφαρμογής. Αν υπάρχει κείμενο που δεν έχετε στείλει, θα ερωτηθείτε πρώτα.
 # The last line of the dialog of one card's update.
 together-ask-lock = Μέχρι να ολοκληρωθεί, δεν μπορείτε να χρησιμοποιήσετε το Gasho.
-together-ask-senju = Ενημέρωση του gasho-senju στη συσκευή «{ $name }» στην έκδοση { $version };
-together-ask-senju-does = Εγκαθιστά την έκδοση { $version }, μεταβαίνει σε αυτήν και επανεκκινεί το gasho-senju. Αν κάτι δεν πάει καλά, δεν αλλάζει τίποτα.
-together-ask-senju-meanwhile = Κατά την επανεκκίνηση (λίγα δευτερόλεπτα) οι συνεδρίες δεν μπορούν να ελέγξουν αυτό το Senju.
 # Under a working server in the list, where something waits on it.
 together-ask-inputs = { $count ->
-    [one] { $count } προτροπή περιμένει αποστολή. Η εναλλαγή γίνεται αφού σταλεί. Αν περιμένει ακόμη μετά από 5 λεπτά, ακυρώνεται η ενημέρωση αυτού του διακομιστή εργασίας.
-   *[other] { $count } προτροπές περιμένουν αποστολή. Η εναλλαγή γίνεται αφού σταλούν. Αν κάποιες περιμένουν ακόμη μετά από 5 λεπτά, ακυρώνεται η ενημέρωση αυτού του διακομιστή εργασίας.
+    [one] { $count } προτροπή περιμένει αποστολή. Η εναλλαγή γίνεται αφού σταλεί. Αν περιμένει ακόμη μετά από 5 λεπτά, ακυρώνεται η ενημέρωση αυτού του μηχανήματος.
+   *[other] { $count } προτροπές περιμένουν αποστολή. Η εναλλαγή γίνεται αφού σταλούν. Αν κάποιες περιμένουν ακόμη μετά από 5 λεπτά, ακυρώνεται η ενημέρωση αυτού του μηχανήματος.
 }
 together-ask-requests = { $count ->
     [one] { $count } αίτημα άδειας βρίσκεται σε αναμονή. Μετά την επανεκκίνηση δεν θα μπορείτε να απαντήσετε από το Gasho, οπότε απαντήστε στο τερματικό ή στην επίσημη εφαρμογή.
    *[other] { $count } αιτήματα άδειας βρίσκονται σε αναμονή. Μετά την επανεκκίνηση δεν θα μπορείτε να απαντήσετε από το Gasho, οπότε απαντήστε στο τερματικό ή στην επίσημη εφαρμογή.
 }
-# The tooltip of the versions in the list, which open the changes.
-together-ask-changes = Προβολή των αλλαγών στο GitHub
 together-ask-run = Ενημέρωση
 
 ## The panel over the whole window while the updates run
 
-together-lock-title = { $count ->
-    [one] Ενημέρωση { $count } στοιχείου
-   *[other] Ενημέρωση { $count } στοιχείων
-}
-# Of one card's update. { $name }: what is updated, which ends in Latin letters…
-together-lock-title-one = Ενημέρωση: { $name }
-# …or does not.
-together-lock-title-one-close = Ενημέρωση: { $name }
 together-lock-sub = Μέχρι να ολοκληρωθεί, δεν μπορείτε να χρησιμοποιήσετε το Gasho. Οι συνεδρίες συνεχίζουν να εκτελούνται.
 together-lock-leaving = Επανεκκίνηση με την έκδοση { $version }…
 together-lock-failed = Ορισμένα δεν ενημερώθηκαν στην έκδοση { $version }

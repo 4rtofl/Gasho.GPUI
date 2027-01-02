@@ -53,7 +53,7 @@ fn handoff(candidates: Value) -> Value {
 }
 
 /// The machine m1, whose gasho-daemon says `limits` of what it has built in, with the session s1 of `session`'s fields.
-fn machine(session: &Value, limits: Value) -> Value {
+pub(super) fn machine(session: &Value, limits: Value) -> Value {
     let mut s1 = json!({
         "sessionId": "s1", "cwd": "/repo", "managed": true, "status": "idle", "model": "Opus 5.5"
     });
@@ -71,7 +71,11 @@ fn machine(session: &Value, limits: Value) -> Value {
 }
 
 /// A window on the session s1 of `session`'s fields, its conversation shown a turn at a time.
-fn window(app: &mut TestAppContext, session: Value, limits: Value) -> (Entity<Root>, &mut VisualTestContext) {
+pub(super) fn window(
+    app: &mut TestAppContext,
+    session: Value,
+    limits: Value,
+) -> (Entity<Root>, &mut VisualTestContext) {
     let machine = machine(&session, limits);
     let said = |uuid: &str, role: &str, text: &str| json!({"uuid": uuid, "role": role, "blocks": [{"type": "text", "text": text}]});
     let entries = json!([
@@ -103,7 +107,7 @@ fn window(app: &mut TestAppContext, session: Value, limits: Value) -> (Entity<Ro
     (root, cx)
 }
 
-fn settle(root: &Entity<Root>, cx: &mut VisualTestContext) {
+pub(super) fn settle(root: &Entity<Root>, cx: &mut VisualTestContext) {
     for _ in 0..3 {
         cx.executor().advance_clock(Duration::from_millis(500));
         root.update(cx, |root, cx| {
@@ -114,7 +118,7 @@ fn settle(root: &Entity<Root>, cx: &mut VisualTestContext) {
     }
 }
 
-fn drawn(cx: &mut VisualTestContext, selector: &'static str) -> bool {
+pub(super) fn drawn(cx: &mut VisualTestContext, selector: &'static str) -> bool {
     cx.debug_bounds(selector).is_some()
 }
 
@@ -137,18 +141,18 @@ fn gasho_shows_nothing_of_a_limit() {
 }
 
 #[cfg(feature = "canary")]
-mod canary {
+pub(super) mod canary {
     use super::*;
 
     const ASTRA: &str = "handoff-to-codex//gpt-6.3-astra";
     const SOL: &str = "handoff-to-codex//gpt-6.2-sol";
 
-    fn at(cx: &mut VisualTestContext, selector: &'static str) -> Bounds<Pixels> {
+    pub(in crate::ui::composer) fn at(cx: &mut VisualTestContext, selector: &'static str) -> Bounds<Pixels> {
         cx.debug_bounds(selector)
             .unwrap_or_else(|| panic!("{selector} is drawn"))
     }
 
-    fn press(root: &Entity<Root>, cx: &mut VisualTestContext, selector: &'static str) {
+    pub(in crate::ui::composer) fn press(root: &Entity<Root>, cx: &mut VisualTestContext, selector: &'static str) {
         let place = at(cx, selector).center();
         cx.simulate_click(place, Modifiers::none());
         settle(root, cx);
@@ -169,7 +173,12 @@ mod canary {
         (root, cx, next)
     }
 
-    fn answer(root: &Entity<Root>, cx: &mut VisualTestContext, sent: &Value, result: Value) {
+    pub(in crate::ui::composer) fn answer(
+        root: &Entity<Root>,
+        cx: &mut VisualTestContext,
+        sent: &Value,
+        result: Value,
+    ) {
         let event = json!({
             "type": "command.result", "requestId": sent["requestId"], "machine": "m1", "result": result
         });
@@ -397,13 +406,13 @@ mod canary {
     }
 
     /// What is told at the top of the screen.
-    fn told(root: &Entity<Root>, cx: &mut VisualTestContext) -> Option<String> {
+    pub(in crate::ui::composer) fn told(root: &Entity<Root>, cx: &mut VisualTestContext) -> Option<String> {
         let told = root.read_with(cx, |root, _| root.notice.as_ref().map(ToString::to_string));
         assert_eq!(drawn(cx, "notice-text"), told.is_some());
         told
     }
 
-    fn open(root: &Entity<Root>, cx: &mut VisualTestContext, session_id: &str) {
+    pub(in crate::ui::composer) fn open(root: &Entity<Root>, cx: &mut VisualTestContext, session_id: &str) {
         root.update(cx, |root, cx| root.open_session("m1", session_id, cx));
         settle(root, cx);
     }

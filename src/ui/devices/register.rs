@@ -19,10 +19,10 @@ use super::super::{
     icons::icon,
     reading,
     theme::{
-        FOREGROUND, HIGHLIGHT, MONO, MUTED_FG, MUTED_ON_GRAY, RADIUS_LG, RADIUS_XL, RED_400, SURFACE_HOVER, TwText,
-        alpha, border, command_line, rgb,
+        FOREGROUND, HIGHLIGHT, MONO, MUTED_FG, MUTED_ON_GRAY, RADIUS_LG, RADIUS_XL, RED_400, SURFACE_HOVER,
+        SURFACE_RAISED, TwText, alpha, border, command_line, rgb, selected_bg, selected_fg,
     },
-    tooltip,
+    tooltip, trial,
 };
 use super::DeviceRequest;
 
@@ -34,6 +34,15 @@ pub(in crate::ui) const COPIED_MS: f64 = 2000.;
 pub(in crate::ui) enum RegisterTab {
     Browser,
     Machine,
+    /// Neither: 「端末を追加」 of the settings in Gasho Canary (4rtofl/Gasho.Epic#2165), which has no tabs.
+    #[cfg(feature = "canary")]
+    Device,
+}
+
+impl RegisterTab {
+    fn has_tabs(self) -> bool {
+        matches!(self, Self::Browser | Self::Machine)
+    }
 }
 
 /// The registration open over the screen.
@@ -69,7 +78,9 @@ impl RegisterDialog {
             if code.expires_at <= now {
                 stops.push(Control::Issue);
             }
-            stops.push(Control::RegisterTab);
+            if self.tab.has_tabs() {
+                stops.push(Control::RegisterTab);
+            }
             if self.tab == RegisterTab::Machine {
                 stops.push(Control::Command);
             }
@@ -187,8 +198,9 @@ pub(in crate::ui) fn render(
             .flex()
             .flex_col()
             .gap_4()
-            .child(code_line(code, d.copied_at, now, focus, cx))
-            .child(
+            .children((!d.tab.has_tabs()).then(|| trial::register_device_note(server)))
+            .child(code_line(code, d.copied_at, now, !d.tab.has_tabs(), focus, cx))
+            .children(d.tab.has_tabs().then(|| {
                 div()
                     .flex()
                     .flex_col()
@@ -217,8 +229,10 @@ pub(in crate::ui) fn render(
                                 // click GPUI sends as they are let go is not sent then.
                                 move |_, _, cx| cx.write_to_clipboard(ClipboardItem::new_string(command.clone())),
                             )),
-                    }),
-            )
+                        #[cfg(feature = "canary")]
+                        RegisterTab::Device => div(),
+                    })
+            }))
             .into_any_element()
     } else {
         div()
@@ -241,7 +255,11 @@ pub(in crate::ui) fn render(
                     div()
                         .tw_text_base()
                         .font_weight(FontWeight::SEMIBOLD)
-                        .child(i18n::text("devices-register-title")),
+                        .child(i18n::text(if d.tab.has_tabs() {
+                            "devices-register-title"
+                        } else {
+                            "machines-device-add-title"
+                        })),
                 )
                 .child(pressable_button(
                     icon_button("register-close").child(icon("x", 18., MUTED_FG())),
@@ -269,11 +287,13 @@ fn icon_button(id: &'static str) -> super::super::anim::Hovered<gpui::Stateful<D
 }
 
 /// The code and the time it has left (gasho-web's `CodeLine`): the code copies with a click, as its button does, which
-/// shows a check a while after; once it has expired, 「新しいコードを発行」.
+/// shows a check a while after; once it has expired, 「新しいコードを発行」. `boxed`, the code and its button are in a box
+/// over the time.
 fn code_line(
     code: &PairingCode,
     copied_at: Option<f64>,
     now: f64,
+    boxed: bool,
     focus: &DialogFocus,
     cx: &Context<Root>,
 ) -> impl IntoElement {
@@ -297,6 +317,17 @@ fn code_line(
                 .flex()
                 .items_center()
                 .gap_1()
+                .when(boxed, |b| {
+                    b.w_full()
+                        .justify_between()
+                        .py(px(12.))
+                        .pr(px(12.))
+                        .pl(px(18.))
+                        .rounded(px(RADIUS_XL))
+                        .border_1()
+                        .border_color(border())
+                        .bg(SURFACE_RAISED())
+                })
                 .child(pressable_button(
                     div()
                         .id("register-code")
@@ -370,8 +401,8 @@ fn tabs(at: RegisterTab, focus: &DialogFocus, cx: &Context<Root>) -> Div {
             .justify_center()
             .rounded(px(9.))
             .text_size(px(13.))
-            .text_color(if on { FOREGROUND() } else { MUTED_ON_GRAY() })
-            .when(on, |b| b.bg(SURFACE_HOVER()))
+            .text_color(if on { selected_fg(FOREGROUND()) } else { MUTED_ON_GRAY() })
+            .when(on, |b| b.bg(selected_bg(SURFACE_HOVER())))
             .cursor_pointer()
             .child(i18n::text(label))
             .on_click(cx.listener(move |this, _, _, cx| this.pick_register_tab(tab, cx)))

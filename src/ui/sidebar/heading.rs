@@ -380,6 +380,7 @@ impl Root {
         cx: &mut Context<Self>,
     ) {
         let request_id = self.request_id();
+        let gassho = crate::ui::trial::gassho_mode(self);
         let Screen::Connected(live) = &mut self.screen else {
             return;
         };
@@ -404,7 +405,7 @@ impl Root {
             orchestration: None,
         };
         let key = target.key.clone();
-        match live.send(&launch.message(&request_id, false, &live.machines)) {
+        match live.send(&launch.message(&request_id, false, &live.machines, gassho)) {
             Ok(()) => {
                 live.heading_launch = Some(Launching {
                     request_id,

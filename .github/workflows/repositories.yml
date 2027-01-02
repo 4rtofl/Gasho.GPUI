@@ -1,0 +1,167 @@
+# SPDX-FileCopyrightText: 2027 4rtofl
+#
+# SPDX-License-Identifier: MPL-2.0
+
+# Puts Gasho Canary's newest packages into the repositories of apt, dnf and pacman, and into Homebrew's tap
+# (scripts/repository.ts, 4rtofl/Gasho.Epic#2168). A release comes every 15 minutes at most; people who update by a package
+# manager get one a day: a Worker of Cloudflare starts this by workflow_dispatch (4rtofl/Gasho.Epic's infra/release-trigger),
+# as GitHub's own schedule does not fire in 4rtofl's repositories. By hand, from main alone:
+#
+#   gh workflow run repositories.yml -R 4rtofl/Gasho.GPUI
+#
+# It never runs for a pull request or a fork, and only from main: the job `sign` has the key that people's machines trust.
+# That job has no right to write anywhere, and starts no program of the packages; what it made goes to `publish`, which
+# has no key. The secrets are of the environment `packages`, which is to allow main alone:
+#
+#   GASHO_PACKAGES_KEY          the secret key, in ASCII (gpg --armor --export-secret-keys)
+#   GASHO_PACKAGES_PASSPHRASE   its passphrase
+#   GASHO_TAP_KEY               the SSH key that may write to 4rtofl/homebrew-tap (a deploy key)
+#
+# Until they are there, their jobs say so and do nothing. Nothing is seen of a run until the last step of `publish`, one
+# commit on the branch packages: a run that failed is done again by the next. The tap is compared with what is published
+# in every run, so that one that failed is made up for too.
+name: Repositories
+
+on:
+  workflow_dispatch:
+
+permissions: {}
+
+concurrency:
+  group: repositories
+  cancel-in-progress: false
+
+jobs:
+  plan:
+    if: github.repository == '4rtofl/Gasho.GPUI' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: read
+    outputs:
+      version: ${{ steps.plan.outputs.version }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+      - id: plan
+        run: node scripts/repository.ts plan
+        env:
+          GH_TOKEN: ${{ github.token }}
+
+  sign:
+    needs: plan
+    if: needs.plan.outputs.version != ''
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    environment: packages
+    permissions:
+      contents: read
+      attestations: read
+    outputs:
+      signed: ${{ steps.sign.outputs.signed }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+      - run: sudo apt-get update -qq && sudo apt-get install -y -qq --no-install-recommends createrepo-c rpm zstd
+      # Only what the release's own workflow built is signed.
+      - name: the packages of the release
+        run: |
+          gh release download "gpui-v$VERSION" -D dist/packages -p 'gasho-canary*'
+          for f in dist/packages/*; do
+            gh attestation verify "$f" -R "$GITHUB_REPOSITORY" --signer-workflow "$GITHUB_REPOSITORY/.github/workflows/release-build.yml"
+          done
+        env:
+          GH_TOKEN: ${{ github.token }}
+          VERSION: ${{ needs.plan.outputs.version }}
+      - name: sign
+        id: sign
+        run: |
+          if [ -z "$GASHO_PACKAGES_KEY" ] || [ -z "$GASHO_PACKAGES_PASSPHRASE" ]; then
+            echo "::warning::GASHO_PACKAGES_KEY and GASHO_PACKAGES_PASSPHRASE are not set: nothing is published"
+            exit 0
+          fi
+          node scripts/repository.ts sign dist/packages dist/repository
+          echo "signed=true" >>"$GITHUB_OUTPUT"
+        env:
+          GASHO_PACKAGES_KEY: ${{ secrets.GASHO_PACKAGES_KEY }}
+          GASHO_PACKAGES_PASSPHRASE: ${{ secrets.GASHO_PACKAGES_PASSPHRASE }}
+          VERSION: ${{ needs.plan.outputs.version }}
+      - if: steps.sign.outputs.signed == 'true'
+        uses: actions/upload-artifact@v4
+        with:
+          name: repository
+          path: dist/repository/
+          if-no-files-found: error
+          retention-days: 1
+          compression-level: 0
+
+  publish:
+    needs: sign
+    if: needs.sign.outputs.signed == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+      - uses: actions/download-artifact@v4
+        with:
+          name: repository
+          path: dist/repository
+      - run: node scripts/repository.ts publish dist/repository
+        env:
+          GH_TOKEN: ${{ github.token }}
+
+  tap:
+    needs: [plan, publish]
+    if: ${{ !cancelled() && needs.plan.result == 'success' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    environment: packages
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+      - run: node scripts/repository.ts cask dist/gasho-canary.rb
+      - name: tap
+        run: |
+          if [ ! -f dist/gasho-canary.rb ]; then exit 0; fi
+          if [ -z "$GASHO_TAP_KEY" ]; then
+            echo "::warning::GASHO_TAP_KEY is not set: the tap stays as it is"
+            exit 0
+          fi
+          key=$(mktemp)
+          trap 'rm -f "$key"' EXIT
+          printf '%s\n' "$GASHO_TAP_KEY" >"$key"
+          unset GASHO_TAP_KEY
+          # GitHub's own host key, as https://api.github.com/meta says it.
+          mkdir -p ~/.ssh
+          gh api meta --jq '.ssh_keys[] | "github.com " + .' >>~/.ssh/known_hosts
+          export GIT_SSH_COMMAND="ssh -i $key -o IdentitiesOnly=yes -o StrictHostKeyChecking=yes"
+          git clone --quiet --depth=1 git@github.com:4rtofl/homebrew-tap.git dist/tap
+          mkdir -p dist/tap/Casks
+          cp dist/gasho-canary.rb dist/tap/Casks/gasho-canary.rb
+          cd dist/tap
+          git add Casks/gasho-canary.rb
+          if git diff --cached --quiet; then
+            echo "::notice::the tap is up to date"
+            exit 0
+          fi
+          version=$(sed -n 's/^  version "\(.*\)"$/\1/p' Casks/gasho-canary.rb)
+          git -c user.name='github-actions[bot]' -c user.email='41898282+github-actions[bot]@users.noreply.github.com' commit --quiet -m "gasho-canary $version"
+          git push --quiet origin HEAD
+        env:
+          GASHO_TAP_KEY: ${{ secrets.GASHO_TAP_KEY }}
+          GH_TOKEN: ${{ github.token }}

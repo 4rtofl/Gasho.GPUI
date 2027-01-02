@@ -54,6 +54,15 @@ orchestration-handoff-failed = הפעולה נכשלה. יש לנסות שוב.
 orchestration-handoff-notice = העברת "{ $session }": { $says }
 # Under the header of a session whose work went on with another model.
 orchestration-rerouted = בוצע מעבר מ-{ $from } ל-{ $to }
+orchestration-trust = מתן אמון בתיקייה
+orchestration-trust-asks = לתת אמון בתיקייה הזאת ולהתחיל את "{ $name }"?
+orchestration-trust-about = אחרי מתן האמון, Claude Code יוכל לקרוא את הקבצים בתיקייה הזאת, לכתוב בהם ולהריץ פקודות. ההגדרות וה-hooks שבתיקייה עשויים לפעול בלי לבקש אישור. Claude Code זוכר את הבחירה, והשאלה לא תופיע שוב.
+orchestration-trust-changed = האזהרות מ-Claude Code השתנו, ולכן עדיין לא ניתן אמון בתיקייה. יש לבדוק את האזהרות החדשות ולענות שוב.
+orchestration-trust-refusing = בבחירה "ללא מתן אמון": המשימה לא תתחיל, והמתזמר יקבל על כך הודעה
+orchestration-trust-refuse = ללא מתן אמון
+orchestration-trust-go = מתן אמון והתחלה
+orchestration-trust-going = מתחיל…
+orchestration-trust-notice = מתן אמון בתיקייה של "{ $name }": { $says }
 
 ## Why a model cannot be used (src/trial/orchestration/settings.rs)
 

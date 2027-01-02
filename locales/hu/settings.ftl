@@ -83,6 +83,8 @@ settings-notify-idle = Utasításra kész
 settings-notify-idle-note = Ha a válasz után egy ideig nem érkezik új utasítás
 settings-notify-error = Hiba
 settings-notify-error-note = Ha egy munkamenet hiba miatt leáll
+settings-notify-workers = Alárendelt munkamenetek
+settings-notify-workers-note = Ha ki van kapcsolva, a más munkamenet által indított munkamenetektől nem kap „Kész” és „Utasításra kész” értesítést. Az „Önre vár” és a „Hiba” értesítés ekkor is megérkezik.
 
 ## The agents' defaults
 
@@ -191,6 +193,36 @@ settings-versions-copied = Másolva
 settings-versions-update = Frissítés erre: { $version }
 settings-versions-newer = Megjelent: { $version }
 settings-versions-open-updates = A frissítések megnyitása az Eszközök képernyőn
+
+## モニタ
+
+settings-monitor = Figyelő
+settings-monitor-words = hardver figyelő monitor CPU GPU memória lemez hálózat terhelés használat
+settings-monitor-every = 2 másodpercenként frissül
+settings-monitor-outdated = A megtekintéséhez frissítse a gasho-daemont és a Gasho-szervert.
+settings-monitor-outdated-direct = A megtekintéséhez frissítse a gasho-daemont.
+settings-monitor-behind = A frissítés szünetel, amíg az ablak egy másik mögött van.
+settings-monitor-stopped = A frissítés leállt.
+settings-monitor-cores = { $count } mag
+settings-monitor-load = Terhelés { $load }
+settings-monitor-disk = Lemez
+settings-monitor-network = Hálózat
+settings-monitor-read = Olvasás { $speed }
+settings-monitor-written = Írás { $speed }
+settings-monitor-received = Fogadott { $speed }
+settings-monitor-sent = Küldött { $speed }
+settings-monitor-speed = { $amount }/s
+settings-monitor-highest = Csúcs { $speed }
+settings-monitor-graph = Az elmúlt 5 perc: { $values }
+settings-monitor-range = { $low } és { $high } között
+settings-monitor-gpus-unreadable = A GPU értékei nem olvashatók
+settings-monitor-no-gpu = Nincs GPU
+settings-monitor-gpu-driver = A kihasználtság nem olvasható, mert az nvidia-smi nem érhető el
+settings-monitor-gpu-permission = A kihasználtság jogosultság nélkül nem olvasható
+settings-monitor-gpu-unsupported = Ennek a GPU-nak a kihasználtsága nem olvasható
+settings-monitor-unreadable = Nem olvasható
+settings-monitor-disk-space-unreadable = A felhasznált hely nem olvasható
+settings-monitor-disk-speed-unreadable = Az olvasási és írási sebesség nem olvasható
 
 ## Errors
 
