@@ -88,3 +88,10 @@ machines-update-relay-title = Update the relay server to { $version }?
 machines-revert-relay-title = Revert the relay server to { $version }?
 # In the dialog of going back to an earlier version of a machine’s Daemon.
 machines-restart-note = Sessions keep running. During the restart (about 10 seconds), Gasho hears nothing from this machine.
+
+# Shown in the card of “Gasho App” while Gassho mode (agents use no emoji but 🙏) is on; “Turn off” is the button beside it
+machines-gassho-on = Gassho mode on
+machines-gassho-turn-off = Turn off
+machines-gassho-switched-on = Gassho mode is on. 🙏 is the only emoji in replies.
+machines-gassho-switched-off = Gassho mode is off.
+machines-gassho-not-saved = Couldn’t save the Gassho mode setting. { $error }

@@ -105,6 +105,7 @@ pub(crate) async fn keep(path: &Path, server: String, device: config::Device) ->
         ctrl_enter_send: saved.as_ref().is_some_and(|c| c.ctrl_enter_send),
         sent_cards: saved.as_ref().map(|c| c.sent_cards.clone()).unwrap_or_default(),
         island_header: saved.as_ref().is_some_and(|c| c.island_header),
+        gassho_mode: saved.as_ref().is_some_and(|c| c.gassho_mode),
         language: saved.as_ref().and_then(|c| c.language.clone()),
         plugin_kept: saved.as_ref().map(|c| c.plugin_kept.clone()).unwrap_or_default(),
         #[cfg(feature = "canary")]

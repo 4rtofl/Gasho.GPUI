@@ -73,3 +73,9 @@ machines-agy-needs-relay = इसे इस्तेमाल करने क�
 machines-update-relay-title = रिले सर्वर को { $version } पर अपडेट करें?
 machines-revert-relay-title = रिले सर्वर के वर्शन { $version } पर वापस जाएँ?
 machines-restart-note = सेशन चलते रहते हैं। रीस्टार्ट के दौरान (करीब 10 सेकंड) Gasho को इस मशीन से कोई जानकारी नहीं मिलती।
+
+machines-gassho-on = Gassho मोड चालू
+machines-gassho-turn-off = बंद करें
+machines-gassho-switched-on = Gassho मोड चालू हो गया। जवाबों में इमोजी के तौर पर सिर्फ़ 🙏 रहेगा।
+machines-gassho-switched-off = Gassho मोड बंद हो गया।
+machines-gassho-not-saved = Gassho मोड की सेटिंग सेव नहीं हो सकी। { $error }

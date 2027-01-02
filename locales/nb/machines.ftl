@@ -73,3 +73,9 @@ machines-agy-needs-relay = Oppdater reléserveren til { $version } eller nyere f
 machines-update-relay-title = Vil du oppdatere reléserveren til { $version }?
 machines-revert-relay-title = Vil du gå tilbake til versjon { $version } av reléserveren?
 machines-restart-note = Øktene fortsetter å kjøre. Under omstarten (omtrent 10 sekunder) hører ikke Gasho noe fra denne maskinen.
+
+machines-gassho-on = Gassho-modus på
+machines-gassho-turn-off = Slå av
+machines-gassho-switched-on = Gassho-modus er på. 🙏 er den eneste emojien i svarene.
+machines-gassho-switched-off = Gassho-modus er av.
+machines-gassho-not-saved = Kunne ikke lagre innstillingen for Gassho-modus. { $error }

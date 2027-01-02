@@ -62,3 +62,9 @@ machines-agy-needs-relay = sina sin e ilo lawa tawa { $version } la sina ken kep
 machines-update-relay-title = sina wile ala wile sin e ilo lawa tawa { $version }?
 machines-revert-relay-title = sina wile ala wile kepeken sin e ilo lawa { $version }?
 machines-restart-note = tenpo pali li pini ala. ilo li open sin la (10 s) sona pi ilo pali ni li kama ala.
+
+machines-gassho-on = nasin luka li open
+machines-gassho-turn-off = o lape
+machines-gassho-switched-on = nasin luka li open. sitelen pilin 🙏 taso li lon toki pi jan ilo.
+machines-gassho-switched-off = nasin luka li lape.
+machines-gassho-not-saved = mi ken ala awen e nasin luka. { $error }

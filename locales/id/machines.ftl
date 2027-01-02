@@ -62,3 +62,9 @@ machines-agy-needs-relay = Perbarui server relai ke { $version } atau yang lebih
 machines-update-relay-title = Perbarui server relai ke { $version }?
 machines-revert-relay-title = Kembalikan server relai ke { $version }?
 machines-restart-note = Sesi tetap berjalan. Selama dimulai ulang (sekitar 10 detik), Gasho tidak menerima kabar apa pun dari mesin ini.
+
+machines-gassho-on = Mode Gassho aktif
+machines-gassho-turn-off = Nonaktifkan
+machines-gassho-switched-on = Mode Gassho aktif. 🙏 menjadi satu-satunya emoji dalam balasan.
+machines-gassho-switched-off = Mode Gassho nonaktif.
+machines-gassho-not-saved = Gagal menyimpan pengaturan mode Gassho. { $error }

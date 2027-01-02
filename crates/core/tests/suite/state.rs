@@ -878,6 +878,7 @@ fn session_input_and_permission_answer_are_written_as_gasho_hub_reads_them() {
             goal: None,
             orchestration: None,
             simplify: None,
+            gassho_mode: None,
             agent_model: None,
             agent_effort: None,
             files: None,
@@ -1667,6 +1668,7 @@ fn a_launch_carries_its_profile_only_when_it_has_one() {
         tables: false,
         g2rusl: false,
         orchestration: false,
+        gassho_mode: None,
     };
     assert_eq!(
         sent(&launch(Some(SessionProfile::Chat))),
@@ -1854,6 +1856,7 @@ fn session_commands_are_written_as_the_protocol_has_them() {
         tables: false,
         g2rusl: false,
         orchestration: false,
+        gassho_mode: None,
     };
     assert_eq!(
         sent(&launch(None, None)),
@@ -2473,6 +2476,7 @@ fn the_commands_of_the_session_screen_are_written_as_gasho_hub_reads_them() {
             goal: Some(true),
             orchestration: Some(false),
             simplify: Some(true),
+            gassho_mode: Some(true),
             agent_model: None,
             agent_effort: None,
             files: Some(vec![gasho_gpui_core::state::InputFile {
@@ -2482,7 +2486,7 @@ fn the_commands_of_the_session_screen_are_written_as_gasho_hub_reads_them() {
             via: Some("just-chat".into()),
         }),
         json!({"type":"session.input","requestId":"r1","machine":"m1","sessionId":"s1","text":"hi","model":"opus",
-            "effort":"xhigh","ultracode":true,"fast":false,"plan":true,"goal":true,"orchestration":false,"simplify":true,"files":[{"name":"a.txt","data":"aGk="}],"via":"just-chat"})
+            "effort":"xhigh","ultracode":true,"fast":false,"plan":true,"goal":true,"orchestration":false,"simplify":true,"gasshoMode":true,"files":[{"name":"a.txt","data":"aGk="}],"via":"just-chat"})
     );
     assert_eq!(
         sent(&ClientToHub::SessionFork {
@@ -3680,6 +3684,7 @@ fn launch_fork_and_resume_carry_the_account_only_when_one_is_picked() {
             tables: false,
             g2rusl: false,
             orchestration: false,
+            gassho_mode: None,
         }),
         json!({"type":"session.launch","requestId":"r1","machine":"m1","cwd":"/a","account":"a1"})
     );

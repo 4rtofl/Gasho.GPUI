@@ -85,6 +85,7 @@ fn a_gasho_hub_of_another_protocol_is_used_and_told_above_the_screen() {
                         ctrl_enter_send: false,
                         sent_cards: Vec::new(),
                         island_header: false,
+                        gassho_mode: false,
                         language: None,
                         plugin_kept: Default::default(),
                         #[cfg(feature = "canary")]
@@ -485,6 +486,8 @@ pub(super) fn root_for_test(open_machine: &str, open_session: &str, cx: &mut Con
         ctrl_enter_send: false,
         #[cfg(feature = "canary")]
         island: session_header::Island::new(false, cx),
+        #[cfg(feature = "canary")]
+        gassho: gassho::Gassho::default(),
         #[cfg(feature = "canary")]
         picked_theme: None,
         // On an OS in Japanese.

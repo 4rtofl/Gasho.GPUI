@@ -77,3 +77,10 @@ machines-update-relay-title = 中継サーバーを { $version } に更新しま
 machines-revert-relay-title = 中継サーバーを { $version } に戻しますか？
 # In the dialog of going back to an earlier version of a machine’s Daemon.
 machines-restart-note = セッションは止まりません。動かし直すあいだ（10秒ほど）は、このマシンの様子が届きません。
+
+# 合掌モード（返答の絵文字を 🙏 だけにする）が有効なあいだ、「Gasho App」のカードに出す。「オフにする」はその横のボタン
+machines-gassho-on = 合掌モード ON
+machines-gassho-turn-off = オフにする
+machines-gassho-switched-on = 合掌モードをオンにしました。返答の絵文字は 🙏 だけになります。
+machines-gassho-switched-off = 合掌モードをオフにしました。
+machines-gassho-not-saved = 合掌モードの設定を保存できませんでした。{ $error }

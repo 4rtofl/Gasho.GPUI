@@ -195,6 +195,7 @@ fn a_session_is_started_written_to_and_answered_on_the_direct_way() {
         tables: false,
         g2rusl: false,
         orchestration: false,
+        gassho_mode: None,
     };
     let input = ClientToHub::SessionInput {
         request_id: "r2".into(),
@@ -209,6 +210,7 @@ fn a_session_is_started_written_to_and_answered_on_the_direct_way() {
         goal: None,
         orchestration: None,
         simplify: None,
+        gassho_mode: None,
         agent_model: None,
         agent_effort: None,
         files: None,

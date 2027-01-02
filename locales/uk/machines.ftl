@@ -79,3 +79,9 @@ machines-agy-needs-relay = Щоб користуватися ним, онові�
 machines-update-relay-title = Оновити сервер-ретранслятор до { $version }?
 machines-revert-relay-title = Повернути сервер-ретранслятор до { $version }?
 machines-restart-note = Сеанси працюватимуть далі. Під час перезапуску (близько 10 секунд) Gasho не отримуватиме даних від цієї машини.
+
+machines-gassho-on = Режим Gassho увімкнено
+machines-gassho-turn-off = Вимкнути
+machines-gassho-switched-on = Режим Gassho увімкнено. Єдиним емодзі у відповідях буде 🙏.
+machines-gassho-switched-off = Режим Gassho вимкнено.
+machines-gassho-not-saved = Не вдалося зберегти налаштування режиму Gassho. { $error }

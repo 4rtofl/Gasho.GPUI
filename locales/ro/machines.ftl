@@ -76,3 +76,9 @@ machines-agy-needs-relay = Pentru a-l folosi, actualizați serverul de retransmi
 machines-update-relay-title = Actualizați serverul de retransmisie la { $version }?
 machines-revert-relay-title = Reveniți la { $version } pentru serverul de retransmisie?
 machines-restart-note = Sesiunile rulează în continuare. În timpul repornirii (circa 10 secunde), Gasho nu primește nimic de la acest computer.
+
+machines-gassho-on = Mod Gassho activat
+machines-gassho-turn-off = Dezactivează
+machines-gassho-switched-on = Modul Gassho este activat. 🙏 va fi singurul emoji din răspunsuri.
+machines-gassho-switched-off = Modul Gassho este dezactivat.
+machines-gassho-not-saved = Nu s-a putut salva setarea modului Gassho. { $error }

@@ -197,7 +197,7 @@ impl Root {
     }
 
     /// Shows `message` for a while, with nothing to press.
-    pub(super) fn plugin_toast(&mut self, message: String, cx: &mut Context<Self>) {
+    pub(in crate::ui) fn plugin_toast(&mut self, message: String, cx: &mut Context<Self>) {
         let deadline = cx.background_executor().now() + TOAST_SHOWN;
         let Some(live) = self.live_mut() else { return };
         (live.plugin_views.notices.toasts).push(message.into(), Some(deadline));
@@ -206,7 +206,7 @@ impl Root {
     }
 
     /// Tells the person what went wrong with what a plugin asked: the plugin does not hear of it.
-    pub(super) fn plugin_notice_of(&mut self, why: String, tone: Tone, cx: &mut Context<Self>) {
+    pub(in crate::ui) fn plugin_notice_of(&mut self, why: String, tone: Tone, cx: &mut Context<Self>) {
         let notice = Notice {
             message: why,
             tone,

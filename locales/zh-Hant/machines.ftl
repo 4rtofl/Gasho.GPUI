@@ -62,3 +62,9 @@ machines-agy-needs-relay = 將中繼伺服器更新到 { $version } 以上的版
 machines-update-relay-title = 要將中繼伺服器更新到 { $version } 嗎？
 machines-revert-relay-title = 要將中繼伺服器還原到 { $version } 嗎？
 machines-restart-note = 工作階段會繼續執行。重新啟動期間（約 10 秒），Gasho 不會收到這台機器的狀態。
+
+machines-gassho-on = 合掌模式已開啟
+machines-gassho-turn-off = 關閉
+machines-gassho-switched-on = 已開啟合掌模式。回覆中的表情符號只會有 🙏。
+machines-gassho-switched-off = 已關閉合掌模式。
+machines-gassho-not-saved = 無法儲存合掌模式的設定。{ $error }

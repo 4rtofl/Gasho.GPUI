@@ -1165,6 +1165,7 @@ impl Root {
     /// conversation shows until it records it; why it could not be sent is said under the card's buttons.
     pub(super) fn regenerate(&mut self, key: &str, text: String, cx: &mut Context<Self>) {
         let request_id = self.request_id();
+        let gassho = super::trial::gassho_mode(self);
         let Screen::Connected(live) = &mut self.screen else {
             return;
         };
@@ -1187,6 +1188,7 @@ impl Root {
         {
             return;
         }
+        let gassho_mode = live.gassho_mode_for(&session.0, &session.1, gassho);
         let (machine, session_id, input, id) = (session.0.clone(), session.1.clone(), text.clone(), request_id.clone());
         let sent = live.send_with(move || ClientToHub::SessionInput {
             request_id: id,
@@ -1201,6 +1203,7 @@ impl Root {
             goal: None,
             orchestration: None,
             simplify: None,
+            gassho_mode,
             agent_model: None,
             agent_effort: None,
             files: None,

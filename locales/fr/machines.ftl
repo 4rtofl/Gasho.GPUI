@@ -73,3 +73,9 @@ machines-agy-needs-relay = Pour l’utiliser, mettez le serveur relais à jour v
 machines-update-relay-title = Mettre à jour le serveur relais vers { $version } ?
 machines-revert-relay-title = Rétablir la version { $version } du serveur relais ?
 machines-restart-note = Les sessions continuent. Pendant le redémarrage (environ 10 secondes), Gasho ne reçoit rien de cette machine.
+
+machines-gassho-on = Mode Gassho activé
+machines-gassho-turn-off = Désactiver
+machines-gassho-switched-on = Le mode Gassho est activé. 🙏 sera le seul emoji des réponses.
+machines-gassho-switched-off = Le mode Gassho est désactivé.
+machines-gassho-not-saved = Impossible d’enregistrer le paramètre du mode Gassho. { $error }

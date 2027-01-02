@@ -81,7 +81,7 @@ fn hold(root: &Entity<Root>, cx: &mut VisualTestContext, millis: u64) {
     cx.simulate_mouse_up(middle, MouseButton::Left, Modifiers::none());
 }
 
-fn key_up(cx: &mut VisualTestContext, key: &str) {
+fn key_up(cx: &mut VisualTestContext, key: &'static str) {
     cx.simulate_event(KeyUpEvent {
         keystroke: Keystroke::parse(key).unwrap(),
     });
@@ -146,7 +146,8 @@ fn c2_a_short_press_switches_nothing_and_leaves_it_open(app: &mut TestAppContext
 #[gpui::test]
 fn c2_escape_the_close_button_and_another_window_close_it_and_switch_nothing(app: &mut TestAppContext) {
     let (root, cx, path) = app_card(app);
-    let ways: [(&str, fn(&mut VisualTestContext)); 3] = [
+    type Leave = fn(&mut VisualTestContext);
+    let ways: [(&str, Leave); 3] = [
         ("escape", |cx| cx.simulate_keystrokes("escape")),
         ("close", |cx| {
             let close = at(cx, "gassho-close").center();

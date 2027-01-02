@@ -73,3 +73,9 @@ machines-agy-needs-relay = Uppdatera reläservern till { $version } eller senare
 machines-update-relay-title = Vill du uppdatera reläservern till { $version }?
 machines-revert-relay-title = Vill du återgå till { $version } på reläservern?
 machines-restart-note = Sessionerna fortsätter att köras. Under omstarten (cirka 10 sekunder) får Gasho ingen information från den här maskinen.
+
+machines-gassho-on = Gassho-läge på
+machines-gassho-turn-off = Stäng av
+machines-gassho-switched-on = Gassho-läget är på. 🙏 är den enda emojin i svaren.
+machines-gassho-switched-off = Gassho-läget är av.
+machines-gassho-not-saved = Kunde inte spara inställningen för Gassho-läget. { $error }

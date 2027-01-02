@@ -62,3 +62,9 @@ machines-agy-needs-relay = Kemas kini pelayan geganti kepada { $version } atau l
 machines-update-relay-title = Kemas kini pelayan geganti kepada { $version }?
 machines-revert-relay-title = Kembalikan pelayan geganti kepada { $version }?
 machines-restart-note = Sesi terus berjalan. Semasa dimulakan semula (kira-kira 10 saat), Gasho tidak menerima apa-apa daripada mesin ini.
+
+machines-gassho-on = Mod Gassho hidup
+machines-gassho-turn-off = Matikan
+machines-gassho-switched-on = Mod Gassho dihidupkan. 🙏 ialah satu-satunya emoji dalam balasan.
+machines-gassho-switched-off = Mod Gassho dimatikan.
+machines-gassho-not-saved = Tidak dapat menyimpan tetapan mod Gassho. { $error }

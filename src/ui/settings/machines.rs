@@ -546,7 +546,7 @@ impl Drawn<'_, '_> {
                 b.gap(px(20.)).pt(px(24.)).pr(px(16.)).pb(px(24.)).pl(px(24.))
             })
             .items_center()
-            .child(logo(if narrow { 60. } else { 80. }))
+            .child(self.hands(if narrow { 60. } else { 80. }))
             .child(about)
             .children(actions)
             .relative()
@@ -557,6 +557,7 @@ impl Drawn<'_, '_> {
             card()
                 .debug_selector(|| "machines-app".into())
                 .child(top)
+                .children(root.gassho.on().then(|| self.gassho_mode()))
                 .children(notes)
                 .children(app.done.map(|done| {
                     div().mx_4().mb_4().h(px(3.)).rounded_full().bg(border()).child(
@@ -569,6 +570,46 @@ impl Drawn<'_, '_> {
                 }))
                 .children(out),
         )
+    }
+
+    /// Gasho's 🙏, which 合掌モード's easter egg (`ui/gassho.rs`) starts from: its place is empty while that is open.
+    fn hands(&self, size: f32) -> impl IntoElement + use<> {
+        let gassho = &self.page.root.gassho;
+        let at = gassho.logo.clone();
+        div()
+            .on_children_prepainted(move |bounds, _, _| {
+                if let Some(bounds) = bounds.first() {
+                    at.set(*bounds);
+                }
+            })
+            .id("machines-app-logo")
+            .debug_selector(|| "machines-app-logo".into())
+            .flex_none()
+            .when(gassho.open(), |b| b.invisible())
+            .on_click(self.cx.listener(|this, _, window, cx| this.tap_gassho(window, cx)))
+            .child(logo(size))
+    }
+
+    /// That 合掌モード is on, and 「オフにする」.
+    fn gassho_mode(&self) -> Div {
+        div()
+            .flex()
+            .flex_wrap()
+            .items_center()
+            .gap_x(px(4.))
+            .px(px(if self.page.narrow { 16. } else { 24. }))
+            .pb(px(16.))
+            .child(said(i18n::text("machines-gassho-on")))
+            .child(said("·"))
+            .child(self.button(
+                "machines-gassho-off",
+                Look::Ghost,
+                32.,
+                None,
+                i18n::text("machines-gassho-turn-off"),
+                true,
+                |this, _, cx| this.set_gassho_mode(false, cx),
+            ))
     }
 
     /// That updates are out, and 「すべて更新」.

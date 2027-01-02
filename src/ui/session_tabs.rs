@@ -2704,7 +2704,7 @@ mod history {
             live(root).machines.list = vec![machine()].into();
             let unsent = live(root);
             let why = unsent
-                .send(&gasho_gpui::launch::Launch::at("m1", "/app-wt").message("r", false, &unsent.machines))
+                .send(&gasho_gpui::launch::Launch::at("m1", "/app-wt").message("r", false, &unsent.machines, false))
                 .expect_err("no gasho-hub in a test")
                 .to_string();
             let why = Some(why.as_str());
@@ -2958,6 +2958,7 @@ mod dragging {
             ctrl_enter_send: false,
             sent_cards: Vec::new(),
             island_header: false,
+            gassho_mode: false,
             language: None,
             plugin_kept: Default::default(),
             #[cfg(feature = "canary")]
@@ -4231,6 +4232,7 @@ mod header_tests {
             ctrl_enter_send: false,
             sent_cards: Vec::new(),
             island_header: false,
+            gassho_mode: false,
             language: None,
             plugin_kept: Default::default(),
             #[cfg(feature = "canary")]

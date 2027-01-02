@@ -79,3 +79,9 @@ machines-agy-needs-relay = Чтобы использовать, обновите
 machines-update-relay-title = Обновить сервер-ретранслятор до { $version }?
 machines-revert-relay-title = Откатить сервер-ретранслятор до { $version }?
 machines-restart-note = Сеансы не остановятся. Во время перезапуска (около 10 секунд) Gasho не получает данных от этой машины.
+
+machines-gassho-on = Режим Gassho включён
+machines-gassho-turn-off = Выключить
+machines-gassho-switched-on = Режим Gassho включён. Единственным эмодзи в ответах будет 🙏.
+machines-gassho-switched-off = Режим Gassho выключен.
+machines-gassho-not-saved = Не удалось сохранить настройку режима Gassho. { $error }

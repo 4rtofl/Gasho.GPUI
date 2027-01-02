@@ -73,3 +73,9 @@ machines-agy-needs-relay = Werk de relayserver bij naar { $version } of later om
 machines-update-relay-title = Relayserver bijwerken naar { $version }?
 machines-revert-relay-title = Relayserver terugzetten naar { $version }?
 machines-restart-note = Sessies blijven draaien. Tijdens het herstarten (ongeveer 10 seconden) krijgt Gasho niets door van deze machine.
+
+machines-gassho-on = Gassho-modus aan
+machines-gassho-turn-off = Uitzetten
+machines-gassho-switched-on = De Gassho-modus staat aan. 🙏 is de enige emoji in antwoorden.
+machines-gassho-switched-off = De Gassho-modus staat uit.
+machines-gassho-not-saved = Kon de instelling voor de Gassho-modus niet opslaan. { $error }

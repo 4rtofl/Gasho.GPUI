@@ -32,6 +32,11 @@ pub fn asks_for_g2rusl(_machine: Option<&MachineInfo>) -> bool {
     false
 }
 
+/// No agent is told of 合掌モード (`gasshoMode`), whatever it takes, and whatever Gasho Canary left in the settings.
+pub fn gassho_mode(_machine: Option<&MachineInfo>, _agent: &str, _on: bool) -> Option<bool> {
+    None
+}
+
 /// A reply's `data-table` block is not a figure ([`crate::reply_visual::read_block`]).
 pub const DATA_TABLES: bool = false;
 

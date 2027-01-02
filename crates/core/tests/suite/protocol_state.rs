@@ -953,6 +953,7 @@ fn each_message_is_sent_with_its_fields_and_without_those_not_given() {
             goal: Some(true),
             orchestration: Some(true),
             simplify: Some(true),
+            gassho_mode: Some(true),
             agent_model: Some("agentModel".into()),
             agent_effort: Some("agentEffort".into()),
             files: Some(vec![InputFile {
@@ -964,7 +965,7 @@ fn each_message_is_sent_with_its_fields_and_without_those_not_given() {
         concat!(
             r#"{"type":"session.input","requestId":"requestId","machine":"machine","sessionId":"sessionId","#,
             r#""text":"text","model":"model","effort":"effort","ultracode":true,"fast":true,"#,
-            r#""plan":true,"goal":true,"orchestration":true,"simplify":true,"#,
+            r#""plan":true,"goal":true,"orchestration":true,"simplify":true,"gasshoMode":true,"#,
             r#""agentModel":"agentModel","agentEffort":"agentEffort","files":[{"name":"name","data":"data"}],"#,
             r#""via":"via"}"#
         ),
@@ -983,6 +984,7 @@ fn each_message_is_sent_with_its_fields_and_without_those_not_given() {
             goal: None,
             orchestration: None,
             simplify: None,
+            gassho_mode: None,
             agent_model: None,
             agent_effort: None,
             files: None,
@@ -1284,11 +1286,12 @@ fn each_message_is_sent_with_its_fields_and_without_those_not_given() {
             tables: true,
             g2rusl: true,
             orchestration: true,
+            gassho_mode: Some(true),
         },
         concat!(
             r#"{"type":"session.launch","requestId":"requestId","machine":"machine","cwd":"cwd","name":"name","#,
             r#""agent":"agent","trust":true,"model":"model","effort":"effort","profile":"chat","#,
-            r#""account":"account","tables":true,"g2rusl":true,"orchestration":true}"#
+            r#""account":"account","tables":true,"g2rusl":true,"orchestration":true,"gasshoMode":true}"#
         ),
     );
     sends(
@@ -1306,6 +1309,7 @@ fn each_message_is_sent_with_its_fields_and_without_those_not_given() {
             tables: false,
             g2rusl: false,
             orchestration: false,
+            gassho_mode: None,
         },
         r#"{"type":"session.launch","requestId":"requestId","machine":"machine","cwd":"cwd"}"#,
     );

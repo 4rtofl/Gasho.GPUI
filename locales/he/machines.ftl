@@ -76,3 +76,9 @@ machines-agy-needs-relay = כדי להשתמש בו, יש לעדכן את שרת
 machines-update-relay-title = לעדכן את שרת הממסר לגרסה { $version }?
 machines-revert-relay-title = להחזיר את שרת הממסר לגרסה { $version }?
 machines-restart-note = הסשנים ממשיכים לפעול. במהלך ההפעלה מחדש (כ-10 שניות), Gasho לא מקבל מידע מהמחשב הזה.
+
+machines-gassho-on = מצב Gassho פועל
+machines-gassho-turn-off = כיבוי
+machines-gassho-switched-on = מצב Gassho הופעל. האימוג’י היחיד בתשובות יהיה 🙏.
+machines-gassho-switched-off = מצב Gassho כובה.
+machines-gassho-not-saved = שמירת ההגדרה של מצב Gassho נכשלה. { $error }

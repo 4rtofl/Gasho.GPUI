@@ -6,6 +6,15 @@
 
 use super::*;
 
+impl Live {
+    /// What a message to the session `session_id` of `machine` tells its agent of 合掌モード, which is `on` or not
+    /// ([`gasho_gpui::trial::gassho_mode`]).
+    pub(super) fn gassho_mode_for(&self, machine: &str, session_id: &str, on: bool) -> Option<bool> {
+        let (machine, session) = self.machines.session(machine, session_id)?;
+        gasho_gpui::trial::gassho_mode(Some(machine), session.agent(), on)
+    }
+}
+
 impl Root {
     pub(super) fn send_input(&mut self, cx: &mut Context<Self>) {
         if self.composing(&[INPUT], cx) {
@@ -22,6 +31,7 @@ impl Root {
             ),
             None => return,
         };
+        let gassho = trial::gassho_mode(self);
         let Screen::Connected(live) = &mut self.screen else {
             return;
         };
@@ -79,6 +89,7 @@ impl Root {
             switched(tools.orchestration),
             switched(tools.simplify),
         );
+        let gassho_mode = gasho_gpui::trial::gassho_mode(Some(machine), session.agent(), gassho);
         let attachments = (!detail.attachments.is_empty()).then(|| detail.attachments.clone());
         let file_names = detail.attachments.names();
         let sent_picks = detail.picks.clone();
@@ -103,6 +114,7 @@ impl Root {
             goal,
             orchestration,
             simplify,
+            gassho_mode,
             agent_model: own.model,
             agent_effort: own.effort,
             files: attachments.map(|a| a.to_input_files()),

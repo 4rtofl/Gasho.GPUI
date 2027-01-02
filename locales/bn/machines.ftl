@@ -62,3 +62,9 @@ machines-agy-needs-relay = এটি ব্যবহার করতে রি�
 machines-update-relay-title = রিলে সার্ভার { $version }-এ আপডেট করবেন?
 machines-revert-relay-title = রিলে সার্ভার { $version }-এ ফেরাবেন?
 machines-restart-note = সেশনগুলো চলতে থাকে। রিস্টার্টের সময় (প্রায় 10 সেকেন্ড) Gasho এই মেশিন থেকে কোনো খবর পায় না।
+
+machines-gassho-on = Gassho মোড চালু
+machines-gassho-turn-off = বন্ধ করুন
+machines-gassho-switched-on = Gassho মোড চালু হয়েছে। জবাবে ইমোজি হিসেবে শুধু 🙏 থাকবে।
+machines-gassho-switched-off = Gassho মোড বন্ধ হয়েছে।
+machines-gassho-not-saved = Gassho মোডের সেটিংস সেভ করা যায়নি। { $error }

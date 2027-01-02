@@ -17,11 +17,11 @@ const CANARY: bool = cfg!(feature = "canary");
 
 /// A window on the session s1 of Claude Code, on a working server whose gasho-daemon and whose Claude Code can do
 /// `features` and `operations`.
-fn window(
-    app: &mut TestAppContext,
+fn window<'a>(
+    app: &'a mut TestAppContext,
     features: &[&str],
     operations: Option<&[&str]>,
-) -> (Entity<Root>, &'_ mut VisualTestContext) {
+) -> (Entity<Root>, &'a mut VisualTestContext) {
     let machine = json!({
         "id": "m1", "name": "box", "connected": true, "daemonVersion": "1.150.0", "canLaunch": true,
         "features": features,

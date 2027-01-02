@@ -1421,6 +1421,11 @@ machines-devices d30b0328 82973864
 machines-devices-none f818a091 af3181cc
 machines-does-not-check d4faeb28 3d52163b
 machines-edit 11f9049d 05183656
+machines-gassho-not-saved fd34f2fa 7b5dc16d
+machines-gassho-on a4860f20 38e05e0a
+machines-gassho-switched-off ba5dd5b2 c8e9765c
+machines-gassho-switched-on 0daaa53c 0fe67586
+machines-gassho-turn-off 93933645 3fd47edc
 machines-lost-note 8510d59d 46403095
 machines-lost-relay ee2d5a7f e767342c
 machines-lost-relay-note e44def9e 396afd01

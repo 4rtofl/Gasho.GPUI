@@ -953,6 +953,22 @@ pub mod setup_pictures {
     }
 }
 
+/// The hands of Gasho's 🙏 (`assets/readme/logo.svg`), each in a picture of its own as large as the whole: one over the other,
+/// they are the 🙏 (gassho-mode, Gasho Canary alone).
+#[cfg(feature = "canary")]
+pub mod gassho_hands {
+    pub const LEFT: &str = "gassho/left-hand.svg";
+    pub const RIGHT: &str = "gassho/right-hand.svg";
+
+    pub(super) fn load(path: &str) -> Option<&'static [u8]> {
+        match path {
+            LEFT => Some(include_bytes!("../../../assets/gassho/left-hand.svg")),
+            RIGHT => Some(include_bytes!("../../../assets/gassho/right-hand.svg")),
+            _ => None,
+        }
+    }
+}
+
 /// The icons that point along the line, back, on, or in and out of what is beside, and those that draw a side of the
 /// window or where lines start: the other way round where the screens are read from right to left.
 const ALONG_THE_LINE: &[&str] = &[
@@ -988,7 +1004,7 @@ impl AssetSource for Icons {
             ))));
         }
         #[cfg(feature = "canary")]
-        if let Some(picture) = setup_pictures::load(path) {
+        if let Some(picture) = setup_pictures::load(path).or_else(|| gassho_hands::load(path)) {
             return Ok(Some(Cow::Borrowed(picture)));
         }
         let Some(name) = path.strip_prefix("icons/").and_then(|p| p.strip_suffix(".svg")) else {

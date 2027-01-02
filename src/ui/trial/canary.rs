@@ -95,6 +95,21 @@ pub(in crate::ui) fn header_layer(root: &Root) -> Option<AnyElement> {
     header::island::layer(root)
 }
 
+/// Whether 合掌モード is on (gassho-mode, as are the two that follow).
+pub(in crate::ui) fn gassho_mode(root: &Root) -> bool {
+    root.gassho.on()
+}
+
+/// Whether the easter egg that switches it is over the window: it takes the keys itself.
+pub(in crate::ui) fn gassho_open(root: &Root) -> bool {
+    root.gassho.open()
+}
+
+/// The easter egg, over all of the window.
+pub(in crate::ui) fn gassho_layer(root: &Root) -> Option<AnyElement> {
+    root.gassho.layer()
+}
+
 /// Whether the keys are in it.
 pub(in crate::ui) fn header_focused(root: &Root, window: &Window, cx: &App) -> bool {
     header::island::focused(root, window, cx)

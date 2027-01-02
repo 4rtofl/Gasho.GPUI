@@ -73,3 +73,9 @@ machines-agy-needs-relay = Käyttö edellyttää relepalvelimen päivitystä vä
 machines-update-relay-title = Päivitetäänkö relepalvelin versioon { $version }?
 machines-revert-relay-title = Palautetaanko relepalvelimen versio { $version }?
 machines-restart-note = Istunnot jatkuvat. Uudelleenkäynnistyksen aikana (noin 10 sekuntia) Gasho ei saa tietoja tältä koneelta.
+
+machines-gassho-on = Gassho-tila päällä
+machines-gassho-turn-off = Poista käytöstä
+machines-gassho-switched-on = Gassho-tila on päällä. 🙏 on vastausten ainoa emoji.
+machines-gassho-switched-off = Gassho-tila on pois päältä.
+machines-gassho-not-saved = Gassho-tilan asetuksen tallennus ei onnistunut. { $error }
