@@ -111,7 +111,7 @@ export function wxs(app: MacApp, version: string, dir: string, root = ROOT): str
     '<Wix xmlns="http://schemas.microsoft.com/wix/2006/wi">',
     `<Product Id="*" Name="${app.name}" Language="1033" Codepage="65001" Version="${msiVersion(version)}" Manufacturer="4rtofl" UpgradeCode="${UPGRADE_CODE}">`,
     `<Package InstallerVersion="500" Compressed="yes" InstallScope="perUser" Description="${app.name} ${version}"/>`,
-    '<MediaTemplate EmbedCab="yes" CompressionLevel="high"/>',
+    '<MediaTemplate EmbedCab="yes"/>',
     `<MajorUpgrade Schedule="afterInstallInitialize" DowngradeErrorMessage="${NEWER_IS_THERE}"/>`,
     `<Icon Id="App.ico" SourceFile="${escaped(path.join(root, app.icons, "gasho.ico"))}"/>`,
     '<Property Id="ARPPRODUCTICON" Value="App.ico"/>',
@@ -167,8 +167,9 @@ function filesIn(file: string): string[] {
   }
 }
 
-/** Builds the MSI `out` of `program` and of the gasho-daemon in the folder `daemon`, on Windows. */
-export function buildMsi(app: MacApp, { program, daemon, version, out, root = ROOT }: { program: string; daemon: string; version: string; out: string; root?: string }): void {
+/** Builds the MSI `out` of `program` and of the gasho-daemon in the folder `daemon`, on Windows. `quick` is for the
+ * checks: packed less, in less time. */
+export function buildMsi(app: MacApp, { program, daemon, version, out, root = ROOT, quick = false }: { program: string; daemon: string; version: string; out: string; root?: string; quick?: boolean }): void {
   const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "gasho-msi-"));
   try {
     const dir = path.join(tmp, "app");
@@ -176,7 +177,8 @@ export function buildMsi(app: MacApp, { program, daemon, version, out, root = RO
     fs.writeFileSync(path.join(tmp, "app.wxs"), wxs(app, version, dir, root));
     wix("candle", ["-arch", "x64", "-out", "app.wixobj", "app.wxs"], tmp);
     fs.mkdirSync(path.dirname(out), { recursive: true });
-    wix("light", ["-spdb", "-out", out, "app.wixobj"], tmp);
+    // ICE91 tells of each file that it is for one person alone, as all of it is to be.
+    wix("light", ["-spdb", "-sice:ICE91", `-dcl:${quick ? "low" : "high"}`, "-out", out, "app.wixobj"], tmp);
   } finally {
     fs.rmSync(tmp, { recursive: true, force: true });
   }

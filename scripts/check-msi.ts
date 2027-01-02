@@ -252,13 +252,15 @@ async function make(dir: string): Promise<void> {
   fs.writeFileSync(at("older.txt"), `${OLDER_DAEMON}\n`);
   for (const [name, version, behavior, daemon] of [["old", "1.2.3", "updates", "older"], ["new", "1.2.4", "good", DAEMON_FOLDER]]) {
     fs.writeFileSync(at(`${name}.exe`), fakeProgram(version, behavior));
-    buildMsi(app, { program: at(`${name}.exe`), daemon: at(daemon), version, out: at(`${name}.msi`) });
+    buildMsi(app, { program: at(`${name}.exe`), daemon: at(daemon), version, out: at(`${name}.msi`), quick: true });
   }
-  buildMsi(app, { program: path.join(ROOT, "target/debug/gasho-gpui.exe"), daemon: at(DAEMON_FOLDER), version: gpuiVersion(), out: at("app.msi") });
-  const deps = path.join(ROOT, "target/debug/deps");
-  const tests = fs.readdirSync(deps).filter((f) => /^windows_daemon-\w+\.exe$/.test(f));
+  buildMsi(app, { program: path.join(ROOT, "target/debug/gasho-gpui.exe"), daemon: at(DAEMON_FOLDER), version: gpuiVersion(), out: at("app.msi"), quick: true });
+  // cargo says where the test's program is: the folder is not the same in all its versions.
+  const cargo = ["test", "-p", "gasho-gpui-core", "--locked", "--features", "canary", "--test", "windows_daemon", "--no-run", "--message-format=json"];
+  const told = execFileSync("cargo", cargo, { cwd: ROOT, encoding: "utf8", maxBuffer: 1 << 28, stdio: ["ignore", "pipe", "inherit"] });
+  const tests = told.split("\n").filter((l) => l.startsWith("{")).map((l) => JSON.parse(l)).filter((m) => m.executable && m.target?.name === "windows_daemon");
   if (tests.length !== 1) throw new Error(`cargo built windows_daemon.rs ${tests.length} times`);
-  fs.copyFileSync(path.join(deps, tests[0]), at("windows_daemon.exe"));
+  fs.copyFileSync(tests[0].executable, at("windows_daemon.exe"));
 }
 
 if (import.meta.main) {
