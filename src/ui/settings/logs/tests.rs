@@ -142,6 +142,18 @@ fn drawn(cx: &mut VisualTestContext, selector: &str) -> Option<Bounds<Pixels>> {
     cx.debug_bounds(selector.to_owned().leak())
 }
 
+/// The texts of the lines drawn from the first on. [`write_down`] does not tell of them, nor of a command: what has a size
+/// of its own is not laid out again with the window's.
+fn shown(root: &Entity<Root>, cx: &mut VisualTestContext) -> Vec<String> {
+    let read: Vec<String> = root.read_with(cx, |root, cx| {
+        let lines = root.logs.read(cx).reading.lines();
+        lines.iter().map(|line| line.text.clone()).collect()
+    });
+    (read.into_iter().enumerate())
+        .map_while(|(i, text)| drawn(cx, &format!("logs-line-{i}")).map(|_| text))
+        .collect()
+}
+
 #[track_caller]
 fn at(cx: &mut VisualTestContext, selector: &str) -> Bounds<Pixels> {
     drawn(cx, selector).unwrap_or_else(|| panic!("{selector} is not drawn"))
@@ -277,7 +289,7 @@ fn c1_the_log_of_the_one_picked_comes_the_newest_line_first() {
         pick(&root, cx, "logs-source", i);
         assert_eq!(without_id(&sent().expect(name)), asks);
         write_down(&written, &root, cx);
-        assert!(written.drew(name) && !written.says("line 0."), "{name}");
+        assert!(written.drew(name) && shown(&root, cx).is_empty(), "{name}");
     }
 }
 
@@ -294,8 +306,8 @@ fn c1_it_is_read_anew_as_it_is_asked_to_be() {
     let asked = sent().expect("asked again");
     assert_eq!(without_id(&asked), asks_daemon("m1"), "from the newest");
     answer(&root, cx, &asked, &json!({"lines": lines(7..8)}));
-    write_down(&written, &root, cx);
-    assert!(written.says("line 7.") && !written.says("line 0."));
+    assert!(written.drew("2027-01-02 12:03:58.678 info hub: line 7."));
+    assert_eq!(shown(&root, cx), ["line 7."]);
 }
 
 #[gpui::test]
@@ -440,8 +452,8 @@ fn c3_an_answer_to_what_was_asked_before_is_passed_over() {
 
     answer(&root, cx, &third, &json!({"lines": lines(6..7)}));
     answer(&root, cx, &second, &json!({"lines": lines(3..6)}));
-    write_down(&written, &root, cx);
-    assert!(written.says("line 6.") && !written.says("line 3.") && !written.says("line 0."));
+    settle(&root, cx);
+    assert_eq!(shown(&root, cx), ["line 6."]);
 }
 
 #[test]
@@ -559,7 +571,7 @@ fn c6_one_that_is_not_connected_can_be_picked_and_it_says_so() {
     write_down(&written, &root, cx);
     assert!(written.drew(OFFLINE) && !written.drew(LOADING));
     assert!(!written.says("更新すると読めます"), "it is not said to be older");
-    assert!(!written.says("gasho-hub logs"));
+    assert!(drawn(cx, "logs-command").is_none());
     assert_eq!(sent(), None);
 
     // Connected while it is shown, it is asked; gone before it answers, it is asked again once it is back.
@@ -592,7 +604,8 @@ fn c6_what_was_asked_for_as_the_connection_went_is_asked_for_again_with_what_was
     });
     settle(&root, cx);
     write_down(&written, &root, cx);
-    assert!(written.drew(OFFLINE) && written.says("line 0."));
+    assert!(written.drew(OFFLINE));
+    assert_eq!(shown(&root, cx), ["line 0.", "line 1.", "line 2."]);
     while sent().is_some() {}
     answer(&root, cx, &older, &json!({"lines": lines(50..53)}));
     settle(&root, cx);
@@ -614,7 +627,6 @@ fn c6_what_was_asked_for_as_the_connection_went_is_asked_for_again_with_what_was
 
 #[test]
 fn c6_while_the_gasho_server_is_not_connected_its_command_is_told() {
-    const COMMAND: &str = "gasho-hub logs";
     let written = Arc::new(Written::default());
     let mut app = written_app(&written);
     let (root, cx, _) = window(&mut app, &all());
@@ -624,8 +636,7 @@ fn c6_while_the_gasho_server_is_not_connected_its_command_is_told() {
         live(root).link = Link::Reconnecting;
     });
     settle(&root, cx);
-    write_down(&written, &root, cx);
-    assert!(written.drew(OFFLINE) && written.drew(COMMAND));
+    assert!(written.drew(OFFLINE) && written.drew("gasho-hub logs"));
 
     // One known to be older does not have the command; nothing may be known of it, too.
     for (server, told) in [(without(server(), "canReadLogs"), false), (Value::Null, true)] {
@@ -634,12 +645,11 @@ fn c6_while_the_gasho_server_is_not_connected_its_command_is_told() {
         settle(&root, cx);
         write_down(&written, &root, cx);
         assert!(written.drew(OFFLINE));
-        assert_eq!(written.drew(COMMAND), told, "{told_of}");
+        assert_eq!(drawn(cx, "logs-command").is_some(), told, "{told_of}");
     }
     root.update(cx, |root, _| live(root).link = Link::Online);
     settle(&root, cx);
-    write_down(&written, &root, cx);
-    assert!(!written.drew(COMMAND));
+    assert!(drawn(cx, "logs-command").is_none());
 }
 
 #[test]
@@ -759,7 +769,7 @@ fn c7_the_note_that_says_to_see_the_log_opens_it() {
     });
     see(&root, cx, Part::Hub);
     write_down(&written, &root, cx);
-    assert!(written.drew("中継サーバー") && written.drew("gasho-hub logs"));
+    assert!(written.drew("中継サーバー") && drawn(cx, "logs-command").is_some());
 
     // Where nothing says to see it, there is no button.
     root.update(cx, |root, cx| {

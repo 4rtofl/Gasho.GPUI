@@ -971,7 +971,8 @@ fn foot(root: &Root, cx: &Context<Root>) -> AnyElement {
         )
     });
     let machine = i18n::text("setup-relay");
-    let command = (view.by_command(live)).map(|command| trial::at_terminal(&machine, &[&command]));
+    let command = (view.by_command(live))
+        .map(|command| trial::at_terminal(&machine, &[&command]).debug_selector(|| "logs-command".into()));
     div()
         .w_full()
         .px_4()
