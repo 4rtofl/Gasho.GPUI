@@ -261,6 +261,35 @@ mod canary {
         assert!(!drawn(cx, "orchestration-role-effort-set-設計"));
     }
 
+    // 完了の条件 8 of 4rtofl/Gasho.GPUI#1282.
+    #[test]
+    fn an_effort_picked_for_a_role_shows_over_that_built_in_of_the_model_that_takes_it() {
+        let mut app = TestAppContext::single();
+        let (root, cx, next) = connected(&mut app, json!({}));
+        change_machine(&root, cx, |machine| {
+            let roles = &mut machine.orchestration_defaults.as_mut().unwrap().roles;
+            // GPT-6.3 Astra, which takes 設計.
+            roles[0].candidates[1].effort = Some("high".to_owned());
+        });
+        let (built_in, picked) = (
+            "orchestration-role-effort-設計-high",
+            "orchestration-role-effort-設計-low",
+        );
+        assert!(drawn(cx, built_in));
+        press(&root, cx, ROLE);
+        // 推奨, none, low.
+        pick(&root, cx, "orchestration-effort", 2);
+        let sent = next();
+        assert_eq!(sent["settings"], json!({"roles": [{"name": "設計", "effort": "low"}]}));
+        keep(&root, cx, &sent);
+        assert!(drawn(cx, picked) && !drawn(cx, built_in));
+        pick(&root, cx, "orchestration-effort", 0);
+        let sent = next();
+        assert_eq!(sent["settings"], json!({}));
+        keep(&root, cx, &sent);
+        assert!(drawn(cx, built_in) && !drawn(cx, picked));
+    }
+
     // Read down, the names, the models that take the roles and the levels are each in a column, the orchestrator's too;
     // in a window too narrow for them, a role's model is under its name.
     #[test]

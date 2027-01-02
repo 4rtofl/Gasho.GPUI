@@ -229,6 +229,44 @@ fn a_limit_s_share_is_sent_only_while_it_is_not_the_one_built_in() {
     assert!(settings.is_empty());
 }
 
+// 完了の条件 8 of 4rtofl/Gasho.GPUI#1282.
+#[test]
+fn an_effort_set_of_a_role_takes_the_place_of_those_built_in_of_its_candidates() {
+    let at = |model: &str, effort: Option<&str>| Candidate {
+        of: of(CLAUDE, model),
+        effort: effort.map(str::to_owned),
+    };
+    let mut defaults = built_in_defaults();
+    let built_in = vec![at("opus", Some("high")), at("sonnet", None), at("haiku", Some("xhigh"))];
+    let without = vec![at("opus", None), at("sonnet", None), at("haiku", None)];
+    defaults.roles[1].candidates = built_in.clone();
+    let shown = |s: &Settings| {
+        let role = s.roles_over(&defaults).swap_remove(1);
+        (role.effort, role.candidates)
+    };
+    let kept = |s: &Settings| serde_json::to_value(s).unwrap();
+
+    let mut settings = Settings::default();
+    assert_eq!(shown(&settings), ("recommended".to_owned(), built_in.clone()));
+    settings.set_effort("実装", "low");
+    assert_eq!(shown(&settings), ("low".to_owned(), without.clone()));
+    let low = json!({"roles": [{"name": "実装", "effort": "low"}]});
+    assert_eq!(kept(&settings), low);
+    settings.set_effort("実装", "recommended");
+    assert_eq!(shown(&settings), ("recommended".to_owned(), built_in.clone()));
+    assert!(settings.is_empty());
+
+    // Candidates of one's own keep theirs, also where they are as those built in.
+    settings.set_effort("実装", "low");
+    for own in [vec![at("opus", Some("max"))], built_in] {
+        settings.set_candidates(&defaults, "実装", own.clone());
+        assert_eq!(shown(&settings), ("low".to_owned(), own));
+    }
+    // As they are with none set at that level, they are not sent.
+    settings.set_candidates(&defaults, "実装", without);
+    assert_eq!(kept(&settings), low);
+}
+
 // 4rtofl/Gasho.GPUI#1282: as with the rest, a newer gasho-daemon's is used once it is the one built in.
 #[test]
 fn the_orchestrator_is_sent_only_while_it_is_not_the_one_built_in() {
