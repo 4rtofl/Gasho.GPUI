@@ -345,6 +345,44 @@ fn switched_on_it_starts_the_orchestrator_set_unless_another_is_picked() {
     assert_eq!(launched(&root, cx, &next).0, off);
 }
 
+// 完了の条件 1 and 2 of 4rtofl/Gasho.GPUI#1282: with none set it is the one built in, where its agent can be used.
+#[cfg(feature = "canary")]
+#[test]
+fn switched_on_it_starts_the_orchestrator_built_in_while_none_is_set() {
+    let set = json!({"commander": {"agent": "codex", "model": "gpt-6"}});
+    for (set, there, starts) in [
+        (json!({}), true, Some(("antigravity", "gemini-4-pro"))),
+        (json!({}), false, None),
+        (set, true, Some(("codex", "gpt-6"))),
+    ] {
+        let (url, next) = ws_hub(&["session.launch"]);
+        let mut app = TestAppContext::single();
+        let (root, cx) = form(&mut app, &url);
+        let case = format!("set: {set}, Antigravity is there: {there}");
+        root.update(cx, |root, _| {
+            let Screen::Connected(live) = &mut root.screen else {
+                unreachable!("the tests' window is connected")
+            };
+            live.machines.server = Some(serde_json::from_value(json!({"orchestration": set})).unwrap());
+            let machine = &mut live.machines.list[0];
+            let built_in = json!({"commander": {"agent": "antigravity", "model": "gemini-4-pro"}});
+            machine.orchestration_defaults = Some(serde_json::from_value(built_in).unwrap());
+            if !there {
+                machine.agents.remove(ANTIGRAVITY);
+            }
+        });
+        settle(&root, cx);
+        press(&root, cx, SWITCH);
+        let mut want = as_before();
+        want["orchestration"] = json!(true);
+        if let Some((agent, model)) = starts {
+            want["agent"] = json!(agent);
+            want["model"] = json!(model);
+        }
+        assert_eq!(launched(&root, cx, &next).0, want, "{case}");
+    }
+}
+
 /// The 「＋」 of the sidebar's project, and that of the tabs.
 const PLUSES: [&str; 2] = ["group-launch-m1\u{1f}/repo", "tabs-launch"];
 const IN_MENU: &str = "menu-launch-orchestration";
