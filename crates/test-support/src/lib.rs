@@ -13,10 +13,13 @@ use std::sync::mpsc::{self, Receiver, Sender};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
-#[cfg(unix)]
+#[cfg(any(unix, windows))]
+#[cfg_attr(windows, path = "direct_windows.rs")]
 mod direct;
-#[cfg(unix)]
+#[cfg(any(unix, windows))]
 pub use direct::DirectWay;
+#[cfg(windows)]
+pub use direct::{give_away, pipe_name};
 
 use tungstenite::protocol::CloseFrame;
 use tungstenite::{Message, WebSocket};

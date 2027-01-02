@@ -1,0 +1,61 @@
+# SPDX-FileCopyrightText: 2027 4rtofl
+#
+# SPDX-License-Identifier: MPL-2.0
+
+# The quick setup on Windows (4rtofl/Gasho.GPUI#1274), against the gasho-daemon of the newest release, as GitHub has it: it
+# is installed on a machine without one, and its direct way is used for a session and a terminal
+# (crates/core/tests/windows_daemon.rs). The agent is gasho-daemon's own mock: no agent, and no account, has a part in it.
+#
+# For a pull request that changes the way or the setup, and for any branch when asked:
+#
+#   gh workflow run windows-setup.yml -R 4rtofl/Gasho.GPUI --ref <branch>
+#
+# Not a required check: it depends on another repository's release. ci.yml's windows-x64 has the tests with a made-up
+# gasho-daemon. No Swatinem/rust-cache, as in build.yml.
+name: Windows setup
+
+on:
+  workflow_dispatch:
+  pull_request:
+    paths:
+      - .github/workflows/windows-setup.yml
+      - crates/core/src/direct.rs
+      - crates/core/src/direct/**
+      - crates/core/src/server_setup/this_machine.rs
+      - crates/core/src/server_setup/this_machine/**
+      - crates/core/src/ws/native.rs
+      - crates/core/tests/windows_daemon.rs
+
+permissions:
+  contents: read
+
+concurrency:
+  group: windows-setup-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  quick-setup:
+    name: quick setup (windows-x64)
+    runs-on: windows-latest
+    timeout-minutes: 60
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@v4
+      - name: gasho-daemon's release
+        run: |
+          mkdir -p "$RUNNER_TEMP/gasho-daemon"
+          gh release download -R 4rtofl/Gasho.Daemon -p gasho-daemon-windows-x64.tar.gz -D "$RUNNER_TEMP"
+          cd "$RUNNER_TEMP"
+          tar -xzf gasho-daemon-windows-x64.tar.gz -C gasho-daemon
+        env:
+          GH_TOKEN: ${{ github.token }}
+      - name: quick setup
+        run: cargo test -p gasho-gpui-core --locked --features canary --test windows_daemon -- --ignored --nocapture
+        env:
+          GASHO_MOCK_AGENTS: "1"
+          GASHO_TEST_DAEMON: ${{ runner.temp }}\gasho-daemon
+      - name: gasho-daemon's log
+        if: failure()
+        run: cat "$LOCALAPPDATA/gasho/daemon/gasho-daemon.log"

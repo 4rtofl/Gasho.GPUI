@@ -210,6 +210,7 @@ impl Lan {
             _ => host.parse().into_iter().collect(),
         };
         program("bin/curl", CURL);
+        program("bin/curl.exe", CURL);
         program("bin/gasho-hub", HUB);
         program("bin/uname", "#!/bin/sh\necho \"$MACHINE_OS\"\n");
         program("bin/sw_vers", "#!/bin/sh\necho 26.1\n");
@@ -528,10 +529,11 @@ fn the_relay_the_person_picks_is_kept() {
     assert_eq!(list.relay().map(|m| m.id), Some(ids[0]));
 }
 
-// 完了の条件 10
+// 完了の条件 10, and 4rtofl/Gasho.GPUI#1274's 5
 #[test]
 fn gasho_hub_is_not_installed_on_windows() {
     let lan = Lan::new(&[("desk", "os=Windows"), ("build-01", "")]);
+    lan.put_hub("desk");
     assert_eq!(lan.connect("desk", nothing_asked).as_deref(), Ok("Windows"));
     let (mut list, ids) = added(&[("desk", "Windows"), ("build-01", "Ubuntu 24.04")]);
     list.pick_relay(ids[0]);
@@ -542,6 +544,24 @@ fn gasho_hub_is_not_installed_on_windows() {
     run(&mut install, &lan.ssh);
     assert!(install.is_done(), "{:?}", install.jobs());
     assert!(lan.lines("hubs.log").is_empty(), "the person installs it");
+}
+
+// 4rtofl/Gasho.GPUI#1274's 5: `gasho-hub pair` makes a code without a gasho-hub that runs.
+#[test]
+fn a_relay_on_windows_is_gone_on_with_once_its_gasho_hub_runs() {
+    let lan = Lan::new(&[("desk", "os=Windows"), ("build-01", "")]);
+    let relay = (1, place("desk", "Windows"));
+    let mut install = Install::new(relay, vec![(2, place("build-01", "Ubuntu 24.04"))]);
+    assert_eq!(run(&mut install, &lan.ssh), []);
+    let why = i18n::text_with("setup-relay-windows-off", [("machine", "desk".into())]);
+    assert_eq!(failed(&install), [(1, Part::Relay, why)]);
+    assert!(lan.lines("codes.log").is_empty(), "nothing was registered");
+    assert!(lan.lines("daemons.log").is_empty());
+
+    lan.put_hub("desk");
+    install.again();
+    assert_eq!(run(&mut install, &lan.ssh).len(), 1);
+    assert!(install.is_done(), "{:?}", install.jobs());
 }
 
 fn tool(json: &str) -> SetupTool {

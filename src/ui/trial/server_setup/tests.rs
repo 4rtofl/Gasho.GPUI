@@ -280,8 +280,9 @@ pub(super) fn place(host: &str, os: &str) -> Place {
     }
 }
 
+// 4rtofl/Gasho.GPUI#1274, 5
 #[gpui::test]
-fn windows_as_the_relay_says_that_there_is_none_for_it_yet(app: &mut TestAppContext) {
+fn windows_as_the_relay_shows_the_way_to_the_exe_and_waits_for_it_to_run(app: &mut TestAppContext) {
     let (root, setup, cx, dir) = first_run(app);
     setup.update(cx, |setup, cx| {
         setup.go(Page::Machines, cx);
@@ -298,29 +299,30 @@ fn windows_as_the_relay_says_that_there_is_none_for_it_yet(app: &mut TestAppCont
     press("setup-relay-2", cx);
     assert!(!is_drawn("setup-relays", cx));
     assert!(is_drawn("setup-relay-windows", cx));
+    press("setup-relay-exe", cx);
+    assert_eq!(
+        cx.opened_url().as_deref(),
+        Some("https://github.com/4rtofl/Gasho.Hub/releases/latest/download/gasho-hub-windows-x64.exe")
+    );
+    // Nothing answers over this ssh: what is not there is told, and nothing goes on by itself.
+    setup.update(cx, |setup, _| {
+        setup.ssh.program = program(&dir, "no-hub", "#!/bin/sh\nexit 7\n")
+    });
     press("setup-install", cx);
     setup.read_with(cx, |setup, _| {
-        assert!(
-            setup.install.is_none(),
-            "nothing is installed for a relay that is not there"
-        );
-        assert!(matches!(setup.dialog, Some(Dialog::Confirm { .. })));
+        let install = setup.install.as_ref().expect("it goes on");
+        assert_eq!(install.relay().host, "desk");
         let workers = setup.machines.workers();
         assert_eq!(workers.iter().map(|m| &*m.place.host).collect::<Vec<_>>(), ["build"]);
     });
-    press("setup-relay-picker", cx);
-    press("setup-relay-1", cx);
-    assert!(!is_drawn("setup-relay-windows", cx));
-    setup.update(cx, |setup, _| setup.ssh.program = dir.join("no-ssh"));
-    press("setup-install", cx);
-    setup.read_with(cx, |setup, _| {
-        assert_eq!(
-            setup.install.as_ref().map(|install| &*install.relay().host),
-            Some("build")
-        );
-    });
     let failed = |setup: &Setup| (setup.install.as_ref()).is_some_and(|install| install.failed().count() > 0);
     run_until(cx, |cx| setup.read_with(cx, |setup, _| failed(setup)));
+    setup.read_with(cx, |setup, _| {
+        let install = setup.install.as_ref().unwrap();
+        let failed: Vec<_> = install.failed().map(|(job, why)| (job.part, why.to_owned())).collect();
+        let why = i18n::text_with("setup-relay-windows-off", [("machine", "desk".into())]);
+        assert_eq!(failed, [(Part::Relay, why)]);
+    });
     end(&root, cx, dir);
 }
 
