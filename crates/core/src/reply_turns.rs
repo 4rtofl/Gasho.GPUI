@@ -258,7 +258,8 @@ fn text_at(at: At, entries: &[TranscriptEntry]) -> &str {
 
 /// Whether a call tells Gasho that the agent waits to go on by itself (`isWaitCall`: `gasho-daemon session wait`, which
 /// sets the session's `awaiting`; 4rtofl/Gasho.Epic#548): a command run in a shell, its words joined when they come as
-/// a list (Codex's), or an input that is not JSON as the command itself; whatever came of it.
+/// a list (Codex's), the `CommandLine` of Antigravity's `run_command`, or an input that is not JSON as the command
+/// itself; whatever came of it.
 pub fn is_wait_call(call: &Call, entries: &[TranscriptEntry]) -> bool {
     is_wait_input(call_input(call, entries))
 }
@@ -274,7 +275,7 @@ pub fn is_wait_input(input: &str) -> bool {
             let words: Vec<&str> = words.iter().filter_map(serde_json::Value::as_str).collect();
             wait_command(&words.join(" "))
         }
-        _ => false,
+        _ => (value.get("CommandLine").and_then(serde_json::Value::as_str)).is_some_and(wait_command),
     }
 }
 
@@ -797,6 +798,22 @@ mod tests {
             summary: None,
             sent: None,
         }));
+    }
+
+    // Antigravity's `run_command` (4rtofl/Gasho.GPUI#1289).
+    #[test]
+    fn a_wait_of_antigravity_is_told_by_its_command_line_when_that_is_a_string() {
+        let wait = "gasho-daemon session wait --for 'CI' --then '報告'";
+        let of = |line: serde_json::Value| is_wait_input(&serde_json::json!({ "CommandLine": line }).to_string());
+        assert!(of(wait.into()));
+        assert!(of(format!("cd /work && {wait}").into()));
+        assert!(!of("ls -la".into()));
+        assert!(!of("gasho-daemon session list".into()));
+        // Only a string is a command line.
+        assert!(!of(serde_json::json!(["bash", "-lc", wait])));
+        assert!(!of(serde_json::json!({ "line": wait })));
+        assert!(!of(1.into()));
+        assert!(!of(serde_json::Value::Null));
     }
 
     #[test]
