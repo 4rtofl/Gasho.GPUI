@@ -270,6 +270,11 @@ impl Reading {
             self.at = At::Failed(why);
             return Some(0);
         }
+        if page.cursor.is_some() && page.cursor == self.cursor {
+            // It goes no further: going on from there would ask for the same page without an end.
+            self.at = At::Failed(Failure::Unreadable);
+            return Some(0);
+        }
         self.skipped += page.skipped;
         self.lines.extend_from_slice(&page.lines);
         self.cursor.clone_from(&page.cursor);

@@ -13,8 +13,6 @@ use std::sync::atomic::AtomicBool;
 use std::sync::{Arc, Mutex, PoisonError};
 use std::time::Duration;
 
-use url::Url;
-
 use crate::i18n;
 
 #[cfg(not(target_family = "wasm"))]
@@ -57,19 +55,39 @@ pub(crate) fn connection_cut() -> Cow<'static, str> {
     i18n::text("http-cut-off")
 }
 
+/// What the run log is told of a [`SendError`] whose kind is not known.
+const NO_ANSWER: &str = "no answer";
+
 /// Why no answer came: nothing answered, or not in time.
 #[derive(Debug)]
-pub struct SendError(String);
+pub struct SendError {
+    says: String,
+    /// What the run log is told of it: its kind alone, as `says` may have what the page or the other side wrote.
+    logged: Cow<'static, str>,
+}
 
 impl SendError {
     pub(crate) fn too_many_redirects() -> Self {
-        Self("too many redirects".to_owned())
+        let says = "too many redirects";
+        Self {
+            says: says.into(),
+            logged: says.into(),
+        }
+    }
+
+    /// The page says `says` of it, which may be anything.
+    #[cfg(any(target_family = "wasm", test))]
+    fn by_page(says: String) -> Self {
+        Self {
+            says,
+            logged: NO_ANSWER.into(),
+        }
     }
 }
 
 impl fmt::Display for SendError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        f.write_str(&self.0)
+        f.write_str(&self.says)
     }
 }
 
@@ -90,7 +108,7 @@ enum Noted {
 }
 
 impl Notes {
-    fn take(&self, url: &str, answer: &Result<Response, SendError>) {
+    fn take(&self, answer: &Result<Response, SendError>) {
         let mut noted = self.0.lock().unwrap_or_else(PoisonError::into_inner);
         let wrong = match answer {
             Ok(response) if response.status() == 200 => {
@@ -98,7 +116,7 @@ impl Notes {
                 return;
             }
             Ok(response) => format!("HTTP {}", response.status()),
-            Err(error) => without_place(url, error),
+            Err(error) => error.logged.to_string(),
         };
         if !matches!(*noted, Noted::Wrong(_)) {
             *noted = Noted::Wrong(wrong);
@@ -113,16 +131,6 @@ impl Notes {
             Noted::Wrong(why) => why.clone(),
         }
     }
-}
-
-/// `error` as the system or the page says it, if that does not tell of `url`, which was asked.
-fn without_place(url: &str, error: &SendError) -> String {
-    let said = error.to_string();
-    let host = Url::parse(url).ok().and_then(|url| url.host_str().map(str::to_owned));
-    if said.contains("://") || host.is_some_and(|host| said.contains(&host)) {
-        return i18n::text("app-hub-unreachable").into();
-    }
-    said
 }
 
 /// A request to send with [`Self::call`], or with a body with [`Self::send`].
@@ -202,10 +210,10 @@ impl Request<'_> {
 
     /// Any status is an answer, 4xx and 5xx too.
     pub async fn call(self) -> Result<Response, SendError> {
-        let noted = self.agent.notes.clone().map(|notes| (notes, self.url.clone()));
+        let notes = self.agent.notes.clone();
         let answer = self.perform().await;
-        if let Some((notes, url)) = noted {
-            notes.take(&url, &answer);
+        if let Some(notes) = notes {
+            notes.take(&answer);
         }
         answer
     }

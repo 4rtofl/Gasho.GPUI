@@ -105,6 +105,7 @@ impl Root {
     /// 「端末」 of the settings opens, at its list.
     pub(in crate::ui) fn show_machines(&mut self, cx: &mut Context<Self>) {
         self.change_settings(cx, |settings| settings.nav.show(Category::Devices));
+        self.sync_logs(cx);
         self.open_machine(None, cx);
         self.devices_reload(cx);
     }

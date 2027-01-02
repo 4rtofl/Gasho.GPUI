@@ -95,6 +95,7 @@ impl Root {
         } else {
             self.open_machine(None, cx);
         }
+        self.sync_logs(cx);
         self.plugin_fields(cx);
         cx.notify();
         true
@@ -104,6 +105,7 @@ impl Root {
         if std::mem::take(&mut self.settings_modal.open) {
             self.change_settings(cx, |settings| settings.picker = None);
             self.open_machine(None, cx);
+            self.sync_logs(cx);
             cx.notify();
         }
     }

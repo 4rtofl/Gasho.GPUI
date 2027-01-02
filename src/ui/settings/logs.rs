@@ -10,6 +10,7 @@
 //! settings leaves it: a page that comes has it alone drawn again, and of its lines those in view alone.
 
 use std::borrow::Cow;
+use std::cell::Cell;
 use std::ops::Range;
 use std::rc::Rc;
 use std::time::Duration;
@@ -70,6 +71,9 @@ const TWO_ROWS: f32 = 640.;
 const AHEAD: Pixels = px(200.);
 /// How far ↑ and ↓ scroll the lines.
 const STEP: Pixels = px(54.);
+/// How high a line of the log is drawn, and the room over it and under it.
+const LINE: f32 = 18.;
+const ROOM: f32 = 2.;
 
 /// The levels to pick from, each with those that matter more, by their texts.
 const LEVELS: [(Option<LogLevel>, &str); 4] = [
@@ -87,11 +91,16 @@ pub(in crate::ui) struct LogsView {
     part: Option<Part>,
     /// Whether that can be read, as it was last seen.
     standing: Option<Standing>,
+    /// On the connection there is now, gasho-hub has not told yet who is there: what is known of them is of the one
+    /// before, and they may be older by now.
+    untold: bool,
     filters: Filters,
     search: Entity<TextInput>,
     reading: Reading,
     /// The lines read, and after them what is said of the rest.
     list: ListState,
+    /// How wide the list was as those not laid out yet were last given about their height; none once it has others.
+    guessed: Rc<Cell<Option<Pixels>>>,
     picks: TextPicks,
     /// What was picked as both its ends were last drawn, by the pick's turn: a line scrolled away is not drawn.
     picked: Option<(u64, String)>,
@@ -99,9 +108,8 @@ pub(in crate::ui) struct LogsView {
     patience: Option<Task<()>>,
     retry: Option<Task<()>>,
     typing: Option<Task<()>>,
-    /// Asks where to write the lines, and writes them there.
-    #[cfg(not(any(target_family = "wasm", target_os = "android")))]
-    saving: Option<Task<()>>,
+    /// How many times it was read from its newest line: what is done with the lines meanwhile is of that one alone.
+    turn: u64,
     /// What came of the lines written out, or why they were not.
     said: Option<Result<SharedString, SharedString>>,
     /// The clock of the one who looks.
@@ -115,17 +123,18 @@ impl LogsView {
             spot: Spot::default(),
             part: None,
             standing: None,
+            untold: false,
             filters: Filters::default(),
             search,
             reading: Reading::default(),
             list: ListState::new(1, ListAlignment::Top, AHEAD),
+            guessed: Rc::default(),
             picks: TextPicks::default(),
             picked: None,
             patience: None,
             retry: None,
             typing: None,
-            #[cfg(not(any(target_family = "wasm", target_os = "android")))]
-            saving: None,
+            turn: 0,
             said: None,
             clock: super::super::scheduled::clock,
         }
@@ -144,7 +153,9 @@ impl LogsView {
     /// The log is read from its newest line again, and no page asked for before is waited for.
     fn start_over(&mut self) {
         self.reading = Reading::default();
+        self.turn += 1;
         self.list.reset(1);
+        self.guessed.set(None);
         self.picks.clear();
         self.picked = None;
         self.said = None;
@@ -233,6 +244,16 @@ impl LogsView {
         }));
     }
 
+    /// Whether gasho-hub is connected, and told who is there.
+    fn reaches(&self, live: &Live) -> bool {
+        matches!(live.link, Link::Online) && !self.untold
+    }
+
+    /// Those whose logs there are.
+    fn sources(&self, live: &Live) -> Vec<Source> {
+        sources(&live.machines, self.reaches(live), live.direct)
+    }
+
     /// What is said after the lines, and the text of the button that goes on from there.
     fn says(&self, live: &Live) -> (Cow<'static, str>, Option<&'static str>) {
         const AGAIN: Option<&str> = Some("common-retry");
@@ -247,7 +268,7 @@ impl LogsView {
         match self.standing {
             Some(Standing::Offline) => return (offline(), None),
             Some(Standing::Outdated) => return (outdated(), None),
-            None if !matches!(live.link, Link::Online) => return (offline(), None),
+            None if !self.reaches(live) => return (offline(), None),
             _ => {}
         }
         match self.reading.at() {
@@ -272,7 +293,7 @@ impl LogsView {
     /// The command that prints the log where the app can not read it: gasho-hub's own, while that is not connected, but
     /// not of one known to be too old to have it.
     fn by_command(&self, live: &Live) -> Option<String> {
-        let part = (self.part.as_ref()).filter(|part| matches!(part, Part::Hub) && !matches!(live.link, Link::Online));
+        let part = (self.part.as_ref()).filter(|part| matches!(part, Part::Hub) && !self.reaches(live));
         let has = (live.machines.server.as_ref()).is_none_or(|server| server.can_read_logs);
         part.filter(|_| has).map(command)
     }
@@ -289,11 +310,6 @@ impl LogsView {
     }
 }
 
-/// Those whose logs there are.
-fn sources_of(live: &Live) -> Vec<Source> {
-    sources(&live.machines, matches!(live.link, Link::Online), live.direct)
-}
-
 impl Root {
     /// Whether 「ログ」 is the category shown in the settings open.
     fn logs_shown(&self, cx: &App) -> bool {
@@ -301,7 +317,8 @@ impl Root {
     }
 
     /// Asks for the page that is wanted, where the one shown can be asked; and forgets what was read once it is not
-    /// shown. Run before each drawing, as what is not drawn changes, and as that may have changed.
+    /// shown. Run before each drawing, and at once as what is not drawn changes, as that may have changed, and as the
+    /// settings are closed or show another category: by the next drawing it may be back.
     pub(in crate::ui) fn sync_logs(&mut self, cx: &mut Context<Self>) {
         let Screen::Connected(live) = &self.screen else {
             return;
@@ -315,7 +332,7 @@ impl Root {
             });
             return;
         }
-        let sources = sources_of(live);
+        let sources = self.logs.read(cx).sources(live);
         if !self.logs.update(cx, |view, cx| view.wants(&sources, cx)) {
             return;
         }
@@ -337,10 +354,16 @@ impl Root {
     }
 
     /// Takes a page come from gasho-hub: whether `message` is one. Only what shows it is drawn again, and only for the
-    /// page waited for.
+    /// page waited for. Who is there, which gasho-hub tells first on a connection, is taken after this, and what is wanted
+    /// of them is asked for as the window is drawn with it.
     pub(in crate::ui) fn logs_message(&mut self, message: &HubToClient, cx: &mut Context<Self>) -> bool {
-        let HubToClient::LogPage(page) = message else {
-            return false;
+        let page = match message {
+            HubToClient::LogPage(page) => page,
+            HubToClient::Snapshot { .. } => {
+                self.logs.update(cx, |view, _| view.untold = false);
+                return false;
+            }
+            _ => return false,
         };
         if self.logs_shown(cx) {
             self.logs.update(cx, |view, cx| {
@@ -349,6 +372,7 @@ impl Root {
                     view.patience = None;
                     // What is after the lines is laid out anew, for it to ask for more as it comes near.
                     view.list.splice(before..before + 1, came + 1);
+                    view.guessed.set(None);
                     cx.notify();
                 }
             });
@@ -357,9 +381,13 @@ impl Root {
         true
     }
 
-    /// The connection was lost, or is another: what was asked for on the one before is not answered.
+    /// The connection was lost, or is another: what was asked for on the one before is not answered, and nothing is asked
+    /// for until gasho-hub tells who is there.
     pub(in crate::ui) fn logs_connection(&mut self, cx: &mut Context<Self>) {
-        self.logs.update(cx, |view, _| view.cut_off());
+        self.logs.update(cx, |view, _| {
+            view.untold = true;
+            view.cut_off();
+        });
         self.sync_logs(cx);
     }
 
@@ -446,7 +474,8 @@ impl Root {
         });
     }
 
-    /// Asks where to write the lines read, as the command prints them, and writes them there.
+    /// Asks where to write the lines read, as the command prints them, and writes them there, whatever is shown by then.
+    /// What came of it is said where they still are what is shown.
     #[cfg(not(any(target_family = "wasm", target_os = "android")))]
     fn export_logs(&mut self, cx: &mut Context<Self>) {
         self.logs.update(cx, |view, cx| {
@@ -456,7 +485,8 @@ impl Root {
             let text = exported(view.reading.lines(), view.clock);
             let name = gasho_gpui::trial::logs::file_name(part, now_ms() as i64, view.clock);
             let picked = cx.prompt_for_new_path(&super::super::default_download_dir(), Some(&name));
-            view.saving = Some(cx.spawn(async move |this, cx| {
+            let turn = view.turn;
+            cx.spawn(async move |this, cx| {
                 let error = |id: &str, e: String| -> Result<SharedString, SharedString> {
                     Err(i18n::text_with(id, [("error", e.into())]).into())
                 };
@@ -479,11 +509,14 @@ impl Root {
                     Ok(Err(e)) => error("app-save-where-failed", e.to_string()),
                 };
                 this.update(cx, |this, cx| {
-                    this.said = Some(said);
-                    cx.notify();
+                    if this.turn == turn {
+                        this.said = Some(said);
+                        cx.notify();
+                    }
                 })
                 .ok();
-            }));
+            })
+            .detach();
         });
     }
 
@@ -614,7 +647,10 @@ fn draw(root: &Root, view: &LogsView, logs: &Entity<LogsView>, cx: &Context<Root
             list_scrollbars(
                 "logs-scrollbar",
                 div().size_full().child(lines),
-                Scrolled(view.list.clone()),
+                Scrolled {
+                    list: view.list.clone(),
+                    guessed: view.guessed.clone(),
+                },
             )
             .inside_corners(0., radius, 1.),
         )
@@ -794,7 +830,7 @@ fn field_of(
 
 /// The field that picks whose log is shown; none while none is known.
 fn source_field(view: &LogsView, live: &Live, settings: &Settings, cx: &Context<Root>) -> Option<Stateful<Div>> {
-    let sources = sources_of(live);
+    let sources = view.sources(live);
     if sources.is_empty() {
         return None;
     }
@@ -860,19 +896,29 @@ fn day_fields(view: &LogsView, settings: &Settings, cx: &Context<Root>) -> [Stat
     ]
 }
 
-struct Scrolled(ListState);
+struct Scrolled {
+    list: ListState,
+    guessed: Rc<Cell<Option<Pixels>>>,
+}
 
 impl ListScroll for Scrolled {
+    /// Asked for once the list is laid out. It knows how high those lines are that it has laid out in the width it has,
+    /// and takes the others to have no height: they are given that of a line that is not wrapped.
     fn height(&self) -> f32 {
-        f32::from(self.0.max_offset_for_scrollbar().y + self.0.viewport_bounds().size.height)
+        let shown = self.list.viewport_bounds().size;
+        if self.guessed.replace(Some(shown.width)) != Some(shown.width) {
+            // It changes the list itself, of which this is another hold.
+            let _ = self.list.clone().with_uniform_item_height(px(LINE + 2. * ROOM));
+        }
+        f32::from(self.list.max_offset_for_scrollbar().y + shown.height)
     }
 
     fn scrolled(&self) -> f32 {
-        -f32::from(self.0.scroll_px_offset_for_scrollbar().y)
+        -f32::from(self.list.scroll_px_offset_for_scrollbar().y)
     }
 
     fn scroll_to(&self, to: f32) {
-        self.0.set_offset_from_scrollbar(point(px(0.), px(-to)));
+        self.list.set_offset_from_scrollbar(point(px(0.), px(-to)));
     }
 }
 
@@ -917,11 +963,11 @@ fn line(view: &LogsView, i: usize, inset: Pixels) -> AnyElement {
         .aria_label(text)
         .w_full()
         .px(inset)
-        .py(px(2.))
+        .py(px(ROOM))
         .when(i == 0, |b| b.pt_2())
         .font_family(MONO)
         .text_size(px(12.))
-        .line_height(px(18.))
+        .line_height(px(LINE))
         .child(reading::left_to_right(view.picks.piece(drawn, mark)))
         .into_any_element()
 }

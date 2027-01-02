@@ -68,8 +68,8 @@ impl Request<'_> {
             answer.try_send(ask(asked).await).ok();
         });
         match answered.recv().await {
-            Ok(answer) => answer.map_err(SendError),
-            Err(_) => Err(SendError(i18n::text("app-page-no-answer").into())),
+            Ok(answer) => answer.map_err(SendError::by_page),
+            Err(_) => Err(SendError::by_page(i18n::text("app-page-no-answer").into())),
         }
     }
 }

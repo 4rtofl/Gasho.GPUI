@@ -4,6 +4,7 @@
 
 //! [`super`] with ureq, which waits on a thread of its own ([`super::worker`]) for the head of an answer and for its body.
 
+use std::borrow::Cow;
 use std::io::{self, Read};
 use std::pin::pin;
 use std::sync::Arc;
@@ -14,7 +15,7 @@ use std::thread::{self, Thread};
 use std::time::Duration;
 
 use super::worker::{self, answer};
-use super::{MAX_REDIRECTS, Notes, Request, SendError, Times, connection_cut};
+use super::{MAX_REDIRECTS, NO_ANSWER, Notes, Request, SendError, Times, connection_cut};
 use crate::direct;
 use crate::i18n;
 
@@ -77,11 +78,7 @@ impl Request<'_> {
                     Some(body) => run(&agent, request.body(body), follow, total),
                     None => run(&agent, request.body(()), follow, total),
                 };
-                let sent = sent.map_err(|e| match e {
-                    ureq::Error::Io(e) if closed(&e) => SendError(connection_cut().into_owned()),
-                    e => SendError(e.to_string()),
-                })?;
-                let (head, body) = sent.into_parts();
+                let (head, body) = sent?.into_parts();
                 body_left = Some(body);
                 Ok(head)
             });
@@ -90,6 +87,56 @@ impl Request<'_> {
             }
         }));
         told.await.map(|head| Response { head, reads })
+    }
+}
+
+impl From<ureq::Error> for SendError {
+    fn from(error: ureq::Error) -> Self {
+        let says = match &error {
+            ureq::Error::Io(e) if closed(e) => connection_cut().into_owned(),
+            error => error.to_string(),
+        };
+        Self {
+            says,
+            logged: logged(&error),
+        }
+    }
+}
+
+/// What the run log is told of `error`. Not its words, which may have where it was sent or what the other side wrote,
+/// but those of the system for the error's number, or what its kind is called here.
+fn logged(error: &ureq::Error) -> Cow<'static, str> {
+    use ureq::Error as E;
+    match error {
+        E::Io(e) => io_logged(e),
+        E::Timeout(_) => "timed out".into(),
+        E::HostNotFound => "host not found".into(),
+        E::ConnectionFailed => "connection failed".into(),
+        E::TooManyRedirects => "too many redirects".into(),
+        E::Tls(_) | E::Rustls(_) | E::Pem(_) | E::TlsRequired => "TLS".into(),
+        E::Protocol(_) => "not an HTTP answer".into(),
+        _ => NO_ANSWER.into(),
+    }
+}
+
+fn io_logged(e: &io::Error) -> Cow<'static, str> {
+    /// As std says of a name that the system does not find, which has no number.
+    const LOOKUP: &str = "failed to lookup address information";
+    if let Some(number) = e.raw_os_error() {
+        return io::Error::from_raw_os_error(number).to_string().into();
+    }
+    if closed(e) {
+        return "connection closed".into();
+    }
+    if e.get_ref().is_some_and(|inner| inner.is::<rustls::Error>()) {
+        return "TLS".into();
+    }
+    if e.to_string().starts_with(LOOKUP) {
+        return "host not found".into();
+    }
+    match e.kind() {
+        io::ErrorKind::Other => NO_ANSWER.into(),
+        kind => kind.to_string().into(),
     }
 }
 
@@ -262,6 +309,10 @@ mod tests {
             ),
             (ureq::Error::Timeout(ureq::Timeout::Connect), "timed out".into()),
             (ureq::Error::HostNotFound, "host not found".into()),
+            (
+                ureq::Error::Io(io::Error::other("failed to lookup address information: none")),
+                "host not found".into(),
+            ),
             (ureq::Error::TooManyRedirects, "too many redirects".into()),
             (ureq::Error::Tls("a certificate"), "TLS".into()),
             (

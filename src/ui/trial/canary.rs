@@ -706,6 +706,7 @@ pub(in crate::ui) fn devices_words() -> Cow<'static, str> {
 
 /// Another category of the settings is shown, or this one again: 「端末」 begins at its list.
 pub(in crate::ui) fn settings_category_picked(root: &mut Root, cx: &mut Context<Root>) {
+    root.sync_logs(cx);
     root.open_machine(None, cx);
     root.devices_reload(cx);
 }
