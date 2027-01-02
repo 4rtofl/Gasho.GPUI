@@ -64,7 +64,7 @@ impl DirectWay {
     /// [`Self::open`], at a pipe that is the system's and not this user's, though this user may open it. None where
     /// this process may not make one: it takes an administrator's rights.
     pub fn open_of_another(file: &Path, url: &str) -> Option<Self> {
-        let _allowed = may_give_away()?;
+        may_give_away()?;
         let name = pipe_name();
         let way = Self::listen(file, &name, url, Some("O:SYD:(A;;GA;;;WD)"));
         std::fs::write(file, format!("{name}\n")).unwrap();
