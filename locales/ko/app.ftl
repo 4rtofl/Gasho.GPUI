@@ -50,6 +50,7 @@ app-list-unread = 목록을 읽지 못했습니다.
 ## A newer version of the app, on its card in the 端末 screen (src/ui/app_update.rs)
 
 app-update-by-hand = { $version } 버전이 나왔습니다. 설치할 때와 같은 방법으로 업데이트하세요.
+app-update-by-package = { $version } 버전이 나왔습니다. 다음 명령으로 업데이트할 수 있습니다.
 app-update-move-app = { $version } 버전이 나왔습니다. { $app }.app을 ‘응용 프로그램’ 폴더로 옮긴 뒤 다시 열면 여기서 업데이트할 수 있습니다.
 app-update-downloading = { $version } 버전 다운로드 중({ $percent }%)
 app-update-checking = { $version } 버전 확인 중…

@@ -50,6 +50,7 @@ app-list-unread = Nem sikerült beolvasni a listát.
 ## A newer version of the app, on its card in the 端末 screen (src/ui/app_update.rs)
 
 app-update-by-hand = Új verzió érhető el: { $version }. Ugyanúgy frissítse, ahogyan telepítette.
+app-update-by-package = Új verzió érhető el: { $version }. Ezzel a paranccsal frissítheti az alkalmazást.
 app-update-move-app = Új verzió érhető el: { $version }. Ha innen szeretné frissíteni, helyezze át az alkalmazást ({ $app }.app) az Alkalmazások mappába, és nyissa meg újra.
 app-update-downloading = Új verzió letöltése: { $version } ({ $percent }%)
 app-update-checking = Új verzió ellenőrzése: { $version }…

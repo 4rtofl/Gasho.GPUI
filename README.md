@@ -79,9 +79,26 @@ SPDX-License-Identifier: MPL-2.0
 
 | OS | ダウンロード | 備考 |
 | --- | --- | --- |
-| **macOS**（Apple シリコン） | [`gasho-gpui-darwin-arm64.zip`](https://github.com/4rtofl/Gasho.GPUI/releases/latest/download/gasho-gpui-darwin-arm64.zip) | 署名・Apple 公証済み。展開して `Gasho Canary.app` をアプリケーションフォルダーへ入れます |
+| **macOS**（Apple シリコン） | [`gasho-canary-darwin-arm64.dmg`](https://github.com/4rtofl/Gasho.GPUI/releases/latest/download/gasho-canary-darwin-arm64.dmg) | 署名・Apple 公証済み。開いて `Gasho Canary.app` をアプリケーションフォルダーへ入れます |
 | **Windows**（x64） | [`gasho-gpui-windows-x64.zip`](https://github.com/4rtofl/Gasho.GPUI/releases/latest/download/gasho-gpui-windows-x64.zip) | 展開して `gasho-gpui.exe` を開きます。エージェントの実行には別途 Mac か Linux のマシンが必要です |
-| **Linux**（x86_64） | [`gasho-gpui-linux-x64.tar.gz`](https://github.com/4rtofl/Gasho.GPUI/releases/latest/download/gasho-gpui-linux-x64.tar.gz) | Ubuntu 22.04 / Debian 12 以降（X11・Wayland）。`libxkbcommon-x11-0` と Vulkan ドライバーが必要です |
+| **Linux**（x86_64） | [`gasho-canary-linux-x64.AppImage`](https://github.com/4rtofl/Gasho.GPUI/releases/latest/download/gasho-canary-linux-x64.AppImage) | Ubuntu 22.04 / Debian 12 以降（X11・Wayland）。`chmod +x` で実行の許可を付けて開きます。Vulkan ドライバーが必要です |
+
+Linux では、[GitHub Releases](https://github.com/4rtofl/Gasho.GPUI/releases/latest) の deb・rpm・pacman のパッケージも使えます。ファイルのあるフォルダーで、次のように入れます。
+
+```sh
+sudo apt install ./gasho-canary_*_amd64.deb              # Ubuntu・Debian
+sudo dnf install ./gasho-canary-*.x86_64.rpm             # Fedora
+sudo pacman -U ./gasho-canary-*-x86_64.pkg.tar.zst       # Arch Linux
+```
+
+AppImage は FUSE（`fusermount3`。Ubuntu では `fuse3` に入っています）で動きます。FUSE の無いマシンでは、`./gasho-canary-linux-x64.AppImage --appimage-extract-and-run` で開けます。
+
+取り除くときは、パッケージなら `sudo apt remove gasho-canary`・`sudo dnf remove gasho-canary`・`sudo pacman -R gasho-canary` を流します。AppImage なら、ファイルと、アプリが置いたメニューの項目を消します。どちらでも、設定と記録は残ります。
+
+```sh
+rm gasho-canary-linux-x64.AppImage ~/.local/share/applications/gasho-gpui-canary.desktop
+rm ~/.local/share/icons/hicolor/256x256/apps/gasho-gpui-canary.png
+```
 
 ### はじめてのセットアップ（Mac / Linux 1 台で始める場合）
 

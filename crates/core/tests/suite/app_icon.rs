@@ -13,6 +13,7 @@ use std::path::{Path, PathBuf};
 
 use gasho_gpui_core::app_icon::{
     APP_ID, Installed, LINUX_ICON, MAC_ICON, data_dir, desktop_entry, desktop_entry_path, icon_path, install,
+    remove_gone,
 };
 use gasho_gpui_core::edition;
 
@@ -70,6 +71,7 @@ fn the_entry_starts_the_executable_with_the_app_ids_icon() {
              Name={name}\n\
              Comment={name} のネイティブアプリ\n\
              Exec=/opt/gasho/gasho-gpui\n\
+             TryExec=/opt/gasho/gasho-gpui\n\
              Icon={APP_ID}\n\
              StartupWMClass={APP_ID}\n\
              Terminal=false\n\
@@ -103,6 +105,47 @@ fn a_path_the_spec_reserves_characters_of_is_quoted_and_escaped() {
         Some("/home/u/100%%/gasho-gpui")
     );
     assert_eq!(exec("/home/u/a\nb/gasho-gpui"), None);
+}
+
+// 4rtofl/Gasho.GPUI#1270, 12: the menus leave out an entry whose TryExec is not there, so that an app that was taken away
+// without a package manager (an AppImage) is not listed any more.
+#[test]
+fn the_entry_says_plainly_which_file_has_to_be_there() {
+    let try_exec = |path: &str| {
+        let entry = desktop_entry(Path::new(path)).unwrap();
+        value(&entry, "TryExec").unwrap().to_owned()
+    };
+    assert_eq!(try_exec("/home/u/My Apps/100%/gasho"), "/home/u/My Apps/100%/gasho");
+    assert_eq!(try_exec("/home/u/a\\b/gasho"), "/home/u/a\\\\b/gasho");
+}
+
+// 4rtofl/Gasho.GPUI#1270, 7: a person's own entry comes before the package's of the same name.
+#[test]
+fn the_entry_of_an_app_that_is_gone_makes_way_for_a_package_s() {
+    let data = common::temp_dir("app-icon-gone");
+    let exe = data.join("My Apps").join("gasho-gpui");
+    assert!(!remove_gone(&data).unwrap(), "there is none");
+
+    fs::create_dir_all(exe.parent().unwrap()).unwrap();
+    fs::write(&exe, "the app").unwrap();
+    install(&data, &exe).unwrap();
+    assert!(!remove_gone(&data).unwrap(), "another copy of the app keeps its own");
+    assert!(desktop_entry_path(&data).exists() && icon_path(&data).exists());
+
+    fs::remove_file(&exe).unwrap();
+    assert!(remove_gone(&data).unwrap());
+    assert!(!desktop_entry_path(&data).exists() && !icon_path(&data).exists());
+
+    // As the versions before TryExec wrote it.
+    fs::write(
+        desktop_entry_path(&data),
+        "[Desktop Entry]\nExec=/no/such/folder/gasho-gpui\n",
+    )
+    .unwrap();
+    assert!(remove_gone(&data).unwrap());
+    // One whose program cannot be told is left.
+    fs::write(desktop_entry_path(&data), "[Desktop Entry]\nExec=\"/a b\" c\n").unwrap();
+    assert!(!remove_gone(&data).unwrap());
 }
 
 #[test]

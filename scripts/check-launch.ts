@@ -132,6 +132,8 @@ export interface LaunchOptions {
   settleMs?: number;
   /** Whether its window is looked for (by default, where it can be). */
   window?: boolean;
+  /** Done while it runs, once it connected and opened its window, with its process's id. What it throws is a problem. */
+  during?: (pid: number) => void;
 }
 
 export interface LaunchResult {
@@ -196,7 +198,10 @@ export async function launch(program: string, opts: LaunchOptions = {}): Promise
       const settled = Date.now() + settleMs;
       while (closed === undefined && Date.now() < settled) await sleep(100);
       if (closed !== undefined) problems.push(`it ended (${closed}) after it connected\n${output}`);
+      else opts.during?.(child.pid!);
     }
+  } catch (e) {
+    problems.push((e as Error).message);
   } finally {
     if (child && closed === undefined) {
       child.kill("SIGTERM");

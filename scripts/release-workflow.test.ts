@@ -49,8 +49,8 @@ test("Gasho Canary and Gasho are built by the same jobs, each as its own app", (
     assert.ok(call.includes(`\n      features: ${features}\n`), `${name} builds with features: ${features}`);
     assert.doesNotMatch(text, /cargo |scripts\/native\.ts|scripts\/pack\.ts|matrix:/, `${name} builds nothing itself`);
   }
-  // Both the build and the check of the archives, on the Mac and in the release job, say which app it is.
-  assert.equal(build.match(/GASHO_NATIVE_FEATURES: \$\{\{ inputs\.features \}\}/g)?.length, 3);
+  // The build, Linux's packages and the check of the archives, on the Mac and in the release job, say which app it is.
+  assert.equal(build.match(/GASHO_NATIVE_FEATURES: \$\{\{ inputs\.features \}\}/g)?.length, 4);
   assert.doesNotMatch(build, /GASHO_NATIVE_FEATURES: canary/);
 });
 

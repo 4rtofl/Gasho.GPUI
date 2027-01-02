@@ -12,7 +12,7 @@ SPDX-License-Identifier: MPL-2.0
 
 1. **調べる**：起動したときと 1 時間ごとに、最新のリリースの `manifest.json` を読みます。Gasho は `https://gasho.4rtofl.org/gpui/stable/latest.json`、Gasho Canary は `https://gasho.4rtofl.org/gpui/latest.json` です。Gasho のものは、4rtofl/Gasho.Epic の `stable.json` の `gpui` が指すリリースで、`gpui` が無いあいだは 404 です（[infra/install](../infra/install/README.md)）。今の版より新しければ、カードに「<版> に更新」のボタンを、サイドバーの「端末」に「更新」の印を出します。同じ版・古い版・形の崩れた版と、自分の OS と形の項目が崩れているもの、読めなかったとき（404、オフライン）は何も出さず、次の回でまた調べます。ほかの項目の形は見ません
 2. **落として確かめる**：「<版> に更新」を押し、確認で「更新する」を押すと、アプリの横の `.gasho-gpui-update/`（Gasho Canary は `.gasho-gpui-canary-update/`）に落とします。大きさと SHA-256 を確かめてから展開し、中の実行ファイルに、どのアプリのどの版かを答えさせます（60 秒まで）。アーカイブの外を指すパスとリンクは断ります。進み具合はカードに出します。どれかが合わなければ、置き換えずにカードで伝え、「もう一度」のボタンを出します
-3. **置き換える**：同じ実行ファイルを更新用のプロセスとして起動し、アプリは終わります。更新用のプロセスは、今の版を `.gasho-gpui-update/` の下に移し、新しい版を置いて起動します。macOS の `.app` は、まるごと入れ替えます
+3. **置き換える**：同じ実行ファイルを更新用のプロセスとして起動し、アプリは終わります。更新用のプロセスは、今の版を `.gasho-gpui-update/` の下に移し、新しい版を置いて起動します。macOS の `.app` は、まるごと入れ替えます。AppImage から動いているアプリは、その AppImage のファイルを入れ替えます
 4. **見届ける**：新しい版は、ウィンドウを開いたら更新用のプロセスに知らせます。60 秒のうちに知らせが来ないとき、知らせてから 5 秒のうちに落ちたときは、前の版に戻して開き直します。前の版は、次に開いたアプリが消します
 
 書きかけの文や保存していないファイルの変更があるときは、置き換える前に止まり、カードに「開き直す」のボタンを出します。無ければ、準備ができしだい開き直します。見るのは、次のものです（`src/ui/app_update.rs` の `something_written`）。
@@ -31,9 +31,20 @@ SPDX-License-Identifier: MPL-2.0
 
 ## 手で更新するとき
 
+Linux で apt・dnf・pacman・Homebrew のパッケージから入れたアプリ（4rtofl/Gasho.Epic#2168）は、自分のファイルを置き換えず、カードに更新のコマンドを出します。何で入れたかは、プログラムの隣の `installed-by` で見ます（`crates/core/src/self_update/place.rs` の `Package`）。
+
+| `installed-by` | 出すコマンド（Gasho Canary） |
+| --- | --- |
+| `apt` | `sudo apt update && sudo apt install --only-upgrade gasho-canary` |
+| `dnf` | `sudo dnf upgrade --refresh gasho-canary` |
+| `pacman` | `sudo pacman -Syu` |
+| `brew` | `brew update && brew upgrade --cask gasho-canary` |
+
+`installed-by` が `appimage <ID>` のときは、`APPIMAGE` が指すファイルを自分で置き換えます。環境変数はほかの AppImage から引き継いだものかもしれないので、`APPDIR` がプログラムのフォルダーで、`APPIMAGE` のファイルの初めの 2 MiB に同じ ID があるときだけにします。合わなければ、下と同じように手での案内を出します。
+
 次のときは、アプリは自分を置き換えず、カードの「リリースを開く」でリリースのページを開きます。
 
-- パッケージマネージャーの置き場（Homebrew・Nix・Snap・Scoop など）にある
+- パッケージマネージャーの置き場（Homebrew・Nix・Snap・Scoop など）にあり、`installed-by` が無い
 - アプリのあるフォルダーに書けない
 - リリースに、その OS と形のアーカイブが無い
 - macOS が `.app` を読み取り専用の写しから動かしている（App Translocation）。`.app` をアプリケーションフォルダに移して開き直すと、自分で更新できるようになります
@@ -48,12 +59,12 @@ SPDX-License-Identifier: MPL-2.0
 | `--self-update-started <ファイル>` | ふつうに開き、ウィンドウが開いたら、そのファイルに上と同じ JSON を書く |
 | `--self-update-back <版> <理由>` | 更新できずに戻った版として開き、カードで伝える。理由は `not-started` か `not-put` |
 
-`--self-update-replace <ファイル>` は、同じ版どうしで使います。アーカイブの中の実行ファイルの名前（`gasho-gpui`・`gasho-gpui.exe`）と、`.app` が 1 つだけ一番上にあることも変えません。
+`--self-update-replace <ファイル>` は、同じ版どうしで使います。アーカイブの中の実行ファイルの名前（`gasho-gpui`・`gasho-gpui.exe`）と、`.app` が 1 つだけ一番上にあることも変えません。AppImage は展開せず、そのまま起動して `--self-update-identify` に答えさせます。
 
 `manifest.json` は、配布済みのすべての版が、あとのリリースのものも読みます。配った版の読み方は後から直せないので、次の形を守ります。
 
 - 一番上に、`x.y.z` の `version` と、オブジェクトの `platforms` を置く。知らない欄は読み飛ばすので、足せます
-- `platforms` のうち、アプリは自分の OS と形の項目（`linux-x64`・`windows-x64`・`darwin-arm64`・`darwin-arm64-app`）だけを確かめます。項目には、`.zip` か `.tar.gz` の `file`、`sha256`、`size` が要ります。ほかの項目は、拡張子や欄が違っても読み飛ばします
+- `platforms` のうち、アプリは自分の OS と形の項目（`linux-x64`・`windows-x64`・`darwin-arm64`・`darwin-arm64-app`・`linux-x64-appimage`）だけを確かめます。項目には、`.zip`・`.tar.gz`・`.AppImage` のどれかの `file`、`sha256`、`size` が要ります。ほかの項目は、拡張子や欄が違っても読み飛ばします
 - ある OS の成果物の形（拡張子や欄）を変えるときは、今の名前の項目の中身を変えず、新しい名前の項目で足します
   - 今の名前の項目を無くすと、配布済みの版は、手での案内を出します
   - 今の名前のまま中身を知らない形に変えると、配布済みの版は、何も知らせなくなります

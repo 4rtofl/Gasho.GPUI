@@ -50,6 +50,7 @@ app-list-unread = Seznam se nepodařilo přečíst.
 ## A newer version of the app, on its card in the 端末 screen (src/ui/app_update.rs)
 
 app-update-by-hand = K dispozici je verze { $version }. Aktualizujte aplikaci stejným způsobem, jakým jste ji nainstalovali.
+app-update-by-package = K dispozici je verze { $version }. Aktualizujte aplikaci tímto příkazem.
 app-update-move-app = K dispozici je verze { $version }. Chcete-li aktualizovat odsud, přesuňte { $app }.app do složky Aplikace a aplikaci znovu otevřete.
 app-update-downloading = Stahuje se verze { $version } ({ $percent } %)
 app-update-checking = Ověřuje se verze { $version }…

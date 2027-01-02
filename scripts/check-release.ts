@@ -24,17 +24,24 @@
 //     identifier, the hardened runtime and Apple's timestamp, the same in every version). So has the app, unpacked from
 //     its zip, which must pass `codesign --verify --strict` too, and for developer-id have the notarization's ticket
 //     stapled to it (`stapler validate`) and be let through by Gatekeeper (`spctl --assess`)
+//   - with GASHO_NATIVE_REQUIRED=1, Gasho Canary's has each of its packages (app.ts, packageFiles), and the AppImage is in
+//     manifest.json; Gasho's has none. What is in Linux's is checked as they are made (packages.ts)
+//   - on macOS, Gasho Canary's .dmg, opened as Finder does, has the app the .zip has, checked in the same way, and the
+//     link to the Applications folder; the gasho-daemon in the app is signed, and for developer-id notarized; and the .dmg
+//     has a signature of its own, and for developer-id a ticket stapled to it, and is let through by Gatekeeper
 //
 //   node scripts/check-release.ts [dir]      dir: dist/release by default
 import { execFileSync, spawnSync } from "node:child_process";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
-import { APP_PLATFORM, appProblems, GASHO, GASHO_CANARY, macApp, type MacApp } from "./app.ts";
+import { APP_PLATFORM, APPIMAGE_PLATFORM, appProblems, GASHO, GASHO_CANARY, macApp, type MacApp, packageFiles } from "./app.ts";
+import { DAEMON_FOLDER, DAEMON_PROGRAMS } from "./daemon.ts";
+import { dmgIdentifier, withDmg } from "./dmg.ts";
 import { glibcProblems } from "./elf.ts";
 import { binaryName, featuresOf, RELEASE_TARGETS, ROOT } from "./native.ts";
-import { designated, details, IDENTIFIER, type SignedCode, signedProblems, staplerArgs } from "./sign.ts";
-import { archiveEntries, archiveName, gpuiVersion, LICENSES, MANIFEST, type Manifest, OUT, readManifest, readZip, sha256 } from "./pack.ts";
+import { designated, details, dmgProblems, IDENTIFIER, type SignedCode, signedProblems, staplerArgs } from "./sign.ts";
+import { archiveEntries, archiveName, gpuiVersion, LICENSES, MANIFEST, type Manifest, OUT, packagesIn, readManifest, readZip, sha256 } from "./pack.ts";
 
 const WINDOWS_PROGRAM = binaryName("windows-x64");
 
@@ -61,6 +68,15 @@ export function check(dir: string, root = ROOT, env: NodeJS.ProcessEnv = process
   const missing = [...Object.keys(RELEASE_TARGETS), APP_PLATFORM].filter((p) => !platforms.includes(p));
   if (env.GASHO_NATIVE_REQUIRED === "1" && missing.length > 0) problems.push(`no archive for ${missing.join(", ")}`);
 
+  const packages = packagesIn(dir, version);
+  if (app === GASHO) {
+    if (packages.length > 0) problems.push(`it has ${packages.join(", ")}, which only Gasho Canary has`);
+  } else if (env.GASHO_NATIVE_REQUIRED === "1") {
+    const lacks = Object.values(packageFiles(app, version)).filter((f) => !packages.includes(f));
+    if (lacks.length > 0) problems.push(`no package ${lacks.join(", ")}`);
+  }
+  if (packages.includes(archiveName(APPIMAGE_PLATFORM)) !== platforms.includes(APPIMAGE_PLATFORM)) problems.push(`${MANIFEST} and the release do not both have ${APPIMAGE_PLATFORM}`);
+
   for (const platform of platforms) {
     const p = manifest.platforms[platform];
     if (p.file !== archiveName(platform)) problems.push(`${platform}: the file is ${p.file}, not ${archiveName(platform)}`);
@@ -73,6 +89,10 @@ export function check(dir: string, root = ROOT, env: NodeJS.ProcessEnv = process
     const hash = sha256(file);
     if (size !== p.size) problems.push(`${platform}: ${p.file} is ${size} bytes, ${MANIFEST} says ${p.size}`);
     if (hash !== p.sha256) problems.push(`${platform}: ${p.file} has sha256 ${hash}, ${MANIFEST} says ${p.sha256}`);
+    if (platform === APPIMAGE_PLATFORM) {
+      console.log(`${platform}: ${p.file} ${size} bytes, sha256 ${hash}`);
+      continue;
+    }
     if (platform === APP_PLATFORM) {
       try {
         const entries = readZip(fs.readFileSync(file));
@@ -113,7 +133,10 @@ export function check(dir: string, root = ROOT, env: NodeJS.ProcessEnv = process
     console.log(`${platform}: ${p.file} ${size} bytes, sha256 ${hash}`);
     if (platform === MAC && process.platform === "darwin") problems.push(...macSignatureProblems(file, required, env.APPLE_TEAM_ID?.trim()));
   }
+  const { dmg } = packageFiles(app, version);
+  if (process.platform === "darwin" && packages.includes(dmg)) problems.push(...dmgSignatureProblems(app, path.join(dir, dmg), required, env.APPLE_TEAM_ID?.trim()));
   if ((required === "trial" || required === "developer-id") && process.platform === "darwin") {
+    if (app !== GASHO && !packages.includes(dmg)) problems.push(`GASHO_SIGNING_REQUIRED=${required}, but there is no ${dmg}`);
     for (const platform of [MAC, APP_PLATFORM]) if (!platforms.includes(platform)) problems.push(`GASHO_SIGNING_REQUIRED=${required}, but there is no archive for ${platform}`);
   }
   return problems;
@@ -135,22 +158,59 @@ export function appSignatureProblems(mac: MacApp, zip: string, required: string,
   const into = fs.mkdtempSync(path.join(os.tmpdir(), "gasho-gpui-release-"));
   try {
     execFileSync("ditto", ["-x", "-k", zip, into]);
-    const app = path.join(into, mac.bundle);
-    const problems = codeProblems(APP_PLATFORM, { file: app, identifier: mac.identifier }, required, team);
-    if (required !== "trial" && required !== "developer-id") return problems;
-    const checks: [string, string[]][] = [["codesign", ["--verify", "--strict", "--verbose=2", app]]];
-    if (required === "developer-id") checks.push(["xcrun", staplerArgs("validate", app)], ["spctl", ["--assess", "--type", "execute", "--verbose=4", app]]);
-    for (const [command, args] of checks) {
-      const r = spawnSync(command, args, { encoding: "utf8" });
-      const said = `${r.stdout ?? ""}${r.stderr ?? ""}`.trim().replaceAll("\n", "; ");
-      const ran = [command, ...args.slice(0, -1)].join(" ");
-      if (r.status === 0) console.log(`${APP_PLATFORM}: ${ran}: ${said}`);
-      else problems.push(`${APP_PLATFORM}: ${ran} refuses ${mac.bundle}: ${said || r.error?.message || `exit ${r.status}`}`);
-    }
-    return problems;
+    return bundleProblems(APP_PLATFORM, mac, path.join(into, mac.bundle), required, team);
   } finally {
     fs.rmSync(into, { recursive: true, force: true });
   }
+}
+
+/** Opens the .dmg of macOS's `mac` as Finder does, and says its signature and its app's; with required, what is wrong. */
+export function dmgSignatureProblems(mac: MacApp, dmg: string, required: string, team: string | undefined): string[] {
+  const name = path.basename(dmg);
+  const problems = withDmg(dmg, (volume) => {
+    const has = fs.readdirSync(volume).filter((f) => !f.startsWith(".")).sort();
+    const want = ["Applications", mac.bundle];
+    if (has.join("/") !== want.join("/")) return [`${name} has ${has.join(", ") || "nothing"}, not ${want.join(", ")}`];
+    const to = fs.readlinkSync(path.join(volume, "Applications"));
+    return [...(to === "/Applications" ? [] : [`${name}'s Applications is a link to ${to}`]), ...bundleProblems(name, mac, path.join(volume, mac.bundle), required, team)];
+  });
+  if (required !== "trial" && required !== "developer-id") return problems;
+  problems.push(...dmgProblems(dmg, dmgIdentifier(mac), required, team).map((p) => `${name} is not signed as ${required}: ${p}`));
+  const checks: [string, string[]][] = [["codesign", ["--verify", "--strict", "--verbose=2", dmg]]];
+  // As a browser's download is assessed when it is opened.
+  if (required === "developer-id") checks.push(["xcrun", staplerArgs("validate", dmg)], ["spctl", ["--assess", "--type", "open", "--context", "context:primary-signature", "--verbose=4", dmg]]);
+  return [...problems, ...refusals(name, checks)];
+}
+
+/** Says the signature of the app `bundle` of macOS's `mac`, which came in `from`; with required, what is wrong with it, and
+ * with the gasho-daemon in it, which its own release signed. */
+function bundleProblems(from: string, mac: MacApp, bundle: string, required: string, team: string | undefined): string[] {
+  const problems = codeProblems(from, { file: bundle, identifier: mac.identifier }, required, team);
+  if (required !== "trial" && required !== "developer-id") return problems;
+  const checks: [string, string[]][] = [["codesign", ["--verify", "--strict", "--verbose=2", bundle]]];
+  if (required === "developer-id") checks.push(["xcrun", staplerArgs("validate", bundle)], ["spctl", ["--assess", "--type", "execute", "--verbose=4", bundle]]);
+  const daemon = path.join(bundle, "Contents/Resources", DAEMON_FOLDER);
+  for (const program of fs.existsSync(daemon) ? DAEMON_PROGRAMS : []) {
+    const file = path.join(daemon, program);
+    checks.push(["codesign", ["--verify", "--strict", "--verbose=2", file]]);
+    // Apple is asked: no ticket can be stapled to a lone program.
+    if (required === "developer-id") checks.push(["codesign", ["--verify", "--verbose=2", "--check-notarization", "-R=notarized", file]]);
+  }
+  return [...problems, ...refusals(from, checks)];
+}
+
+/** Runs each of `checks`, whose last argument is the file it is about, and says what refuses it. */
+function refusals(from: string, checks: [string, string[]][]): string[] {
+  return checks.flatMap(([command, args]) => {
+    const r = spawnSync(command, args, { encoding: "utf8" });
+    const said = `${r.stdout ?? ""}${r.stderr ?? ""}`.trim().replaceAll("\n", "; ");
+    const ran = [command, ...args.slice(0, -1)].join(" ");
+    if (r.status === 0) {
+      console.log(`${from}: ${ran}: ${said}`);
+      return [];
+    }
+    return [`${from}: ${ran} refuses ${path.basename(args.at(-1)!)}: ${said || r.error?.message || `exit ${r.status}`}`];
+  });
 }
 
 /** The icon the program of `platform` carries as `app` (crates/core/src/app_icon.rs), from the root of the source. */
