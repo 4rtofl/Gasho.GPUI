@@ -585,8 +585,9 @@ fn draw(root: &Root, view: &LogsView, logs: &Entity<LogsView>, cx: &Context<Root
     } else {
         (8., RADIUS_2XL)
     };
+    let inset = px(pad + 16.);
     let (rows, root) = (logs.clone(), view.root.clone());
-    let lines = list(view.list.clone(), move |i, _, cx| row(&rows, &root, i, cx)).size_full();
+    let lines = list(view.list.clone(), move |i, _, cx| row(&rows, &root, i, inset, cx)).size_full();
     let stop = settings.stops.stop(LINES, cx);
     let keys = cx.listener(|root, event: &KeyDownEvent, _, cx| {
         if !event.keystroke.modifiers.modified() && root.scroll_logs(&event.keystroke.key, cx) {
@@ -626,7 +627,7 @@ fn draw(root: &Root, view: &LogsView, logs: &Entity<LogsView>, cx: &Context<Root
         .flex_col()
         .text_color(FOREGROUND())
         .tw_text_sm()
-        .child(head(view, live, room, settings, cx).px(px(pad + 16.)))
+        .child(head(view, live, room, settings, cx).px(inset))
         .child(lines)
         .into_any_element()
 }
@@ -706,7 +707,7 @@ fn head(view: &LogsView, live: &Live, room: f32, settings: &Settings, cx: &Conte
     } else {
         held.child(row().child(title).child(again).child(export))
             .children(source)
-            .child(row().child(search).child(level.w(px(124.))))
+            .child(row().child(search).child(level.w(px(140.))))
             .child(row().child(since.flex_1().min_w_0()).child(until.flex_1().min_w_0()))
     };
     let skipped = view.reading.skipped();
@@ -876,10 +877,10 @@ impl ListScroll for Scrolled {
 }
 
 /// The line `i` of those read, or what is after them, which asks for older ones as it comes near.
-fn row(logs: &Entity<LogsView>, root: &WeakEntity<Root>, i: usize, cx: &mut App) -> AnyElement {
+fn row(logs: &Entity<LogsView>, root: &WeakEntity<Root>, i: usize, inset: Pixels, cx: &mut App) -> AnyElement {
     let view = logs.read(cx);
     if i < view.reading.lines().len() {
-        return line(view, i);
+        return line(view, i, inset);
     }
     if *view.reading.at() == At::More {
         let root = root.clone();
@@ -887,12 +888,12 @@ fn row(logs: &Entity<LogsView>, root: &WeakEntity<Root>, i: usize, cx: &mut App)
             root.update(cx, |root, cx| root.read_more_logs(cx)).ok();
         });
     }
-    root.update(cx, |root, cx| foot(root, cx))
+    root.update(cx, |root, cx| foot(root, inset, cx))
         .unwrap_or_else(|_| Empty.into_any_element())
 }
 
 /// A line as the command prints it, its level in the color of one that matters.
-fn line(view: &LogsView, i: usize) -> AnyElement {
+fn line(view: &LogsView, i: usize, inset: Pixels) -> AnyElement {
     let line = &view.reading.lines()[i];
     let (text, level) = written(line, view.clock);
     let text = SharedString::from(text);
@@ -915,7 +916,7 @@ fn line(view: &LogsView, i: usize) -> AnyElement {
         .role(Role::ListItem)
         .aria_label(text)
         .w_full()
-        .px_4()
+        .px(inset)
         .py(px(2.))
         .when(i == 0, |b| b.pt_2())
         .font_family(MONO)
@@ -937,7 +938,7 @@ fn at_level(level: Range<usize>, color: Hsla) -> LineColors {
 }
 
 /// What is said after the lines, and what goes on from there.
-fn foot(root: &Root, cx: &Context<Root>) -> AnyElement {
+fn foot(root: &Root, inset: Pixels, cx: &Context<Root>) -> AnyElement {
     let Screen::Connected(live) = &root.screen else {
         return Empty.into_any_element();
     };
@@ -975,7 +976,7 @@ fn foot(root: &Root, cx: &Context<Root>) -> AnyElement {
         .map(|command| trial::at_terminal(&machine, &[&command]).debug_selector(|| "logs-command".into()));
     div()
         .w_full()
-        .px_4()
+        .px(inset)
         .py_3()
         .flex()
         .flex_col()

@@ -570,6 +570,7 @@ fn c6_one_that_is_not_connected_can_be_picked_and_it_says_so() {
     pick(&root, cx, "logs-source", 0);
     write_down(&written, &root, cx);
     assert!(written.drew(OFFLINE) && !written.drew(LOADING));
+    assert_eq!(at(cx, "logs-state").left(), at(cx, "logs-search-place").left());
     assert!(!written.says("更新すると読めます"), "it is not said to be older");
     assert!(drawn(cx, "logs-command").is_none());
     assert_eq!(sent(), None);
