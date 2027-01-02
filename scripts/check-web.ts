@@ -196,8 +196,13 @@ const LOGS = {
   throws: 'log: () => { throw new Error("no room for the line"); },',
 };
 
-/** Opens the page in a browser set to `locale`, with a gashoHost of this version that kept `config`. */
-async function open(of: Of, config: unknown, { version = 1, locale = "ja-JP", logs = "kept" as keyof typeof LOGS } = {}): Promise<Opened> {
+/** Opens the page in a browser set to `locale`, with a gashoHost of this version that kept `config`, and that says
+ * `refusal` of each request where it is given. */
+async function open(
+  of: Of,
+  config: unknown,
+  { version = 1, locale = "ja-JP", logs = "kept", refusal }: { version?: number; locale?: string; logs?: keyof typeof LOGS; refusal?: string } = {},
+): Promise<Opened> {
   const context = await browser.newContext({ viewport: { width, height }, deviceScaleFactor: Number(args.scale), isMobile: true, hasTouch: true, locale });
   const page = (await context.newPage()) as Page;
   const told: Told = { ready: 0, failed: [], saved: [], badge: [], notices: [], allows: 0, log: [], broken: [], console: [] };
@@ -234,6 +239,7 @@ async function open(of: Of, config: unknown, { version = 1, locale = "ja-JP", lo
       config: () => ${JSON.stringify(config === null ? null : JSON.stringify(config))},
       saveConfig: (json) => gashoSave(json),
       http: async (request) => {
+        ${refusal === undefined ? "" : `throw new Error(${JSON.stringify(refusal)});`}
         const answer = await gashoHttp({ ...request, body: request.body && [...request.body] });
         return { ...answer, body: new Uint8Array(answer.body) };
       },
@@ -604,6 +610,19 @@ const checks: Record<string, (of: Of) => Promise<void>> = {
       assert.ok(!JSON.stringify(line).includes(phone.token), line.text);
     }
     await hub.close();
+  },
+
+  // 4rtofl/Gasho.iOS#50 の完了の条件 1: why it does not connect as it opens is in the log, and nothing of what the page
+  // says of it, which may be anything.
+  async unreached(of) {
+    const { page, told } = await open(of, { server: "http://127.0.0.1:9", ...device() }, { refusal: "registration failed: ABCD-1234" });
+    const lines = () => (told.log as { from: string; text: string }[]).filter((l) => l.from === "hub").map((l) => l.text);
+    await until(told, "the log tells that it did not connect", () => lines().length > 0, 60_000);
+    // It is tried again meanwhile.
+    await page.waitForTimeout(10_000);
+    assert.deepEqual(lines(), ["disconnected: not opened: no answer"]);
+    assert.ok(!JSON.stringify(told.log).includes("registration"), JSON.stringify(told.log));
+    await shot(page, "unreached");
   },
 
   // 4rtofl/Gasho.GPUI#868 の完了の条件 1〜3

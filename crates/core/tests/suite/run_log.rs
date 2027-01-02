@@ -498,9 +498,15 @@ fn why_the_first_check_fails_is_told_once_without_where_it_asked_nor_what_was_an
     let all: Vec<_> = lines(&dir).into_iter().filter(|line| line.from == "hub").collect();
     assert!(all.iter().all(|line| line.level == Level::Warn), "{all:?}");
     let told: Vec<_> = all.iter().map(|line| line.text.as_str()).collect();
-    // As the system says it, which is not the same everywhere.
-    let no_one = told[0].strip_prefix("disconnected: not opened: ").unwrap_or_default();
-    assert!(!no_one.is_empty() && !no_one.starts_with("HTTP"), "{told:?}");
+    // As the system names it, which is not the same everywhere.
+    let refused = std::io::Error::from_raw_os_error(if cfg!(windows) {
+        10061
+    } else if cfg!(target_os = "macos") {
+        61
+    } else {
+        111
+    });
+    assert_eq!(told[0], format!("disconnected: not opened: {refused}"));
     assert_eq!(
         told[1..],
         [

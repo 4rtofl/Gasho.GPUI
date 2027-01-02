@@ -150,7 +150,11 @@ fn c2_the_page_after_goes_on_from_where_the_one_before_ended() {
 #[test]
 fn c2_pages_with_no_line_are_gone_on_from_eight_times() {
     let mut reading = Reading::default();
-    let empty = || json!({"cursor": "a"});
+    let mut pages = 0;
+    let mut empty = || {
+        pages += 1;
+        json!({"cursor": format!("c{pages}")})
+    };
     for _ in 0..8 {
         take(&mut reading, empty());
         assert_eq!(reading.at(), &At::Wanted, "by itself");
@@ -172,6 +176,30 @@ fn c2_pages_with_no_line_are_gone_on_from_eight_times() {
     // An empty one that ends the log ends it.
     take(&mut reading, json!({}));
     assert_eq!(reading.at(), &At::End);
+}
+
+/// It would be asked for again and again otherwise, without an end.
+#[test]
+fn c2_a_page_that_goes_no_further_than_the_one_asked_for_ends_it_as_unreadable() {
+    let mut reading = Reading::default();
+    take(&mut reading, json!({"lines": lines(&["2"]), "cursor": "a"}));
+    for told in [
+        json!({"cursor": "a"}),
+        json!({"cursor": "a", "lines": lines(&["1"]), "skipped": 3}),
+    ] {
+        assert!(reading.go_on());
+        take(&mut reading, told.clone());
+        assert_eq!(reading.at(), &At::Failed(Failure::Unreadable), "{told}");
+        assert_eq!(
+            (texts(&reading), reading.skipped(), reading.cursor()),
+            (vec!["2"], 0, Some("a")),
+            "{told}"
+        );
+    }
+    // Tried again by the person, it goes on as it goes further.
+    assert!(reading.go_on());
+    take(&mut reading, json!({"cursor": "b", "lines": lines(&["1"])}));
+    assert_eq!((texts(&reading), reading.at()), (vec!["2", "1"], &At::More));
 }
 
 #[test]

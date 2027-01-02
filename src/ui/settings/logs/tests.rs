@@ -13,7 +13,7 @@ use gasho_gpui::schedule::{day_of, start_of_day};
 use gasho_gpui::trial::machines::Part;
 use gasho_gpui::usage::now_ms;
 use gpui::{
-    Bounds, Entity, Modifiers, MouseButton, Pixels, ScrollDelta, ScrollEvent, TestAppContext, TestDispatcher,
+    Bounds, Context, Entity, Modifiers, MouseButton, Pixels, ScrollDelta, ScrollEvent, TestAppContext, TestDispatcher,
     VisualTestContext, point, px, size,
 };
 use serde_json::{Value, json};
@@ -81,6 +81,23 @@ fn tells(root: &mut Root, told: &Value) {
     machines.list = serde_json::from_value(told["list"].clone()).expect("machines");
     machines.server = serde_json::from_value(told["server"].clone()).expect("a server");
     machines.senju = serde_json::from_value(told["senju"].clone()).expect("senju");
+}
+
+/// The same, as gasho-hub sends it once a connection is made.
+fn snapshot(told: &Value) -> ws::Event {
+    hub_event(json!({
+        "type": "snapshot", "machines": told["list"], "server": told["server"], "senju": told["senju"],
+    }))
+}
+
+/// The connection is another one, on which gasho-hub has told nothing yet.
+fn connected_again(root: &Entity<Root>, cx: &mut VisualTestContext) {
+    root.update(cx, |root, cx| {
+        live(root).link = Link::Online;
+        root.ws_event(ws::Event::Connected, cx);
+        live(root).link = Link::Online;
+    });
+    settle(root, cx);
 }
 
 /// The window in front, whose gasho-hub told `told`; and what is asked of the logs there, in order.
@@ -359,6 +376,43 @@ fn c2_older_lines_are_read_as_the_last_comes_near_and_what_is_read_stays_in_its_
     assert_eq!(sent(), None, "there is nothing older");
 }
 
+/// Most of the lines are never laid out: the bar goes by about how high they are.
+#[gpui::test]
+fn c2_the_scrollbar_is_of_all_the_lines_read(app: &mut TestAppContext) {
+    let (root, cx, sent) = window(app, &all());
+    open(&root, cx);
+    let asked = sent().expect("asked");
+    answer(&root, cx, &asked, &json!({"lines": lines(0..200), "cursor": "a"}));
+    let high = |cx: &mut VisualTestContext| {
+        root.read_with(cx, |root, cx| {
+            let list = &root.logs.read(cx).list;
+            f32::from(list.max_offset_for_scrollbar().y + list.viewport_bounds().size.height)
+        })
+    };
+    let of = |lines: f32| lines * 22.0..lines * 22.0 + 200.;
+    settle(&root, cx);
+    assert!(of(200.).contains(&high(cx)), "{}", high(cx));
+    // In another width, each is laid out anew.
+    cx.simulate_resize(size(px(900.), px(900.)));
+    settle(&root, cx);
+    assert!(of(200.).contains(&high(cx)), "{}", high(cx));
+
+    // At the bar's end the last of them is in view, and the bar is longer once there are more.
+    root.update(cx, |root, cx| {
+        root.logs.update(cx, |view, cx| {
+            let end = view.list.max_offset_for_scrollbar().y;
+            view.list.set_offset_from_scrollbar(point(px(0.), -end));
+            cx.notify();
+        });
+    });
+    settle(&root, cx);
+    assert!(drawn(cx, "logs-line-199").is_some());
+    let asked = sent().expect("older ones");
+    answer(&root, cx, &asked, &json!({"lines": lines(200..400)}));
+    settle(&root, cx);
+    assert!(of(400.).contains(&high(cx)), "{}", high(cx));
+}
+
 #[test]
 fn c2_pages_with_no_line_are_gone_past_eight_times_and_then_it_asks_whether_to_go_on() {
     let written = Arc::new(Written::default());
@@ -518,6 +572,38 @@ fn c4_the_lines_shown_are_written_in_a_file_as_the_command_prints_them() {
     std::fs::remove_dir_all(&folder).expect("removed");
 }
 
+/// Written to its end all the same, it is not said of the one shown by then.
+#[gpui::test]
+fn c4_what_came_of_writing_the_lines_is_not_said_of_another_log(app: &mut TestAppContext) {
+    type Change = fn(&Entity<Root>, &mut VisualTestContext);
+    let changes: [(&str, Change); 3] = [
+        ("another picked", |root, cx| pick(root, cx, "logs-source", 1)),
+        ("another level", |root, cx| pick(root, cx, "logs-level", 2)),
+        ("read anew", |root, cx| press(root, cx, "logs-refresh")),
+    ];
+    let (root, cx, sent) = window(app, &all());
+    open(&root, cx);
+    let folder = std::env::temp_dir().join(format!("gasho-gpui-logs-of-another-{}", std::process::id()));
+    std::fs::create_dir_all(&folder).expect("a folder");
+    for (i, (name, change)) in changes.into_iter().enumerate() {
+        answer(&root, cx, &sent_last(&sent), &json!({"lines": lines(0..1)}));
+        settle(&root, cx);
+        press(&root, cx, "logs-export");
+        assert!(cx.did_prompt_for_new_path(), "{name}");
+        change(&root, cx);
+        let file = folder.join(format!("{i}.log"));
+        let to = file.clone();
+        cx.simulate_new_path_selection(move |_| Some(to));
+        settle(&root, cx);
+        assert_eq!(
+            std::fs::read_to_string(&file).expect(name),
+            "2027-01-02 12:04:05.678 info hub: line 0.\n"
+        );
+        assert!(drawn(cx, "logs-said").is_none(), "{name}");
+    }
+    std::fs::remove_dir_all(&folder).expect("removed");
+}
+
 /// The last of what was asked until now.
 #[track_caller]
 fn sent_last(sent: &impl Fn() -> Option<Value>) -> Value {
@@ -612,18 +698,59 @@ fn c6_what_was_asked_for_as_the_connection_went_is_asked_for_again_with_what_was
     settle(&root, cx);
     assert!(drawn(cx, "logs-line-3").is_none(), "what comes late of the one before");
 
-    root.update(cx, |root, cx| {
-        live(root).link = Link::Online;
-        root.ws_event(ws::Event::Connected, cx);
-        live(root).link = Link::Online;
-        tells(root, &all());
-    });
+    // Whether it can still be read is not known until gasho-hub tells who is there now.
+    connected_again(&root, cx);
+    wait(cx, 3);
     settle(&root, cx);
-    let again = sent_last(&sent);
+    assert_eq!(sent(), None, "before the snapshot");
+    write_down(&written, &root, cx);
+    assert!(written.drew(OFFLINE) && !written.drew(LOADING));
+
+    root.update(cx, |root, cx| root.ws_event(snapshot(&all()), cx));
+    settle(&root, cx);
+    let again = sent().expect("asked again");
     assert_eq!(again["cursor"], json!("a"), "from where it was");
     assert_ne!(again["requestId"], older["requestId"]);
+    assert_eq!(sent(), None, "once");
     answer(&root, cx, &again, &json!({"lines": lines(3..5)}));
     assert!(drawn(cx, "logs-line-4").is_some());
+}
+
+/// As where gasho-daemon or gasho-hub was put back to an older version while it was not connected.
+#[test]
+fn c6_one_that_is_older_once_it_is_connected_again_is_asked_for_nothing() {
+    let written = Arc::new(Written::default());
+    let mut app = written_app(&written);
+    let (root, cx, sent) = window(&mut app, &all());
+    open(&root, cx);
+    let asked = sent().expect("asked");
+    answer(&root, cx, &asked, &json!({"lines": lines(0..3), "cursor": "a"}));
+    settle(&root, cx);
+    sent().expect("older ones");
+    for older in [
+        with(
+            all(),
+            "list",
+            json!([without(machine("m1", "box"), "canReadLogs"), machine("m2", "mac")]),
+        ),
+        with(
+            with(all(), "server", without(server(), "canReadLogs")),
+            "list",
+            json!([without(machine("m1", "box"), "canReadLogs")]),
+        ),
+    ] {
+        connected_again(&root, cx);
+        root.update(cx, |root, cx| root.ws_event(snapshot(&older), cx));
+        settle(&root, cx);
+        wait(cx, 3);
+        assert_eq!(sent(), None, "{older}");
+        write_down(&written, &root, cx);
+        assert!(
+            written.drew("次を更新すると読めます：gasho-daemon、中継サーバー"),
+            "{:?}",
+            written.lines()
+        );
+    }
 }
 
 #[test]
@@ -717,19 +844,48 @@ fn what_comes_once_it_is_closed_is_passed_over_and_it_is_read_anew_as_it_is_open
     assert_eq!(sent(), None);
     root.read_with(cx, |root, cx| assert!(root.logs.read(cx).reading.lines().is_empty()));
 
-    // Closed and opened again with nothing drawn between, and the page of before come after that.
-    open(&root, cx);
-    let late = sent().expect("asked anew");
-    root.update(cx, |root, cx| {
-        root.close_settings(cx);
-        root.sync_logs(cx);
-    });
     open(&root, cx);
     let asked = sent().expect("asked anew");
     answer(&root, cx, &late, &json!({"lines": lines(0..3)}));
     settle(&root, cx);
     assert!(drawn(cx, "logs-line-0").is_none());
     answer(&root, cx, &asked, &json!({"lines": lines(0..3)}));
+    assert!(drawn(cx, "logs-line-0").is_some());
+}
+
+/// By each way there is to leave it, and back with nothing drawn between.
+#[gpui::test]
+fn what_was_asked_for_is_let_go_of_as_it_is_left(app: &mut TestAppContext) {
+    type Leave = fn(&mut Root, &mut Context<Root>);
+    let ways: [(&str, Leave); 5] = [
+        ("closed", |root, cx| root.close_settings(cx)),
+        ("another category", |root, cx| {
+            root.pick_settings_category(Category::Display, cx);
+        }),
+        ("the list", |root, cx| root.settings_list(cx)),
+        ("the machines", |root, cx| root.show_machines(cx)),
+        ("opened at their start", |root, cx| root.go(Route::Settings, cx)),
+    ];
+    let (root, cx, sent) = window(app, &all());
+    open(&root, cx);
+    let mut late = sent().expect("asked");
+    for (way, leave) in ways {
+        root.update(cx, |root, cx| {
+            leave(root, cx);
+            if !root.settings_modal_open() {
+                root.go(Route::Settings, cx);
+            }
+            root.pick_settings_category(Category::Logs, cx);
+        });
+        settle(&root, cx);
+        let asked = sent().unwrap_or_else(|| panic!("{way}: asked anew"));
+        assert_eq!(sent(), None, "{way}: once");
+        answer(&root, cx, &late, &json!({"lines": lines(0..3)}));
+        settle(&root, cx);
+        assert!(drawn(cx, "logs-line-0").is_none(), "{way}");
+        late = asked;
+    }
+    answer(&root, cx, &late, &json!({"lines": lines(0..3)}));
     assert!(drawn(cx, "logs-line-0").is_some());
 }
 

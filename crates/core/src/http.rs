@@ -227,3 +227,19 @@ impl Response {
         self.read_up_to(max, stop)
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// What a page's host may say of a request, as one that hands on what the server wrote does.
+    #[test]
+    fn what_the_page_says_of_a_request_is_shown_and_is_not_in_the_run_log() {
+        const SAID: &str = "registration failed: ABCD-1234";
+        let error = SendError::by_page(SAID.into());
+        assert_eq!(error.to_string(), SAID);
+        let notes = Notes::default();
+        notes.take(&Err(error));
+        assert_eq!(notes.why(), "no answer");
+    }
+}

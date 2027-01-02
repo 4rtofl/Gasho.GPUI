@@ -238,3 +238,54 @@ pub fn block_on<F: Future>(future: F) -> F::Output {
         }
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn what_went_wrong_is_in_the_run_log_by_its_kind_alone() {
+        const WROTE: &str = "https://hub.example/ABCD-1234";
+        let os = || io::Error::from_raw_os_error(1);
+        let refused = io::Error::from(io::ErrorKind::ConnectionRefused);
+        for (error, logged) in [
+            (ureq::Error::Io(os()), os().to_string()),
+            (ureq::Error::Io(refused), "connection refused".into()),
+            (ureq::Error::Io(io::Error::other(WROTE)), "no answer".into()),
+            (
+                ureq::Error::Io(io::Error::new(io::ErrorKind::InvalidData, WROTE)),
+                "invalid data".into(),
+            ),
+            (
+                ureq::Error::Io(io::ErrorKind::ConnectionReset.into()),
+                "connection closed".into(),
+            ),
+            (ureq::Error::Timeout(ureq::Timeout::Connect), "timed out".into()),
+            (ureq::Error::HostNotFound, "host not found".into()),
+            (ureq::Error::TooManyRedirects, "too many redirects".into()),
+            (ureq::Error::Tls("a certificate"), "TLS".into()),
+            (
+                // As a certificate that is not taken is told of.
+                ureq::Error::Io(io::Error::new(
+                    io::ErrorKind::InvalidData,
+                    rustls::Error::General(WROTE.into()),
+                )),
+                "TLS".into(),
+            ),
+            (ureq::Error::BadUri(WROTE.into()), "no answer".into()),
+            (ureq::Error::ConnectProxyFailed(WROTE.into()), "no answer".into()),
+        ] {
+            let shown = format!("{error:?}");
+            assert_eq!(SendError::from(error).logged, logged, "{shown}");
+        }
+    }
+
+    /// What is shown of it is as it was.
+    #[test]
+    fn what_went_wrong_is_shown_as_it_is_said() {
+        let error = SendError::from(ureq::Error::BadUri("no-url".into()));
+        assert_eq!(error.to_string(), ureq::Error::BadUri("no-url".into()).to_string());
+        let cut = SendError::from(ureq::Error::Io(io::ErrorKind::UnexpectedEof.into()));
+        assert_eq!(cut.to_string(), connection_cut());
+    }
+}
