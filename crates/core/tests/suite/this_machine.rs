@@ -219,10 +219,7 @@ fn the_one_that_came_with_the_app_is_found_beside_it_and_in_a_mac_app_among_its_
 // 4rtofl/Gasho.GPUI#1270, 9 and 10.
 #[test]
 fn a_mac_app_installs_its_own_gasho_daemon_and_never_in_place_of_a_newer_one() {
-    for (name, there, installs) in [
-        ("this-mac-app", None, true),
-        ("this-mac-app-newer", Some("1.191.0"), false),
-    ] {
+    for (name, there, installs) in [("this-mac", None, true), ("this-mac-newer", Some("1.191.0"), false)] {
         let mut made = MadeUp::new(name);
         let contents = made.dir.join("Gasho Canary.app/Contents");
         release(&contents.join("Resources/gasho-daemon"), "1.190.0", true);
