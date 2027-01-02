@@ -136,6 +136,7 @@ fn is_used(config: &Path) {
         tables: false,
         g2rusl: false,
         orchestration: false,
+        gassho_mode: None,
     });
     let session = launched.session_id.expect("the session's id");
     app.done("session.input", |request_id| ClientToHub::SessionInput {
@@ -151,6 +152,7 @@ fn is_used(config: &Path) {
         goal: None,
         orchestration: None,
         simplify: None,
+        gassho_mode: None,
         agent_model: None,
         agent_effort: None,
         files: None,
