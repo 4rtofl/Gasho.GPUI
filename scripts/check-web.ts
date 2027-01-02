@@ -125,6 +125,8 @@ interface Told {
   notices: string[];
   /** How many times it was asked to allow the notifications. */
   allows: number;
+  /** The lines of the app's log. */
+  log: unknown[];
   /** What the page threw. */
   broken: string[];
   /** What the page's console said. */
@@ -185,11 +187,20 @@ interface Opened {
 /** What a check opened, for what it shows and says once it ends: the checks run at the same time. */
 type Of = (opened: Opened) => void;
 
+/** How a gashoHost takes the lines of the log: it keeps them, has no `log` as one from before it did, or throws as it is
+ * asked for it, or as it is given a line. */
+const LOGS = {
+  kept: "log: (line) => void gashoLog(line),",
+  absent: "",
+  unreadable: 'get log() { throw new Error("no log to read"); },',
+  throws: 'log: () => { throw new Error("no room for the line"); },',
+};
+
 /** Opens the page in a browser set to `locale`, with a gashoHost of this version that kept `config`. */
-async function open(of: Of, config: unknown, { version = 1, locale = "ja-JP" } = {}): Promise<Opened> {
+async function open(of: Of, config: unknown, { version = 1, locale = "ja-JP", logs = "kept" as keyof typeof LOGS } = {}): Promise<Opened> {
   const context = await browser.newContext({ viewport: { width, height }, deviceScaleFactor: Number(args.scale), isMobile: true, hasTouch: true, locale });
   const page = (await context.newPage()) as Page;
-  const told: Told = { ready: 0, failed: [], saved: [], badge: [], notices: [], allows: 0, broken: [], console: [] };
+  const told: Told = { ready: 0, failed: [], saved: [], badge: [], notices: [], allows: 0, log: [], broken: [], console: [] };
   const sockets = new Map<number, HostSocket>();
   let telling = Promise.resolve<unknown>(undefined);
   const expose = (name: string, f: (...a: never[]) => unknown) => page.exposeFunction(name, f);
@@ -200,6 +211,7 @@ async function open(of: Of, config: unknown, { version = 1, locale = "ja-JP" } =
   await expose("gashoBadge", (n: number) => void told.badge.push(n));
   await expose("gashoNotify", (id: string) => void told.notices.push(id));
   await expose("gashoAllow", () => void told.allows++);
+  await expose("gashoLog", (line: unknown) => void told.log.push(line));
   await expose("gashoHttp", async (request: Omit<HttpRequest, "body"> & { body: number[] | null }) => {
     const { status, headers, body } = await hostHttp({ ...request, body: request.body && Uint8Array.from(request.body) });
     return { status, headers, body: [...body] };
@@ -243,6 +255,7 @@ async function open(of: Of, config: unknown, { version = 1, locale = "ja-JP" } =
       setBadge: (count) => void gashoBadge(count),
       ready: () => void gashoReady(),
       failed: (message) => void gashoFailed(message),
+      ${LOGS[logs]}
     };
   }`);
   page.on("console", (m: { type(): string; text(): string }) => void told.console.push(`[${m.type()}] ${m.text().slice(0, 400)}`));
@@ -257,9 +270,9 @@ async function shot(page: Page, name: string): Promise<void> {
 }
 
 /** Opens the page and waits until its first screen is drawn. */
-async function opened(of: Of, config: unknown, locale?: string): Promise<Opened> {
+async function opened(of: Of, config: unknown, locale?: string, logs?: keyof typeof LOGS): Promise<Opened> {
   const at = Date.now();
-  const { page, told } = await open(of, config, { locale });
+  const { page, told } = await open(of, config, { locale, logs });
   await until(told, "the first screen is drawn", () => told.ready > 0 || told.failed.length > 0, 60_000);
   assert.deepEqual(told.failed, []);
   told.console.push(`the first screen in ${Date.now() - at} ms`);
@@ -348,7 +361,7 @@ async function see(page: Page, seen: boolean): Promise<void> {
 const NOTIFY_SWITCH: [number, number] = [width - 34, 74];
 
 /** What is tapped to open the settings from the home: the sidebar and 「設定」. */
-const TO_SETTINGS = [[28, 24], [62, 234]];
+const TO_SETTINGS = [[28, 24], [62, 198]];
 /** 「表示」 in the settings' list. */
 const DISPLAY = [width / 2, 114];
 /** 「通知」 in the settings' list (below 「表示」 and 「言語」). */
@@ -362,12 +375,12 @@ async function tapEach(page: Page, places: number[][]): Promise<void> {
 }
 
 /** Opens the conversation whose answer is `words` and the card `name`, and keeps the picture `card-<name>` of it. */
-async function openedCard(of: Of, name: keyof typeof CARDS, words = ""): Promise<Opened & { hub: WebHub }> {
+async function openedCard(of: Of, name: keyof typeof CARDS, words = "", logs?: keyof typeof LOGS): Promise<Opened & { hub: WebHub }> {
   const phone = device();
   const answer = { type: "text", text: `${words}[g2:6tqf2d]`, cards: [{ ticket: "6tqf2d", source: CARDS[name], words: "カード" }] };
   const entries = [ENTRIES[0], { ...ENTRIES[1], blocks: [answer] }];
   const hub = await hubOf(phone, { answer: (m) => (m.type === "transcript.get" ? transcriptOf(m, entries) : undefined) });
-  const { page, told } = await opened(of, { server: hub.url, ...phone });
+  const { page, told } = await opened(of, { server: hub.url, ...phone }, undefined, logs);
   await until(told, "it connects", () => hub.connections.length > 0);
   await page.waitForTimeout(2000);
   await page.touchscreen.tap(width / 2, 700);
@@ -467,6 +480,7 @@ const checks: Record<string, (of: Of) => Promise<void>> = {
     await until(told, "failed is told", () => told.failed.length > 0);
     assert.match(told.failed[0], /version/);
     await page.waitForTimeout(1000);
+    assert.deepEqual(told.log, [], "a page of another version is told nothing else");
     assert.equal(told.ready, 0, "it did not start");
     assert.equal(await page.evaluate("document.querySelectorAll('canvas').length"), 0, "it drew nothing");
   },
@@ -554,7 +568,7 @@ const checks: Record<string, (of: Of) => Promise<void>> = {
     await until(told, "it connects", () => hub.connections.length === 1);
     await page.waitForTimeout(1000);
     const cut = Date.now();
-    hub.end();
+    hub.end(4000);
     await until(told, "it connects again", () => hub.connections.length === 2);
     const waited = hub.asked.filter((a) => a.route === CONNECT)[1].at - cut;
     assert.ok(waited >= 500, `it waited ${waited} ms to connect again`);
@@ -576,6 +590,19 @@ const checks: Record<string, (of: Of) => Promise<void>> = {
     assert.equal(count(hub, CONNECT), 4, "it does not connect again after a 401");
     await shot(page, "after-401");
     await backAtRegistration({ page, told }, hub);
+
+    // 4rtofl/Gasho.GPUI#1257 の完了の条件 11: the page was given the lines of the log, and none has the token.
+    const lines = told.log as { level: string; from: string; text: string }[];
+    assert.deepEqual([lines[0]?.level, lines[0]?.from], ["info", "start"], JSON.stringify(lines));
+    assert.match(lines[0].text, /^gasho-gpui-canary \d+\.\d+\.\d+ started \(web\)$/);
+    const cuts = lines.filter((l) => l.level === "warn" && l.from === "hub").map((l) => l.text);
+    const why = ["closed (4000)", "closed (4401)", "not opened: HTTP 401"].map((w) => `disconnected: ${w}`);
+    assert.deepEqual(cuts.filter((c) => why.includes(c)), why, JSON.stringify(cuts));
+    for (const line of lines) {
+      assert.deepEqual(Object.keys(line).sort(), ["from", "level", "text"]);
+      assert.ok(["error", "warn", "info", "debug"].includes(line.level), line.level);
+      assert.ok(!JSON.stringify(line).includes(phone.token), line.text);
+    }
     await hub.close();
   },
 
@@ -695,7 +722,8 @@ const checks: Record<string, (of: Of) => Promise<void>> = {
 
   // 4rtofl/Gasho.GPUI#787: the page plays no sound, and says so as a computer without a device does.
   async sound(of) {
-    const { page, told, hub } = await openedCard(of, "sound");
+    // In a page whose `log` cannot be read: the app goes on without it (4rtofl/Gasho.GPUI#1257).
+    const { page, told, hub } = await openedCard(of, "sound", "", "unreadable");
     assert.equal((await colored(page, PAPER_DANGER, 12)).count, 0, "nothing is said before the button is tapped");
     for (const tap of ["first", "second"]) {
       // The button, 44px high, is under the title: the card's room, a line of 25px and the room between.
@@ -714,7 +742,8 @@ const checks: Record<string, (of: Of) => Promise<void>> = {
 
   // 4rtofl/Gasho.GPUI#788: a finger that goes across turns the solids, and one that goes down scrolls the conversation.
   async solids(of) {
-    const { page, told, hub } = await openedCard(of, "solids", "一つの段落。\n\n".repeat(40));
+    // In a page whose `log` throws: the app goes on (4rtofl/Gasho.GPUI#1257).
+    const { page, told, hub } = await openedCard(of, "solids", "一つの段落。\n\n".repeat(40), "throws");
     await solidsDrawn(page, "solids");
     const [red, blue] = [await ballOf(page, "red"), await ballOf(page, "blue")];
     const middle = { x: (red.x + blue.x) / 2, y: (red.y + blue.y) / 2 };
@@ -742,7 +771,8 @@ const checks: Record<string, (of: Of) => Promise<void>> = {
 
   // 4rtofl/Gasho.GPUI#788: solids a clock turns are drawn again and again, and the app goes on beside them.
   async turning(of) {
-    const { page, told, hub } = await openedCard(of, "turning");
+    // In a page from before it took the lines of the log (4rtofl/Gasho.GPUI#1257 の完了の条件 11).
+    const { page, told, hub } = await openedCard(of, "turning", "", "absent");
     await solidsDrawn(page, "turning");
     const seen = new Set<number>();
     for (let i = 0; i < 6; i++) {
@@ -753,6 +783,7 @@ const checks: Record<string, (of: Of) => Promise<void>> = {
     assert.ok(seen.size >= 3, `they turn: ${[...seen].join(", ")}`);
     hub.end();
     await until(told, "it connects again", () => hub.connections.length === 2);
+    assert.deepEqual([told.log, told.failed], [[], []]);
     await hub.close();
   },
 };

@@ -105,6 +105,9 @@ settings-notify-idle = Ready for input
 settings-notify-idle-note = When there’s no input for a while after a reply
 settings-notify-error = Error
 settings-notify-error-note = When a session stops with an error
+# The switch under the kinds: whether those of the sessions another session started are shown too.
+settings-notify-workers = Worker sessions
+settings-notify-workers-note = While this is off, you aren’t notified of “Done” and “Ready for input” from sessions that another session started. You’re still notified of “Waiting for you” and “Error”.
 
 ## The agents' defaults
 
@@ -259,6 +262,53 @@ settings-versions-update = Update to { $version }
 settings-versions-newer = { $version } is out
 # Their tooltip.
 settings-versions-open-updates = Open the updates on the Devices screen
+
+## モニタ (src/ui/settings/monitor.rs)
+
+settings-monitor = Monitor
+# What 「設定を探す」 finds 「モニタ」 by, never shown.
+settings-monitor-words = hardware monitor CPU GPU memory disk network load usage
+# Under 「モニタ」: one of these says how the values are, where they come, and why they do not.
+settings-monitor-every = Updated every 2 seconds
+settings-monitor-outdated = Update gasho-daemon and the Gasho server to see this.
+# In its place where the app is connected to gasho-daemon itself, with no Gasho server.
+settings-monitor-outdated-direct = Update gasho-daemon to see this.
+settings-monitor-behind = Updates are paused while this window is behind another.
+settings-monitor-stopped = Updates have stopped.
+# Under the share of the CPU in use, side by side: its cores, and its load over the last minute, such as 2.31.
+settings-monitor-cores = { $count ->
+    [one] { $count } core
+   *[other] { $count } cores
+}
+settings-monitor-load = Load { $load }
+settings-monitor-disk = Disk
+settings-monitor-network = Network
+# What the disks and the network do now. { $speed } is settings-monitor-speed.
+settings-monitor-read = Read { $speed }
+settings-monitor-written = Write { $speed }
+settings-monitor-received = Received { $speed }
+settings-monitor-sent = Sent { $speed }
+# So much a second, such as 1.5 MB/s. { $amount } is such as 1.5 MB.
+settings-monitor-speed = { $amount }/s
+# Beside 「ディスク」 and 「ネットワーク」: the speed at the top of their graph.
+settings-monitor-highest = Peak { $speed }
+# What a screen reader is told of a graph after its title, such as 「CPU」. { $values } is settings-monitor-range, or that
+# after 「読み込み」 and 「書き込み」, both.
+settings-monitor-graph = Past 5 minutes: { $values }
+# From the lowest to the highest in a graph: of a share, such as 3%, or of a speed.
+settings-monitor-range = { $low } to { $high }
+# In the place of the GPUs.
+settings-monitor-gpus-unreadable = Can’t read the GPU
+settings-monitor-no-gpu = No GPU
+# Under the name of a GPU, in place of the share of it in use.
+settings-monitor-gpu-driver = Can’t read the usage because nvidia-smi isn’t available
+settings-monitor-gpu-permission = Can’t read the usage without permission
+settings-monitor-gpu-unsupported = Can’t read the usage of this GPU
+# In the place of what gasho-daemon could not read just now, under the title of 「CPU」, 「メモリ」, a GPU or 「ネットワーク」.
+settings-monitor-unreadable = Can’t be read
+# The same under 「ディスク」: how much of each disk is in use, and how fast they are read and written.
+settings-monitor-disk-space-unreadable = Can’t read the space in use
+settings-monitor-disk-speed-unreadable = Can’t read the read and write speeds
 
 ## Errors
 

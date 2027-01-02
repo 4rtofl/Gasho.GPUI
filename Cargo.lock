@@ -2763,12 +2763,14 @@ dependencies = [
  "g2rusl",
  "gasho-gpui-protocol",
  "gasho-gpui-test-support",
+ "gasho-log",
  "gasho-wasm-host",
  "http",
  "icu_normalizer",
  "indexmap",
  "js-sys",
  "libc",
+ "log",
  "markdown",
  "notify-rust",
  "objc",
@@ -2821,6 +2823,7 @@ version = "0.1.0"
 dependencies = [
  "serde_json",
  "tungstenite",
+ "windows 0.61.3",
 ]
 
 [[package]]
@@ -2836,6 +2839,15 @@ dependencies = [
  "serde_json",
  "ttf-parser",
  "web-time",
+]
+
+[[package]]
+name = "gasho-log"
+version = "0.1.0"
+source = "git+https://github.com/4rtofl/Gasho.Daemon?rev=e174a8ec2088133567f6b38f5e0be4fbe4fde8c7#e174a8ec2088133567f6b38f5e0be4fbe4fde8c7"
+dependencies = [
+ "flate2",
+ "serde_json",
 ]
 
 [[package]]

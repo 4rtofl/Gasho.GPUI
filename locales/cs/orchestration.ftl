@@ -42,6 +42,15 @@ orchestration-handoff-going = Předává se…
 orchestration-handoff-failed = Nepovedlo se to. Zkuste to znovu.
 orchestration-handoff-notice = Předání z relace „{ $session }“: { $says }
 orchestration-rerouted = Přepnuto z modelu { $from } na { $to }
+orchestration-trust = Důvěra ke složce
+orchestration-trust-asks = Důvěřovat této složce a spustit „{ $name }“?
+orchestration-trust-about = Pokud jí budete důvěřovat, Claude Code bude moct číst a zapisovat soubory v této složce a spouštět příkazy. Nastavení a hooks ze složky se mohou spouštět bez dotazu. Claude Code si vaši volbu zapamatuje a příště se už nezeptá.
+orchestration-trust-changed = Upozornění od Claude Code se změnila, takže složka zatím není důvěryhodná. Projděte si nová upozornění a odpovězte znovu.
+orchestration-trust-refusing = „Nedůvěřovat“: úkol se nespustí a orchestrátor se to dozví
+orchestration-trust-refuse = Nedůvěřovat
+orchestration-trust-go = Důvěřovat a spustit
+orchestration-trust-going = Spouští se…
+orchestration-trust-notice = Důvěra ke složce úkolu „{ $name }“: { $says }
 
 ## Why a model cannot be used (src/trial/orchestration/settings.rs)
 

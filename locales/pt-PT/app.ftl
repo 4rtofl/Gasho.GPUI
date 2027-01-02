@@ -50,6 +50,7 @@ app-list-unread = Não foi possível ler a lista.
 ## A newer version of the app, on its card in the 端末 screen (src/ui/app_update.rs)
 
 app-update-by-hand = A versão { $version } está disponível. Atualize a app da mesma forma que a instalou.
+app-update-by-package = A versão { $version } está disponível. Atualize a app com este comando.
 app-update-move-app = A versão { $version } está disponível. Para atualizar a partir daqui, mova { $app }.app para a pasta Aplicações e reabra a app.
 app-update-downloading = A descarregar a versão { $version } ({ $percent }%)
 app-update-checking = A verificar a versão { $version }…
@@ -322,3 +323,12 @@ app-page-version = As versões do gashoHost não coincidem (página: { $page }, 
 app-page-stopped = A app parou: { $error }
 app-page-no-reason = A página não indicou o motivo
 app-page-no-answer = A página não respondeu
+app-direct-registers-both = O gasho-daemon desta máquina também é registado, e as secções e as definições são mantidas.
+app-direct-back = Usar sem registar
+app-direct-moved = O gasho-daemon desta máquina foi registado num servidor Gasho. Registe também este dispositivo para continuar onde ficou.
+app-direct-not-registered = Não foi possível registar o gasho-daemon desta máquina: { $error }
+
+## Errors of the app of Android that holds this app (src/android_host.rs)
+
+# The host: what the app of Android gives this app, to keep the settings and to show the notifications.
+app-shell-no-host = A app Android não forneceu um host

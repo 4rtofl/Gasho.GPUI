@@ -501,6 +501,9 @@ fn gasho_lists_no_subtasks_under_a_reply() {
 
 #[cfg(feature = "canary")]
 mod canary {
+    use std::cell::RefCell;
+    use std::rc::Rc;
+
     use gasho_gpui::attachment::base64_encode;
     use gasho_gpui::state::SkillInfo;
     use gpui::Modifiers;
@@ -686,6 +689,198 @@ mod canary {
         notified(&root, cx, "done");
         assert_eq!(next(), json!({"type": "notification.read", "ids": ["done"]}));
         no_more_read(&root, cx, &next);
+    }
+
+    /// The window comes to the front, or another does.
+    fn in_front(root: &Entity<Root>, cx: &mut VisualTestContext, active: bool) {
+        if active {
+            cx.update(|window, _| window.activate_window());
+        } else {
+            cx.deactivate_window();
+        }
+        root.update(cx, |root, cx| root.window_activation_changed(active, cx));
+        settle(root, cx);
+    }
+
+    /// Opens the conversation of `session` in the panel beside that of the orchestrator s1, from wherever the screen is.
+    fn open_beside(root: &Entity<Root>, cx: &mut VisualTestContext, session: &str) {
+        root.update(cx, |root, cx| root.open_beside_orchestrator("m1", "s1", session, cx));
+        settle(root, cx);
+        assert!(drawn(cx, "subtask-panel"), "{session}");
+    }
+
+    // 4rtofl/Gasho.Epic#2208 の再現の手順。4rtofl/Gasho.GPUI#1237 の完了の条件 1.
+    #[test]
+    fn that_an_error_stopped_a_subtask_is_read_as_it_opens_in_the_panel() {
+        for from in ["s1", "s2"] {
+            let mut app = TestAppContext::single();
+            let sessions = |c1| {
+                let s2 = child("s2", "claude", json!({"launchedBy": null, "subtask": null}));
+                vec![rests(), with(c1, json!({"previousSessionIds": ["c0"]})), s2]
+            };
+            let at_work = sessions(child("c1", "claude", json!({})));
+            let (root, cx, next) = on_hub(&mut app, at_work, turn("t", &[]), READS);
+            in_front(&root, cx, true);
+            told(&root, cx, sessions(ended("c1", "failed")));
+            event(
+                &root,
+                cx,
+                json!({"type": "event", "event": {
+                    "machine": "m1", "sessionId": "c1", "event": "StopFailure", "at": ASKED_AT, "summary": "timeout"
+                }}),
+            );
+            for (id, of) in [("before-clear", "c0"), ("stopped", "c1")] {
+                event(&root, cx, tells_notice(id, of, "error"));
+            }
+            no_more_read(&root, cx, &next);
+            assert_eq!(rings(&root, cx, "/repo"), (true, 2), "{from}");
+
+            if from == "s1" {
+                press(&root, cx, "failed-subtasks");
+                press(&root, cx, "subtask-open-c1");
+                assert!(drawn(cx, "subtask-panel"));
+            } else {
+                root.update(cx, |root, cx| root.open_session("m1", from, cx));
+                settle(&root, cx);
+                open_beside(&root, cx, "c1");
+            }
+            let both = read(&["stopped", "before-clear"]);
+            assert_eq!(next(), both, "{from}");
+            event(&root, cx, both);
+            assert_eq!(rings(&root, cx, "/repo"), (false, 0), "{from}");
+            no_more_read(&root, cx, &next);
+        }
+    }
+
+    // 4rtofl/Gasho.GPUI#1237 の完了の条件 2.
+    #[test]
+    fn what_is_told_of_a_subtask_in_the_panel_is_read_as_it_comes() {
+        let mut app = TestAppContext::single();
+        // With a tab of its own, which has the bell ring for each kind.
+        let sessions = with_child(0., json!({"pinned": true}));
+        let (root, cx, next) = on_hub(&mut app, sessions, asked(), READS);
+        in_front(&root, cx, true);
+        open_beside(&root, cx, "c1");
+        for (id, of, kind) in [
+            ("stopped", "c1", "error"),
+            ("ended", "c1", "done"),
+            ("rests", "c1", "idle"),
+            ("before-clear", "c0", "error"),
+        ] {
+            event(&root, cx, tells_notice(id, of, kind));
+            assert_eq!(next(), read(&[id]));
+            event(&root, cx, read(&[id]));
+            assert_eq!(rings(&root, cx, "/repo"), (false, 0), "{id}");
+        }
+        no_more_read(&root, cx, &next);
+    }
+
+    // 4rtofl/Gasho.GPUI#1237 の完了の条件 3.
+    #[test]
+    fn nothing_told_of_a_subtask_in_the_panel_is_read_while_it_waits_for_an_answer() {
+        for asks in [waits_for(&["p1"]), json!({"status": "waiting"})] {
+            let mut app = TestAppContext::single();
+            let (root, cx, next) = on_hub(&mut app, with_child(0., asks), asked(), READS);
+            in_front(&root, cx, true);
+            event(&root, cx, tells_notice("stopped", "c1", "error"));
+            event(&root, cx, tells_notice("asked", "c1", "permission"));
+            open_beside(&root, cx, "c1");
+            no_more_read(&root, cx, &next);
+            event(&root, cx, tells_notice("again", "c1", "error"));
+            no_more_read(&root, cx, &next);
+            assert_eq!(rings(&root, cx, "/repo"), (true, 3));
+
+            told(&root, cx, with_child(0., json!({})));
+            assert_eq!(next(), read(&["asked"]));
+            assert_eq!(next(), read(&["again", "stopped"]), "nothing is left to answer");
+        }
+    }
+
+    // 4rtofl/Gasho.GPUI#1237 の完了の条件 3: gasho-daemon tells the notification before it tells that the subtask waits.
+    #[test]
+    fn what_a_subtask_asks_is_not_read_in_the_panel_before_it_is_told_to_wait() {
+        for opened_first in [true, false] {
+            let mut app = TestAppContext::single();
+            let (root, cx, next) = on_hub(&mut app, with_child(-5_000., json!({})), asked(), READS);
+            in_front(&root, cx, true);
+            if opened_first {
+                open_beside(&root, cx, "c1");
+            }
+            event(&root, cx, tells_notice("asked", "c1", "permission"));
+            if !opened_first {
+                open_beside(&root, cx, "c1");
+            }
+            no_more_read(&root, cx, &next);
+            for active in [false, true] {
+                in_front(&root, cx, active);
+            }
+            no_more_read(&root, cx, &next);
+            // A list made before it asked, then the one made after.
+            for sessions in [with_child(-1_000., json!({})), with_child(0., waits_for(&["p1"]))] {
+                told(&root, cx, sessions);
+                no_more_read(&root, cx, &next);
+                assert_eq!(rings(&root, cx, "/repo"), (true, 1), "opened first: {opened_first}");
+            }
+            told(&root, cx, with_child(0., json!({})));
+            assert_eq!(next(), read(&["asked"]));
+            no_more_read(&root, cx, &next);
+        }
+    }
+
+    // 4rtofl/Gasho.GPUI#1237 の完了の条件 4, and 5 for what the desktop shows.
+    #[test]
+    fn what_is_told_of_a_subtask_in_the_panel_is_read_once_the_window_is_in_front() {
+        let mut app = TestAppContext::single();
+        let (root, cx, next) = on_hub(&mut app, with_child(0., json!({})), asked(), READS);
+        let shown = Rc::new(RefCell::new(Vec::new()));
+        root.update(cx, |root, _| {
+            root.notify.enabled = true;
+            root.desktop = Box::new({
+                let shown = shown.clone();
+                move |notice, _| shown.borrow_mut().push(notice.id)
+            });
+        });
+        in_front(&root, cx, false);
+        event(&root, cx, tells_notice("before", "c1", "error"));
+        open_beside(&root, cx, "c1");
+        event(&root, cx, tells_notice("beside", "c1", "error"));
+        no_more_read(&root, cx, &next);
+        assert_eq!(rings(&root, cx, "/repo"), (true, 2));
+        assert_eq!(shown.take(), ["before", "beside"]);
+
+        in_front(&root, cx, true);
+        let both = read(&["beside", "before"]);
+        assert_eq!(next(), both);
+        event(&root, cx, both);
+        assert_eq!(rings(&root, cx, "/repo"), (false, 0));
+        event(&root, cx, tells_notice("seen", "c1", "error"));
+        assert_eq!(next(), read(&["seen"]));
+        assert!(shown.borrow().is_empty(), "the app is in front");
+    }
+
+    // 4rtofl/Gasho.GPUI#1237 の完了の条件 5.
+    #[test]
+    fn the_error_of_a_subtask_not_in_the_panel_stays_unread_and_the_open_sessions_is_read_as_it_comes() {
+        let mut app = TestAppContext::single();
+        let mut sessions = with_child(0., json!({}));
+        sessions.push(child("c2", "claude", json!({})));
+        let (root, cx, next) = on_hub(&mut app, sessions.clone(), asked(), READS);
+        in_front(&root, cx, true);
+        event(&root, cx, tells_notice("alone", "c1", "error"));
+        no_more_read(&root, cx, &next);
+        open_beside(&root, cx, "c2");
+        event(&root, cx, tells_notice("beside-another", "c1", "error"));
+        told(&root, cx, sessions);
+        no_more_read(&root, cx, &next);
+        event(&root, cx, tells_notice("own", "s1", "error"));
+        assert_eq!(next(), read(&["own"]));
+        event(&root, cx, read(&["own"]));
+
+        press(&root, cx, "panel-close");
+        assert!(!drawn(cx, "subtask-panel"));
+        event(&root, cx, tells_notice("closed", "c2", "error"));
+        no_more_read(&root, cx, &next);
+        assert_eq!(rings(&root, cx, "/repo"), (true, 3));
     }
 
     #[test]

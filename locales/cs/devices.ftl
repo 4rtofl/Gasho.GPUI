@@ -206,3 +206,6 @@ devices-outside-ended = { $count ->
     [few] Claude Code byl ukončen ve { $count } konverzacích. V Gasho je znovu otevřete z minulých konverzací vlevo od karet.
    *[other] Claude Code byl ukončen v { $count } konverzacích. V Gasho je znovu otevřete z minulých konverzací vlevo od karet.
 }
+devices-direct-state = Připojeno přímo k tomuto počítači
+devices-direct-note = K používání pluginů a Senju nebo Gasho i z jiných zařízení je potřeba předávací server.
+devices-direct-register = Zaregistrovat k předávacímu serveru

@@ -83,6 +83,8 @@ settings-notify-idle = พร้อมรับคำสั่ง
 settings-notify-idle-note = เมื่อไม่มีข้อความใหม่สักพัก หลังเอเจนต์ตอบ
 settings-notify-error = ข้อผิดพลาด
 settings-notify-error-note = เมื่อเซสชันหยุดเพราะข้อผิดพลาด
+settings-notify-workers = เซสชันย่อย
+settings-notify-workers-note = เมื่อปิด จะไม่แจ้งเตือน “เสร็จแล้ว” และ “พร้อมรับคำสั่ง” จากเซสชันที่เซสชันอื่นเริ่ม แต่จะยังแจ้งเตือน “รอคุณตอบ” และ “ข้อผิดพลาด” แม้ปิดอยู่
 
 ## The agents' defaults
 
@@ -191,6 +193,36 @@ settings-versions-copied = คัดลอกแล้ว
 settings-versions-update = อัปเดตเป็น { $version }
 settings-versions-newer = มี { $version } แล้ว
 settings-versions-open-updates = เปิดส่วนการอัปเดตในหน้าอุปกรณ์
+
+## モニタ
+
+settings-monitor = มอนิเตอร์
+settings-monitor-words = ฮาร์ดแวร์ มอนิเตอร์ CPU GPU หน่วยความจำ ดิสก์ เครือข่าย โหลด การใช้งาน
+settings-monitor-every = อัปเดตทุก 2 วินาที
+settings-monitor-outdated = อัปเดต gasho-daemon และเซิร์ฟเวอร์ Gasho แล้วจะดูได้
+settings-monitor-outdated-direct = อัปเดต gasho-daemon แล้วจะดูได้
+settings-monitor-behind = หยุดอัปเดตขณะที่หน้าต่างอยู่ด้านหลัง
+settings-monitor-stopped = การอัปเดตหยุดลงแล้ว
+settings-monitor-cores = { $count } คอร์
+settings-monitor-load = โหลด { $load }
+settings-monitor-disk = ดิสก์
+settings-monitor-network = เครือข่าย
+settings-monitor-read = อ่าน { $speed }
+settings-monitor-written = เขียน { $speed }
+settings-monitor-received = รับ { $speed }
+settings-monitor-sent = ส่ง { $speed }
+settings-monitor-speed = { $amount }/วินาที
+settings-monitor-highest = สูงสุด { $speed }
+settings-monitor-graph = 5 นาทีที่ผ่านมา: { $values }
+settings-monitor-range = { $low } ถึง { $high }
+settings-monitor-gpus-unreadable = อ่านค่าของ GPU ไม่ได้
+settings-monitor-no-gpu = ไม่มี GPU
+settings-monitor-gpu-driver = ใช้ nvidia-smi ไม่ได้ จึงอ่านการใช้งานไม่ได้
+settings-monitor-gpu-permission = ไม่มีสิทธิ์ จึงอ่านการใช้งานไม่ได้
+settings-monitor-gpu-unsupported = อ่านการใช้งานของ GPU นี้ไม่ได้
+settings-monitor-unreadable = อ่านไม่ได้
+settings-monitor-disk-space-unreadable = อ่านพื้นที่ที่ใช้ไม่ได้
+settings-monitor-disk-speed-unreadable = อ่านความเร็วในการอ่านและเขียนไม่ได้
 
 ## Errors
 

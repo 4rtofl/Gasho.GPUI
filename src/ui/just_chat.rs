@@ -619,9 +619,22 @@ fn call(machine: &str, method: &str, params: Value, summary: Option<&str>) -> Pl
     call
 }
 
-/// The launch of `chat`; `tables` and `g2rusl`: [`gasho_gpui::trial::asks_for_tables`] and
-/// [`gasho_gpui::trial::asks_for_g2rusl`] of its working server.
-fn launch_command(request_id: String, key: &Key, chat: &Chat, tables: bool, g2rusl: bool) -> ClientToHub {
+/// What a launch asks for by its working server: [`gasho_gpui::trial::asks_for_tables`],
+/// [`gasho_gpui::trial::asks_for_g2rusl`] and [`gasho_gpui::trial::gassho_mode`].
+#[derive(Clone, Copy, Default)]
+struct Asks {
+    tables: bool,
+    g2rusl: bool,
+    gassho_mode: Option<bool>,
+}
+
+/// The launch of `chat`, which asks for `asks`.
+fn launch_command(request_id: String, key: &Key, chat: &Chat, asks: Asks) -> ClientToHub {
+    let Asks {
+        tables,
+        g2rusl,
+        gassho_mode,
+    } = asks;
     ClientToHub::SessionLaunch {
         request_id,
         machine: key.machine.clone(),
@@ -636,6 +649,7 @@ fn launch_command(request_id: String, key: &Key, chat: &Chat, tables: bool, g2ru
         tables,
         g2rusl,
         orchestration: false,
+        gassho_mode,
     }
 }
 
@@ -959,6 +973,7 @@ impl Root {
     }
 
     fn chat_launch(&mut self, key: Key, chat: Chat, cx: &mut Context<Self>) {
+        let gassho = trial::gassho_mode(self);
         let asks = self.change_chat(cx, |live, page| {
             let machine = machine(live, &key.machine).filter(|m| {
                 matches!(live.link, Link::Online)
@@ -971,15 +986,18 @@ impl Root {
                 return None;
             }
             page.opened(&key).conversation.phase = Phase::Starting;
-            let tables = gasho_gpui::trial::asks_for_tables(machine);
-            Some((tables, gasho_gpui::trial::asks_for_g2rusl(machine)))
+            Some(Asks {
+                tables: gasho_gpui::trial::asks_for_tables(machine),
+                g2rusl: gasho_gpui::trial::asks_for_g2rusl(machine),
+                gassho_mode: gasho_gpui::trial::gassho_mode(machine, chat.options.agent.id(), gassho),
+            })
         });
-        let Some((tables, g2rusl)) = asks.flatten() else {
+        let Some(asks) = asks.flatten() else {
             return;
         };
         self.chat_command(
             Operation::Launch(key.clone()),
-            |id| launch_command(id, &key, &chat, tables, g2rusl),
+            |id| launch_command(id, &key, &chat, asks),
             cx,
         );
     }
@@ -2027,7 +2045,7 @@ mod tests {
                     matches!(root.chat_page_kept(cx).phase(&key), Phase::StartFailed(reason) if !reason.is_empty())
                 );
                 assert_eq!(
-                    serde_json::to_value(launch_command("retry".into(), &key, retained, false, false)).unwrap(),
+                    serde_json::to_value(launch_command("retry".into(), &key, retained, Asks::default())).unwrap(),
                     json!({
                         "type": "session.launch", "requestId": "retry", "machine": "machine",
                         "cwd": "/just-chat/chats/chat", "agent": "codex", "effort": "high",

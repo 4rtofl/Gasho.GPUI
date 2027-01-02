@@ -18,7 +18,7 @@ use std::time::{Duration, Instant};
 use gasho_gpui::edition::APP_ID;
 use gasho_gpui::hub::Releases;
 use gasho_gpui::self_update::feed::{Archive, Feed, Release, Version, page};
-use gasho_gpui::self_update::place::{ByHand, Place};
+use gasho_gpui::self_update::place::{ByHand, INSTALLED_BY, Package, Place};
 use gasho_gpui::self_update::replace::Limits;
 use gasho_gpui::self_update::{self, Error, How, IDENTIFY, Identity, Offer, Ready, run};
 use serde_json::json;
@@ -85,6 +85,25 @@ fn signed(bytes: Vec<u8>) -> Vec<u8> {
     fs::read(file).unwrap()
 }
 
+/// A file that does as an AppImage of `version` does (scripts/packages.ts): started, it has its files in a folder of its
+/// own, says in the environment where the two are, and runs the app from there. Its id is near its start.
+#[cfg(target_os = "linux")]
+fn appimage(version: &str, behavior: &str) -> Vec<u8> {
+    let id = format!("{:<16}", format!("id-of-{version}"));
+    let said: String = id.bytes().map(|b| format!("{b:02x}")).collect();
+    let script = |from: usize| {
+        format!(
+            "#!/bin/sh\n# {id}\nAPPIMAGE=$(readlink -f \"$0\")\n\
+             APPDIR=$(mktemp -d \"$(dirname \"$APPIMAGE\")/.mount_XXXXXX\")\nexport APPIMAGE APPDIR\n\
+             tail -c +{from:04} \"$APPIMAGE\" >\"$APPDIR/gasho-gpui\"\nchmod 755 \"$APPDIR/gasho-gpui\"\n\
+             echo 'appimage {said}' >\"$APPDIR/{INSTALLED_BY}\"\nexec \"$APPDIR/gasho-gpui\" \"$@\"\n"
+        )
+    };
+    let mut bytes = script(script(0).len() + 1).into_bytes();
+    bytes.extend(app(APP_ID, version, behavior));
+    bytes
+}
+
 fn temp_dir(name: &str) -> PathBuf {
     static NEXT: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
     let next = NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
@@ -120,6 +139,24 @@ impl Installed {
         runnable(&program);
         Self {
             place: Place::of(&program),
+            before,
+        }
+    }
+
+    /// An AppImage ([`appimage`]), in the person's folder of programs.
+    #[cfg(target_os = "linux")]
+    fn appimage(behavior: &str) -> Self {
+        let file = temp_dir("app").join("Applications").join("Gasho.AppImage");
+        let before = appimage(OLD, behavior);
+        fs::create_dir_all(file.parent().unwrap()).unwrap();
+        fs::write(&file, &before).unwrap();
+        runnable(&file);
+        Self {
+            place: Place {
+                target: file,
+                inner: None,
+                package: Some(Package::AppImage),
+            },
             before,
         }
     }
@@ -880,6 +917,140 @@ fn an_app_something_else_put_there_or_macos_runs_from_a_copy_is_got_by_hand() {
     assert!(names(installed.folder()) == [PROGRAM], "asking leaves nothing");
 }
 
+// 4rtofl/Gasho.GPUI#1270, 8.
+#[test]
+fn an_app_a_package_manager_keeps_is_updated_by_its_command_and_not_by_itself() {
+    let name = gasho_gpui::edition::PACKAGE;
+    for (by, package, command) in [
+        (
+            "apt",
+            Package::Apt,
+            format!("sudo apt update && sudo apt install --only-upgrade {name}"),
+        ),
+        ("dnf", Package::Dnf, format!("sudo dnf upgrade --refresh {name}")),
+        ("pacman", Package::Pacman, "sudo pacman -Syu".into()),
+        (
+            "brew",
+            Package::Brew,
+            format!("brew update && brew upgrade --cask {name}"),
+        ),
+    ] {
+        let installed = Installed::program("good");
+        fs::write(installed.folder().join(INSTALLED_BY), format!("{by}\n")).unwrap();
+        // Root can write in its folder too, and is told the same.
+        let place = Place::of(&installed.place.target);
+        assert_eq!(place.by_hand(), Some(ByHand::Package(package)), "{by}");
+        assert_eq!(package.command(), Some(command), "{by}");
+        let (file, bytes) = packed(&app(APP_ID, NEW, "good"));
+        // The release is out, and the package manager's repository has not got it yet: its command would get nothing.
+        let (server, _) = releasing(&installed.place, file, bytes);
+        assert!(self_update::look(&server.feed(), Some(&place), OLD).is_err(), "{by}");
+        let told = format!("packages/{name}.json");
+        for (version, newer) in [(OLD, false), (NEW, true)] {
+            let said = format!(r#"{{"version":"{version}","platforms":{{}}}}"#);
+            let server = Server::start(vec![(told.clone(), 200, said.into_bytes(), None)]);
+            let offer = self_update::look(&server.feed(), Some(&place), OLD).unwrap();
+            let how = offer.map(|offer| offer.how);
+            assert_eq!(
+                how,
+                newer.then_some(How::ByHand(ByHand::Package(package))),
+                "{by} {version}"
+            );
+            assert_eq!(server.asked().len(), 1, "nothing is downloaded");
+        }
+        installed.is_untouched();
+    }
+    // What a later version's package says is not known here: nothing of it is replaced.
+    let installed = Installed::program("good");
+    fs::write(installed.folder().join(INSTALLED_BY), "something new\n").unwrap();
+    assert_eq!(Place::of(&installed.place.target).by_hand(), Some(ByHand::Elsewhere));
+}
+
+// 4rtofl/Gasho.GPUI#1275, 4 and 7: Windows Installer replaces what it put there, and the app none of its own files.
+#[test]
+fn an_app_of_an_msi_is_replaced_by_the_next_msi_alone() {
+    let mut installed = Installed::program("good");
+    fs::write(installed.folder().join(INSTALLED_BY), "msi\n").unwrap();
+    installed.place = Place::of(&installed.place.target);
+    let place = &installed.place;
+    assert_eq!((place.package, place.by_hand()), (Some(Package::Msi), None));
+    let unpacked = Place {
+        package: None,
+        ..place.clone()
+    };
+    assert_eq!(place.platform(), unpacked.platform().map(|zip| format!("{zip}-msi")));
+    // What an update needs is not left in the folder that is to go once the app is taken away.
+    assert!(!place.work().starts_with(place.folder()), "{:?}", place.work());
+    assert_eq!(place.installer_lock(), None);
+
+    // A release from before there was an MSI: the archive of the others is not for it.
+    let (file, bytes) = packed(&app(APP_ID, NEW, "good"));
+    let (server, _) = releasing(&unpacked, file, bytes);
+    let offer = look(&server, &installed, OLD).unwrap().unwrap();
+    assert_eq!(offer.how, How::ByHand(ByHand::Elsewhere));
+
+    // What is none is refused before this version ends.
+    let (server, archive) = releasing(place, "gasho-canary-windows-x64.msi", b"no installer".to_vec());
+    let offer = look(&server, &installed, OLD).unwrap().unwrap();
+    assert_eq!(offer.how, How::Replace(archive.clone()));
+    let refused = prepare_with(&server, &archive, &installed, limits());
+    assert!(matches!(refused, Err(Error::Refused(_))), "{refused:?}");
+    installed.is_untouched();
+}
+
+// 4rtofl/Gasho.GPUI#1270, 5: what is replaced is the AppImage's file, and only when the app runs from that one.
+#[cfg(target_os = "linux")]
+#[test]
+fn an_appimage_is_replaced_only_when_the_app_runs_from_the_file_the_environment_names() {
+    let folder = temp_dir("appimage");
+    let (mount, file) = (folder.join("mount"), folder.join("Gasho.AppImage"));
+    let program = mount.join(PROGRAM);
+    fs::create_dir_all(&mount).unwrap();
+    fs::write(&program, "the program").unwrap();
+    fs::write(&file, [&[0; 5000][..], b"0123456789abcdef", &[0; 5000]].concat()).unwrap();
+    let id = "30313233343536373839616263646566";
+    fs::write(mount.join(INSTALLED_BY), format!("appimage {id}\n")).unwrap();
+    let started = |appimage: Option<&Path>, appdir: Option<&Path>| {
+        Place::started(&program, |name| {
+            let path = match name {
+                "APPIMAGE" => appimage,
+                "APPDIR" => appdir,
+                _ => None,
+            };
+            path.map(|path| path.as_os_str().to_owned())
+        })
+    };
+    let own = started(Some(&file), Some(&mount));
+    assert_eq!((own.target.as_path(), own.by_hand()), (file.as_path(), None));
+    assert_eq!(own.platform().as_deref(), Some("linux-x64-appimage"));
+    assert_eq!(own.menu_program(), Some(file.as_path()));
+
+    let other = folder.join("Other.AppImage");
+    fs::write(&other, [0; 10000]).unwrap();
+    for (what, place) in [
+        ("unpacked, and not run from a file", started(None, Some(&mount))),
+        ("of another app's environment", started(Some(&file), Some(&folder))),
+        ("another AppImage", started(Some(&other), Some(&mount))),
+        ("a file that is gone", started(Some(&folder.join("gone")), Some(&mount))),
+        ("no environment", Place::of(&program)),
+    ] {
+        assert_eq!(place.by_hand(), Some(ByHand::Elsewhere), "{what}");
+        assert_eq!(place.target, program, "{what}");
+    }
+    // An id that is none is in every file.
+    for said in ["appimage", "appimage ", "appimage 30", "appimage zz"] {
+        fs::write(mount.join(INSTALLED_BY), said).unwrap();
+        assert_eq!(
+            started(Some(&file), Some(&mount)).by_hand(),
+            Some(ByHand::Elsewhere),
+            "{said:?}"
+        );
+    }
+    // Without the file, the environment of an AppImage the app was started from (a terminal's) says nothing of it.
+    fs::remove_file(mount.join(INSTALLED_BY)).unwrap();
+    assert_eq!(started(Some(&file), Some(&mount)).target, program);
+}
+
 #[test]
 fn a_release_without_this_kind_of_app_is_got_by_hand() {
     let installed = Installed::program("good");
@@ -931,6 +1102,40 @@ fn the_version_before_updates_itself_and_the_new_one_opens_as_it_was_opened() {
     assert_eq!(installed.says(), identity(APP_ID, NEW), "{}", installed.log());
 }
 
+// 4rtofl/Gasho.GPUI#1257: the log goes on in the same folder, and has nothing of the processes in between, which say which
+// app they are and replace it (its completion condition 10).
+#[cfg(feature = "canary")]
+#[test]
+fn the_version_before_and_the_new_one_write_the_same_log_and_what_replaces_them_none() {
+    let installed = Installed::program("updates");
+    let (file, bytes) = packed(&app(APP_ID, NEW, "good"));
+    let (server, _) = releasing(&installed.place, file, bytes);
+    let logs = temp_dir("run-log");
+    let mut old = Command::new(installed.place.program());
+    old.env("GASHO_FAKE_FEED", &server.url)
+        .env("GASHO_GPUI_CONFIG", "/kept/gpui.json")
+        .env(gasho_gpui::runlog::DIR_VAR, &logs);
+    assert!(run::patiently(|| old.status()).unwrap().success());
+    installed.opened(2);
+    installed.settled();
+    let mut files: Vec<_> = names(&logs)
+        .into_iter()
+        .filter(|name| name.ends_with(".jsonl"))
+        .collect();
+    files.sort();
+    let held: String = (files.iter().map(|name| fs::read_to_string(logs.join(name)).unwrap())).collect();
+    let from: Vec<String> = held
+        .lines()
+        .map(|line| {
+            serde_json::from_str::<serde_json::Value>(line).unwrap()["from"]
+                .as_str()
+                .unwrap()
+                .into()
+        })
+        .collect();
+    assert_eq!(from, ["start", "start"], "{held}");
+}
+
 #[test]
 fn the_version_before_opens_as_it_was_opened_when_the_new_one_does_not_start() {
     let installed = Installed::program("updates");
@@ -946,6 +1151,40 @@ fn the_version_before_opens_as_it_was_opened_when_the_new_one_does_not_start() {
         format!("{OLD} back=Some((\"{NEW}\", true)) config=\"/kept/gpui.json\"")
     );
     assert_eq!(installed.says(), Installed::me());
+}
+
+// 4rtofl/Gasho.GPUI#1270, 5 and 6: the whole update of an AppImage, by the program in it.
+#[cfg(target_os = "linux")]
+#[test]
+fn an_appimage_updates_itself_and_gives_its_place_back_when_the_new_one_does_not_start() {
+    for (behavior, back) in [("good", false), ("crash", true)] {
+        let installed = Installed::appimage("updates");
+        // A file of the folder it is in is none of its own.
+        fs::write(installed.folder().join("version"), "another program's").unwrap();
+        fs::create_dir(installed.folder().join("licenses")).unwrap();
+        let new = appimage(NEW, behavior);
+        let (server, _) = releasing(&installed.place, "gasho-linux-x64.AppImage", new.clone());
+        let mut old = Command::new(installed.place.program());
+        old.env("GASHO_FAKE_FEED", &server.url)
+            .env("GASHO_GPUI_CONFIG", "/kept/gpui.json");
+        assert!(run::patiently(|| old.status()).unwrap().success(), "{behavior}");
+        let opened = installed.opened(2);
+        let next = if back {
+            format!("{OLD} back=Some((\"{NEW}\", true))")
+        } else {
+            format!("{NEW} back=None")
+        };
+        assert_eq!(opened[1], format!("{next} config=\"/kept/gpui.json\""));
+        installed.settled();
+        let there = fs::read(&installed.place.target).unwrap();
+        let want = if back { &installed.before } else { &new };
+        assert!(there == *want, "{behavior}: {}", installed.log());
+        assert_eq!(
+            fs::read(installed.folder().join("version")).unwrap(),
+            b"another program's"
+        );
+        assert_eq!(names(&installed.folder().join("licenses")), [""; 0]);
+    }
 }
 
 #[test]

@@ -44,6 +44,10 @@ fn contrast(a: Rgba, b: Rgba) -> f32 {
 #[test]
 fn tokyo_night_s_text_stands_out_from_its_ground() {
     set(&builtin::BuiltinTheme::TokyoNight.values());
+    assert_eq!(MUTED_FG(), rgb(0x8b95c2));
+    assert_eq!(NEUTRAL_400(), rgb(0x8b95c2));
+    assert_eq!(SUBTLE_FG(), gpui::rgba(parse("oklch(0.655 0.045 265)").unwrap()));
+    assert_eq!(CODE_COMMENT(), rgb(0x8b95c2));
     let read = |name: &str, text: Rgba, ground: Rgba| {
         let ratio = contrast(drawn_on(ground, text), ground);
         assert!(ratio >= 4.5, "{name}: {ratio:.2} on #{:06x}", to_hex(ground));
@@ -64,6 +68,23 @@ fn tokyo_night_s_text_stands_out_from_its_ground() {
     read("foreground", FOREGROUND(), SECONDARY());
     read("muted-foreground", MUTED_FG(), SECONDARY());
     read("primary-foreground", PRIMARY_FG(), PRIMARY());
+
+    let selected = selected_bg(SECONDARY());
+    let hover = row_hover_bg(NEUTRAL_900());
+    for ground in [selected, BACKGROUND(), SIDEBAR_BG(), SURFACE()] {
+        read("selected-foreground", selected_fg(FOREGROUND()), ground);
+    }
+    assert_eq!(selected_subtle_fg(SUBTLE_ON_GRAY()), MUTED_ON_GRAY());
+    for ground in [selected, hover] {
+        read("foreground", FOREGROUND(), ground);
+        read("muted-foreground", MUTED_FG(), ground);
+        read("muted-on-gray", MUTED_ON_GRAY(), ground);
+    }
+    read("subtle-on-hover", SUBTLE_ON_GRAY(), hover);
+    for ground in [BACKGROUND(), SURFACE(), SURFACE_RAISED()] {
+        let ratio = contrast(drawn_on(ground, input_focus_border(border_hover())), ground);
+        assert!(ratio >= 3., "input-focus: {ratio:.2} on #{:06x}", to_hex(ground));
+    }
 }
 
 /// WCAG 2.1's 4.5:1 for text (its success criterion 1.4.3), on the grounds a screen, a card and the sidebar have,

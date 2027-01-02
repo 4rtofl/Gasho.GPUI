@@ -42,6 +42,15 @@ orchestration-handoff-going = Menyerahkan…
 orchestration-handoff-failed = Tidak berjaya. Cuba lagi.
 orchestration-handoff-notice = Serah tugas “{ $session }”: { $says }
 orchestration-rerouted = Ditukar daripada { $from } kepada { $to }
+orchestration-trust = Kepercayaan folder
+orchestration-trust-asks = Percayai folder ini dan mulakan “{ $name }”?
+orchestration-trust-about = Jika anda mempercayainya, Claude Code boleh membaca dan menulis fail dalam folder ini serta menjalankan perintah. Tetapan dan hook dalam folder ini boleh berjalan tanpa bertanya kepada anda. Claude Code akan mengingati pilihan anda, dan anda tidak akan ditanya lagi.
+orchestration-trust-changed = Amaran daripada Claude Code telah berubah, jadi folder ini belum dipercayai. Semak amaran yang baharu dan jawab sekali lagi.
+orchestration-trust-refusing = “Jangan percaya”: tugas ini tidak dimulakan dan orkestrator dimaklumkan
+orchestration-trust-refuse = Jangan percaya
+orchestration-trust-go = Percaya dan mulakan
+orchestration-trust-going = Memulakan…
+orchestration-trust-notice = Kepercayaan folder untuk “{ $name }”: { $says }
 
 ## Why a model cannot be used (src/trial/orchestration/settings.rs)
 

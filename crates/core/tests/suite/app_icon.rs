@@ -12,7 +12,8 @@ use std::fs;
 use std::path::{Path, PathBuf};
 
 use gasho_gpui_core::app_icon::{
-    APP_ID, Installed, LINUX_ICON, MAC_ICON, data_dir, desktop_entry, desktop_entry_path, icon_path, install,
+    APP_ID, Installed, LINUX_ICON, MAC_ICON, data_dir, desktop_entry, desktop_entry_path, icon_path, install, make_way,
+    notified_as, remove_gone, system_data_dirs,
 };
 use gasho_gpui_core::edition;
 
@@ -70,6 +71,7 @@ fn the_entry_starts_the_executable_with_the_app_ids_icon() {
              Name={name}\n\
              Comment={name} のネイティブアプリ\n\
              Exec=/opt/gasho/gasho-gpui\n\
+             TryExec=/opt/gasho/gasho-gpui\n\
              Icon={APP_ID}\n\
              StartupWMClass={APP_ID}\n\
              Terminal=false\n\
@@ -103,6 +105,112 @@ fn a_path_the_spec_reserves_characters_of_is_quoted_and_escaped() {
         Some("/home/u/100%%/gasho-gpui")
     );
     assert_eq!(exec("/home/u/a\nb/gasho-gpui"), None);
+}
+
+// 4rtofl/Gasho.GPUI#1270, 12: the menus leave out an entry whose TryExec is not there, so that an app that was taken away
+// without a package manager (an AppImage) is not listed any more.
+#[test]
+fn the_entry_says_plainly_which_file_has_to_be_there() {
+    let try_exec = |path: &str| {
+        let entry = desktop_entry(Path::new(path)).unwrap();
+        value(&entry, "TryExec").unwrap().to_owned()
+    };
+    assert_eq!(try_exec("/home/u/My Apps/100%/gasho"), "/home/u/My Apps/100%/gasho");
+    assert_eq!(try_exec("/home/u/a\\b/gasho"), "/home/u/a\\\\b/gasho");
+}
+
+// 4rtofl/Gasho.GPUI#1270, 7: a person's own entry comes before the package's of the same name.
+#[test]
+fn the_entry_of_an_app_that_is_gone_makes_way_for_a_package_s() {
+    let data = common::temp_dir("app-icon-gone");
+    let exe = data.join("My Apps").join("gasho-gpui");
+    assert!(!remove_gone(&data).unwrap(), "there is none");
+
+    fs::create_dir_all(exe.parent().unwrap()).unwrap();
+    fs::write(&exe, "the app").unwrap();
+    install(&data, &exe).unwrap();
+    assert!(!remove_gone(&data).unwrap(), "another copy of the app keeps its own");
+    assert!(desktop_entry_path(&data).exists() && icon_path(&data).exists());
+
+    fs::remove_file(&exe).unwrap();
+    assert!(remove_gone(&data).unwrap());
+    assert!(!desktop_entry_path(&data).exists() && !icon_path(&data).exists());
+
+    // As the versions before TryExec wrote it.
+    fs::write(
+        desktop_entry_path(&data),
+        "[Desktop Entry]\nExec=/no/such/folder/gasho-gpui\n",
+    )
+    .unwrap();
+    assert!(remove_gone(&data).unwrap());
+    // One whose program cannot be told is left.
+    fs::write(desktop_entry_path(&data), "[Desktop Entry]\nExec=\"/a b\" c\n").unwrap();
+    assert!(!remove_gone(&data).unwrap());
+}
+
+// 4rtofl/Gasho.GPUI#1271: of two entries of one name, the menus have the person's own, and none at all once its program is
+// gone. A package's has its place from the next start of the app on.
+#[test]
+fn an_app_outside_a_package_makes_way_for_the_entry_of_a_package() {
+    let data = common::temp_dir("app-icon-way");
+    let system = common::temp_dir("app-icon-way-system");
+    let exe = data.join("gasho-gpui");
+    fs::write(&exe, "the app").unwrap();
+    install(&data, &exe).unwrap();
+    let dirs = [system.to_path_buf()];
+    assert!(!make_way(&data, &dirs, &exe).unwrap(), "no package has one");
+    assert!(desktop_entry_path(&data).exists());
+
+    fs::create_dir_all(system.join("applications")).unwrap();
+    fs::write(
+        desktop_entry_path(&system),
+        "[Desktop Entry]\nExec=/usr/bin/gasho-canary\n",
+    )
+    .unwrap();
+    // Another copy of the app, and what a person wrote, keep theirs.
+    assert!(make_way(&data, &dirs, Path::new("/opt/another/gasho-gpui")).unwrap());
+    assert!(desktop_entry_path(&data).exists() && icon_path(&data).exists());
+
+    assert!(make_way(&data, &dirs, &exe).unwrap());
+    assert!(!desktop_entry_path(&data).exists() && !icon_path(&data).exists());
+    assert!(desktop_entry_path(&system).exists());
+}
+
+#[test]
+fn the_system_s_data_folders_are_xdg_data_dirs_or_the_spec_s() {
+    let of = |vars: &[(&str, &str)]| system_data_dirs(env(vars));
+    let usual = [PathBuf::from("/usr/local/share"), PathBuf::from("/usr/share")];
+    assert_eq!(of(&[]), usual);
+    assert_eq!(of(&[("XDG_DATA_DIRS", "")]), usual);
+    assert_eq!(
+        of(&[("XDG_DATA_DIRS", "/a:relative::/b")]),
+        [PathBuf::from("/a"), PathBuf::from("/b")]
+    );
+}
+
+// Homebrew's entry and icon have a name of their own (scripts/app.ts, homebrewId): the app's may be there already.
+#[test]
+fn a_notification_is_of_the_entry_and_the_icon_that_are_there() {
+    let data = common::temp_dir("app-icon-notified");
+    let system = common::temp_dir("app-icon-notified-system");
+    let dirs = [data.to_path_buf(), system.to_path_buf()];
+    assert_eq!(notified_as(&dirs), (APP_ID.to_owned(), None));
+
+    let put = |folder: &Path, id: &str| {
+        let icon = folder.join(format!("icons/hicolor/256x256/apps/{id}.png"));
+        for file in [folder.join(format!("applications/{id}.desktop")), icon.clone()] {
+            fs::create_dir_all(file.parent().unwrap()).unwrap();
+            fs::write(file, "").unwrap();
+        }
+        icon
+    };
+    let homebrew = format!("{APP_ID}-homebrew");
+    let icon = put(&data, &homebrew);
+    assert_eq!(notified_as(&dirs), (homebrew, Some(icon)));
+    let icon = put(&system, APP_ID);
+    assert_eq!(notified_as(&dirs), (APP_ID.to_owned(), Some(icon)));
+    let icon = put(&data, APP_ID);
+    assert_eq!(notified_as(&dirs), (APP_ID.to_owned(), Some(icon)));
 }
 
 #[test]

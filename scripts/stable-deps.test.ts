@@ -78,6 +78,15 @@ test("the Gasho Canary of a page is built without them", () => {
   for (const name of WASM) assert.ok(!page.has(name), `the page links ${name}`);
 });
 
+// 4rtofl/Gasho.GPUI#1257: the run log (docs/run-log.md) is Gasho Canary's alone, in a page and on Android too.
+test("Gasho is built without gasho-log, and Gasho Canary with it everywhere", () => {
+  // Not for one platform: of every one at once.
+  assert.ok(!linked([]).has("gasho-log"), "Gasho links gasho-log");
+  for (const target of ["x86_64-unknown-linux-gnu", "wasm32-unknown-unknown", "aarch64-linux-android"]) {
+    assert.ok(linked(["--filter-platform", target, "--features", "canary"]).has("gasho-log"), `Gasho Canary for ${target}`);
+  }
+});
+
 // 4rtofl/Gasho.Epic#1730: the tests' stand-in for gasho-hub (crates/test-support) is a dev-dependency alone.
 test("no build of the app has gasho-gpui-test-support", () => {
   for (const features of [[], ["--features", "canary"]]) {
@@ -132,18 +141,6 @@ test("gasho-gpui-ui-kit draws the dialogs with nothing of the screens", () => {
     for (const what of ["gasho_gpui::", "gasho_gpui_core", "Root", "Live", "AppStore", "ClientToHub", "CommandResult"]) {
       assert.ok(!new RegExp(`\\b${what}`).test(code), `crates/ui-kit/src/${name} names ${what}`);
     }
-  }
-});
-
-// 4rtofl/Gasho.GPUI#1002: a list is given its rows and the one highlighted, and tells the app of the keys and presses:
-// the state machine that moves the highlight stays in gasho-gpui-core.
-test("gasho-gpui-ui-kit draws the lists picked from with nothing of the screens", () => {
-  const code = readFileSync(new URL("crates/ui-kit/src/selectable_list.rs", ROOT), "utf8")
-    .split("\n")
-    .filter((line) => !line.trimStart().startsWith("//"))
-    .join("\n");
-  for (const what of ["gasho_gpui::", "gasho_gpui_core", "Root", "Live", "AppStore", "ClientToHub", "CommandResult"]) {
-    assert.ok(!new RegExp(`\\b${what}`).test(code), `crates/ui-kit/src/selectable_list.rs names ${what}`);
   }
 });
 

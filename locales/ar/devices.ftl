@@ -256,3 +256,6 @@ devices-outside-ended = { $count ->
     [many] أُنهي Claude Code في { $count } محادثة. يمكنك إعادة فتحها في Gasho من المحادثات السابقة على يمين علامات التبويب.
    *[other] أُنهي Claude Code في { $count } محادثة. يمكنك إعادة فتحها في Gasho من المحادثات السابقة على يمين علامات التبويب.
 }
+devices-direct-state = اتصال مباشر بهذه الآلة
+devices-direct-note = لاستخدام المكوّنات الإضافية وSenju، أو لاستخدام Gasho من أجهزة أخرى، يلزم خادم ترحيل.
+devices-direct-register = التسجيل في خادم ترحيل

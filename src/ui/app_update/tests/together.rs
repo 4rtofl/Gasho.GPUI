@@ -49,9 +49,9 @@ fn this_app_waits_for_the_rest_and_asks_before_it_opens_again_over_something_wri
     });
     found(&root, cx, offer(Some(how)));
 
-    // 「すべて更新（2）」 lists the Gasho server and this app, and says last that this app is opened again.
+    // 「すべて更新（2）」 lists the Gasho server and this app, and says that this app is opened again last.
     click(&root, cx, "devices-update-all");
-    for part in ["update-all-name-0", "update-all-name-1", "update-together-line-2"] {
+    for part in ["update-all-name-0", "update-all-name-1", "update-together-note"] {
         assert!(drawn(cx, part), "{part}");
     }
     assert!(!drawn(cx, "update-all-name-2"));
@@ -68,7 +68,6 @@ fn this_app_waits_for_the_rest_and_asks_before_it_opens_again_over_something_wri
     assert!(matches!(rows[0].1, Stand::Running { .. }), "{rows:?}");
     assert_eq!(rows[1], ("GPUI".to_owned(), Stand::Ready));
     assert!(!drawn(cx, "update-lock-reopen"));
-    assert!(drawn(cx, "update-lock-count"));
     assert_eq!(std::fs::read(&place.target).unwrap(), b"as it was");
 
     // The Gasho server is updated: something is written, so the person is asked first.
@@ -117,7 +116,6 @@ fn this_app_s_own_update_goes_under_the_panel_and_what_went_wrong_stays_in_its_c
     );
     assert!(drawn(cx, "update-lock-close"));
     assert!(!drawn(cx, "update-lock-reopen"));
-    assert!(!drawn(cx, "update-lock-count"), "one line has nothing to count");
 
     // The card under the panel is not pressed.
     click(&root, cx, "app-retry");

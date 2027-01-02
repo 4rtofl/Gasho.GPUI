@@ -54,6 +54,15 @@ orchestration-handoff-failed = pakala li lon. o luka sin.
 orchestration-handoff-notice = jan ilo lawa sin lon “{ $session }”: { $says }
 # Under the header of a session whose work went on with another model.
 orchestration-rerouted = mi ante tan { $from } tawa { $to }
+orchestration-trust = pilin pona tawa poki
+orchestration-trust-asks = sina wile pilin pona tawa poki ni, li wile open e “{ $name }” anu seme?
+orchestration-trust-about = sina pilin pona tawa poki la ilo Claude Code li ken lukin li ken sitelen lon lipu ona, li ken pali e nimi lawa. nasin en hooks lon poki li ken pali, li wile sona ala e wile sina. ilo Claude Code li awen e pilin ni, li wile sona ala lon tenpo kama.
+orchestration-trust-changed = toki tan ilo Claude Code li ante la ona li pilin pona ala tawa poki. o lukin e toki sin, o pana sin e sona.
+orchestration-trust-refusing = “o pilin pona ala”: pali ni li open ala, jan ilo lawa li kama sona e ni
+orchestration-trust-refuse = o pilin pona ala
+orchestration-trust-go = o pilin pona, o open
+orchestration-trust-going = mi open…
+orchestration-trust-notice = pilin pona tawa poki lon “{ $name }”: { $says }
 
 ## Why a model cannot be used (src/trial/orchestration/settings.rs)
 

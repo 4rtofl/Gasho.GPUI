@@ -74,6 +74,10 @@ export const SOURCES = [
   // How the program and the app of macOS are signed and notarized, and what they are allowed with.
   "scripts/sign.ts",
   "scripts/gasho-gpui.entitlements",
+  // The packages of Gasho Canary, and the gasho-daemon that comes in them.
+  "scripts/packages.ts",
+  "scripts/dmg.ts",
+  "scripts/daemon.ts",
 ];
 
 /** SOURCES without the tests, as git takes paths. */

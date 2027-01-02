@@ -57,7 +57,8 @@ g2rusl-pr-failed = PR の今の状態を読めませんでした。1 分後に�
 # Under its button. { $why }: a sentence, the next text or one of viewer-sound-… (viewer.ftl), such as that there is no
 # device.
 g2rusl-unheard = 鳴らせませんでした。{ $why }
-# The audio output device: opened, it takes nothing.
+# The audio output device: opened, it takes nothing. The Viewer says it too ({ $why } of viewer-sound-not-played and
+# viewer-video-silent).
 g2rusl-sound-no-answer = 音を出す機器が応えません。
 
 ## Why a card cannot go on with a value, after g2rusl-stopped (src/ui/g2rusl/says.rs)

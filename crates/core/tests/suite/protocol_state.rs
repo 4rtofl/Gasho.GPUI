@@ -953,6 +953,7 @@ fn each_message_is_sent_with_its_fields_and_without_those_not_given() {
             goal: Some(true),
             orchestration: Some(true),
             simplify: Some(true),
+            gassho_mode: Some(true),
             agent_model: Some("agentModel".into()),
             agent_effort: Some("agentEffort".into()),
             files: Some(vec![InputFile {
@@ -964,7 +965,7 @@ fn each_message_is_sent_with_its_fields_and_without_those_not_given() {
         concat!(
             r#"{"type":"session.input","requestId":"requestId","machine":"machine","sessionId":"sessionId","#,
             r#""text":"text","model":"model","effort":"effort","ultracode":true,"fast":true,"#,
-            r#""plan":true,"goal":true,"orchestration":true,"simplify":true,"#,
+            r#""plan":true,"goal":true,"orchestration":true,"simplify":true,"gasshoMode":true,"#,
             r#""agentModel":"agentModel","agentEffort":"agentEffort","files":[{"name":"name","data":"data"}],"#,
             r#""via":"via"}"#
         ),
@@ -983,6 +984,7 @@ fn each_message_is_sent_with_its_fields_and_without_those_not_given() {
             goal: None,
             orchestration: None,
             simplify: None,
+            gassho_mode: None,
             agent_model: None,
             agent_effort: None,
             files: None,
@@ -1284,11 +1286,12 @@ fn each_message_is_sent_with_its_fields_and_without_those_not_given() {
             tables: true,
             g2rusl: true,
             orchestration: true,
+            gassho_mode: Some(true),
         },
         concat!(
             r#"{"type":"session.launch","requestId":"requestId","machine":"machine","cwd":"cwd","name":"name","#,
             r#""agent":"agent","trust":true,"model":"model","effort":"effort","profile":"chat","#,
-            r#""account":"account","tables":true,"g2rusl":true,"orchestration":true}"#
+            r#""account":"account","tables":true,"g2rusl":true,"orchestration":true,"gasshoMode":true}"#
         ),
     );
     sends(
@@ -1306,6 +1309,7 @@ fn each_message_is_sent_with_its_fields_and_without_those_not_given() {
             tables: false,
             g2rusl: false,
             orchestration: false,
+            gassho_mode: None,
         },
         r#"{"type":"session.launch","requestId":"requestId","machine":"machine","cwd":"cwd"}"#,
     );
@@ -2045,8 +2049,10 @@ fn what_is_told_of_orchestration_is_read_where_it_is_and_none_where_it_cannot_be
     };
     let none = session(json!({})).unwrap();
     assert!(none.rerouted.is_empty() && none.handoff.is_none() && none.subtask.is_none());
+    assert!(none.trust_requests.is_empty());
     for unread in [json!(null), json!("later"), json!({"a": 1})] {
-        let read = session(json!({"rerouted": unread, "handoff": unread, "subtask": unread})).unwrap();
+        let fields = json!({"rerouted": unread, "handoff": unread, "subtask": unread, "trustRequests": unread});
+        let read = session(fields).unwrap();
         assert_eq!(read, none, "{unread}");
     }
     let server: ServerInfo = read(json!({"orchestration": {}}));

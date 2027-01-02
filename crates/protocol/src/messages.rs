@@ -31,6 +31,14 @@ pub enum ClientToHub {
     /// only (gasho-hub 1.12.0 and later; an older one ignores it and sends all).
     #[serde(rename = "transcript.watch")]
     TranscriptWatch { sessions: Vec<WatchedSession> },
+    /// The working server whose hardware is shown now, in place of the one said before; without one, none is
+    /// ([`MachineInfo::can_monitor`]). Not answered: gasho-hub sends [`HubToClient::MachineMonitor`] while it is shown.
+    #[cfg(feature = "canary")]
+    #[serde(rename = "monitor.watch")]
+    MonitorWatch {
+        #[serde(skip_serializing_if = "Option::is_none")]
+        machine: Option<String>,
+    },
     #[serde(rename = "transcript.get", rename_all = "camelCase")]
     TranscriptGet {
         machine: String,
@@ -128,6 +136,11 @@ pub enum ClientToHub {
         /// when absent. Sent only to an agent whose [`AgentInfo::operations`] has "simplify".
         #[serde(skip_serializing_if = "Option::is_none")]
         simplify: Option<bool>,
+        /// Whether 合掌モード is on (4rtofl/Gasho.Epic#2263): the agent is then told to put no emoji in its replies but one 🙏
+        /// where it asks the person for something. Gasho Canary's only (`trial::gassho_mode`), on or off, where both
+        /// [`MachineInfo::features`] and the agent's [`AgentInfo::operations`] have "gasshoMode".
+        #[serde(skip_serializing_if = "Option::is_none")]
+        gassho_mode: Option<bool>,
         /// For a session of an agent that lists its models ([`AgentInfo::models`]): one of them (its `id`), and one of
         /// that model's `efforts`, for this reply and the next ones.
         #[serde(skip_serializing_if = "Option::is_none")]
@@ -213,6 +226,36 @@ pub enum ClientToHub {
         machine: String,
         agent: &'static str,
         account: String,
+    },
+    /// The tools of a working server as they are now ([`CommandResult::setup_tools`], all six): it only looks. This one
+    /// and the `setup.*` below only where [`MachineInfo::can_set_up_tools`] (4rtofl/Gasho.Epic#2163).
+    #[serde(rename = "setup.get", rename_all = "camelCase")]
+    SetupGet { request_id: String, machine: String },
+    /// Installs a tool. gasho-daemon refuses it unless the person agreed to the maker's terms (`terms_accepted`). It is
+    /// answered once it has begun, and its steps follow as [`HubToClient::SetupTool`].
+    #[serde(rename = "setup.install", rename_all = "camelCase")]
+    SetupInstall {
+        request_id: String,
+        machine: String,
+        tool: &'static str,
+        terms_accepted: bool,
+    },
+    /// Sets the name and the address Git records in commits.
+    #[serde(rename = "setup.git", rename_all = "camelCase")]
+    SetupGit {
+        request_id: String,
+        machine: String,
+        name: String,
+        email: String,
+    },
+    /// Begins the login of the GitHub CLI, answered with its code and its page ([`CommandResult::login`]).
+    #[serde(rename = "setup.github.login", rename_all = "camelCase")]
+    SetupGitHubLogin { request_id: String, machine: String },
+    #[serde(rename = "setup.github.login.cancel", rename_all = "camelCase")]
+    SetupGitHubLoginCancel {
+        request_id: String,
+        machine: String,
+        login_id: String,
     },
     /// Adds an API connection of Claude Code (where [`MachineInfo::can_add_api_account`]), answered with its id
     /// ([`CommandResult::account`]). gasho-daemon checks it as `gasho-daemon account add-api` does.
@@ -353,6 +396,9 @@ pub enum ClientToHub {
         /// [`MachineInfo::can_launch_orchestration`]. gasho-hub refuses it for any other working server.
         #[serde(skip_serializing_if = "std::ops::Not::not")]
         orchestration: bool,
+        /// Whether 合掌モード is on, as `session.input`'s.
+        #[serde(skip_serializing_if = "Option::is_none")]
+        gassho_mode: Option<bool>,
     },
     #[serde(rename = "session.interrupt", rename_all = "camelCase")]
     SessionInterrupt {
@@ -656,6 +702,18 @@ pub enum ClientToHub {
         handoff: String,
         #[serde(skip_serializing_if = "Option::is_none")]
         to: Option<crate::orchestration::settings::ModelRef>,
+    },
+    /// Answers one of [`SessionInfo::trust_requests`], the one of the id `trust_request`: with `trust`, its folder is
+    /// trusted in Claude Code and its subtask starts; without, neither. Answered once it has started, with its
+    /// `sessionId`.
+    #[cfg(feature = "canary")]
+    #[serde(rename = "session.trustFolder", rename_all = "camelCase")]
+    SessionTrustFolder {
+        request_id: String,
+        machine: String,
+        session_id: String,
+        trust_request: String,
+        trust: bool,
     },
     #[serde(rename = "agentDefault.set", rename_all = "camelCase")]
     AgentDefaultSet {
@@ -1154,6 +1212,18 @@ pub enum HubToClient {
     #[cfg(feature = "canary")]
     #[serde(rename = "browser.data.cleared")]
     BrowserDataCleared(browser::DataCleared),
+    /// What gasho-daemon read of the hardware of the working server watched ([`ClientToHub::MonitorWatch`]). Without
+    /// `sample`, none comes any more.
+    #[cfg(feature = "canary")]
+    #[serde(rename = "machine.monitor")]
+    MachineMonitor {
+        machine: String,
+        #[serde(default, deserialize_with = "readable_option")]
+        sample: Option<Box<crate::monitor::MonitorSample>>,
+    },
+    /// A tool of a working server as it is now, as it is installed or logged in to (4rtofl/Gasho.Epic#2163).
+    #[serde(rename = "setup.tool")]
+    SetupTool { machine: String, tool: Box<SetupTool> },
     #[serde(other)]
     Unrecognized,
 }
@@ -1176,6 +1246,23 @@ impl HubToClient {
                 | Self::BrowserDataCleared(_)
         )
     }
+}
+
+/// The machine a program of Gasho runs on (`MachineHost`): what runs on the same one is shown in one row
+/// (4rtofl/Gasho.Epic#2165).
+#[derive(Debug, Clone, Default, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct MachineHost {
+    /// The same for what runs on the same machine as the same person, and no other's: random, and nothing of the machine
+    /// can be read from it. Absent when it could not be kept.
+    #[serde(default, deserialize_with = "empty_as_none")]
+    pub mark: Option<String>,
+    /// "macos", "linux" or "windows".
+    #[serde(default)]
+    pub os: Option<String>,
+    /// What a Linux calls itself ("Ubuntu").
+    #[serde(default, deserialize_with = "empty_as_none")]
+    pub os_name: Option<String>,
 }
 
 /// A working server (gasho-daemon) gasho-hub knows.
@@ -1202,6 +1289,9 @@ pub struct MachineInfo {
     pub can_resume: bool,
     #[serde(default)]
     pub daemon_version: Option<String>,
+    /// The machine it runs on, as it last told, also while it is offline. Absent from an older gasho-daemon or gasho-hub.
+    #[serde(default, deserialize_with = "readable_option")]
+    pub host: Option<MachineHost>,
     /// The plugin API its gasho-daemon serves plugins (`MachineInfo.pluginApi`). Absent from an older one.
     #[serde(default)]
     pub plugin_api: Option<String>,
@@ -1237,7 +1327,7 @@ pub struct MachineInfo {
     #[serde(default)]
     pub claude_subscription_type: Option<String>,
     /// What gasho-daemon can switch or carry with an input ("model", "effort", "ultracode", "fast", "files", "plan",
-    /// "goal", "orchestration", "simplify").
+    /// "goal", "orchestration", "simplify", "gasshoMode").
     #[serde(default, deserialize_with = "null_as_default")]
     pub features: Vec<String>,
     /// Whether it ends the Claude Codes started outside Gasho (`session.end`).
@@ -1330,6 +1420,10 @@ pub struct MachineInfo {
     /// that has it. Absent from an older one.
     #[serde(default, deserialize_with = "null_as_default")]
     pub can_launch_g2rusl: bool,
+    /// Whether gasho-daemon installs the agents, Git and the GitHub CLI and logs in to them (`setup.*`,
+    /// 4rtofl/Gasho.Epic#2163). Absent from an older one.
+    #[serde(default, deserialize_with = "null_as_default")]
+    pub can_set_up_tools: bool,
     /// Whether gasho-daemon takes `file.get`'s `encoding` (4rtofl/Gasho.Daemon#376). Absent from an older one.
     #[serde(default, deserialize_with = "null_as_default")]
     pub can_read_file_encodings: bool,
@@ -1345,6 +1439,11 @@ pub struct MachineInfo {
     #[cfg(feature = "canary")]
     #[serde(default)]
     pub orchestration_defaults: Option<crate::orchestration::settings::Defaults>,
+    /// Whether its hardware can be watched ([`ClientToHub::MonitorWatch`]; 4rtofl/Gasho.Daemon#639). Absent from an older
+    /// gasho-daemon, from an older gasho-hub, and from any while it is not connected.
+    #[cfg(feature = "canary")]
+    #[serde(default, deserialize_with = "null_as_default")]
+    pub can_monitor: bool,
     /// The messages to be sent at a time and those that could not be sent, the earliest made first.
     #[serde(default, deserialize_with = "null_as_default")]
     pub scheduled_messages: Vec<ScheduledMessage>,
@@ -1485,7 +1584,7 @@ pub struct AgentInfo {
     #[serde(default)]
     pub can_launch: bool,
     /// What its sessions can do ("model", "effort", "ultracode", "fast", "files", "fork", "background", "skills",
-    /// "shell", "plan", "goal", "orchestration", "simplify").
+    /// "shell", "plan", "goal", "orchestration", "simplify", "gasshoMode").
     /// Absent from a gasho-daemon that does not tell.
     #[serde(default)]
     pub operations: Option<Vec<String>>,
@@ -2060,6 +2159,9 @@ pub struct ServerInfo {
     pub wasm_api: Option<String>,
     #[serde(default)]
     pub web: Option<String>,
+    /// The machine it runs on: a working server whose `host` has the same mark is on it. Absent from an older one.
+    #[serde(default, deserialize_with = "readable_option")]
+    pub host: Option<MachineHost>,
     #[serde(default)]
     pub update: Option<UpdateInfo>,
     #[serde(default)]
@@ -2368,6 +2470,12 @@ pub struct SessionInfo {
     #[cfg(feature = "canary")]
     #[serde(default, deserialize_with = "readable_option")]
     pub handoff: Option<crate::orchestration::handoff::Handoff>,
+    /// An orchestrator asks whether to trust the folders of subtasks it gave, the oldest first
+    /// (4rtofl/Gasho.Daemon#611). Not sent by an older gasho-daemon, whose subtasks fail there. One this app cannot
+    /// read is left out.
+    #[cfg(feature = "canary")]
+    #[serde(default, deserialize_with = "readable_list")]
+    pub trust_requests: Vec<crate::orchestration::trust::TrustRequest>,
     /// An orchestrator handed it work (4rtofl/Gasho.Daemon#554). Not sent by an older gasho-daemon.
     #[cfg(feature = "canary")]
     #[serde(default, deserialize_with = "readable_option")]
@@ -2546,6 +2654,9 @@ pub struct SenjuInfo {
     /// "windows", "macos", "x11" or "wayland".
     #[serde(default)]
     pub platform: Option<String>,
+    /// The machine it runs on, as [`MachineInfo::host`]. Absent from an older gasho-senju or gasho-hub.
+    #[serde(default, deserialize_with = "readable_option")]
+    pub host: Option<MachineHost>,
     /// Its stop switch is on: every call is refused, and every grant of its screens is gone.
     #[serde(default, deserialize_with = "null_as_default")]
     pub stopped: bool,
@@ -2645,7 +2756,7 @@ where
 }
 
 /// A value this app cannot read, read as none.
-fn readable_option<'de, D, T>(deserializer: D) -> Result<Option<T>, D::Error>
+pub(crate) fn readable_option<'de, D, T>(deserializer: D) -> Result<Option<T>, D::Error>
 where
     D: Deserializer<'de>,
     T: DeserializeOwned,
@@ -2931,6 +3042,56 @@ pub struct CommandResult {
     /// `worktree.check`: those of the paths asked about, as they were sent, whose folder is gone.
     #[serde(default, deserialize_with = "null_as_default")]
     pub gone: Vec<String>,
+    /// `setup.get`: every tool. `setup.install`, `setup.git`: the one it was about, also when it was refused.
+    #[serde(default, deserialize_with = "null_as_default")]
+    pub setup_tools: Vec<SetupTool>,
+}
+
+/// What gasho-daemon installs and logs in to on its working server (4rtofl/Gasho.Epic#2163).
+#[derive(Debug, Clone, Default, PartialEq, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SetupTool {
+    /// "claude", "codex", "antigravity", "qwen", "git" or "gh".
+    pub id: String,
+    #[serde(default)]
+    pub installed: bool,
+    #[serde(default)]
+    pub version: Option<String>,
+    /// "available", "loginRequired" or "unknown": of an agent, with its default account. Absent while it is not
+    /// installed, and for Git.
+    #[serde(default)]
+    pub login: Option<String>,
+    /// It can be logged in to from Gasho. Absent for Git and for Qwen Code.
+    #[serde(default, deserialize_with = "null_as_default")]
+    pub can_login: bool,
+    /// gasho-daemon cannot install it alone: the command the person runs on the working server first.
+    #[serde(default, deserialize_with = "empty_as_none")]
+    pub manual_command: Option<String>,
+    /// The installation under way, or the last one while it failed.
+    #[serde(default)]
+    pub install: Option<SetupInstall>,
+    /// The GitHub CLI: the login under way, or the one that failed.
+    #[serde(default)]
+    pub github_login: Option<AccountLogin>,
+    /// Git: what its global configuration has.
+    #[serde(default)]
+    pub identity: Option<GitIdentity>,
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Eq, Deserialize)]
+pub struct SetupInstall {
+    /// "waiting", "downloading", "installing", "checking" or "failed".
+    pub state: String,
+    #[serde(default, deserialize_with = "empty_as_none")]
+    pub error: Option<String>,
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Eq, Deserialize)]
+pub struct GitIdentity {
+    #[serde(default, deserialize_with = "empty_as_none")]
+    pub name: Option<String>,
+    #[serde(default, deserialize_with = "empty_as_none")]
+    pub email: Option<String>,
 }
 
 /// An issue or a pull request of a GitHub repository, by its number (`github.refs`).

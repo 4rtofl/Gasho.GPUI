@@ -11,9 +11,12 @@ import os from "node:os";
 import path from "node:path";
 import { test } from "node:test";
 import { APP_ZIP, appProblems, GASHO, GASHO_CANARY, makeApp, zipApp } from "./app.ts";
-import { appSignatureProblems } from "./check-release.ts";
+import { appSignatureProblems, dmgSignatureProblems } from "./check-release.ts";
+import { createArgs, dmgIdentifier, makeDmg, withDmg } from "./dmg.ts";
+import { fakeDaemon } from "./fake-app.ts";
+import { DAEMON_PROGRAMS } from "./daemon.ts";
 import { LICENSES, readZip } from "./pack.ts";
-import { APPLE_SECRETS, appleSigning, codesignArgs, designated, ENTITLEMENTS, developerIdProblem, developerIdRequirement, IDENTIFIER, notarytoolArgs, notaryResult, SIGNED, signatureProblems, signedCode, signedProblems, signingOf, signRelease, staplerArgs, trialProblem, unsignedWarning } from "./sign.ts";
+import { APPLE_SECRETS, appleSigning, codesignArgs, designated, dmgArgs, ENTITLEMENTS, developerIdProblem, developerIdRequirement, IDENTIFIER, notarytoolArgs, notaryResult, SIGNED, signatureProblems, signDmg, signedCode, signedProblems, signingOf, signRelease, staplerArgs, trialProblem, unsignedWarning } from "./sign.ts";
 
 const ROOT = path.resolve(import.meta.dirname, "..");
 const TEAM = "ABCDE12345";
@@ -220,7 +223,7 @@ test("darwin's build is signed with Developer ID only when the six secrets reach
   assert.match(build, /GASHO_SIGNING: trial/);
   assert.match(build, /GASHO_NATIVE_PROFILE: dev/);
   assert.match(step(ci, "darwin", "node scripts/check-release.ts", 2), /GASHO_SIGNING_REQUIRED: trial/);
-  assert.ok(step(ci, "darwin", "node scripts/check-launch.ts", 2));
+  assert.ok(step(ci, "darwin", "node scripts/check-launch.ts", 3));
   assert.ok(step(ci, "darwin", "node --test scripts/sign.test.ts"));
 });
 
@@ -263,7 +266,10 @@ for (const mac of [GASHO_CANARY, GASHO]) test(`on macOS, ${mac.bundle} is signed
     const program = path.join(dir, "gasho-gpui");
     execFileSync("cc", ["-o", program, path.join(dir, "main.c")], { stdio: "inherit" });
     for (const how of ["ad-hoc", "trial"] as const) {
-      const app = makeApp({ app: mac, program, dir: path.join(dir, how), version: "1.8.0", root: ROOT });
+      const daemon = mac === GASHO_CANARY ? fakeDaemon(path.join(dir, "daemon")) : undefined;
+      // The programs of gasho-daemon are signed by its own release.
+      if (daemon) for (const name of DAEMON_PROGRAMS) fs.copyFileSync(program, path.join(daemon, name));
+      const app = makeApp({ app: mac, program, dir: path.join(dir, how), version: "1.8.0", root: ROOT, daemon });
       assert.equal(signRelease(dir, { GASHO_SIGNING: how }, { file: app, identifier: mac.identifier }), how);
       const zip = path.join(dir, how, APP_ZIP);
       zipApp(app, zip);
@@ -282,6 +288,40 @@ for (const mac of [GASHO_CANARY, GASHO]) test(`on macOS, ${mac.bundle} is signed
       assert.match(developerId, /is not signed as developer-id/, how);
       assert.match(developerId, /stapler validate/, how);
     }
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+// 4rtofl/Gasho.GPUI#1270, 3.
+test("the .dmg is signed with an identifier of its own and Apple's timestamp, and none of a program's rights", () => {
+  const id = dmgIdentifier(GASHO_CANARY);
+  assert.equal(id, "org.4rtofl.gasho-gpui-canary.dmg");
+  assert.deepEqual(dmgArgs("/d/a.dmg", id, "ABC", "/k", true), ["--force", "--timestamp", "--identifier", id, "--keychain", "/k", "--sign", "ABC", "/d/a.dmg"]);
+  assert.ok(dmgArgs("/d/a.dmg", id, "ABC", "/k", false).includes("--timestamp=none"));
+  assert.deepEqual(createArgs(GASHO_CANARY, "/f", "/o.dmg"), ["create", "-volname", "Gasho Canary", "-srcfolder", "/f", "-fs", "HFS+", "-format", "ULFO", "-ov", "/o.dmg"]);
+});
+
+test("on macOS, the .dmg has the signed app and a link to Applications, and is signed as the app is", { skip: process.platform !== "darwin" }, () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "gasho-gpui-dmg-"));
+  try {
+    fs.writeFileSync(path.join(dir, "main.c"), '#include <stdio.h>\nint main(void) { puts("runs"); return 0; }\n');
+    const program = path.join(dir, "gasho-gpui");
+    execFileSync("cc", ["-o", program, path.join(dir, "main.c")], { stdio: "inherit" });
+    const daemon = fakeDaemon(path.join(dir, "daemon"));
+    for (const name of DAEMON_PROGRAMS) fs.copyFileSync(program, path.join(daemon, name));
+    const app = makeApp({ app: GASHO_CANARY, program, dir: path.join(dir, "app"), version: "1.8.0", root: ROOT, daemon });
+    signRelease(dir, { GASHO_SIGNING: "trial" }, { file: app, identifier: GASHO_CANARY.identifier });
+    const dmg = path.join(dir, "gasho-canary-darwin-arm64.dmg");
+    makeDmg(GASHO_CANARY, app, dmg);
+    assert.match(dmgSignatureProblems(GASHO_CANARY, dmg, "trial", undefined).join("\n"), /\.dmg/, "not signed yet");
+    signDmg(dmg, dmgIdentifier(GASHO_CANARY), { GASHO_SIGNING: "trial" });
+    assert.deepEqual(dmgSignatureProblems(GASHO_CANARY, dmg, "trial", undefined), []);
+    const opened = withDmg(dmg, (volume) => execFileSync(path.join(volume, GASHO_CANARY.bundle, "Contents/MacOS/gasho-gpui"), { encoding: "utf8" }));
+    assert.equal(opened, "runs\n");
+    // Neither the .dmg nor the app in it is Developer ID's.
+    const developerId = dmgSignatureProblems(GASHO_CANARY, dmg, "developer-id", TEAM).join("\n");
+    for (const said of [/\.dmg is not signed as developer-id/, /Gasho Canary\.app is not signed as developer-id/, /stapler validate refuses gasho-canary/, /spctl --assess --type open/]) assert.match(developerId, said);
   } finally {
     fs.rmSync(dir, { recursive: true, force: true });
   }

@@ -9,6 +9,7 @@
 use std::path::PathBuf;
 
 use gasho_gpui::connection_controller::{self, Attempt, ConnectionController, HubEndpoint, Phase, Step};
+use gasho_gpui::direct;
 use gasho_gpui::hub::{self, Error};
 use gasho_gpui::i18n;
 use gasho_gpui::session::{self, Connected};
@@ -16,7 +17,7 @@ use gasho_gpui::ws;
 use gpui::{Context, Task};
 
 use super::overlay_host::OverlayHost;
-use super::{Link, NAME, Root, Screen, URL, accounts, auth, dock_panel, just_chat, settings, touch};
+use super::{Link, NAME, Root, Screen, URL, accounts, auth, dock_panel, just_chat, settings, touch, trial};
 
 // Not Debug: it holds the device's token.
 pub(super) struct Connection {
@@ -27,6 +28,8 @@ pub(super) struct Connection {
     /// The wait for the next try, or that try, which unlike [`Root::task`] leaves the buttons to be pressed. Dropped, it
     /// is over.
     pub(super) trying: Option<Task<()>>,
+    /// The direct way left to register (Gasho Canary's).
+    pub(super) left_direct: trial::LeftDirect,
     /// The attempt [`Root::ws_event`]'s events are of.
     #[cfg(all(test, target_os = "linux"))]
     pub(super) opened: Option<Attempt>,
@@ -49,6 +52,7 @@ impl Connection {
             controller,
             tried: String::new(),
             trying: None,
+            left_direct: trial::LeftDirect::default(),
             #[cfg(all(test, target_os = "linux"))]
             opened: None,
         };
@@ -144,7 +148,7 @@ impl Root {
             Taken::Next(step @ Step::Open(_)) => {
                 self.connected(cx);
                 self.take_step(step, cx);
-                #[cfg(any(target_family = "wasm", all(test, target_os = "linux")))]
+                #[cfg(any(target_family = "wasm", target_os = "android", all(test, target_os = "linux")))]
                 self.ask_to_allow_notices(cx);
             }
             Taken::Next(step) => {
@@ -156,7 +160,10 @@ impl Root {
                 self.connection.tried = self.value(URL, cx);
                 self.take_step(step, cx);
             }
-            Taken::SignedOut => self.show_register(),
+            Taken::SignedOut => {
+                self.show_register();
+                trial::open_server_setup(self, cx);
+            }
             Taken::Late => {}
         }
     }
@@ -209,7 +216,7 @@ impl Root {
         self.run(
             cx,
             move |agent, path| async move {
-                let paired = session::pair(&agent, &path, &url, &name, &code).await;
+                let paired = direct::pair(&agent, &path, &url, &name, &code).await;
                 if by_touch && matches!(paired, Err(Error::Other(_))) && hub::shuts_out(&agent, &url).await {
                     return Err(Error::Other(i18n::text(auth::SHUT_OUT).into()));
                 }
@@ -219,7 +226,7 @@ impl Root {
         );
     }
 
-    fn registered(&mut self, attempt: Attempt, result: Result<Connected, Error>, cx: &mut Context<Self>) {
+    pub(super) fn registered(&mut self, attempt: Attempt, result: Result<Connected, Error>, cx: &mut Context<Self>) {
         match self
             .connection
             .take(|controller| controller.registered(attempt, result))
@@ -228,6 +235,7 @@ impl Root {
                 if let Some(code) = &self.code {
                     code.update(cx, |code, cx| code.set_value("", cx));
                 }
+                trial::registered_from_direct(self, cx);
                 self.connected(cx);
                 self.take_step(step, cx);
             }
@@ -288,7 +296,13 @@ impl Root {
             Taken::SignedOut => {
                 self.overlay.update(cx, OverlayHost::reset);
                 self.notice = None;
-                self.forget_written(cx);
+                match self.connection.left_direct.server().map(str::to_owned) {
+                    Some(way) => {
+                        self.keep_written(cx);
+                        self.written_on = Some(way);
+                    }
+                    None => self.forget_written(cx),
+                }
                 self.leave_screens(cx);
                 self.show_register();
             }
@@ -303,6 +317,7 @@ impl Root {
             }
             Taken::Late => {}
         }
+        trial::server_setup_signed_out(self, cx);
     }
 
     /// `event` of the connection opened for `attempt`, unless that one is over.
@@ -327,6 +342,9 @@ impl Root {
         self.keep_written(cx);
         self.leave_screens(cx);
         self.show_register();
+        if let Some(server) = self.written_on.clone() {
+            trial::signed_out_by_daemon(self, &server, cx);
+        }
     }
 
     /// Empties the screens of who is no longer signed in.

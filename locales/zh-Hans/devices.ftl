@@ -166,3 +166,6 @@ devices-register-copy = 复制注册码
 ## Claude Codes started outside Gasho (src/outside.rs)
 
 devices-outside-ended = 已结束 { $count } 个对话中的 Claude Code。你可以通过标签页左侧的历史对话，在 Gasho 中重新打开。
+devices-direct-state = 已直接连接到这台机器
+devices-direct-note = 要使用插件和 Senju，或从其他设备使用 Gasho，需要中继服务器。
+devices-direct-register = 注册到中继服务器

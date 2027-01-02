@@ -2,7 +2,7 @@
 //
 // SPDX-License-Identifier: MPL-2.0
 
-use gasho_gpui_core::selectable_list::{Key, Outcome, SelectableList, Start};
+use gasho_gpui_core::selectable_list::{Ends, Key, Outcome, SelectableList, Start, step_row, step_row_where};
 
 fn list(start: Start, rows: usize) -> SelectableList<&'static str> {
     SelectableList::new(start, "", rows)
@@ -228,4 +228,49 @@ fn no_run_of_events_leaves_the_rows() {
     for start in [Start::First, Start::Unpicked] {
         run(&SelectableList::new(start, "a", 2), 2, 6);
     }
+}
+
+#[test]
+fn step_row_wraps_or_stops_at_ends() {
+    assert_eq!(step_row(None, 0, "down", Ends::Wrap), None);
+    assert_eq!(step_row(Some(0), 3, "left", Ends::Wrap), None);
+
+    // Wrapping navigation.
+    assert_eq!(step_row(None, 3, "down", Ends::Wrap), Some(0));
+    assert_eq!(step_row(None, 3, "up", Ends::Wrap), Some(2));
+    assert_eq!(step_row(Some(2), 3, "down", Ends::Wrap), Some(0));
+    assert_eq!(step_row(Some(0), 3, "up", Ends::Wrap), Some(2));
+    assert_eq!(step_row(Some(1), 3, "home", Ends::Wrap), Some(0));
+    assert_eq!(step_row(Some(1), 3, "end", Ends::Wrap), Some(2));
+    assert_eq!(step_row(Some(9), 3, "down", Ends::Wrap), Some(0));
+
+    // Clamping (stop at ends) navigation.
+    assert_eq!(step_row(None, 3, "down", Ends::Stop), Some(0));
+    assert_eq!(step_row(None, 3, "up", Ends::Stop), Some(2));
+    assert_eq!(step_row(Some(2), 3, "down", Ends::Stop), Some(2));
+    assert_eq!(step_row(Some(0), 3, "up", Ends::Stop), Some(0));
+    assert_eq!(step_row(Some(1), 3, "down", Ends::Stop), Some(2));
+    assert_eq!(step_row(Some(1), 3, "up", Ends::Stop), Some(0));
+    assert_eq!(step_row(Some(1), 3, "home", Ends::Stop), Some(0));
+    assert_eq!(step_row(Some(1), 3, "end", Ends::Stop), Some(2));
+}
+
+#[test]
+fn step_row_where_skips_disabled_rows() {
+    let enabled = [false, true, false, true, false];
+    let ok = |i: usize| enabled[i];
+
+    assert_eq!(step_row_where(None, 5, "down", Ends::Wrap, ok), Some(1));
+    assert_eq!(step_row_where(None, 5, "up", Ends::Wrap, ok), Some(3));
+    assert_eq!(step_row_where(Some(1), 5, "down", Ends::Wrap, ok), Some(3));
+    assert_eq!(step_row_where(Some(3), 5, "down", Ends::Wrap, ok), Some(1));
+    assert_eq!(step_row_where(Some(1), 5, "up", Ends::Wrap, ok), Some(3));
+    assert_eq!(step_row_where(Some(1), 5, "home", Ends::Wrap, ok), Some(1));
+    assert_eq!(step_row_where(Some(1), 5, "end", Ends::Wrap, ok), Some(3));
+
+    assert_eq!(step_row_where(Some(1), 5, "down", Ends::Stop, ok), Some(3));
+    assert_eq!(step_row_where(Some(3), 5, "down", Ends::Stop, ok), Some(3));
+    assert_eq!(step_row_where(Some(1), 5, "up", Ends::Stop, ok), Some(1));
+    assert_eq!(step_row_where(Some(0), 5, "up", Ends::Stop, ok), None);
+    assert_eq!(step_row_where(None, 5, "down", Ends::Wrap, |_| false), None);
 }

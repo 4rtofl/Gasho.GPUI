@@ -206,3 +206,6 @@ devices-outside-ended = { $count ->
     [few] Claude Code a fost închis în { $count } conversații. Le puteți redeschide în Gasho din conversațiile anterioare, în stânga filelor.
    *[other] Claude Code a fost închis în { $count } de conversații. Le puteți redeschide în Gasho din conversațiile anterioare, în stânga filelor.
 }
+devices-direct-state = Conectat direct la acest computer
+devices-direct-note = Pentru a folosi pluginuri și Senju sau pentru a folosi Gasho de pe alte dispozitive, este nevoie de un server de retransmisie.
+devices-direct-register = Înregistrează la un server de retransmisie

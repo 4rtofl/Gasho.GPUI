@@ -914,6 +914,10 @@ impl Shell {
                 let settings = AnyView::from(root.settings.clone());
                 b.child(settings.cached(StyleRefinement::default().absolute().inset_0()))
             })
+            .children(super::trial::monitor_layer(root, cx))
+            // What 「端末」 asks over them, deferred after them.
+            .children(super::trial::setup_over_view(root).map(|view| div().absolute().inset_0().child(view)))
+            .children(super::trial::gassho_layer(root))
             .child(parts.over_overlays.clone())
             // Deferred after the tabs' popover, of the same priority: gpui draws them in the order they were deferred.
             .child(deferred(parts.over_tabs_popover.clone()).with_priority(1))
@@ -1154,6 +1158,7 @@ impl Root {
         if super::trial::settings_modal_open(self) {
             App::notify(cx, self.settings.entity_id());
         }
+        super::trial::monitor_changed(self, cx);
     }
 
     /// The view of the conversation shown: of its turns a page at a time where it has them, or of the whole of it.
@@ -1292,7 +1297,7 @@ fn draw_overlays(root: &mut Root, window: &mut Window, cx: &mut Context<Root>) -
 
 impl Root {
     /// Draws again what is open over the window, and nothing else of it.
-    #[cfg(all(feature = "canary", not(target_family = "wasm")))]
+    #[cfg(all(feature = "canary", not(any(target_family = "wasm", target_os = "android"))))]
     pub(super) fn redraw_overlays(&self, cx: &mut Context<Self>) {
         self.parts.overlays.update(cx, |_, cx| cx.notify());
     }
@@ -3332,7 +3337,8 @@ mod tests {
         assert_eq!(root.read_with(cx, |root, _| root.notice.clone()), None);
         let action = cx.debug_bounds("protocol-action").expect("the band has its button");
         cx.simulate_click(action.center(), gpui::Modifiers::none());
-        assert_eq!(route(&root, cx), Route::Devices);
+        // In Gasho Canary it is in the settings, over the page.
+        assert!(root.read_with(cx, |root, cx| root.devices_open(cx)));
         assert!(
             root.read_with(
                 cx,
@@ -3371,6 +3377,8 @@ mod tests {
     }
 
     // gasho-web's `go({ name: "devices", section: "updates" })`, which the band's button does.
+    // Gasho Canary's 「端末」 begins with them.
+    #[cfg(not(feature = "canary"))]
     #[test]
     fn the_band_s_button_opens_the_devices_at_their_updates() {
         let mut app = TestAppContext::single();

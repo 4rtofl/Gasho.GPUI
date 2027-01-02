@@ -7,14 +7,7 @@
 
 ## What is updated, as the sentence at the top names it
 
-together-hub-name = Сервер Gasho
 # In a list of what can be updated: 「Gasho サーバー・working server 2 台・Senju 1 台・GPUI」.
-together-names-daemons = { $count ->
-    [one] { $count } робочий сервер
-    [few] { $count } робочі сервери
-    [many] { $count } робочих серверів
-   *[other] { $count } робочих серверів
-}
 together-names-senju = { $count } Senju
 # Between the names of that list.
 together-names-separator = ,{ " " }
@@ -26,34 +19,14 @@ together-summary-can-close = Можна оновити: { $names }
 
 ## The dialog that asks before the updates start
 
-together-ask-all-to = { $count ->
-    [one] Оновити { $count } елемент до { $version }?
-    [few] Оновити { $count } елементи до { $version }?
-    [many] Оновити { $count } елементів до { $version }?
-   *[other] Оновити { $count } елементів до { $version }?
-}
-# Where they do not all go to one version.
-together-ask-all = { $count ->
-    [one] Оновити { $count } елемент?
-    [few] Оновити { $count } елементи?
-    [many] Оновити { $count } елементів?
-   *[other] Оновити { $count } елементів?
-}
-together-ask-together = Усе оновлюється одночасно. Доки оновлення не завершиться (1–2 хвилини), користуватися Gasho не можна. Сеанси працюватимуть далі.
-together-ask-back = Те, що не запуститься як слід, автоматично повернеться до попередньої версії.
-# Only when this app is one of them.
-together-ask-app-last = Наостанок цей застосунок перезапуститься. Якщо є ненадісланий текст, спершу з’явиться запитання.
 # The last line of the dialog of one card's update.
 together-ask-lock = Доки оновлення не завершиться, користуватися Gasho не можна.
-together-ask-senju = Оновити gasho-senju на «{ $name }» до { $version }?
-together-ask-senju-does = Встановлює { $version }, перемикає на цю версію й перезапускає gasho-senju. Якщо щось піде не так, нічого не зміниться.
-together-ask-senju-meanwhile = Під час перезапуску (кілька секунд) сеанси не можуть керувати цим Senju.
 # Under a working server in the list, where something waits on it.
 together-ask-inputs = { $count ->
-    [one] { $count } промпт стоїть у черзі на надсилання. Перемикання відбудеться, коли черга спорожніє. Якщо за 5 хвилин у ній ще щось лишиться, оновлення цього робочого сервера буде скасовано.
-    [few] { $count } промпти стоять у черзі на надсилання. Перемикання відбудеться, коли черга спорожніє. Якщо за 5 хвилин у ній ще щось лишиться, оновлення цього робочого сервера буде скасовано.
-    [many] { $count } промптів стоять у черзі на надсилання. Перемикання відбудеться, коли черга спорожніє. Якщо за 5 хвилин у ній ще щось лишиться, оновлення цього робочого сервера буде скасовано.
-   *[other] { $count } промптів стоять у черзі на надсилання. Перемикання відбудеться, коли черга спорожніє. Якщо за 5 хвилин у ній ще щось лишиться, оновлення цього робочого сервера буде скасовано.
+    [one] { $count } промпт стоїть у черзі на надсилання. Перемикання відбудеться, коли черга спорожніє. Якщо за 5 хвилин у ній ще щось лишиться, оновлення цієї машини буде скасовано.
+    [few] { $count } промпти стоять у черзі на надсилання. Перемикання відбудеться, коли черга спорожніє. Якщо за 5 хвилин у ній ще щось лишиться, оновлення цієї машини буде скасовано.
+    [many] { $count } промптів стоять у черзі на надсилання. Перемикання відбудеться, коли черга спорожніє. Якщо за 5 хвилин у ній ще щось лишиться, оновлення цієї машини буде скасовано.
+   *[other] { $count } промптів стоять у черзі на надсилання. Перемикання відбудеться, коли черга спорожніє. Якщо за 5 хвилин у ній ще щось лишиться, оновлення цієї машини буде скасовано.
 }
 together-ask-requests = { $count ->
     [one] { $count } запит дозволу чекає на вас. Після перезапуску відповісти з Gasho не можна буде, тож дайте відповідь у терміналі чи офіційному застосунку.
@@ -61,22 +34,10 @@ together-ask-requests = { $count ->
     [many] { $count } запитів дозволу чекають на вас. Після перезапуску відповісти з Gasho не можна буде, тож дайте відповідь у терміналі чи офіційному застосунку.
    *[other] { $count } запитів дозволу чекають на вас. Після перезапуску відповісти з Gasho не можна буде, тож дайте відповідь у терміналі чи офіційному застосунку.
 }
-# The tooltip of the versions in the list, which open the changes.
-together-ask-changes = Переглянути зміни на GitHub
 together-ask-run = Оновити
 
 ## The panel over the whole window while the updates run
 
-together-lock-title = { $count ->
-    [one] Оновлення { $count } елемента
-    [few] Оновлення { $count } елементів
-    [many] Оновлення { $count } елементів
-   *[other] Оновлення { $count } елементів
-}
-# Of one card's update. { $name }: what is updated, which ends in Latin letters…
-together-lock-title-one = Оновлення: { $name }
-# …or does not.
-together-lock-title-one-close = Оновлення: { $name }
 together-lock-sub = Доки оновлення не завершиться, користуватися Gasho не можна. Сеанси працюватимуть далі.
 together-lock-leaving = Перезапуск із версією { $version }…
 together-lock-failed = Дещо не вдалося оновити до { $version }

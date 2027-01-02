@@ -88,6 +88,8 @@ settings-notify-idle = Gotowość na prompt
 settings-notify-idle-note = Gdy przez jakiś czas po odpowiedzi nie ma nowego promptu
 settings-notify-error = Błąd
 settings-notify-error-note = Gdy sesja zatrzyma się z powodu błędu
+settings-notify-workers = Sesje podrzędne
+settings-notify-workers-note = Gdy ta opcja jest wyłączona, nie dostajesz powiadomień „Ukończono” i „Gotowość na prompt” od sesji uruchomionych przez inną sesję. Powiadomienia „Czeka na Ciebie” i „Błąd” nadal przychodzą.
 
 ## The agents' defaults
 
@@ -216,6 +218,41 @@ settings-versions-copied = Skopiowano
 settings-versions-update = Zaktualizuj do { $version }
 settings-versions-newer = Wydano { $version }
 settings-versions-open-updates = Otwiera aktualizacje na ekranie „Urządzenia”
+
+## モニタ
+
+settings-monitor = Monitor
+settings-monitor-words = sprzęt monitor CPU GPU pamięć dysk sieć obciążenie użycie
+settings-monitor-every = Aktualizacja co 2 sekundy
+settings-monitor-outdated = Zaktualizuj gasho-daemon i serwer Gasho, aby zobaczyć wartości.
+settings-monitor-outdated-direct = Zaktualizuj gasho-daemon, aby zobaczyć wartości.
+settings-monitor-behind = Aktualizacja jest wstrzymana, gdy okno jest za innym oknem.
+settings-monitor-stopped = Aktualizacja się zatrzymała.
+settings-monitor-cores = { $count ->
+    [one] { $count } rdzeń
+    [few] { $count } rdzenie
+    [many] { $count } rdzeni
+   *[other] { $count } rdzeni
+}
+settings-monitor-load = Obciążenie { $load }
+settings-monitor-disk = Dysk
+settings-monitor-network = Sieć
+settings-monitor-read = Odczyt { $speed }
+settings-monitor-written = Zapis { $speed }
+settings-monitor-received = Odebrane { $speed }
+settings-monitor-sent = Wysłane { $speed }
+settings-monitor-speed = { $amount }/s
+settings-monitor-highest = Maksimum { $speed }
+settings-monitor-graph = Ostatnie 5 minut: { $values }
+settings-monitor-range = od { $low } do { $high }
+settings-monitor-gpus-unreadable = Nie można odczytać wartości GPU
+settings-monitor-no-gpu = Brak GPU
+settings-monitor-gpu-driver = Nie można odczytać użycia, ponieważ nvidia-smi jest niedostępne
+settings-monitor-gpu-permission = Nie można odczytać użycia bez uprawnień
+settings-monitor-gpu-unsupported = Nie można odczytać użycia tego GPU
+settings-monitor-unreadable = Nie można odczytać
+settings-monitor-disk-space-unreadable = Nie można odczytać zajętego miejsca
+settings-monitor-disk-speed-unreadable = Nie można odczytać szybkości odczytu i zapisu
 
 ## Errors
 

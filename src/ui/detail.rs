@@ -1062,7 +1062,7 @@ impl Glide {
 
     /// The same, as what is above parts of the transcript takes more room or less: it is now `put`, and what was at an
     /// offset is at that `moved` tells.
-    #[cfg(all(feature = "canary", not(target_family = "wasm")))]
+    #[cfg(all(feature = "canary", not(any(target_family = "wasm", target_os = "android"))))]
     pub(super) fn moved(self, put: Pixels, moved: impl Fn(Pixels) -> Pixels) -> Self {
         let to = moved(self.to);
         // From where it would have come here by now.
@@ -1086,7 +1086,7 @@ impl Glide {
     }
 }
 
-#[cfg(all(feature = "canary", not(target_family = "wasm")))]
+#[cfg(all(feature = "canary", not(any(target_family = "wasm", target_os = "android"))))]
 impl Glide {
     pub(super) fn to(&self) -> Pixels {
         self.to
@@ -1942,8 +1942,16 @@ fn render_sent_prompts(
                             } else {
                                 gpui::transparent_black().into()
                             })
-                            .when(current, |b| b.bg(HIGHLIGHT()))
-                            .when(highlight == Some(shown), |b| b.bg(SURFACE_HOVER()))
+                            .when(current, |b| {
+                                b.bg(selected_bg(HIGHLIGHT())).text_color(selected_fg(FOREGROUND()))
+                            })
+                            .when(highlight == Some(shown), |b| {
+                                b.bg(if current {
+                                    selected_bg(SURFACE_HOVER())
+                                } else {
+                                    row_hover_bg(SURFACE_HOVER())
+                                })
+                            })
                             // Radix's item takes the highlight as the pointer moves on it, and gives it up as it leaves.
                             .on_mouse_move(move |_, _, cx| {
                                 let _ = hover_root.update(cx, |this, cx| this.highlight_sent(Some(shown), cx));
@@ -2181,6 +2189,8 @@ fn pondering_star(shown: Shown) -> AnyElement {
             .flex()
             .justify_center()
             .text_color(rgb(PONDERING_INK))
+            // Android draws ✳ with its emoji, U+FE0E or not, unless a font that has it is asked for (`fonts::load`).
+            .when(cfg!(target_os = "android"), |star| star.font_family("DejaVu Sans"))
             .child(STAR[frame])
             .into_any_element()
     };
@@ -3823,7 +3833,7 @@ pub(super) fn markdown_body(
 }
 
 /// As [`markdown_body`], in the Viewer, where `within` scrolls it.
-#[cfg(all(feature = "canary", not(target_family = "wasm")))]
+#[cfg(all(feature = "canary", not(any(target_family = "wasm", target_os = "android"))))]
 pub(super) fn markdown_body_on_viewer(
     key: &str,
     blocks: &[Block],
@@ -3845,7 +3855,7 @@ pub(super) fn markdown_body_on_viewer(
 }
 
 /// As [`markdown_body`], its links and its code among `stops`, which what draws it brings into view.
-#[cfg(all(feature = "canary", not(target_family = "wasm")))]
+#[cfg(all(feature = "canary", not(any(target_family = "wasm", target_os = "android"))))]
 pub(super) fn markdown_body_among(
     key: &str,
     blocks: &[Block],
@@ -3858,7 +3868,7 @@ pub(super) fn markdown_body_among(
 }
 
 /// What a book has, drawn as [`markdown_body_on_viewer`] draws Markdown, its text `scale` times as large.
-#[cfg(all(feature = "canary", not(target_family = "wasm")))]
+#[cfg(all(feature = "canary", not(any(target_family = "wasm", target_os = "android"))))]
 pub(super) fn book_body_on_viewer(
     key: &str,
     blocks: &[Block],
@@ -5159,7 +5169,7 @@ mod motion_tests {
     }
 
     // A diagram takes the place of its text on its way (4rtofl/Gasho.Epic#1278).
-    #[cfg(all(feature = "canary", not(target_family = "wasm")))]
+    #[cfg(all(feature = "canary", not(any(target_family = "wasm", target_os = "android"))))]
     #[test]
     fn a_glide_goes_on_from_where_the_transcript_is_put_and_is_there_in_time() {
         let start = Instant::now();
@@ -5201,7 +5211,7 @@ mod motion_tests {
         assert_eq!(glide.get(), None);
     }
 
-    #[cfg(all(feature = "canary", not(target_family = "wasm")))]
+    #[cfg(all(feature = "canary", not(any(target_family = "wasm", target_os = "android"))))]
     #[test]
     fn a_glide_goes_on_from_where_it_is_as_what_is_on_its_way_takes_less_room() {
         let scroll = ScrollHandle::new();

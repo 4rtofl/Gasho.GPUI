@@ -59,6 +59,8 @@ app-list-unread = 一覧を読めませんでした。
 
 # Where the app can't replace itself: as it was installed by a package manager, for one.
 app-update-by-hand = { $version } が出ています。入れたときと同じ方法で上げてください。
+# Over the command of the package manager that keeps the app.
+app-update-by-package = { $version } が出ています。次のコマンドで更新できます。
 app-update-move-app = { $version } が出ています。{ $app }.app をアプリケーションフォルダに移して開き直すと、ここから更新できます。
 app-update-downloading = { $version } をダウンロードしています（{ $percent }%）
 app-update-checking = { $version } を確かめています…
@@ -364,3 +366,15 @@ app-page-version = gashoHost の version が合いません（ページは { $pa
 app-page-stopped = アプリが止まりました: { $error }
 app-page-no-reason = ページが理由を言いませんでした
 app-page-no-answer = ページが答えませんでした
+
+## On gasho-daemon’s direct way, with no Gasho server (4rtofl/Gasho.Epic#2164)
+
+app-direct-registers-both = この機械の gasho-daemon も一緒に登録し、見出しと設定を引き継ぎます。
+app-direct-back = 登録せずに使う
+app-direct-moved = この機械の gasho-daemon が Gasho サーバーに登録されました。この端末も登録すると、続きから使えます。
+app-direct-not-registered = この機械の gasho-daemon を登録できませんでした: { $error }
+
+## Errors of the app of Android that holds this app (src/android_host.rs)
+
+# The host: what the app of Android gives this app, to keep the settings and to show the notifications.
+app-shell-no-host = アプリの殻がホストを渡していません

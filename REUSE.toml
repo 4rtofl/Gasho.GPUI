@@ -26,7 +26,7 @@ SPDX-FileCopyrightText = [
 ]
 SPDX-License-Identifier = "OFL-1.1"
 
-# The monospaced font of the web's app (crates/ui-kit/src/fonts.rs), from Liberation Fonts 2.1.5.
+# The monospaced font of the web's app and of Android's (crates/ui-kit/src/fonts.rs), from Liberation Fonts 2.1.5.
 [[annotations]]
 path = [
   "assets/fonts/LiberationMono-*.ttf",
@@ -39,8 +39,8 @@ SPDX-FileCopyrightText = [
 ]
 SPDX-License-Identifier = "OFL-1.1"
 
-# What the web's app draws the symbols with that the two above lack (crates/ui-kit/src/fonts.rs): DejaVuSans.ttf of
-# dejavu-fonts-ttf-2.37, unchanged, with its LICENSE.
+# What the web's app and Android's draw the symbols with that the two above lack (crates/ui-kit/src/fonts.rs):
+# DejaVuSans.ttf of dejavu-fonts-ttf-2.37, unchanged, with its LICENSE.
 [[annotations]]
 path = [
   "assets/fonts/DejaVuSans.ttf",
@@ -201,12 +201,24 @@ precedence = "override"
 SPDX-FileCopyrightText = "2014 Titus Wormer <tituswormer@gmail.com>"
 SPDX-License-Identifier = "MIT"
 
-# The logo of the READMEs: Twemoji's 🙏, changed.
+# The logo of the READMEs: Twemoji's 🙏, changed. assets/gassho has its hands, each in a file of its own.
 [[annotations]]
-path = "assets/readme/logo.svg"
+path = [
+  "assets/readme/logo.svg",
+  "assets/gassho/left-hand.svg",
+  "assets/gassho/right-hand.svg",
+]
 precedence = "override"
 SPDX-FileCopyrightText = "2019 Twitter, Inc and other contributors"
 SPDX-License-Identifier = "CC-BY-4.0"
+
+# The clap of the easter egg of Gasho Canary (src/ui/gassho/clap.rs): the MP3 preview of "HandClap1.wav", unchanged, the
+# same file as Gasho.Web's.
+[[annotations]]
+path = "assets/sounds/clap.mp3"
+precedence = "override"
+SPDX-FileCopyrightText = "Landau00 (https://freesound.org/people/Landau00/sounds/463687/)"
+SPDX-License-Identifier = "CC0-1.0"
 
 # The pictures at the top of the READMEs: a drawing of the app with made-up repositories, which has the logo above in it.
 [[annotations]]
@@ -227,6 +239,28 @@ path = "assets/marks/antigravity-color.svg"
 precedence = "override"
 SPDX-FileCopyrightText = "2023 LobeHub"
 SPDX-License-Identifier = "MIT"
+
+# The pictures of the server setup (4rtofl/Gasho.Epic#2166): drawings of ours with the logo above in them.
+[[annotations]]
+path = ["assets/setup/servers.svg", "assets/setup/servers-desk.svg"]
+precedence = "override"
+SPDX-FileCopyrightText = [
+  "2027 4rtofl",
+  "2019 Twitter, Inc and other contributors",
+]
+SPDX-License-Identifier = "MPL-2.0 AND CC-BY-4.0"
+
+# The bubble in them, and the pictures of the quick setup (4rtofl/Gasho.Epic#2167).
+[[annotations]]
+path = [
+  "assets/setup/agents.svg",
+  "assets/setup/bubble.svg",
+  "assets/setup/desktop.svg",
+  "assets/setup/laptop.svg",
+]
+precedence = "override"
+SPDX-FileCopyrightText = "2027 4rtofl"
+SPDX-License-Identifier = "MPL-2.0"
 
 # AEL's agent skills, as 0xff-ai/ael v0.3.0's skills/<name>/SKILL.md, unchanged (4rtofl/Gasho.Epic#1200), where `ael setup`
 # puts them for Claude Code and for the other agents.

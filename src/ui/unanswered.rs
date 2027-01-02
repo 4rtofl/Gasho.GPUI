@@ -54,7 +54,8 @@ impl Root {
         let removals = removals.chain(
             live.handoffs_left
                 .iter()
-                .filter_map(super::composer::handoff::Left::waiting),
+                .filter_map(super::composer::handoff::Left::waiting)
+                .chain(live.trusts.waiting()),
         );
         let waiting: Vec<String> = removals.chain(launches).chain(moves).map(str::to_owned).collect();
         for request_id in waiting {

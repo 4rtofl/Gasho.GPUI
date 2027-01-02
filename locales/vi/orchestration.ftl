@@ -42,6 +42,15 @@ orchestration-handoff-going = Đang bàn giao…
 orchestration-handoff-failed = Không thể hoàn tất. Hãy thử lại.
 orchestration-handoff-notice = Bàn giao “{ $session }”: { $says }
 orchestration-rerouted = Đã chuyển từ { $from } sang { $to }
+orchestration-trust = Tin cậy thư mục
+orchestration-trust-asks = Tin cậy thư mục này và bắt đầu “{ $name }”?
+orchestration-trust-about = Nếu bạn tin cậy thư mục này, Claude Code có thể đọc và ghi các tệp trong đó và chạy lệnh. Các cài đặt và hook trong thư mục có thể chạy mà không hỏi bạn. Claude Code sẽ ghi nhớ lựa chọn và không hỏi lại.
+orchestration-trust-changed = Cảnh báo từ Claude Code đã thay đổi nên thư mục chưa được tin cậy. Hãy xem các cảnh báo mới rồi trả lời lại.
+orchestration-trust-refusing = “Không tin cậy”: tác vụ này sẽ không bắt đầu và agent điều phối sẽ được báo
+orchestration-trust-refuse = Không tin cậy
+orchestration-trust-go = Tin cậy và bắt đầu
+orchestration-trust-going = Đang bắt đầu…
+orchestration-trust-notice = Tin cậy thư mục của “{ $name }”: { $says }
 
 ## Why a model cannot be used (src/trial/orchestration/settings.rs)
 

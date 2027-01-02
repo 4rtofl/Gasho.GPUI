@@ -50,6 +50,7 @@ app-list-unread = Tidak dapat membaca senarai.
 ## A newer version of the app, on its card in the 端末 screen (src/ui/app_update.rs)
 
 app-update-by-hand = Versi { $version } kini tersedia. Kemas kini dengan cara yang sama seperti semasa anda memasangnya.
+app-update-by-package = Versi { $version } kini tersedia. Kemas kini dengan perintah ini.
 app-update-move-app = Versi { $version } kini tersedia. Untuk mengemas kini dari sini, pindahkan { $app }.app ke folder Aplikasi, kemudian buka semula.
 app-update-downloading = Memuat turun versi { $version } ({ $percent }%)
 app-update-checking = Menyemak versi { $version }…
@@ -313,3 +314,12 @@ app-page-version = Versi gashoHost tidak sepadan (halaman: { $page }, aplikasi i
 app-page-stopped = Aplikasi terhenti: { $error }
 app-page-no-reason = Halaman tidak memberikan sebab
 app-page-no-answer = Halaman tidak menjawab
+app-direct-registers-both = gasho-daemon pada mesin ini turut didaftarkan, dan tajuk serta tetapan dikekalkan.
+app-direct-back = Guna tanpa mendaftar
+app-direct-moved = gasho-daemon pada mesin ini telah didaftarkan dengan pelayan Gasho. Daftarkan peranti ini juga untuk menyambung kerja anda.
+app-direct-not-registered = Tidak dapat mendaftarkan gasho-daemon pada mesin ini: { $error }
+
+## Errors of the app of Android that holds this app (src/android_host.rs)
+
+# The host: what the app of Android gives this app, to keep the settings and to show the notifications.
+app-shell-no-host = Aplikasi Android tidak memberikan hos

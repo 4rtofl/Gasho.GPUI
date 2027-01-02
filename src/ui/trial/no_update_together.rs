@@ -33,6 +33,11 @@ pub(in crate::ui) fn ask_update_together(_: &mut Root, _: &Window, _: &mut Conte
 }
 
 /// An item of a card's 「…」 asks of the one update.
+#[cfg_attr(any(target_family = "wasm", target_os = "android"), allow(dead_code))]
+pub(in crate::ui) fn app_update_ask(version: String) -> UpdateAsk {
+    UpdateAsk::App(version)
+}
+
 pub(in crate::ui) fn update_ask(_: &Root, target: UpdateTarget) -> UpdateAsk {
     UpdateAsk::One(target)
 }
@@ -50,13 +55,13 @@ pub(in crate::ui) fn update_together_result(_: &mut Root, _: &str, _: &CommandRe
 }
 
 /// Gasho's dialog asks of this app alone.
-#[cfg_attr(target_family = "wasm", allow(dead_code))]
+#[cfg_attr(any(target_family = "wasm", target_os = "android"), allow(dead_code))]
 pub(in crate::ui) fn update_together_asks_app(ask: &TogetherAsk) -> bool {
     match *ask {}
 }
 
 /// This app, downloaded and checked, opens again by itself unless something is written.
-#[cfg_attr(target_family = "wasm", allow(dead_code))]
+#[cfg_attr(any(target_family = "wasm", target_os = "android"), allow(dead_code))]
 pub(in crate::ui) fn update_together_holds_app(_: &mut Root) -> bool {
     false
 }
@@ -98,7 +103,7 @@ pub(in crate::ui) fn update_lock_line(_back: bool) -> Option<String> {
     None
 }
 
-pub(in crate::ui) fn together_text(ask: &TogetherAsk) -> (String, SharedString) {
+pub(in crate::ui) fn together_text(_: &Live, ask: &TogetherAsk) -> (String, SharedString) {
     match *ask {}
 }
 

@@ -8,7 +8,9 @@
 //! On macOS, the Dock tile is given the picture at launch (`-[NSApplication setApplicationIconImage:]`). On Linux, the
 //! shells find the icon by the desktop entry named as the windows' `app_id` (Wayland) and `WM_CLASS` (X11): the app
 //! puts `<APP_ID>.desktop` and its icon under the user's data folder, `$XDG_DATA_HOME` or `~/.local/share`, writing
-//! each only when it is missing or holds something else, as when the executable has moved.
+//! each only when it is missing or holds something else, as when the executable has moved. Where a package put the app,
+//! the entry is the package's, and the app writes none (4rtofl/Gasho.Epic#2168); nor does another copy of it on that
+//! machine ([`make_way`]).
 
 use std::ffi::OsString;
 use std::fs;
@@ -31,15 +33,17 @@ const ICON_SIZE_DIR: &str = "256x256";
 
 /// Gives the running app its icon, where the OS needs the app to do it: on macOS at once, on the main thread; on Linux
 /// on a thread of its own, so that the files never hold up the window. What fails is told on stderr, and the app goes
-/// on with the OS's own icon.
-pub fn show() {
+/// on with the OS's own icon. On Linux, the entry starts `program`; without one, what installed the app has its own.
+pub fn show(program: Option<PathBuf>) {
+    #[cfg(not(target_os = "linux"))]
+    drop(program);
     #[cfg(target_os = "macos")]
     show_on_dock();
     #[cfg(target_os = "linux")]
     std::thread::Builder::new()
         .name("app-icon".into())
-        .spawn(|| {
-            if let Err(e) = install_here() {
+        .spawn(move || {
+            if let Err(e) = install_here(program.as_deref()) {
                 eprintln!("アプリのアイコンをデスクトップに登録できませんでした: {e}");
             }
         })
@@ -86,10 +90,15 @@ pub fn remove_replaced(data: &Path, exe: &Path) -> io::Result<bool> {
     let Some(old) = crate::edition::REPLACES_APP_ID else {
         return Ok(false);
     };
+    remove_entry_of(data, old, exe)
+}
+
+/// Takes away the desktop entry of `app_id` under `data`, and its icon, if it starts `exe`. Whether it did.
+fn remove_entry_of(data: &Path, app_id: &str, exe: &Path) -> io::Result<bool> {
     let Some(exec) = exe.to_str().and_then(exec_value) else {
         return Ok(false);
     };
-    let entry = entry_path_of(data, old);
+    let entry = entry_path_of(data, app_id);
     let text = match fs::read_to_string(&entry) {
         Ok(text) => text,
         Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok(false),
@@ -102,7 +111,7 @@ pub fn remove_replaced(data: &Path, exe: &Path) -> io::Result<bool> {
         return Ok(false);
     }
     fs::remove_file(&entry)?;
-    if let Err(e) = fs::remove_file(icon_path_of(data, old))
+    if let Err(e) = fs::remove_file(icon_path_of(data, app_id))
         && e.kind() != io::ErrorKind::NotFound
     {
         return Err(e);
@@ -110,9 +119,74 @@ pub fn remove_replaced(data: &Path, exe: &Path) -> io::Result<bool> {
     Ok(true)
 }
 
-/// The desktop entry that starts `exe`. `None` when `exe` cannot be written in one (not UTF-8, or a control character).
+/// Takes away the desktop entry and the icon the app wrote under the data folder `data` when the program that entry starts
+/// is gone: it would come before the one a package has of the same name, and start nothing. Whether it took it away.
+pub fn remove_gone(data: &Path) -> io::Result<bool> {
+    let entry = desktop_entry_path(data);
+    let text = match fs::read_to_string(&entry) {
+        Ok(text) => text,
+        Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok(false),
+        Err(e) => return Err(e),
+    };
+    let value = |key: &str| text.lines().find_map(|line| line.strip_prefix(key)?.strip_prefix('='));
+    // The versions before had no `TryExec`; an `Exec` with a character that is quoted is not told apart.
+    let program = value("TryExec")
+        .map(|path| path.replace("\\\\", "\\"))
+        .or_else(|| value("Exec").map(|path| path.replace("%%", "%")))
+        .map(PathBuf::from)
+        .filter(|path| path.is_absolute());
+    if program.is_none_or(|path| path.exists()) {
+        return Ok(false);
+    }
+    fs::remove_file(&entry)?;
+    match fs::remove_file(icon_path(data)) {
+        Err(e) if e.kind() != io::ErrorKind::NotFound => Err(e),
+        _ => Ok(true),
+    }
+}
+
+/// The system's data folders, as the XDG Base Directory spec has them, reading the environment through `var`.
+pub fn system_data_dirs(var: impl Fn(&str) -> Option<OsString>) -> Vec<PathBuf> {
+    let dirs = var("XDG_DATA_DIRS")
+        .filter(|dirs| !dirs.is_empty())
+        .unwrap_or_else(|| "/usr/local/share:/usr/share".into());
+    std::env::split_paths(&dirs).filter(|dir| dir.is_absolute()).collect()
+}
+
+/// Where a package of the system (apt, dnf, pacman) has an entry of the app, in one of the folders `system`: takes away the
+/// one the app wrote under `data` for `exe`, or for a program that is gone. Of the two, which have one name, the menus show
+/// the person's own alone, and neither once its program is gone. Another copy's is left to that copy. Whether a package
+/// has one: `exe` then writes none.
+pub fn make_way(data: &Path, system: &[PathBuf], exe: &Path) -> io::Result<bool> {
+    if !system.iter().any(|dir| desktop_entry_path(dir).is_file()) {
+        return Ok(false);
+    }
+    if !remove_entry_of(data, APP_ID, exe)? {
+        remove_gone(data)?;
+    }
+    Ok(true)
+}
+
+/// The name of the desktop entry to show a notification by, and the icon's file if there is one: the first there is in the
+/// data folders `dirs`, by the app's own name, then by the one Homebrew's have (scripts/app.ts, `homebrewId`).
+pub fn notified_as(dirs: &[PathBuf]) -> (String, Option<PathBuf>) {
+    let homebrew = format!("{APP_ID}-homebrew");
+    [APP_ID, homebrew.as_str()]
+        .into_iter()
+        .find_map(|id| {
+            let icon = dirs
+                .iter()
+                .map(|dir| icon_path_of(dir, id))
+                .find(|icon| icon.is_file())?;
+            Some((id.to_owned(), Some(icon)))
+        })
+        .unwrap_or_else(|| (APP_ID.to_owned(), None))
+}
+
+/// The desktop entry that starts `exe`, listed while `exe` is there. `None` when `exe` cannot be written in one (not UTF-8, or a control character).
 pub fn desktop_entry(exe: &Path) -> Option<String> {
     let exec = exec_value(exe.to_str()?)?;
+    let there = exe.to_str()?.replace('\\', "\\\\");
     let name = crate::edition::NAME;
     Some(format!(
         "[Desktop Entry]\n\
@@ -120,6 +194,7 @@ pub fn desktop_entry(exe: &Path) -> Option<String> {
          Name={name}\n\
          Comment={comment}\n\
          Exec={exec}\n\
+         TryExec={there}\n\
          Icon={APP_ID}\n\
          StartupWMClass={APP_ID}\n\
          Terminal=false\n\
@@ -205,10 +280,16 @@ pub(crate) fn write_if_changed(path: &Path, bytes: &[u8]) -> io::Result<bool> {
     Ok(true)
 }
 
-/// [`install`] for this executable, under this user's data folder.
+/// [`install`] for `program`, under this user's data folder, unless it is to [`make_way`]; without one, [`remove_gone`].
 #[cfg(target_os = "linux")]
-fn install_here() -> io::Result<Installed> {
-    let exe = std::env::current_exe()?;
+fn install_here(program: Option<&Path>) -> io::Result<()> {
+    let data = data_dir(|name| std::env::var_os(name)).ok_or_else(|| {
+        let error = not_shown!("XDG_DATA_HOME も HOME もありません");
+        io::Error::new(io::ErrorKind::NotFound, error)
+    })?;
+    let Some(exe) = program else {
+        return remove_gone(&data).map(drop);
+    };
     // Replaced while it runs, the executable is named " (deleted)" by Linux: the entry would start nothing.
     if !exe.is_file() {
         return Err(io::Error::new(
@@ -216,13 +297,11 @@ fn install_here() -> io::Result<Installed> {
             not_shown!(format!("実行ファイルが見つかりません: {}", exe.display())),
         ));
     }
-    let data = data_dir(|name| std::env::var_os(name)).ok_or_else(|| {
-        let error = not_shown!("XDG_DATA_HOME も HOME もありません");
-        io::Error::new(io::ErrorKind::NotFound, error)
-    })?;
-    let installed = install(&data, &exe)?;
-    remove_replaced(&data, &exe)?;
-    Ok(installed)
+    if !make_way(&data, &system_data_dirs(|name| std::env::var_os(name)), exe)? {
+        install(&data, exe)?;
+    }
+    remove_replaced(&data, exe)?;
+    Ok(())
 }
 
 /// Gives the Dock tile and the app switcher `MAC_ICON`, for as long as the app runs.

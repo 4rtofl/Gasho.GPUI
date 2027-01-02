@@ -77,7 +77,7 @@ test("Linux's test builds the dependencies optimized, and the workspace's own cr
   const env = /\n {4}env:\n(?: {6}.*\n)+/.exec(text)?.[0] ?? "";
   assert.ok(env.includes(`\n      ${DEPS}: \${{ matrix.command == 'test' && '1' || '' }}\n`), "the job has the level in its env");
   assert.ok(
-    text.includes(`\n      - if: matrix.command == 'test'\n        name: the dependencies' optimization\n        shell: bash\n        run: ${DEPS_STEP}\n`),
+    text.includes(`\n      - if: needs.judge.outputs.skip != 'true' && matrix.command == 'test'\n        name: the dependencies' optimization\n        shell: bash\n        run: ${DEPS_STEP}\n`),
     "the step that writes it is the test's alone",
   );
   // Written before the first cargo that builds: every cargo of the job after it (test, native) reads it.
@@ -102,7 +102,7 @@ test("No other build has its dependencies' optimization changed: Windows's, the 
 
 test("Linux's test lets go of the tests' programs before it builds the archive, which the disk has no room for beside them", () => {
   const linux = job("linux");
-  const steps = ["- run: ${{ matrix.run }}", "cargo clean --locked -p gasho-gpui", "node scripts/native.ts", "node scripts/pack.ts"];
+  const steps = ["run: ${{ matrix.run }}", "cargo clean --locked -p gasho-gpui", "node scripts/native.ts", "node scripts/pack.ts"];
   const at = steps.map((step) => linux.indexOf(step));
   assert.ok(!at.includes(-1), `${at}`);
   assert.deepEqual(at, at.toSorted((a, b) => a - b));
@@ -135,7 +135,8 @@ test("The checks the ruleset requires keep their names", () => {
 });
 
 test("macOS's and Windows's jobs check both apps too", () => {
-  assert.match(job("other"), /\n    name: windows-x64\n    runs-on: windows-latest\n/);
+  // On Windows but for a pull request that changes nothing it checks (skip-heavy.test.ts).
+  assert.match(job("other"), /\n    name: windows-x64\n(?:    (?:needs|if): .*\n)+    runs-on: .* \|\| 'windows-latest' \}\}\n/);
   for (const [name, text] of [["windows-x64", job("other")], ["darwin-arm64", job("darwin", read("darwin-check.yml"))]]) {
     for (const run of [
       "cargo clippy --workspace --all-targets --locked -- -D warnings",

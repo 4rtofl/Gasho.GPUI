@@ -36,7 +36,7 @@ impl PluginViews {
     }
 
     /// Nothing is written in a view.
-    #[cfg(not(target_family = "wasm"))]
+    #[cfg(not(any(target_family = "wasm", target_os = "android")))]
     pub(in crate::ui) fn written(&self, _: &App) -> bool {
         false
     }
@@ -290,7 +290,13 @@ pub(in crate::ui) fn plugin_list_title(_: &Root, _: &Live, _: &SidebarLook, _: &
     None
 }
 
-pub(in crate::ui) fn plugin_list_rows(_: &Root, _: &Live, _: &SidebarLook, _: &Context<Root>) -> Option<AnyElement> {
+pub(in crate::ui) fn plugin_list_rows(
+    _: &Root,
+    _: &Live,
+    _: &str,
+    _: &SidebarLook,
+    _: &Context<Root>,
+) -> Option<AnyElement> {
     None
 }
 

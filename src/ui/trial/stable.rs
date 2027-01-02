@@ -9,7 +9,7 @@ use std::collections::BTreeMap;
 use std::sync::Arc;
 
 use egpui::SidebarLook;
-use gasho_gpui::config::{Config, Device};
+use gasho_gpui::config::{Config, Device, Notify};
 use gasho_gpui::file_router::FileKey;
 use gasho_gpui::http::Agent;
 use gasho_gpui::hub;
@@ -69,6 +69,19 @@ pub(in crate::ui) fn header_drawn(_: &Root) {}
 pub(in crate::ui) fn follow_header(_: &mut Root, _: &mut Context<Root>) {}
 
 pub(in crate::ui) fn header_layer(_: &Root) -> Option<AnyElement> {
+    None
+}
+
+/// 合掌モード is not there, whatever the settings have of it, nor what switches it (no gassho-mode).
+pub(in crate::ui) fn gassho_mode(_: &Root) -> bool {
+    false
+}
+
+pub(in crate::ui) fn gassho_open(_: &Root) -> bool {
+    false
+}
+
+pub(in crate::ui) fn gassho_layer(_: &Root) -> Option<AnyElement> {
     None
 }
 
@@ -442,6 +455,15 @@ pub(in crate::ui) fn island_words() -> String {
     String::new()
 }
 
+/// …nor whether this device is told of the sessions another one started (no worker-notices): it is.
+pub(in crate::ui) fn worker_notices(_: &Notify, _: &Settings, _: &Context<Root>) -> Option<AnyElement> {
+    None
+}
+
+pub(in crate::ui) fn worker_notices_words() -> String {
+    String::new()
+}
+
 pub(in crate::ui) fn language_field<'a>(_: &'a Root, _: &App) -> Option<&'a Entity<TextInput>> {
     None
 }
@@ -592,6 +614,21 @@ pub(in crate::ui) fn handoff_card(
     None
 }
 
+/// …nor whether to trust a folder.
+pub(in crate::ui) fn asks_trust(_: &Live, _: &MachineInfo, _: &SessionInfo) -> bool {
+    false
+}
+
+pub(in crate::ui) fn trust_cards(
+    _: &Live,
+    _: &MachineInfo,
+    _: &SessionInfo,
+    _: &Detail,
+    _: &Context<Root>,
+) -> Vec<Div> {
+    Vec::new()
+}
+
 pub(in crate::ui) fn rerouted(_: &MachineInfo, _: &SessionInfo, _narrow: bool, _tall: Pixels) -> Option<AnyElement> {
     None
 }
@@ -629,6 +666,43 @@ pub(in crate::ui) fn tab_settings_modal(_: &mut Root, _back: bool, _: &mut Windo
 
 pub(in crate::ui) fn settings_modal(_: &Root, _: &Page, _: &Context<Root>) -> Option<AnyElement> {
     None
+}
+
+/// 端末 is a screen of the sidebar's, and 「バージョン」 is in the settings.
+pub(in crate::ui) const DEVICES_IN_SETTINGS: bool = false;
+
+pub(in crate::ui) fn open_devices(root: &mut Root, cx: &mut Context<Root>) {
+    root.go(Route::Devices, cx);
+}
+
+pub(in crate::ui) fn machines_shown(_: &Root, _: &App) -> bool {
+    false
+}
+
+pub(in crate::ui) fn machine_sections(_: &Page, _: &Context<Root>) -> Vec<Div> {
+    vec![]
+}
+
+pub(in crate::ui) fn devices_words() -> Cow<'static, str> {
+    Cow::Borrowed("")
+}
+
+pub(in crate::ui) fn settings_category_picked(_: &mut Root, _: &mut Context<Root>) {}
+
+pub(in crate::ui) fn settings_badge(_: &Live) -> Option<String> {
+    None
+}
+
+pub(in crate::ui) fn registered_beside(_: &Root, _id: &str, _: &App) -> Vec<String> {
+    vec![]
+}
+
+pub(in crate::ui) fn revoke_title(_name: &str) -> Option<String> {
+    None
+}
+
+pub(in crate::ui) fn register_device_note(_server: &str) -> Div {
+    gpui::div()
 }
 
 /// Nor is there a category of all the agents' defaults: each has its own.

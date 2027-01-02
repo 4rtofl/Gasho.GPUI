@@ -166,3 +166,6 @@ devices-register-copy = নিবন্ধন কোড কপি করুন
 ## Claude Codes started outside Gasho (src/outside.rs)
 
 devices-outside-ended = { $count }টি কথোপকথনের Claude Code বন্ধ করা হয়েছে। ট্যাবের বাঁদিকের “আগের কথোপকথন” থেকে Gasho-তে আবার খুলতে পারবেন।
+devices-direct-state = সরাসরি এই মেশিনের সঙ্গে সংযুক্ত
+devices-direct-note = প্লাগইন ও Senju ব্যবহার করতে, বা অন্য ডিভাইস থেকেও Gasho ব্যবহার করতে, একটি রিলে সার্ভার দরকার।
+devices-direct-register = রিলে সার্ভারে নিবন্ধন করুন

@@ -235,7 +235,7 @@ viewer-frame-next = Next frame
 
 viewer-play = Play
 viewer-pause = Pause
-# { $why }: one of the texts below.
+# { $why }: one of the texts below, or g2rusl-sound-no-answer (g2rusl.ftl).
 viewer-sound-not-played = Can’t play the sound. { $why }
 viewer-sound-broken = Can’t play this sound. The file is damaged, or its format isn’t supported.
 viewer-sound-timed-out = The sound still wasn’t read after 30 seconds, so reading was stopped.

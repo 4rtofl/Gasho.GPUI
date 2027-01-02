@@ -42,6 +42,15 @@ orchestration-handoff-going = Passaggio in corso…
 orchestration-handoff-failed = Qualcosa è andato storto. Riprova.
 orchestration-handoff-notice = Passaggio di consegne di “{ $session }”: { $says }
 orchestration-rerouted = Passato da { $from } a { $to }
+orchestration-trust = Attendibilità della cartella
+orchestration-trust-asks = Considerare attendibile questa cartella e avviare “{ $name }”?
+orchestration-trust-about = Se la consideri attendibile, Claude Code potrà leggere e scrivere i file di questa cartella ed eseguire comandi. Le impostazioni e gli hook della cartella possono essere eseguiti senza chiedertelo. Claude Code ricorderà la tua scelta e non te lo chiederà più.
+orchestration-trust-changed = Gli avvisi di Claude Code sono cambiati, quindi la cartella non è ancora considerata attendibile. Controlla i nuovi avvisi e rispondi di nuovo.
+orchestration-trust-refusing = “Non attendibile”: l’attività non si avvia e l’orchestratore ne viene informato
+orchestration-trust-refuse = Non attendibile
+orchestration-trust-go = Considera attendibile e avvia
+orchestration-trust-going = Avvio in corso…
+orchestration-trust-notice = Attendibilità della cartella di “{ $name }”: { $says }
 
 ## Why a model cannot be used (src/trial/orchestration/settings.rs)
 

@@ -7,12 +7,7 @@
 
 ## What is updated, as the sentence at the top names it
 
-together-hub-name = Gasho-palvelin
 # In a list of what can be updated: 「Gasho サーバー・working server 2 台・Senju 1 台・GPUI」.
-together-names-daemons = { $count ->
-    [one] { $count } työpalvelin
-   *[other] { $count } työpalvelinta
-}
 together-names-senju = { $count ->
     [one] { $count } Senju
    *[other] { $count } Senjua
@@ -27,47 +22,21 @@ together-summary-can-close = Päivitettävissä: { $names }
 
 ## The dialog that asks before the updates start
 
-together-ask-all-to = { $count ->
-    [one] Päivitetäänkö { $count } kohde versioon { $version }?
-   *[other] Päivitetäänkö { $count } kohdetta versioon { $version }?
-}
-# Where they do not all go to one version.
-together-ask-all = { $count ->
-    [one] Päivitetäänkö { $count } kohde?
-   *[other] Päivitetäänkö { $count } kohdetta?
-}
-together-ask-together = Päivitykset tehdään samanaikaisesti. Gashoa ei voi käyttää, ennen kuin ne ovat valmiit (1–2 minuuttia). Istunnot jatkuvat.
-together-ask-back = Jos jokin ei käynnisty kunnolla, sen edellinen versio palautetaan automaattisesti.
-# Only when this app is one of them.
-together-ask-app-last = Lopuksi tämä sovellus käynnistetään uudelleen. Jos tekstiä on lähettämättä, siitä kysytään ensin.
 # The last line of the dialog of one card's update.
 together-ask-lock = Gashoa ei voi käyttää, ennen kuin päivitys on valmis.
-together-ask-senju = Päivitetäänkö gasho-senju laitteessa ”{ $name }” versioon { $version }?
-together-ask-senju-does = Asentaa version { $version }, vaihtaa siihen ja käynnistää gasho-senjun uudelleen. Jos tämä ei onnistu, mitään ei muuteta.
-together-ask-senju-meanwhile = Uudelleenkäynnistyksen aikana (muutama sekunti) istunnot eivät voi ohjata tätä Senjua.
 # Under a working server in the list, where something waits on it.
 together-ask-inputs = { $count ->
-    [one] { $count } kehote odottaa lähetystä. Vaihto tehdään, kun se on lähetetty. Jos se odottaa vielä 5 minuutin kuluttua, tämän työpalvelimen päivitys perutaan.
-   *[other] { $count } kehotetta odottaa lähetystä. Vaihto tehdään, kun ne on lähetetty. Jos yksikin odottaa vielä 5 minuutin kuluttua, tämän työpalvelimen päivitys perutaan.
+    [one] { $count } kehote odottaa lähetystä. Vaihto tehdään, kun se on lähetetty. Jos se odottaa vielä 5 minuutin kuluttua, tämän koneen päivitys perutaan.
+   *[other] { $count } kehotetta odottaa lähetystä. Vaihto tehdään, kun ne on lähetetty. Jos yksikin odottaa vielä 5 minuutin kuluttua, tämän koneen päivitys perutaan.
 }
 together-ask-requests = { $count ->
     [one] { $count } lupapyyntö odottaa. Uudelleenkäynnistyksen jälkeen siihen ei voi vastata Gashosta, joten vastaa päätteessä tai virallisessa sovelluksessa.
    *[other] { $count } lupapyyntöä odottaa. Uudelleenkäynnistyksen jälkeen niihin ei voi vastata Gashosta, joten vastaa päätteessä tai virallisessa sovelluksessa.
 }
-# The tooltip of the versions in the list, which open the changes.
-together-ask-changes = Katso muutokset GitHubista
 together-ask-run = Päivitä
 
 ## The panel over the whole window while the updates run
 
-together-lock-title = { $count ->
-    [one] Päivitetään { $count } kohde
-   *[other] Päivitetään { $count } kohdetta
-}
-# Of one card's update. { $name }: what is updated, which ends in Latin letters…
-together-lock-title-one = Päivitetään: { $name }
-# …or does not.
-together-lock-title-one-close = Päivitetään: { $name }
 together-lock-sub = Gashoa ei voi käyttää, ennen kuin päivitys on valmis. Istunnot jatkuvat.
 together-lock-leaving = Käynnistetään uudelleen versiolla { $version }…
 together-lock-failed = Kaikkea ei voitu päivittää versioon { $version }

@@ -32,7 +32,9 @@ use super::super::plugin_view::list::{Shown, open_session_key};
 use super::super::session_tabs::{Unread, agent_mark, other_account, session_status_dot};
 use super::super::sortable::previewed;
 use super::super::tab_stops::{BUTTON_KEYS, KeyedExt, act};
-use super::super::theme::{MUTED_FG, RADIUS_LG, SKY_400, SUBTLE_FG, StatusDot, rgb, status_dot};
+use super::super::theme::{
+    FOREGROUND, MUTED_FG, RADIUS_LG, SKY_400, SUBTLE_FG, StatusDot, rgb, selected_fg, selected_subtle_fg, status_dot,
+};
 use super::super::{LaunchPlacement, Live, Root, Route, Screen, tooltip, touch, trial};
 use super::sorting::{GroupDrop, SortList, group_drop, heading_id, items_by_group, with_rows};
 use super::{
@@ -250,7 +252,7 @@ pub(in crate::ui) fn title(root: &Root, live: &Live, look: &SidebarLook, cx: &Co
     if look.collapsed {
         // Under the line, what starts a session has a row of its own.
         let launch = item_row(look, "session-launch", Some(i18n::text("home-new-session").into()))
-            .content(lit_icon("plus"))
+            .content(lit_icon("plus", false))
             .on_click(cx.listener(|this, _, _, cx| this.launch_from_list(cx)))
             .keyed(
                 &stop("session-launch"),
@@ -296,6 +298,7 @@ impl Root {
 pub(in crate::ui) fn rows(
     root: &Root,
     live: &Live,
+    active: &str,
     sidebar_look: &SidebarLook,
     cx: &Context<Root>,
 ) -> Option<AnyElement> {
@@ -307,7 +310,9 @@ pub(in crate::ui) fn rows(
     let Some(shown) = root.session_list(live, cx) else {
         return Some(body.into_any_element());
     };
+    let active = active.strip_prefix("session-");
     let look = Look {
+        active: false,
         collapsed: sidebar_look.collapsed,
         labels: sidebar_look.labels,
         row: sidebar_look,
@@ -326,6 +331,10 @@ pub(in crate::ui) fn rows(
             sorted.as_ref().is_some_and(|list| state.sort.raised(list, &listed.key)),
             state.sort.dragging(),
         );
+        let look = Look {
+            active: active == Some(listed.key.as_str()),
+            ..look
+        };
         let row = session_row(machine, session, listed, look, &unread, marks, cx);
         let row = if open.as_deref() == Some(listed.key.as_str()) {
             state.reveal.at_open_row(row)
@@ -536,14 +545,23 @@ fn session_row(
                     .flex()
                     .flex_col()
                     .opacity(look.labels)
-                    .child(div().truncate().child(name))
+                    .child(
+                        div()
+                            .truncate()
+                            .when(look.active, |b| b.text_color(selected_fg(FOREGROUND())))
+                            .child(name),
+                    )
                     .when_some(description, |b, description| {
                         b.child(
                             div()
                                 .truncate()
                                 .text_size(px(11.))
                                 .line_height(px(16.))
-                                .text_color(SUBTLE_FG())
+                                .text_color(if look.active {
+                                    selected_subtle_fg(SUBTLE_FG())
+                                } else {
+                                    SUBTLE_FG()
+                                })
                                 .child(description),
                         )
                     }),

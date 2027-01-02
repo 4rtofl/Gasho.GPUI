@@ -2,7 +2,7 @@
 //
 // SPDX-License-Identifier: MPL-2.0
 
-//! What a device used by touch, an iPhone, asks of the screens (4rtofl/Gasho.Epic#1662, the trial feature touch): they
+//! What a device used by touch, a phone, asks of the screens (4rtofl/Gasho.Epic#1662, the trial feature touch): they
 //! lie in what is seen of the window, which the status bar, the home indicator and the keyboard hide the edges of
 //! ([`visible`]); the field typed in is brought into it ([`typed`]); a long press opens what a right click opens
 //! ([`held`]), and on a field its menu ([`menu`]); a list scrolls down only as the finger moves down ([`ScrollsDown`],

@@ -6,7 +6,7 @@
 //! registering this device with a code. The server's URL, which a browser has from its address, is a line under the
 //! form here, opened to change it.
 
-use crate::ui::theme::{NEUTRAL_300, SURFACE, alpha, overlay};
+use crate::ui::theme::{NEUTRAL_300, SURFACE, alpha, input_focus_border, overlay};
 use egpui::OTPInput;
 use std::rc::Rc;
 
@@ -26,7 +26,7 @@ use super::theme::{
     border, border_hover, button, quiet_button,
 };
 use super::touch::{ScrollsDown as _, menu};
-use super::{CODE_GROUPS, NAME, Root, Screen, URL, touch};
+use super::{CODE_GROUPS, NAME, Root, Screen, URL, touch, trial};
 
 /// gasho-hub's own port on this machine: what a person running everything on one machine pairs with.
 const DEFAULT_SERVER: &str = "http://localhost:7742";
@@ -86,7 +86,7 @@ pub(super) fn code_input(window: &mut Window, cx: &mut Context<Root>) -> Entity<
                 c.text = FOREGROUND().into();
                 c.border = border().into();
                 // `focus:border-border-hover`.
-                c.border_focused = border_hover().into();
+                c.border_focused = input_focus_border(border_hover()).into();
                 c.separator = MUTED_FG().into();
                 c.selection = Some(Hsla::from(overlay(0x33)));
                 c.caret = Some(FOREGROUND().into());
@@ -268,6 +268,7 @@ pub fn render(root: &Root, screen: &Screen, idle: bool, cx: &Context<Root>) -> A
                     pair.into_any_element()
                 }
             })
+            .children(trial::under_register(root, idle, cx))
             .child(
                 div()
                     .flex()
@@ -312,7 +313,11 @@ pub fn render(root: &Root, screen: &Screen, idle: bool, cx: &Context<Root>) -> A
                                 .text_color(FOREGROUND())
                                 .cursor_pointer()
                                 .hover_now(|b| b.underline())
-                                .on_click(cx.listener(|this, _, window, cx| this.show_server(window, cx)))
+                                .on_click(cx.listener(|this, _, window, cx| {
+                                    if !trial::server_setup_change(this, cx) {
+                                        this.show_server(window, cx);
+                                    }
+                                }))
                                 .child(i18n::text("app-change-server")),
                             &root.auth_stops.get("show-server", cx),
                         )),
@@ -320,7 +325,15 @@ pub fn render(root: &Root, screen: &Screen, idle: bool, cx: &Context<Root>) -> A
             })
         }
     };
-    let screen = div().flex().justify_center().items_center().p_4().child(card);
+    let screen = div()
+        .flex()
+        .flex_col()
+        .justify_center()
+        .items_center()
+        .gap(px(16.))
+        .p_4()
+        .child(card)
+        .children(trial::server_setup_back(root, cx));
     if !touch::on() {
         return screen.size_full().bg(BACKGROUND()).into_any_element();
     }

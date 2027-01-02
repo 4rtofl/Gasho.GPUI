@@ -86,6 +86,8 @@ settings-notify-idle = Klar for ny prompt
 settings-notify-idle-note = Når du ikke har skrevet noe på en stund etter et svar
 settings-notify-error = Feil
 settings-notify-error-note = Når en økt stopper med en feil
+settings-notify-workers = Underordnede økter
+settings-notify-workers-note = Når dette er slått av, får du ikke varslene «Ferdig» og «Klar for ny prompt» fra økter som en annen økt har startet. Du får fortsatt «Venter på deg» og «Feil».
 
 ## The agents' defaults
 
@@ -206,6 +208,39 @@ settings-versions-copied = Kopiert
 settings-versions-update = Oppdater til { $version }
 settings-versions-newer = { $version } er ute
 settings-versions-open-updates = Åpne oppdateringene under Enheter
+
+## モニタ
+
+settings-monitor = Overvåking
+settings-monitor-words = maskinvare overvåking monitor CPU GPU minne disk nettverk belastning bruk
+settings-monitor-every = Oppdateres hvert 2. sekund
+settings-monitor-outdated = Oppdater gasho-daemon og Gasho-serveren for å se dette.
+settings-monitor-outdated-direct = Oppdater gasho-daemon for å se dette.
+settings-monitor-behind = Oppdateringen er satt på pause mens vinduet er bak et annet.
+settings-monitor-stopped = Oppdateringen har stoppet.
+settings-monitor-cores = { $count ->
+    [one] { $count } kjerne
+   *[other] { $count } kjerner
+}
+settings-monitor-load = Belastning { $load }
+settings-monitor-disk = Disk
+settings-monitor-network = Nettverk
+settings-monitor-read = Lesing { $speed }
+settings-monitor-written = Skriving { $speed }
+settings-monitor-received = Mottatt { $speed }
+settings-monitor-sent = Sendt { $speed }
+settings-monitor-speed = { $amount }/s
+settings-monitor-highest = Høyeste { $speed }
+settings-monitor-graph = Siste 5 minutter: { $values }
+settings-monitor-range = { $low } til { $high }
+settings-monitor-gpus-unreadable = GPU-verdiene kan ikke leses
+settings-monitor-no-gpu = Ingen GPU
+settings-monitor-gpu-driver = Bruken kan ikke leses fordi nvidia-smi ikke er tilgjengelig
+settings-monitor-gpu-permission = Bruken kan ikke leses uten tillatelse
+settings-monitor-gpu-unsupported = Bruken av denne GPU-en kan ikke leses
+settings-monitor-unreadable = Kan ikke leses
+settings-monitor-disk-space-unreadable = Brukt plass kan ikke leses
+settings-monitor-disk-speed-unreadable = Lese- og skrivehastigheten kan ikke leses
 
 ## Errors
 

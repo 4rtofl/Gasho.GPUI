@@ -50,6 +50,7 @@ app-list-unread = Nem sikerült beolvasni a listát.
 ## A newer version of the app, on its card in the 端末 screen (src/ui/app_update.rs)
 
 app-update-by-hand = Új verzió érhető el: { $version }. Ugyanúgy frissítse, ahogyan telepítette.
+app-update-by-package = Új verzió érhető el: { $version }. Ezzel a paranccsal frissítheti az alkalmazást.
 app-update-move-app = Új verzió érhető el: { $version }. Ha innen szeretné frissíteni, helyezze át az alkalmazást ({ $app }.app) az Alkalmazások mappába, és nyissa meg újra.
 app-update-downloading = Új verzió letöltése: { $version } ({ $percent }%)
 app-update-checking = Új verzió ellenőrzése: { $version }…
@@ -313,3 +314,12 @@ app-page-version = A gashoHost verziói nem egyeznek (az oldalé: { $page }, ez�
 app-page-stopped = Az alkalmazás leállt: { $error }
 app-page-no-reason = Az oldal nem adott meg okot
 app-page-no-answer = Az oldal nem válaszolt
+app-direct-registers-both = A gépen futó gasho-daemon is regisztrálva lesz, a címsorok és a beállítások pedig megmaradnak.
+app-direct-back = Használat regisztráció nélkül
+app-direct-moved = A gépen futó gasho-daemon regisztrálva lett egy Gasho-szerveren. A folytatáshoz regisztrálja ezt az eszközt is.
+app-direct-not-registered = Nem sikerült regisztrálni a gépen futó gasho-daemont: { $error }
+
+## Errors of the app of Android that holds this app (src/android_host.rs)
+
+# The host: what the app of Android gives this app, to keep the settings and to show the notifications.
+app-shell-no-host = Az Android-alkalmazás nem adott meg hostot

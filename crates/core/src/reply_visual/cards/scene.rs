@@ -17,7 +17,8 @@ use std::sync::Arc;
 use g2rusl::tree::{Body, Color, Press, Scene, Solid, Theme};
 
 use crate::reply_visual::model::draw::{Camera, View};
-use crate::reply_visual::model::{Hides, Model, Paint, Part, WHITE, unit};
+use crate::reply_visual::model::{Hides, Model, Paint, Part};
+use crate::triangles::{WHITE, unit};
 
 /// The most triangles a scene is made of: with more, all of its solids are made of fewer.
 pub const MOST: usize = 100_000;
@@ -680,7 +681,7 @@ pub fn around(scene: &Scene, view: View) -> Vec<Option<Around>> {
     let laid = Laid::of(scene);
     let half = half(scene);
     let size = [scene.width as f32, scene.height as f32];
-    let camera = Camera::new(view, size);
+    let camera = view.camera(size);
     let mut boxes: Vec<Option<Around>> = vec![None; laid.presses.len()];
     let mut put = |mut press: Option<usize>, [x, y]: [f32; 2], r: f32| {
         while let Some(at) = press {
@@ -769,7 +770,7 @@ pub struct Marked {
 pub fn marks(scene: &Scene, view: View) -> Vec<Marked> {
     let half = half(scene);
     let size = [scene.width as f32, scene.height as f32];
-    let camera = Camera::new(view, size);
+    let camera = view.camera(size);
     (Laid::of(scene).solids.iter())
         .filter_map(|placed| {
             let Body::Mark { x, y, z, text } = placed.body else {

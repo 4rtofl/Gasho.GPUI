@@ -236,3 +236,6 @@ devices-outside-ended = { $count ->
     [two] { "\u200F" }Claude Code נסגר ב-2 שיחות. אפשר לפתוח אותן מחדש ב-Gasho, מתוך השיחות הקודמות שמימין לכרטיסיות.
    *[other] { "\u200F" }Claude Code נסגר ב-{ $count } שיחות. אפשר לפתוח אותן מחדש ב-Gasho, מתוך השיחות הקודמות שמימין לכרטיסיות.
 }
+devices-direct-state = חיבור ישיר למחשב הזה
+devices-direct-note = כדי להשתמש בתוספים וב-Senju, או כדי להשתמש ב-Gasho ממכשירים אחרים, נדרש שרת ממסר.
+devices-direct-register = רישום בשרת ממסר

@@ -7,14 +7,7 @@
 
 ## What is updated, as the sentence at the top names it
 
-together-hub-name = Serwer Gasho
 # In a list of what can be updated: 「Gasho サーバー・working server 2 台・Senju 1 台・GPUI」.
-together-names-daemons = { $count ->
-    [one] { $count } serwer roboczy
-    [few] { $count } serwery robocze
-    [many] { $count } serwerów roboczych
-   *[other] { $count } serwerów roboczych
-}
 together-names-senju = { $count } Senju
 # Between the names of that list.
 together-names-separator = ,{ " " }
@@ -26,34 +19,14 @@ together-summary-can-close = Można zaktualizować: { $names }
 
 ## The dialog that asks before the updates start
 
-together-ask-all-to = { $count ->
-    [one] Zaktualizować { $count } element do { $version }?
-    [few] Zaktualizować { $count } elementy do { $version }?
-    [many] Zaktualizować { $count } elementów do { $version }?
-   *[other] Zaktualizować { $count } elementów do { $version }?
-}
-# Where they do not all go to one version.
-together-ask-all = { $count ->
-    [one] Zaktualizować { $count } element?
-    [few] Zaktualizować { $count } elementy?
-    [many] Zaktualizować { $count } elementów?
-   *[other] Zaktualizować { $count } elementów?
-}
-together-ask-together = Wszystko jest aktualizowane jednocześnie. Do zakończenia (1–2 minuty) nie można korzystać z Gasho. Sesje działają dalej.
-together-ask-back = To, co nie uruchomi się poprawnie, zostanie automatycznie przywrócone do poprzedniej wersji.
-# Only when this app is one of them.
-together-ask-app-last = Na końcu ta aplikacja zostanie otwarta ponownie. Jeśli masz niewysłany tekst, najpierw pojawi się pytanie.
 # The last line of the dialog of one card's update.
 together-ask-lock = Do zakończenia nie można korzystać z Gasho.
-together-ask-senju = Zaktualizować gasho-senju na „{ $name }” do { $version }?
-together-ask-senju-does = Instaluje { $version }, przełącza na tę wersję i ponownie uruchamia gasho-senju. Jeśli to się nie uda, nic się nie zmieni.
-together-ask-senju-meanwhile = Podczas ponownego uruchamiania (kilka sekund) sesje nie mogą sterować tym Senju.
 # Under a working server in the list, where something waits on it.
 together-ask-inputs = { $count ->
-    [one] { $count } prompt czeka na wysłanie. Przełączenie nastąpi po jego wysłaniu. Jeśli po 5 minutach nadal będzie czekać, aktualizacja tego serwera roboczego zostanie anulowana.
-    [few] { $count } prompty czekają na wysłanie. Przełączenie nastąpi po ich wysłaniu. Jeśli po 5 minutach któryś nadal będzie czekać, aktualizacja tego serwera roboczego zostanie anulowana.
-    [many] { $count } promptów czeka na wysłanie. Przełączenie nastąpi po ich wysłaniu. Jeśli po 5 minutach któryś nadal będzie czekać, aktualizacja tego serwera roboczego zostanie anulowana.
-   *[other] { $count } promptów czeka na wysłanie. Przełączenie nastąpi po ich wysłaniu. Jeśli po 5 minutach któryś nadal będzie czekać, aktualizacja tego serwera roboczego zostanie anulowana.
+    [one] { $count } prompt czeka na wysłanie. Przełączenie nastąpi po jego wysłaniu. Jeśli po 5 minutach nadal będzie czekać, aktualizacja tej maszyny zostanie anulowana.
+    [few] { $count } prompty czekają na wysłanie. Przełączenie nastąpi po ich wysłaniu. Jeśli po 5 minutach któryś nadal będzie czekać, aktualizacja tej maszyny zostanie anulowana.
+    [many] { $count } promptów czeka na wysłanie. Przełączenie nastąpi po ich wysłaniu. Jeśli po 5 minutach któryś nadal będzie czekać, aktualizacja tej maszyny zostanie anulowana.
+   *[other] { $count } promptów czeka na wysłanie. Przełączenie nastąpi po ich wysłaniu. Jeśli po 5 minutach któryś nadal będzie czekać, aktualizacja tej maszyny zostanie anulowana.
 }
 together-ask-requests = { $count ->
     [one] { $count } prośba o zgodę czeka. Po ponownym uruchomieniu nie będzie można na nią odpowiedzieć z Gasho, więc odpowiedz w terminalu lub oficjalnej aplikacji.
@@ -61,22 +34,10 @@ together-ask-requests = { $count ->
     [many] { $count } próśb o zgodę czeka. Po ponownym uruchomieniu nie będzie można na nie odpowiedzieć z Gasho, więc odpowiedz w terminalu lub oficjalnej aplikacji.
    *[other] { $count } próśb o zgodę czeka. Po ponownym uruchomieniu nie będzie można na nie odpowiedzieć z Gasho, więc odpowiedz w terminalu lub oficjalnej aplikacji.
 }
-# The tooltip of the versions in the list, which open the changes.
-together-ask-changes = Zobacz zmiany w GitHub
 together-ask-run = Zaktualizuj
 
 ## The panel over the whole window while the updates run
 
-together-lock-title = { $count ->
-    [one] Aktualizowanie { $count } elementu…
-    [few] Aktualizowanie { $count } elementów…
-    [many] Aktualizowanie { $count } elementów…
-   *[other] Aktualizowanie { $count } elementów…
-}
-# Of one card's update. { $name }: what is updated, which ends in Latin letters…
-together-lock-title-one = Aktualizowanie: { $name }…
-# …or does not.
-together-lock-title-one-close = Aktualizowanie: { $name }…
 together-lock-sub = Do zakończenia nie można korzystać z Gasho. Sesje działają dalej.
 together-lock-leaving = Ponowne otwieranie w wersji { $version }…
 together-lock-failed = Nie wszystko udało się zaktualizować do { $version }

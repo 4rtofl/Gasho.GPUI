@@ -83,6 +83,8 @@ settings-notify-idle = 可以輸入
 settings-notify-idle-note = 回覆之後有一段時間沒有輸入時
 settings-notify-error = 錯誤
 settings-notify-error-note = 工作階段因錯誤而停止時
+settings-notify-workers = 子工作階段的通知
+settings-notify-workers-note = 關閉後，不會通知由其他工作階段啟動的工作階段的「已完成」和「可以輸入」。「等你回應」和「錯誤」在關閉時仍會通知。
 
 ## The agents' defaults
 
@@ -191,6 +193,36 @@ settings-versions-copied = 已複製
 settings-versions-update = 可更新到 { $version }
 settings-versions-newer = 已推出 { $version }
 settings-versions-open-updates = 開啟「裝置」畫面中的更新
+
+## モニタ
+
+settings-monitor = 監視器
+settings-monitor-words = 硬體 監視器 CPU GPU 記憶體 磁碟 網路 負載 使用率
+settings-monitor-every = 每 2 秒更新一次
+settings-monitor-outdated = 更新 gasho-daemon 和 Gasho 伺服器後即可查看。
+settings-monitor-outdated-direct = 更新 gasho-daemon 後即可查看。
+settings-monitor-behind = 視窗在後方時，會暫停更新。
+settings-monitor-stopped = 更新已停止。
+settings-monitor-cores = { $count } 核心
+settings-monitor-load = 負載 { $load }
+settings-monitor-disk = 磁碟
+settings-monitor-network = 網路
+settings-monitor-read = 讀取 { $speed }
+settings-monitor-written = 寫入 { $speed }
+settings-monitor-received = 接收 { $speed }
+settings-monitor-sent = 傳送 { $speed }
+settings-monitor-speed = { $amount }/秒
+settings-monitor-highest = 最高 { $speed }
+settings-monitor-graph = 過去 5 分鐘：{ $values }
+settings-monitor-range = { $low } 至 { $high }
+settings-monitor-gpus-unreadable = 無法讀取 GPU 的數值
+settings-monitor-no-gpu = 沒有 GPU
+settings-monitor-gpu-driver = 無法使用 nvidia-smi，因此讀不到使用率
+settings-monitor-gpu-permission = 沒有權限，因此讀不到使用率
+settings-monitor-gpu-unsupported = 無法讀取這個 GPU 的使用率
+settings-monitor-unreadable = 無法讀取
+settings-monitor-disk-space-unreadable = 無法讀取已用空間
+settings-monitor-disk-speed-unreadable = 無法讀取讀寫速度
 
 ## Errors
 
