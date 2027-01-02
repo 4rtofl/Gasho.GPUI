@@ -10,6 +10,7 @@
 //! It runs programs of this machine and waits for them, so it is called on a thread of its own ([`super::ssh::aside`]).
 
 use std::ffi::OsString;
+use std::fs::File;
 use std::io;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
@@ -20,7 +21,7 @@ use serde::de::DeserializeOwned;
 
 use super::ssh::command;
 use crate::self_update::place::{Package, Place};
-use crate::{config, daemon_socket};
+use crate::{config, daemon_socket, edition};
 
 /// What is of the system's own: where things are, and what installs and starts a program.
 #[cfg_attr(unix, path = "this_machine/unix.rs")]
@@ -34,6 +35,9 @@ const BUNDLED: &str = "gasho-daemon";
 /// The file beside an app of an MSI that says it brought this machine its gasho-daemon, and takes that one away with it
 /// ([`super::msi`]). Where it is not, gasho-daemon is the person's own.
 const BROUGHT: &str = "brought-gasho-daemon";
+/// The file beside it that says the gasho-daemon in this MSI has been seen to ([`ThisMachine::put`]). The MSI takes it
+/// away, and the next one's is seen to again.
+pub const DONE: &str = "put-gasho-daemon";
 /// How long the direct way may take to open once gasho-daemon is started.
 const OPENS_WITHIN: Duration = Duration::from_secs(30);
 const LOOK_EVERY: Duration = Duration::from_millis(50);
@@ -162,6 +166,7 @@ impl ThisMachine {
     /// Sees to it that the direct way is open, in the order 4rtofl/Gasho.GPUI#1268 has. Err: why it is not, to be tried
     /// again from the start.
     pub fn ready(&self) -> Result<Ready, String> {
+        let _alone = self.alone();
         if self.is_open() {
             return Ok(Ready::Open);
         }
@@ -213,6 +218,15 @@ impl ThisMachine {
             std::fs::write(brought, "").map_err(|e| format!("{}: {e}", brought.display()))?;
         }
         done.map(|_| ())
+    }
+
+    /// Keeps another process of an app of an MSI from installing gasho-daemon at the same time: one is at the sign-in, and
+    /// one as the app opens. None where there is no other, or it cannot be known.
+    fn alone(&self) -> Option<File> {
+        self.brought.as_ref()?;
+        let file = File::create(std::env::temp_dir().join(format!("{}-msi.lock", edition::PACKAGE))).ok()?;
+        file.lock().ok()?;
+        Some(file)
     }
 
     /// The gasho-daemon that came with the app, where it is newer than the one there.

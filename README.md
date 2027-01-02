@@ -83,7 +83,7 @@ SPDX-License-Identifier: MPL-2.0
 | **Windows**（x64） | [`gasho-canary-windows-x64.msi`](https://github.com/4rtofl/Gasho.GPUI/releases/latest/download/gasho-canary-windows-x64.msi) | 開くと入り、スタートメニューから始められます。管理者の権限は要りません。署名はまだありません |
 | **Linux**（x86_64） | [`gasho-canary-linux-x64.AppImage`](https://gasho.4rtofl.org/gpui/latest/gasho-canary-linux-x64.AppImage) | Ubuntu 22.04 / Debian 12 以降（X11・Wayland）。`chmod +x` で実行の許可を付けて開きます。Vulkan ドライバーが必要です |
 
-Windows の MSI は、アプリと gasho-daemon を自分のフォルダーに入れ、サインインのときに gasho-daemon が始まるようにします。取り除くときは、Windows の設定の「アプリ」で Gasho Canary をアンインストールします。MSI が入れた gasho-daemon も一緒に消え、MSI より前に自分で入れた gasho-daemon と、設定と記録は残ります。セッションのターミナルが動いているあいだは取り除けないので、先にセッションを終えます。展開するだけの [`gasho-gpui-windows-x64.zip`](https://github.com/4rtofl/Gasho.GPUI/releases/latest/download/gasho-gpui-windows-x64.zip) もあります。
+Windows の MSI は、アプリを自分のフォルダーに入れます。初めて開いたとき（または次のサインインのとき）に、同梱の gasho-daemon も入り、それからはサインインのたびに始まります。取り除くときは、Windows の設定の「アプリ」で Gasho Canary をアンインストールします。MSI が入れた gasho-daemon も一緒に消え、MSI より前に自分で入れた gasho-daemon と、設定と記録は残ります。セッションのターミナルが動いているあいだは取り除けないので、先にセッションを終えます。展開するだけの [`gasho-gpui-windows-x64.zip`](https://github.com/4rtofl/Gasho.GPUI/releases/latest/download/gasho-gpui-windows-x64.zip) もあります。
 
 ### コマンドで入れる
 

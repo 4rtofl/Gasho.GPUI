@@ -29,7 +29,7 @@ fn main() -> std::process::ExitCode {
     }
     let me = Identity::of_this_build();
     #[cfg(all(windows, feature = "canary"))]
-    if let Some(code) = gasho_gpui::server_setup::msi::done_if_asked(&me.version) {
+    if let Some(code) = gasho_gpui::server_setup::msi::done_if_asked() {
         return ExitCode::from(code);
     }
     let opened = match self_update::command(std::env::args_os().skip(1), &me) {
@@ -41,6 +41,8 @@ fn main() -> std::process::ExitCode {
     app::run(gpui_platform::application(), opened.back.clone(), move || {
         // Told to the process that updated the app, if one did: it would put the version before back.
         opened.opened(&me);
+        #[cfg(all(windows, feature = "canary"))]
+        gasho_gpui::server_setup::msi::opened();
     });
     ExitCode::SUCCESS
 }

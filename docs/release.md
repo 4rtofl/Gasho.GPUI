@@ -33,9 +33,10 @@ SPDX-License-Identifier: MPL-2.0
   - 配る前に、`.github/workflows/packages.yml` が、Ubuntu 22.04・24.04・Fedora・Arch Linux のコンテナで、入れる・開く・同梱の gasho-daemon を動かす・取り除くを確かめます（`scripts/check-install.ts`）。パッケージに関わる PR で流れ、必須のチェックではありません
 - Windows の MSI（4rtofl/Gasho.Epic#2169）は、windows-x64 の native の job が、ビルドのあとに `scripts/msi.ts` で作ります。道具は、GitHub の Windows のランナーに初めから入っている WiX Toolset 3.14 です（MS-RL。MSI の中には入りません）。署名はしていません
   - 利用者ごとに、管理者の権限なしで `%LOCALAPPDATA%\Programs\Gasho Canary\` へ入れ、スタートメニューに項目を置きます
-  - 入れたあと、アプリ（`--msi-put`）が、同梱の gasho-daemon を `gasho-daemon install` で利用者のフォルダーに入れ、サインインで始まるようにします。入っている gasho-daemon が同じか新しいときは、何もしません。MSI が初めて入れたときだけ、アプリの隣に印のファイル `brought-gasho-daemon` を置きます
+  - MSI は、サインインのときにアプリ（`--msi-put`）を動かす設定（レジストリーの `Run`）を書きます。アプリは、そのときと、入れたあと初めて開いたときに、同梱の gasho-daemon を `gasho-daemon install` で利用者のフォルダーに入れ、サインインで始まるようにします。入っている gasho-daemon が同じか新しいときは、何もしません。1 つの MSI につき 1 回だけで、済むとアプリの隣に `put-gasho-daemon` を置きます。初めて入れたときは、印のファイル `brought-gasho-daemon` も置きます
+  - MSI の中からは gasho-daemon を始めません。Windows Installer は、自分が起動したプログラムとその子に、利用者が作ったジャンクションをたどらせないので（ProcessRedirectionTrustPolicy）、そこから始めた gasho-daemon は、`current` も、セッションのフォルダーの中のジャンクションも読めなくなります
   - 取り除く前に、アプリ（`--msi-remove`）が、印があるときだけ `gasho-daemon uninstall` を動かします。セッションのターミナルが動いていると断られ、MSI は何も取り除かずに止まります。MSI は自分が置いたファイルと、空になったフォルダーだけを消します。どちらの処理も `crates/core/src/server_setup/msi.rs` にあります
-  - Windows Installer の版は `x.y.z` の `y` が 255 までなので、MSI の中の版は `1.190.0` なら `1.0.19000` のように書き換えます（`msiVersion`）。Windows の「インストールされているアプリ」には、アプリが本当の版を書き直します
+  - Windows Installer の版は `x.y.z` の `y` が 255 までなので、MSI の中の版は `1.190.0` なら `1.0.19000` のように書き換えます（`msiVersion`）。Windows の「インストールされているアプリ」には、Windows Installer の項目を隠し、MSI が本当の版の項目を書きます
   - Windows Server は、既定では、管理者でない利用者の MSI をすべて断ります（[DisableMSI](https://learn.microsoft.com/en-us/windows/win32/msi/disablemsi)）。GitHub のランナーも Windows Server なので、`msi.yml` は、そのマシンだけこの設定を 0 にして確かめます
   - `.github/workflows/msi.yml` が、管理者でない使い捨ての利用者で、入れる・サインインの設定から動かす・セッションを使う・更新する・取り除くを確かめます（`scripts/check-msi.ts`）。MSI に関わる PR で流れ、必須のチェックではありません
 - Mac では、`gasho-gpui-darwin-arm64.zip` を展開し、`Gasho Canary.app` をアプリケーションフォルダに入れて開きます。`gasho-gpui-darwin-arm64.tar.gz` の裸の `gasho-gpui` を Finder から開くと、アプリのウィンドウと一緒に Terminal のウィンドウが開きます（4rtofl/Gasho.Epic#1441）。tar.gz は、すでに配った Gasho.Installer のために残しています。その Installer は、展開した先の一番上に `gasho-gpui` があることを当てにしているので、中身の形を変えません

@@ -12,9 +12,9 @@
 // Linux have (packages.ts): the program, its licenses, `installed-by`, which tells the app that Windows Installer replaces it
 // (crates/core/src/self_update/place.rs), and the latest gasho-daemon (daemon.ts).
 //
-// Once it is installed, the app itself puts the gasho-daemon that came with it into the user's folder, and has it start
-// with the sign-in; taken away, it takes that one away first. Both are in crates/core/src/server_setup/msi.rs, asked for by
-// MSI_ARGS. A newer MSI takes the place of an older one in one transaction, which Windows Installer takes back when it
+// The app itself puts the gasho-daemon that came with it into the user's folder, and has it start with the sign-in: as the
+// app first opens, or at the next sign-in, which the MSI has it asked at. Taken away, it takes that one away first. Both are
+// in crates/core/src/server_setup/msi.rs, asked for by MSI_ARGS, and so is why the MSI does not start the first. A newer MSI takes the place of an older one in one transaction, which Windows Installer takes back when it
 // fails; gasho-daemon is not taken away then.
 //
 // It is made with WiX 3.14 (MS-RL), which GitHub's Windows runners have: only the tool is used, and nothing of it is in
@@ -37,6 +37,9 @@ export const MSI_INSTALLED_BY = "msi";
 /** What the app is asked by the MSI (crates/core/src/server_setup/msi.rs). */
 export const MSI_ARGS = { put: "--msi-put", remove: "--msi-remove" };
 
+/** What the app writes beside itself once its gasho-daemon is seen to (crates/core/src/server_setup/this_machine.rs). */
+export const MSI_DONE = "put-gasho-daemon";
+
 /** The UpgradeCode, by which Windows knows the next MSI as one of the same app: it never changes. */
 const UPGRADE_CODE = uuid(`${GASHO_CANARY.identifier}/msi`);
 
@@ -58,7 +61,7 @@ function uuid(name: string): string {
 /**
  * The app's version as Windows Installer can compare it, which takes y up to 255 alone, and z up to 65535: 1.190.0 is
  * 1.0.19000, and 1.690.2 is 1.1.19002. Gasho Canary's z stays below 100 (docs/release.md). What Windows shows among what is
- * installed is the app's own (crates/core/src/server_setup/msi.rs).
+ * installed is the app's own (wxs).
  */
 export function msiVersion(version: string): string {
   const m = /^(\d{1,3})\.(\d{1,6})\.(\d{1,2})$/.exec(version);
@@ -77,6 +80,30 @@ const escaped = (text: string) => text.replaceAll("&", "&amp;").replaceAll("<", 
 /** WiX's source of the MSI of `app` in `version`, of the files in `dir` (layOutMsi). */
 export function wxs(app: MacApp, version: string, dir: string, root = ROOT): string {
   const key = `Software\\4rtofl\\${app.name}`;
+  const windows = "Software\\Microsoft\\Windows\\CurrentVersion";
+  const value = (at: string, name: string, text: string | number) =>
+    `<RegistryValue Root="HKCU" Key="${at}" Name="${name}" Type="${typeof text === "number" ? "integer" : "string"}" Value="${escaped(`${text}`)}"/>`;
+  const bytes = fs.readdirSync(dir, { recursive: true, encoding: "utf8" }).reduce((sum, f) => sum + fs.statSync(path.join(dir, f)).size, 0);
+  // What Windows shows among what is installed, in place of Windows Installer's own entry: that one has msiVersion, and may
+  // be in HKEY_LOCAL_MACHINE, where the user cannot set it right.
+  const shown = {
+    DisplayName: app.name,
+    DisplayVersion: version,
+    DisplayIcon: "[#Program]",
+    Publisher: "4rtofl",
+    URLInfoAbout: "https://gasho.app",
+    InstallLocation: "[AppFolder]",
+    UninstallString: "MsiExec.exe /X[ProductCode]",
+    QuietUninstallString: "MsiExec.exe /qn /X[ProductCode]",
+    EstimatedSize: Math.ceil(bytes / 1024),
+    NoModify: 1,
+    NoRepair: 1,
+  };
+  const own = [
+    value(`${windows}\\Run`, app.name, `"[#Program]" ${MSI_ARGS.put}`),
+    ...Object.entries(shown).map(([name, text]) => value(`${windows}\\Uninstall\\${app.identifier}`, name, text)),
+    `<RemoveFile Id="Done" Name="${MSI_DONE}" On="uninstall"/>`,
+  ];
   let count = 0;
   const components: string[] = [];
   /** What is installed beside a folder's own files: each folder is a component, whose key is the user's, as all of it is. */
@@ -97,7 +124,7 @@ export function wxs(app: MacApp, version: string, dir: string, root = ROOT): str
       const id = rel === "" && e.name === PROGRAM ? "Program" : `F${count++}`;
       return `<File Id="${id}" Name="${escaped(e.name)}" Source="${escaped(path.join(dir, rel, e.name))}"/>`;
     });
-    if (rel === "") files.push(`<Shortcut Id="StartMenu" Directory="ProgramMenuFolder" Name="${app.name}" Target="[#Program]" WorkingDirectory="AppFolder" Icon="App.ico"/>`);
+    if (rel === "") files.push(`<Shortcut Id="StartMenu" Directory="ProgramMenuFolder" Name="${app.name}" Target="[#Program]" WorkingDirectory="AppFolder" Icon="App.ico"/>`, ...own);
     const folders = entries.filter((e) => e.isDirectory()).flatMap((e) => {
       const id = `D${count++}`;
       return [`<Directory Id="${id}" Name="${escaped(e.name)}">`, ...contents(id, path.join(rel, e.name)), "</Directory>"];
@@ -114,9 +141,7 @@ export function wxs(app: MacApp, version: string, dir: string, root = ROOT): str
     '<MediaTemplate EmbedCab="yes"/>',
     `<MajorUpgrade Schedule="afterInstallInitialize" DowngradeErrorMessage="${NEWER_IS_THERE}"/>`,
     `<Icon Id="App.ico" SourceFile="${escaped(path.join(root, app.icons, "gasho.ico"))}"/>`,
-    '<Property Id="ARPPRODUCTICON" Value="App.ico"/>',
-    '<Property Id="ARPNOMODIFY" Value="1"/>',
-    '<Property Id="ARPURLINFOABOUT" Value="https://gasho.app"/>',
+    '<Property Id="ARPSYSTEMCOMPONENT" Value="1"/>',
     // Its gasho-daemon is put in as it is, whatever the one before has of it.
     '<Property Id="REINSTALLMODE" Value="amus"/>',
     '<Directory Id="TARGETDIR" Name="SourceDir">',
@@ -133,11 +158,9 @@ export function wxs(app: MacApp, version: string, dir: string, root = ROOT): str
     `<Feature Id="App" Title="${app.name}" Level="1">`,
     ...components.map((id) => `<ComponentRef Id="${id}"/>`),
     "</Feature>",
-    `<CustomAction Id="PutDaemon" FileKey="Program" ExeCommand="${MSI_ARGS.put} [ProductCode]" Return="ignore"/>`,
     `<CustomAction Id="RemoveDaemon" FileKey="Program" ExeCommand="${MSI_ARGS.remove}" Return="check"/>`,
     "<InstallExecuteSequence>",
     '<Custom Action="RemoveDaemon" After="InstallValidate">REMOVE="ALL" AND NOT UPGRADINGPRODUCTCODE</Custom>',
-    '<Custom Action="PutDaemon" After="InstallFinalize">NOT (REMOVE="ALL")</Custom>',
     "</InstallExecuteSequence>",
     // What Windows Installer says when a program an MSI runs fails, which here is RemoveDaemon alone.
     `<UI><Error Id="1722">${NOT_REMOVED}</Error></UI>`,

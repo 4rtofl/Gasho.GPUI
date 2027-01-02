@@ -15,7 +15,7 @@ use windows::Win32::System::Power::{
 
 use super::super::install::RELEASES;
 use super::super::ssh::command;
-use super::ThisMachine;
+use super::{DONE, ThisMachine};
 
 pub(super) const PROGRAM: &str = "gasho-daemon.exe";
 /// Names the folder of the programs' data of this user, and what it is in the home where it is not set.
@@ -76,9 +76,28 @@ pub(super) fn start_again(this: &ThisMachine, path: &str) -> Result<String, Stri
 pub(super) fn keep(_this: &ThisMachine, _path: &str) {}
 
 impl ThisMachine {
-    /// Has the gasho-daemon that came with the app be this machine's, as its MSI is installed: where there is none, it is
-    /// put there, and starts as the person signs in; an older one is updated; a newer one stays. Nothing is downloaded.
+    /// Has the gasho-daemon that came with an app of an MSI be this machine's: where there is none, it is put there, and
+    /// starts as the person signs in; an older one is updated; a newer one stays. Nothing is downloaded. It is done once
+    /// for each MSI, and one the person took away is not put there again.
     pub fn put(&self) -> Result<(), String> {
+        let Some(brought) = &self.brought else { return Ok(()) };
+        let _alone = self.alone();
+        if self.is_put() {
+            return Ok(());
+        }
+        if self.program().exists() || !brought.exists() {
+            self.put_newer()?;
+        }
+        let done = brought.with_file_name(DONE);
+        std::fs::write(&done, "").map_err(|e| format!("{}: {e}", done.display()))
+    }
+
+    /// Whether [`Self::put`] has nothing to do.
+    pub(crate) fn is_put(&self) -> bool {
+        (self.brought.as_ref()).is_none_or(|brought| brought.with_file_name(DONE).exists())
+    }
+
+    fn put_newer(&self) -> Result<(), String> {
         let path = self.path();
         let Some(program) = self.newer(&path) else {
             return Ok(());
@@ -107,8 +126,12 @@ impl ThisMachine {
     /// own stays. Err: it is there as it was, as a session's terminal runs.
     pub fn take_away(&self) -> Result<(), String> {
         let Some(brought) = self.brought() else { return Ok(()) };
-        if self.program().exists() {
-            self.daemon(&self.path(), &["uninstall"])?;
+        // Windows Installer keeps the programs it starts from following a link a user made, which `current` is: the
+        // program is asked where the link leads.
+        let current = self.root.join("current");
+        let program = std::fs::read_link(&current).unwrap_or(current).join(PROGRAM);
+        if program.exists() {
+            self.run(&self.path(), &program, &["uninstall"])?;
         }
         std::fs::remove_file(brought).map_err(|e| format!("{}: {e}", brought.display()))
     }

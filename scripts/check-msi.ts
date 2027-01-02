@@ -24,7 +24,7 @@ import http from "node:http";
 import path from "node:path";
 import { GASHO_CANARY, MSI_PLATFORM, packageFiles } from "./app.ts";
 import { DAEMON_FOLDER, fetchDaemon } from "./daemon.ts";
-import { buildMsi, MSI_ARGS } from "./msi.ts";
+import { buildMsi, MSI_ARGS, MSI_DONE } from "./msi.ts";
 import { ROOT } from "./native.ts";
 import { gpuiVersion } from "./pack.ts";
 
@@ -71,14 +71,16 @@ async function until(what: string, seconds: number, done: () => boolean): Promis
 // A cmdlet that finds nothing would end it with 1.
 const powershell = (script: string) => execFileSync("powershell.exe", ["-NoProfile", "-NonInteractive", "-Command", `${script}; exit 0`], { encoding: "utf8" }).trim();
 
-/** What Windows says is installed by the app's name: the versions of it. */
+const WINDOWS = "Software\\Microsoft\\Windows\\CurrentVersion";
+/** What Windows shows among what is installed by the app's name: the versions of it. */
 function installed(): string[] {
-  const keys = "HKCU:\\Software\\Microsoft\\Windows\\CurrentVersion\\Uninstall\\*";
-  return powershell(`Get-ItemProperty '${keys}' -ErrorAction SilentlyContinue | Where-Object DisplayName -eq '${app.name}' | ForEach-Object DisplayVersion`).split(/\s+/).filter(Boolean);
+  const keys = [`HKCU:\\${WINDOWS}`, `HKLM:\\${WINDOWS}`, `HKLM:\\${WINDOWS.replace("Software", "Software\\WOW6432Node")}`].map((k) => `'${k}\\Uninstall\\*'`).join();
+  const shown = `Where-Object { $_.DisplayName -eq '${app.name}' -and $_.SystemComponent -ne 1 }`;
+  return powershell(`Get-ItemProperty ${keys} -ErrorAction SilentlyContinue | ${shown} | ForEach-Object DisplayVersion`).split(/\s+/).filter(Boolean);
 }
 
-/** What starts gasho-daemon as the person signs in, or "". */
-const startsWithSignIn = () => powershell("(Get-ItemProperty 'HKCU:\\Software\\Microsoft\\Windows\\CurrentVersion\\Run' -ErrorAction SilentlyContinue).GashoDaemon");
+/** What starts `name` as the person signs in, or "": gasho-daemon's own, or the MSI's, which has the app see to it. */
+const startsWithSignIn = (name = "GashoDaemon") => powershell(`(Get-ItemProperty 'HKCU:\\${WINDOWS}\\Run' -ErrorAction SilentlyContinue).'${name}'`);
 const running = (name: string) => powershell(`(Get-Process '${name}' -ErrorAction SilentlyContinue | Measure-Object).Count`) !== "0";
 const kill = (name: string) => void spawnSync("taskkill.exe", ["/F", "/IM", `${name}.exe`]);
 const versionOf = (file: string) => spawnSync(file, ["version"], { encoding: "utf8" }).stdout?.trim() || undefined;
@@ -93,20 +95,30 @@ function msiexec(what: "/i" | "/x", msi: string, expected = true): void {
   const ok = r.status === 0;
   say(ok === expected, `msiexec ${what} ${path.basename(msi)} ends with ${r.status}, in ${((Date.now() - from) / 1000).toFixed(1)} s`);
   if (ok !== expected) console.log(fs.readFileSync(log, "utf16le").split("\n").slice(-120).join("\n"));
-  const said = text(path.join(env("TEMP"), "gasho-canary-msi.log"));
+  const said = text(path.join(env("TEMP"), `${app.package}-msi.log`));
   if (said) console.log(`the app said: ${said}`);
 }
 
-/** Starts what the Run key says, as the sign-in does. */
-function signIn(extra: NodeJS.ProcessEnv = {}): void {
-  spawn(startsWithSignIn(), { shell: true, detached: true, stdio: "ignore", windowsHide: true, env: { ...process.env, ...extra } }).unref();
+/** Starts what the Run key says of `name`, as the sign-in does. */
+function signIn(name?: string, extra: NodeJS.ProcessEnv = {}): void {
+  const line = startsWithSignIn(name);
+  if (line) spawn(line, { shell: true, detached: true, stdio: "ignore", windowsHide: true, env: { ...process.env, ...extra } }).unref();
+}
+
+/** The first sign-in after the MSI has the app put its gasho-daemon in. */
+async function firstSignIn(extra: NodeJS.ProcessEnv = {}): Promise<void> {
+  say(startsWithSignIn(app.name) === `"${program()}" ${MSI_ARGS.put}`, `the sign-in has the app see to gasho-daemon: ${startsWithSignIn(app.name)}`);
+  signIn(app.name, extra);
+  await until("the app has seen to gasho-daemon", 60, () => fs.existsSync(path.join(folder(), MSI_DONE)));
+  const said = text(path.join(env("TEMP"), `${app.package}-msi.log`));
+  if (said) console.log(`the app said: ${said}`);
 }
 
 async function signInStarts(extra: NodeJS.ProcessEnv = {}): Promise<void> {
   kill("gasho-daemon-service");
   kill("gasho-daemon");
   await until("gasho-daemon has ended", 30, () => !running("gasho-daemon") && !running("gasho-daemon-service"));
-  signIn(extra);
+  signIn(undefined, extra);
   await until("what the sign-in starts has gasho-daemon run", 60, () => running("gasho-daemon"));
 }
 
@@ -114,6 +126,7 @@ function isGone(what: string): void {
   say(!fs.existsSync(program()), `${what}: the program is gone`);
   say(!fs.existsSync(shortcut()), `${what}: its entry in the Start menu is gone`);
   say(installed().length === 0, `${what}: Windows does not have it among what is installed`);
+  say(startsWithSignIn(app.name) === "", `${what}: the sign-in does not start it`);
   say(!fs.existsSync(work()), `${what}: nothing of an update is left`);
 }
 
@@ -130,6 +143,7 @@ async function updates(dir: string, older: string, latest: string): Promise<void
   say(fs.existsSync(program()), `the app is in ${folder()}`);
   say(fs.existsSync(shortcut()), "it is in the Start menu");
   say(installed().join() === "1.2.3", `Windows has it among what is installed: ${installed().join()}`);
+  await firstSignIn();
   say(versionOf(daemon()) === older, `gasho-daemon ${older} is the person's (${versionOf(daemon())})`);
   say(startsWithSignIn().includes("gasho-daemon-service.exe"), `it starts with the sign-in: ${startsWithSignIn()}`);
   await until("gasho-daemon runs", 30, () => running("gasho-daemon"));
@@ -190,6 +204,7 @@ async function leavesTheirs(dir: string, latest: string): Promise<void> {
   const r = spawnSync(daemon(), ["service", "install"], { encoding: "utf8" });
   say(r.status === 0, `gasho-daemon service install${r.status === 0 ? "" : `: ${r.stdout}${r.stderr}`}`);
   msiexec("/i", path.join(dir, "old.msi"));
+  await firstSignIn();
   say(versionOf(daemon()) === latest, `gasho-daemon ${latest} is not taken back (${versionOf(daemon())})`);
   msiexec("/x", path.join(dir, "old.msi"));
   isGone("taken away again");
@@ -209,6 +224,7 @@ async function isUsed(dir: string): Promise<void> {
   const said = spawnSync(program(), ["--self-update-identify"], { encoding: "utf8" }).stdout;
   say(said.includes(`"${app.id}"`), `it is Gasho Canary: ${said.trim()}`);
   // The agent is gasho-daemon's own mock: no agent, and no account, has a part in it.
+  await firstSignIn({ GASHO_MOCK_AGENTS: "1" });
   await signInStarts({ GASHO_MOCK_AGENTS: "1" });
 
   const opened = path.join(env("TEMP"), "opened.json");

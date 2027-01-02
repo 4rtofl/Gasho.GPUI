@@ -36,7 +36,7 @@ fn main() -> ExitCode {
     let [app, version, behavior] = mark();
     let me = Identity { app, version };
     #[cfg(all(windows, feature = "canary"))]
-    if let Some(code) = gasho_gpui::server_setup::msi::done_if_asked(&me.version) {
+    if let Some(code) = gasho_gpui::server_setup::msi::done_if_asked() {
         return ExitCode::from(code);
     }
     let args: Vec<_> = std::env::args_os().skip(1).collect();
@@ -76,6 +76,8 @@ fn main() -> ExitCode {
         ),
     );
     opening.opened(&me);
+    #[cfg(all(windows, feature = "canary"))]
+    gasho_gpui::server_setup::msi::opened();
     if behavior == "late" {
         thread::sleep(Duration::from_millis(300));
         return ExitCode::from(3);
