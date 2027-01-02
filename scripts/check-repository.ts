@@ -223,16 +223,58 @@ async function useOnMac(dmg: string): Promise<string[]> {
   };
   try {
     putInTap(cask(app, OLD, { dmg: sha256, brew: "0".repeat(64) }).replaceAll(BASE, url));
-    const put = await run(commands(fs.readFileSync(path.join(ROOT, "README.md"), "utf8"), "Homebrew"));
+    const readme = fs.readFileSync(path.join(ROOT, "README.md"), "utf8");
+    const put = await run(commands(readme, "Homebrew"));
     const whole = spawnSync("codesign", ["--verify", "--strict", installed], { encoding: "utf8" });
     say(put.ok && whole.status === 0, `README's command installs ${installed}`, put.output + whole.stderr);
+    const kept = path.join(dir, app.bundle);
+    if (put.ok) execFileSync("ditto", [installed, kept]);
     const gone = await run(`brew uninstall --cask ${app.package}`);
     say(gone.ok && !fs.existsSync(installed), "`brew uninstall` takes it away", gone.output);
+
+    // A person who has the app from the .dmg already: Homebrew leaves it be, and takes it on by README.md's command.
+    execFileSync("ditto", [kept, installed]);
+    const there = await run(commands(readme, "Homebrew"));
+    say(!there.ok && /already an App/.test(there.output) && fs.existsSync(installed), "an app that is there already is not replaced", there.output);
+    const adopt = /`(brew install --cask --adopt [^`]+)`/.exec(readme)?.[1];
+    const taken = adopt ? await run(adopt) : { ok: false, output: "README.md has no command for it" };
+    say(taken.ok && fs.existsSync(installed), "README's command takes on the app that is there", taken.output);
+    const again = await run(`brew uninstall --cask ${app.package}`);
+    say(again.ok && !fs.existsSync(installed), "`brew uninstall` takes that away, too", again.output);
   } finally {
     close();
     fs.rmSync(dir, { recursive: true, force: true });
   }
   return problems;
+}
+
+/** The desktop entry and the icon that the app of an archive or an AppImage writes (crates/core/src/app_icon.rs), which a
+ * person who has used it has already: gives what has become of them. */
+function usedBefore(): () => string {
+  const share = path.join(os.homedir(), ".local/share");
+  const program = path.join(os.homedir(), "Apps/gasho-gpui");
+  const files = {
+    [program]: "#!/bin/sh\n",
+    [path.join(share, `applications/${app.id}.desktop`)]: `[Desktop Entry]\nType=Application\nName=${app.name}\nExec=${program}\nTryExec=${program}\nIcon=${app.id}\nStartupWMClass=${app.id}\n`,
+    [path.join(share, `icons/hicolor/256x256/apps/${app.id}.png`)]: "the icon the app wrote",
+  };
+  for (const [file, text] of Object.entries(files)) {
+    fs.mkdirSync(path.dirname(file), { recursive: true });
+    fs.writeFileSync(file, text, { mode: 0o755 });
+  }
+  return () => Object.entries(files).filter(([file, text]) => !fs.existsSync(file) || fs.readFileSync(file, "utf8") !== text).map(([file]) => `${file} is not as it was`).join("\n");
+}
+
+/** The entries of the person's menu that start the command of Homebrew, each with whether its icon is there. */
+function brewEntries(): string[] {
+  const share = path.join(os.homedir(), ".local/share");
+  const folder = path.join(share, "applications");
+  return fs.readdirSync(folder).flatMap((name) => {
+    const text = fs.readFileSync(path.join(folder, name), "utf8");
+    if (!new RegExp(`^Exec=(.*/)?${app.package}$`, "m").test(text)) return [];
+    const icon = /^Icon=(.*)$/m.exec(text)?.[1];
+    return [`${name} ${fs.existsSync(path.join(share, `icons/hicolor/256x256/apps/${icon}.png`)) ? "with" : "without"} its icon`];
+  });
 }
 
 /** What is wrong when a person gets the app by `name`, from the repositories in `dir`. */
@@ -258,8 +300,17 @@ async function use(dir: string, name: string): Promise<string[]> {
   try {
     if (!kind.ready.startsWith("export")) execFileSync("bash", ["-c", kind.ready]);
     tap();
+    const changed = name === "brew" ? usedBefore() : () => "";
+    /** Homebrew has one entry of its own in the menu, or none, and the one of the app used before is left as it was. */
+    const menu = (entries: number, after: string) => {
+      if (name !== "brew") return;
+      const own = brewEntries();
+      say(own.length === entries && own.every((e) => e.endsWith("with its icon")), `${entries} of Homebrew's in the menu after ${after}`, own.join("\n"));
+      say(changed() === "", `the entry of the app used before is as it was after ${after}`, changed());
+    };
     const first = await run(commands(fs.readFileSync(path.join(ROOT, "README.md"), "utf8"), kind.heading));
     say(first.ok && program() === OLD, `README's commands install ${OLD}`, first.output);
+    menu(1, "installing");
     // The next version's release is there, but the commit on the branch is not yet: as after a run that failed.
     const early = await run(kind.update);
     say(program() === OLD, "nothing changes before the repository is published", early.output);
@@ -267,6 +318,7 @@ async function use(dir: string, name: string): Promise<string[]> {
     tap();
     const next = await run(kind.update);
     say(next.ok && program() === NEW, `\`${kind.update}\` gets ${NEW}`, next.output);
+    menu(1, "upgrading");
     for (const [what, change] of Object.entries(kind.changes)) {
       state.change = change;
       const refused = await run(kind.again);
@@ -278,6 +330,7 @@ async function use(dir: string, name: string): Promise<string[]> {
     }
     const gone = await run(kind.remove);
     say(gone.ok && program() === "", `\`${kind.remove}\` takes it away`, gone.output);
+    menu(0, "uninstalling");
   } finally {
     close();
   }
