@@ -19,6 +19,8 @@ use crate::{i18n, not_shown};
 mod link;
 #[cfg(not(target_family = "wasm"))]
 mod native;
+#[cfg(not(target_family = "wasm"))]
+pub(crate) mod polled;
 #[cfg(target_family = "wasm")]
 mod web;
 

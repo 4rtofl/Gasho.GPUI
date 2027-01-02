@@ -2,8 +2,9 @@
 //
 // SPDX-License-Identifier: MPL-2.0
 
-//! gasho-daemon's direct way (4rtofl/Gasho.Epic#2164): a Unix socket it speaks to the screens on as gasho-hub does,
-//! open where it was asked to and its machine is not registered with a Gasho server. Gasho Canary's alone.
+//! gasho-daemon's direct way (4rtofl/Gasho.Epic#2164): a Unix socket, or on Windows a named pipe, it speaks to the screens
+//! on as gasho-hub does, open where it was asked to and its machine is not registered with a Gasho server. Gasho Canary's
+//! alone.
 //!
 //! An app with no registration looks for one ([`unregistered`]). A way found has a server's URL of its own
 //! (`http://<number>.gasho-direct.invalid`), which names no host anywhere and is never kept: what asks a server by its
@@ -13,13 +14,11 @@
 use std::fmt;
 use std::io::{self, Read, Write};
 use std::net::{Ipv4Addr, SocketAddr, TcpStream};
-use std::os::fd::{AsFd, AsRawFd, BorrowedFd, RawFd};
-use std::os::unix::fs::{FileTypeExt, MetadataExt};
-use std::os::unix::net::UnixStream;
 use std::path::{Path, PathBuf};
 use std::sync::{Mutex, MutexGuard, PoisonError};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
+use polling::{Event, Events, Poller};
 use serde::Deserialize;
 use ureq::Timeout;
 use ureq::http::Uri;
@@ -29,13 +28,17 @@ use ureq::unversioned::transport::{
 };
 
 use crate::config::{self, Config, Device};
+use crate::daemon_socket::{HOME_VAR, SOCKET, Stream, connect, is_ours};
 use crate::http::Times;
 use crate::hub::{self, Agent, Error, Me};
 use crate::i18n;
 use crate::session::{self, Connected};
+use crate::ws::polled::Polled;
 
-/// gasho-daemon's socket, in its folder of state.
-const SOCKET: &str = "direct.sock";
+#[cfg_attr(unix, path = "direct/unix.rs")]
+#[cfg_attr(windows, path = "direct/windows.rs")]
+mod polled;
+
 /// Names gasho-daemon's file of its registration, in the folder of its state.
 const DAEMON_CONFIG_VAR: &str = "GASHO_DAEMON_CONFIG";
 /// What the names of the ways end with: `.invalid` is no host's (RFC 6761).
@@ -157,20 +160,12 @@ fn sockets(config: &Path, var: impl Fn(&str) -> Option<std::ffi::OsString>) -> V
     if config::path().is_ok_and(|own| own == config) {
         let state = match var(DAEMON_CONFIG_VAR) {
             Some(file) => Some(PathBuf::from(file)),
-            None => var("HOME").map(|home| Path::new(&home).join(".config").join("gasho").join("daemon.json")),
+            None => var(HOME_VAR).map(|home| Path::new(&home).join(".config").join("gasho").join("daemon.json")),
         };
         sockets.extend(state.map(|file| file.with_file_name(SOCKET)));
     }
     sockets.dedup();
     sockets
-}
-
-/// Whether a socket of this very user is at `path`: another's would be given what is written to the sessions.
-fn is_ours(path: &Path) -> bool {
-    // SAFETY: geteuid only returns a number.
-    let user = unsafe { libc::geteuid() };
-    path.symlink_metadata()
-        .is_ok_and(|file| file.file_type().is_socket() && file.uid() == user)
 }
 
 /// Whether gasho-daemon answers on the way `server`.
@@ -313,13 +308,13 @@ pub(crate) fn agent(config: ureq::config::Config) -> ureq::Agent {
 /// What `/ws/client` is opened on.
 pub(crate) enum Socket {
     Tcp(TcpStream),
-    Unix(UnixStream),
+    Local(Stream),
 }
 
 /// The socket to the server of `uri`: a way's own, or what `tcp` connects.
 pub(crate) fn open(uri: &Uri, tcp: impl FnOnce() -> io::Result<TcpStream>) -> io::Result<Socket> {
     match socket_of(uri) {
-        Some(socket) => UnixStream::connect(socket).map(Socket::Unix),
+        Some(socket) => connect(&socket).map(Socket::Local),
         None => tcp().map(Socket::Tcp),
     }
 }
@@ -328,21 +323,21 @@ impl Socket {
     pub fn set_nonblocking(&self, on: bool) -> io::Result<()> {
         match self {
             Self::Tcp(tcp) => tcp.set_nonblocking(on),
-            Self::Unix(unix) => unix.set_nonblocking(on),
+            Self::Local(local) => local.set_nonblocking(on),
         }
     }
 
     pub fn set_read_timeout(&self, timeout: Option<Duration>) -> io::Result<()> {
         match self {
             Self::Tcp(tcp) => tcp.set_read_timeout(timeout),
-            Self::Unix(unix) => unix.set_read_timeout(timeout),
+            Self::Local(local) => local.set_read_timeout(timeout),
         }
     }
 
     pub fn set_write_timeout(&self, timeout: Option<Duration>) -> io::Result<()> {
         match self {
             Self::Tcp(tcp) => tcp.set_write_timeout(timeout),
-            Self::Unix(unix) => unix.set_write_timeout(timeout),
+            Self::Local(local) => local.set_write_timeout(timeout),
         }
     }
 }
@@ -351,7 +346,7 @@ impl Read for Socket {
     fn read(&mut self, buf: &mut [u8]) -> io::Result<usize> {
         match self {
             Self::Tcp(tcp) => tcp.read(buf),
-            Self::Unix(unix) => unix.read(buf),
+            Self::Local(local) => local.read(buf),
         }
     }
 }
@@ -360,30 +355,47 @@ impl Write for Socket {
     fn write(&mut self, buf: &[u8]) -> io::Result<usize> {
         match self {
             Self::Tcp(tcp) => tcp.write(buf),
-            Self::Unix(unix) => unix.write(buf),
+            Self::Local(local) => local.write(buf),
         }
     }
 
     fn flush(&mut self) -> io::Result<()> {
         match self {
             Self::Tcp(tcp) => tcp.flush(),
-            Self::Unix(unix) => unix.flush(),
+            Self::Local(local) => local.flush(),
         }
     }
 }
 
-impl AsFd for Socket {
-    fn as_fd(&self) -> BorrowedFd<'_> {
+impl Polled for Socket {
+    unsafe fn add_to(&self, poller: &Poller) -> io::Result<()> {
+        // SAFETY: it is deleted before it is closed, as the caller sees to.
+        unsafe {
+            match self {
+                Self::Tcp(tcp) => tcp.add_to(poller),
+                Self::Local(local) => local.add_to(poller),
+            }
+        }
+    }
+
+    fn wait_in(
+        &self,
+        poller: &Poller,
+        interest: Event,
+        deadline: Option<Instant>,
+        events: &mut Events,
+    ) -> io::Result<()> {
         match self {
-            Self::Tcp(tcp) => tcp.as_fd(),
-            Self::Unix(unix) => unix.as_fd(),
+            Self::Tcp(tcp) => tcp.wait_in(poller, interest, deadline, events),
+            Self::Local(local) => local.wait_in(poller, interest, deadline, events),
         }
     }
-}
 
-impl AsRawFd for Socket {
-    fn as_raw_fd(&self) -> RawFd {
-        self.as_fd().as_raw_fd()
+    fn delete_from(&self, poller: &Poller) -> io::Result<()> {
+        match self {
+            Self::Tcp(tcp) => tcp.delete_from(poller),
+            Self::Local(local) => local.delete_from(poller),
+        }
     }
 }
 
@@ -419,22 +431,22 @@ impl Connector for Ways {
             return self.connector.connect(details, chained);
         };
         let config = details.config;
-        Ok(Some(Box::new(UnixTransport {
-            stream: UnixStream::connect(socket)?,
+        Ok(Some(Box::new(LocalTransport {
+            stream: connect(&socket)?,
             buffers: LazyBuffers::new(config.input_buffer_size(), config.output_buffer_size()),
         })))
     }
 }
 
 /// A connection to a way, as ureq's own over TCP.
-struct UnixTransport {
-    stream: UnixStream,
+struct LocalTransport {
+    stream: Stream,
     buffers: LazyBuffers,
 }
 
-impl fmt::Debug for UnixTransport {
+impl fmt::Debug for LocalTransport {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        f.debug_struct("UnixTransport").finish_non_exhaustive()
+        f.debug_struct("LocalTransport").finish_non_exhaustive()
     }
 }
 
@@ -454,7 +466,7 @@ fn timed(set: io::Result<()>) -> io::Result<()> {
     })
 }
 
-impl Transport for UnixTransport {
+impl Transport for LocalTransport {
     fn buffers(&mut self) -> &mut dyn Buffers {
         &mut self.buffers
     }
@@ -463,7 +475,10 @@ impl Transport for UnixTransport {
         let timeout = timeout.for_write();
         timed(self.stream.set_write_timeout(timeout.not_zero().map(|time| *time)))?;
         let output = &self.buffers.output()[..amount];
-        (self.stream.write_all(output)).map_err(|e| of_time(e, timeout.reason))
+        // A socket has nothing to flush; a pipe has it until all is taken.
+        (self.stream.write_all(output))
+            .and_then(|()| self.stream.flush())
+            .map_err(|e| of_time(e, timeout.reason))
     }
 
     fn await_input(&mut self, timeout: NextTimeout) -> Result<bool, ureq::Error> {
@@ -508,7 +523,7 @@ mod tests {
             assert_eq!(found[0], own.with_file_name(SOCKET));
             found.last().cloned().unwrap()
         };
-        assert_eq!(at("HOME", "/h"), Path::new("/h/.config/gasho/direct.sock"));
+        assert_eq!(at(HOME_VAR, "/h"), Path::new("/h/.config/gasho/direct.sock"));
         assert_eq!(at(DAEMON_CONFIG_VAR, "/s/daemon.json"), Path::new("/s/direct.sock"));
     }
 

@@ -39,11 +39,12 @@ pub mod connection_controller;
 pub mod dashboard;
 pub mod devices_cards;
 pub mod digits;
-// gasho-daemon's direct way, over a Unix socket (4rtofl/Gasho.Epic#2164): Gasho Canary's alone, and not on Android, where no
-// gasho-daemon runs.
-#[cfg(all(feature = "canary", unix, not(target_os = "android")))]
+// gasho-daemon's direct way (4rtofl/Gasho.Epic#2164): Gasho Canary's alone, and not on Android, where no gasho-daemon runs.
+#[cfg(all(feature = "canary", any(unix, windows), not(target_os = "android")))]
+mod daemon_socket;
+#[cfg(all(feature = "canary", any(unix, windows), not(target_os = "android")))]
 pub mod direct;
-#[cfg(not(all(feature = "canary", unix, not(target_os = "android"))))]
+#[cfg(not(all(feature = "canary", any(unix, windows), not(target_os = "android"))))]
 #[path = "no_direct.rs"]
 pub mod direct;
 pub mod edition;

@@ -9,29 +9,30 @@
 //!
 //! It runs programs of this machine and waits for them, so it is called on a thread of its own ([`super::ssh::aside`]).
 
-use std::ffi::{OsStr, OsString};
-use std::io::{self, Read};
-use std::os::unix::net::UnixStream;
-use std::os::unix::process::CommandExt;
+use std::ffi::OsString;
+use std::io;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
-use std::sync::mpsc;
 use std::time::{Duration, Instant};
 
 use serde::Deserialize;
 use serde::de::DeserializeOwned;
 
-use super::install::{LINGER, RELEASES, START_AGAIN};
-use crate::config;
+use super::ssh::command;
+use crate::{config, daemon_socket};
 
-const PROGRAM: &str = "gasho-daemon";
+/// What is of the system's own: where things are, and what installs and starts a program.
+#[cfg_attr(unix, path = "this_machine/unix.rs")]
+#[cfg_attr(windows, path = "this_machine/windows.rs")]
+mod system;
+
+pub use system::is_laptop;
+
+/// The folder beside the app that its release of gasho-daemon is in.
+const BUNDLED: &str = "gasho-daemon";
 /// How long the direct way may take to open once gasho-daemon is started.
 const OPENS_WITHIN: Duration = Duration::from_secs(30);
 const LOOK_EVERY: Duration = Duration::from_millis(50);
-/// How long the person's shell may take to say its PATH.
-const SHELL_WITHIN: Duration = Duration::from_secs(10);
-/// What the shell's own words end with, before its environment.
-const ENV_MARK: &str = "gasho-env-follows";
 
 /// Where the app can go on.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -50,11 +51,11 @@ pub struct ThisMachine {
     pub registration: PathBuf,
     /// The folder of its versions, and of `current`.
     pub root: PathBuf,
-    /// The folder systemd's units of this user are under.
+    /// The folder systemd's units of this user are under, on Linux.
     pub units: PathBuf,
     /// The folder of the release that came with the app.
     pub bundled: Option<PathBuf>,
-    /// The PATH programs are run with: that of the person's shell where it is None.
+    /// The PATH programs are run with: where it is None, that of the person's shell, and on Windows the app's own.
     pub path: Option<String>,
     pub shell: Option<PathBuf>,
     pub env: Vec<(String, OsString)>,
@@ -70,12 +71,12 @@ impl ThisMachine {
         }
         let var = |name: &str| std::env::var_os(name).filter(|value| !value.is_empty());
         let folder = |name: &str| var(name).map(PathBuf::from);
-        let home = folder("HOME").unwrap_or_default();
+        let home = folder(daemon_socket::HOME_VAR).unwrap_or_default();
         Self {
             registration: folder("GASHO_DAEMON_CONFIG")
                 .unwrap_or_else(|| home.join(".config").join("gasho").join("daemon.json")),
             root: folder("GASHO_DAEMON_HOME").unwrap_or_else(|| {
-                let data = folder("XDG_DATA_HOME").unwrap_or_else(|| home.join(".local").join("share"));
+                let data = folder(system::DATA_VAR).unwrap_or_else(|| home.join(system::DATA));
                 data.join("gasho").join("daemon")
             }),
             units: folder("XDG_CONFIG_HOME").unwrap_or_else(|| home.join(".config")),
@@ -106,19 +107,15 @@ impl ThisMachine {
 
     /// What the system starts gasho-daemon by, as `gasho-daemon install` writes it.
     pub fn service_file(&self) -> PathBuf {
-        if cfg!(target_os = "macos") {
-            self.home.join("Library/LaunchAgents/local.gasho.daemon.plist")
-        } else {
-            self.units.join("systemd/user/gasho-daemon.service")
-        }
+        system::service_file(self)
     }
 
     fn program(&self) -> PathBuf {
-        self.root.join("current").join(PROGRAM)
+        self.root.join("current").join(system::PROGRAM)
     }
 
     fn is_open(&self) -> bool {
-        UnixStream::connect(self.registration.with_file_name("direct.sock")).is_ok()
+        daemon_socket::connect(&self.registration.with_file_name(daemon_socket::SOCKET)).is_ok()
     }
 
     /// Whether gasho-daemon is to have its direct way open while it runs.
@@ -158,7 +155,7 @@ impl ThisMachine {
         {
             return Ok(Ready::Registered(server));
         }
-        let path = self.path.clone().unwrap_or_else(|| self.path_of_shell());
+        let path = self.path.clone().unwrap_or_else(|| system::path(self));
         if self.daemon(&path, &["direct", "status"]).is_err() {
             self.install(&path)?;
         }
@@ -171,11 +168,10 @@ impl ThisMachine {
             if !self.service_file().exists() {
                 self.daemon(&path, &["service", "install"])?;
             } else if was_enabled {
-                self.sh(&path, START_AGAIN)?;
+                system::start_again(self, &path)?;
             }
         }
-        // Without it, gasho-daemon starts as the person logs in, which a desktop can do with.
-        self.sh(&path, LINGER).ok();
+        system::keep(self, &path);
         let asked = Instant::now();
         while !self.is_open() {
             if asked.elapsed() > self.waits {
@@ -187,47 +183,39 @@ impl ThisMachine {
     }
 
     /// Installs gasho-daemon, registered nowhere: the release that came with the app, unless it is no newer than the one
-    /// there, or else the one install.sh downloads.
+    /// there, or else the one its installer downloads.
     fn install(&self, path: &str) -> Result<(), String> {
         let there = self.version_of(path, &self.program());
         let bundled = (self.bundled.as_ref())
-            .map(|folder| folder.join(PROGRAM))
+            .map(|folder| folder.join(system::PROGRAM))
             .filter(|program| self.version_of(path, program) > there);
         match bundled {
-            Some(program) => self.run(path, program.as_os_str(), &["install"])?,
-            None => {
-                let url = format!("{RELEASES}/daemon/install.sh");
-                // Fetched whole before it runs, as on the machines of the server setup.
-                let script = format!(
-                    "f=$(mktemp) || exit 1\ntrap 'rm -f \"$f\"' EXIT\n\
-                     curl -fsSL '{url}' -o \"$f\" || {{ echo \"could not fetch {url}\" >&2; exit 1; }}\nsh \"$f\"\n"
-                );
-                self.sh(path, &script)?
-            }
-        };
-        Ok(())
+            Some(program) => self.run(path, &program, &["install"]),
+            None => system::install(self, path),
+        }
+        .map(|_| ())
     }
 
     /// None where it does not run.
     fn version_of(&self, path: &str, program: &Path) -> Option<Vec<u64>> {
-        let said = self.run(path, program.as_os_str(), &["version"]).ok()?;
+        let said = self.run(path, program, &["version"]).ok()?;
         said.split('.').map(|part| part.parse().ok()).collect()
     }
 
     fn daemon(&self, path: &str, args: &[&str]) -> Result<String, String> {
-        self.run(path, self.program().as_os_str(), args)
-    }
-
-    fn sh(&self, path: &str, script: &str) -> Result<String, String> {
-        self.run(path, OsStr::new("/bin/sh"), &["-c", script])
+        self.run(path, &self.program(), args)
     }
 
     /// What `program` says, or, where it fails, what was wrong.
-    fn run(&self, path: &str, program: &OsStr, args: &[&str]) -> Result<String, String> {
-        let output = Command::new(program)
-            .args(args)
+    fn run(&self, path: &str, program: &Path, args: &[&str]) -> Result<String, String> {
+        self.said(path, command(program).args(args))
+    }
+
+    /// As [`Self::run`], of a command that may have more set.
+    fn said(&self, path: &str, command: &mut Command) -> Result<String, String> {
+        let output = command
             .env("PATH", path)
-            .env("HOME", &self.home)
+            .env(daemon_socket::HOME_VAR, &self.home)
             .env("GASHO_DAEMON_CONFIG", &self.registration)
             .env("GASHO_DAEMON_HOME", &self.root)
             // A code of someone's environment would register it.
@@ -235,7 +223,7 @@ impl ThisMachine {
             .envs(self.env.iter().map(|(name, value)| (name, value)))
             .stdin(Stdio::null())
             .output()
-            .map_err(|e| format!("{}: {e}", Path::new(program).display()))?;
+            .map_err(|e| format!("{}: {e}", Path::new(command.get_program()).display()))?;
         let text = |bytes: &[u8]| String::from_utf8_lossy(bytes).trim().to_owned();
         let said = text(&output.stdout);
         if output.status.success() {
@@ -247,56 +235,6 @@ impl ThisMachine {
             (true, false) => said,
             (true, true) => output.status.to_string(),
         })
-    }
-
-    /// The PATH of the person's shell, and what this app's own has beside it. gasho-daemon's service keeps the one it is
-    /// installed with and finds the agents on it, and that of an app opened from the desktop has few folders.
-    fn path_of_shell(&self) -> String {
-        let own = std::env::var("PATH").unwrap_or_default();
-        let shell = self.shell.as_deref().and_then(|shell| self.asked_of_shell(shell));
-        let mut folders: Vec<&str> = Vec::new();
-        for folder in shell.iter().flat_map(|path| path.split(':')).chain(own.split(':')) {
-            if !folder.is_empty() && !folders.contains(&folder) {
-                folders.push(folder);
-            }
-        }
-        folders.join(":")
-    }
-
-    fn asked_of_shell(&self, shell: &Path) -> Option<String> {
-        let mut command = Command::new(shell);
-        command
-            .args(["-l", "-i", "-c", &format!("echo {ENV_MARK}; /usr/bin/env")])
-            .env("HOME", &self.home)
-            .envs(self.env.iter().map(|(name, value)| (name, value)))
-            .stdin(Stdio::null())
-            .stdout(Stdio::piped())
-            .stderr(Stdio::null());
-        // SAFETY: setsid is async-signal-safe and touches no memory. An interactive shell would take the terminal the app
-        // was started from, and the app would be stopped for it.
-        unsafe {
-            command.pre_exec(|| {
-                libc::setsid();
-                Ok(())
-            });
-        }
-        let mut child = command.spawn().ok()?;
-        let mut out = child.stdout.take()?;
-        // What the shell started may keep its output open: it is read no longer than the shell may take.
-        let (tell, told) = mpsc::channel();
-        std::thread::spawn(move || {
-            let mut said = Vec::new();
-            out.read_to_end(&mut said).ok();
-            tell.send(said).ok();
-        });
-        let said = told.recv_timeout(SHELL_WITHIN);
-        child.kill().ok();
-        child.wait().ok();
-        let said = String::from_utf8(said.ok()?).ok()?;
-        let (_, env) = said.split_once(ENV_MARK)?;
-        env.lines()
-            .find_map(|line| line.strip_prefix("PATH="))
-            .map(str::to_owned)
     }
 }
 
@@ -310,18 +248,8 @@ pub fn came_with(app: &Path) -> Option<PathBuf> {
         Some(contents) if folder.ends_with("Contents/MacOS") => contents.join("Resources"),
         _ => folder.to_owned(),
     };
-    let release = folder.join(PROGRAM);
-    release.join(PROGRAM).is_file().then_some(release)
-}
-
-/// Whether this machine is one with a lid, for its picture.
-pub fn is_laptop() -> bool {
-    if cfg!(target_os = "macos") {
-        return true;
-    }
-    // SMBIOS's types of chassis: portable, laptop, notebook, sub notebook, tablet, convertible and detachable.
-    std::fs::read_to_string("/sys/class/dmi/id/chassis_type")
-        .is_ok_and(|kind| matches!(kind.trim(), "8" | "9" | "10" | "14" | "30" | "31" | "32"))
+    let release = folder.join(BUNDLED);
+    release.join(system::PROGRAM).is_file().then_some(release)
 }
 
 /// What is in the JSON file at `path`: None where there is none.

@@ -3,8 +3,10 @@
 // SPDX-License-Identifier: MPL-2.0
 
 //! gasho-daemon's direct way (4rtofl/Gasho.Epic#2164), outside the screens: the numbers are of 4rtofl/Gasho.GPUI#1231's
-//! completion conditions.
+//! completion conditions. On Windows, where the way is a named pipe (4rtofl/Gasho.Epic#2169), the same tests are those of
+//! 4rtofl/Gasho.GPUI#1274's condition 1, with what only a pipe has in `pipes`.
 
+#[cfg(unix)]
 use std::os::unix::net::UnixListener;
 use std::path::{Path, PathBuf};
 use std::sync::mpsc::{self, Receiver};
@@ -105,6 +107,7 @@ fn open(connected: &Connected) -> (Client, Receiver<Event>) {
 }
 
 /// The events until the first that `want` takes, which it returns.
+#[track_caller]
 fn until<T>(events: &Receiver<Event>, mut want: impl FnMut(&Event) -> Option<T>) -> T {
     let deadline = Instant::now() + WAIT;
     loop {
@@ -116,6 +119,7 @@ fn until<T>(events: &Receiver<Event>, mut want: impl FnMut(&Event) -> Option<T>)
     }
 }
 
+#[track_caller]
 fn online(events: &Receiver<Event>) {
     until(events, |event| (*event == Event::Connected).then_some(()));
 }
@@ -131,6 +135,7 @@ fn snapshot(status: &str) -> Value {
     })
 }
 
+#[track_caller]
 fn sessions(events: &Receiver<Event>) -> Vec<String> {
     until(events, |event| match event {
         Event::Message(HubToClient::Snapshot { machines, .. }) => Some(
@@ -250,6 +255,51 @@ fn a_session_is_started_written_to_and_answered_on_the_direct_way() {
     client.join();
 }
 
+// 2: a terminal's screen and what is pasted into it are longer than a socket takes at once.
+#[test]
+fn a_terminal_s_long_output_and_a_long_paste_come_whole() {
+    let machine = Machine::new("direct-terminal", daemon);
+    let (client, events) = open(&connected(&machine));
+    online(&events);
+    let mut socket = machine.accept();
+    let long = "0123456789abcdef".repeat(100_000);
+    for turn in 0..3 {
+        let paste = ClientToHub::TerminalInput {
+            terminal: format!("t{turn}"),
+            data: long.clone(),
+        };
+        client.send(&paste).unwrap();
+        // It is written while the paste is on its way.
+        socket.tell(&json!({"type": "terminal.output", "terminal": "t", "data": long, "reset": true}));
+        let sent = socket.sent("terminal.input");
+        assert_eq!(sent["terminal"], format!("t{turn}"));
+        assert!(sent["data"] == *long, "what was pasted came changed");
+        let shown = until(&events, |event| match event {
+            Event::Message(HubToClient::TerminalOutput { data, .. }) => Some(data.clone()),
+            _ => None,
+        });
+        assert!(shown == long, "what was shown came changed");
+    }
+    client.join();
+}
+
+// 1
+#[test]
+fn nothing_wakes_the_app_while_nothing_comes_by_the_way() {
+    let machine = Machine::new("direct-sleeps", daemon);
+    let (client, events) = open(&connected(&machine));
+    online(&events);
+    let mut socket = machine.accept();
+    socket.tell(&json!({"type": "snapshot", "machines": []}));
+    sessions(&events);
+    std::thread::sleep(Duration::from_millis(50));
+    let before = client.wakes();
+    std::thread::sleep(Duration::from_secs(1));
+    let woken = client.wakes() - before;
+    assert!(woken <= 2, "woken {woken} times in a second");
+    client.join();
+}
+
 // 3
 #[test]
 fn what_the_app_keeps_is_as_it_was_when_it_is_opened_again() {
@@ -312,6 +362,14 @@ fn registers(answer: Value) -> (impl Fn(&Request) -> Reply + Send + 'static, Arc
         _ => daemon(request),
     };
     (handler, asked)
+}
+
+/// What a gasho-daemon that is gone left at `way`.
+fn leave_behind(way: &Path) {
+    #[cfg(unix)]
+    drop(UnixListener::bind(way).unwrap());
+    #[cfg(windows)]
+    std::fs::write(way, format!("{}\n", gasho_gpui_test_support::pipe_name())).unwrap();
 }
 
 fn register(config: &Path, url: &str) -> Result<Connected, Error> {
@@ -416,7 +474,7 @@ fn without_a_direct_way_the_app_is_to_register_as_before() {
     std::fs::write(&way, "").unwrap();
     to_register();
     std::fs::remove_file(&way).unwrap();
-    drop(UnixListener::bind(&way).unwrap());
+    leave_behind(&way);
     to_register();
     std::fs::remove_file(&way).unwrap();
     let other = Server::start(hub_of);
@@ -439,4 +497,91 @@ fn an_address_that_looks_like_a_direct_way_leads_nowhere() {
     assert!(!direct::is_direct(&unknown));
     let why = block_on(hub::resolve(&hub::agent(), &unknown)).unwrap_err();
     assert_eq!(why, Error::Unreachable);
+}
+
+/// 4rtofl/Gasho.GPUI#1274, 1: a pipe is found by the name in a file, and anyone on the machine may have made one of any
+/// name.
+#[cfg(windows)]
+mod pipes {
+    use gasho_gpui_test_support::{give_away, pipe_name};
+
+    use super::*;
+
+    /// A Gasho's folder with no way open, and a gasho-daemon to open one to.
+    fn closed(name: &str) -> (PathBuf, Server) {
+        let (server, _) = Server::start_hub(daemon);
+        (temp_dir(name), server)
+    }
+
+    fn finds_none(dir: &Path, server: &Server) {
+        assert_eq!(started(&dir.join("gpui-canary.json")).unwrap(), None);
+        assert!(server.routes().is_empty(), "it was asked {:?}", server.routes());
+    }
+
+    /// What only an administrator may make is made on CI.
+    fn made<T>(made: Option<T>) -> Option<T> {
+        assert!(
+            made.is_some() || std::env::var_os("CI").is_none(),
+            "CI's user is an administrator"
+        );
+        made
+    }
+
+    #[test]
+    fn a_pipe_of_another_user_is_not_connected_to() {
+        let (dir, server) = closed("pipe-of-another");
+        let Some(_way) = made(DirectWay::open_of_another(&dir.join("direct.sock"), &server.url)) else {
+            return;
+        };
+        finds_none(&dir, &server);
+    }
+
+    #[test]
+    fn a_name_another_user_wrote_is_not_followed() {
+        let (dir, server) = closed("pipe-named-by-another");
+        let file = dir.join("direct.sock");
+        let _way = DirectWay::open(&file, &server.url);
+        if made(give_away(&file).then_some(())).is_some() {
+            finds_none(&dir, &server);
+        }
+    }
+
+    #[test]
+    fn a_pipe_that_is_not_named_as_gasho_daemon_names_its_own_is_not_connected_to() {
+        let (dir, server) = closed("pipe-of-another-name");
+        let file = dir.join("direct.sock");
+        let own = pipe_name();
+        for name in [
+            own.replace("gasho-", "other-"),
+            format!("{own}0"),
+            own[..own.len() - 1].to_owned(),
+        ] {
+            let _way = DirectWay::open_named(&file, &name, &server.url);
+            finds_none(&dir, &server);
+        }
+        // Another machine's pipe, were the name followed.
+        std::fs::write(&file, format!("{}\n", own.replacen(r"\\.\", r"\\127.0.0.1\", 1))).unwrap();
+        finds_none(&dir, &server);
+    }
+
+    #[test]
+    fn many_at_once_are_all_answered() {
+        let machine = Machine::new("pipe-many", daemon);
+        let Connected { server, device, .. } = connected(&machine);
+        std::thread::scope(|scope| {
+            for _ in 0..16 {
+                scope.spawn(|| {
+                    let media = block_on(hub::fetch_media(
+                        &hub::agent(),
+                        &server,
+                        &device,
+                        "m1",
+                        "s1",
+                        "/w/a.txt",
+                    ));
+                    assert_eq!(media.unwrap().bytes, b"read");
+                });
+            }
+        });
+    }
 }

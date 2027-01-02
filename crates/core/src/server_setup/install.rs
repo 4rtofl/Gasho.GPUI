@@ -60,6 +60,17 @@ until curl -fsS -o /dev/null http://127.0.0.1:7742/api/health; do
 done
 "#;
 
+/// Asks once whether the gasho-hub of a Windows answers, in words that cmd and PowerShell both read.
+const HUB_ANSWERS_WINDOWS: [&str; 7] = [
+    "curl.exe",
+    "-fsS",
+    "-o",
+    "NUL",
+    "--max-time",
+    "5",
+    "http://127.0.0.1:7742/api/health",
+];
+
 /// Stopped or not, the gasho-daemon runs after this. launchd may have let the agent go, and is then given it again.
 pub(super) const START_AGAIN: &str = r#"{
 if [ "$(uname -s)" = Darwin ]; then
@@ -352,7 +363,11 @@ impl Work {
     pub fn run(&self, ssh: &Ssh) -> Result<Outcome, String> {
         match self.part {
             Part::Relay if System::of(&self.relay.os) == System::Windows => {
-                // The person installs it: that it makes codes tells that it is there.
+                // The person installs it. That it makes codes tells that it is on the PATH, and not that it runs.
+                let asked = ssh.run_command(&self.relay.target(), &HUB_ANSWERS_WINDOWS, "");
+                asked.map_err(|_| {
+                    i18n::text_with("setup-relay-windows-off", [("machine", self.relay.shown().into())])
+                })?;
                 self.code(ssh, "machine").map(|_| Outcome::Installed)
             }
             Part::Relay => {

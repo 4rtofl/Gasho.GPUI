@@ -2823,6 +2823,7 @@ version = "0.1.0"
 dependencies = [
  "serde_json",
  "tungstenite",
+ "windows 0.61.3",
 ]
 
 [[package]]

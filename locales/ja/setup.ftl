@@ -88,12 +88,14 @@ setup-refused-pc = この PC の公開鍵をマシンに登録してから、も
 setup-confirm-title = インストールの確認
 setup-confirm-daemon = Daemon をインストールするマシン
 setup-confirm-daemon-note = Daemonは、GashoがAgentを制御するための常駐アプリケーションです。
-setup-confirm-windows = Windows のマシンには Daemon をインストールできません。
+setup-confirm-windows = Windows のマシンには、SSH で Daemon をインストールできません。
 # The machine gasho-hub runs on, which every Daemon connects to.
 setup-relay = 中継サーバー
 setup-relay-note = Gasho では各Daemonをまとめる中継サーバーが必要です。
-# Under the machine picked for the relay server, where it is on Windows: there is no gasho-hub for it yet.
-setup-relay-windows = Windows 向けの中継サーバーはまだ配布していません。Linux か Mac のマシンを選べます。
+# Under the machine picked for the relay server, where it is on Windows. A link to the file follows.
+setup-relay-windows = Windows のマシンには、中継サーバーを自分で入れます。次のファイルを、選んだマシンで開いてください。ほかのマシンからつなぐには、そのマシンの Windows ファイアウォールで TCP ポート 7742 を許可します。
+# The installation stopped, as nothing answers on the Windows machine picked for the relay server.
+setup-relay-windows-off = { $machine } で中継サーバーが動いていません。ダウンロードしたファイルをそのマシンで開いてから、もう一度試してください。
 # Beside the machine best for it.
 setup-relay-best = おすすめ
 setup-relay-find = マシンを検索
