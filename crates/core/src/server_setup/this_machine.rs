@@ -80,7 +80,7 @@ impl ThisMachine {
                 data.join("gasho").join("daemon")
             }),
             units: folder("XDG_CONFIG_HOME").unwrap_or_else(|| home.join(".config")),
-            bundled: bundled(),
+            bundled: std::env::current_exe().ok().and_then(|app| came_with(&app)),
             path: None,
             shell: folder("SHELL"),
             env: Vec::new(),
@@ -238,12 +238,18 @@ impl ThisMachine {
     }
 }
 
-/// The folder of the gasho-daemon release that came with the app (4rtofl/Gasho.Epic#2168), as its tarball has it: the one
-/// place that says where it is. None comes with any app yet.
-fn bundled() -> Option<PathBuf> {
-    let app = std::env::current_exe().ok()?;
-    let folder = app.parent()?.join(BUNDLED);
-    folder.join(system::PROGRAM).is_file().then_some(folder)
+/// The folder of the gasho-daemon release that came with the app whose program is `app` (4rtofl/Gasho.Epic#2168), as its
+/// tarball has it: the one place that says where it is. It is beside the program (scripts/packages.ts), and in a Mac's .app
+/// among the resources (scripts/app.ts), as macOS has only programs beside the program. None where none came with it:
+/// Gasho, and one that was built by hand.
+pub fn came_with(app: &Path) -> Option<PathBuf> {
+    let folder = app.parent()?;
+    let folder = match folder.parent() {
+        Some(contents) if folder.ends_with("Contents/MacOS") => contents.join("Resources"),
+        _ => folder.to_owned(),
+    };
+    let release = folder.join(BUNDLED);
+    release.join(system::PROGRAM).is_file().then_some(release)
 }
 
 /// What is in the JSON file at `path`: None where there is none.

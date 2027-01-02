@@ -50,6 +50,7 @@ app-list-unread = Não foi possível ler a lista.
 ## A newer version of the app, on its card in the 端末 screen (src/ui/app_update.rs)
 
 app-update-by-hand = A versão { $version } está disponível. Atualize a app da mesma forma que a instalou.
+app-update-by-package = A versão { $version } está disponível. Atualize a app com este comando.
 app-update-move-app = A versão { $version } está disponível. Para atualizar a partir daqui, mova { $app }.app para a pasta Aplicações e reabra a app.
 app-update-downloading = A descarregar a versão { $version } ({ $percent }%)
 app-update-checking = A verificar a versão { $version }…

@@ -59,6 +59,8 @@ app-list-unread = Couldn’t read the list.
 
 # Where the app can't replace itself: as it was installed by a package manager, for one.
 app-update-by-hand = { $version } is available. Update it the same way you installed it.
+# Over the command of the package manager that keeps the app.
+app-update-by-package = { $version } is available. Update it with this command.
 app-update-move-app = { $version } is available. To update from here, move { $app }.app to the Applications folder and reopen it.
 app-update-downloading = Downloading { $version } ({ $percent }%)
 app-update-checking = Checking { $version }…

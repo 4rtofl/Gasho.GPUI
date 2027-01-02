@@ -27,6 +27,7 @@ Gasho.GPUI は、1 つのコミットから 2 つのアプリを組みます（[
 | 自分の新しいリリースを調べる先（[自己更新](self-update.md)） | `/gpui/stable/latest.json` | `/gpui/latest.json` |
 | リリースのタグ | `gpui-stable-v<版>` | `gpui-v<版>` |
 | 「GPUI アプリのリリースを開く」が開くページ（アプリが Gasho サーバーより古いときと、一覧を読めなかったとき） | タグが `gpui-stable-v<メジャー版>` で始まるリリースの一覧 | `releases/latest` |
+| Linux のパッケージの名前と、入れたあとのコマンドの名前（いま配るのは Gasho Canary だけ） | `gasho` | `gasho-canary` |
 | アイコン | `assets/icon/` | `assets/icon-canary/`（色相を回した仮の絵） |
 
 値は `crates/core/src/edition.rs` にまとまっています。Windows の exe の名前とアイコンは、`build.rs` が `CARGO_FEATURE_CANARY` を見て選びます。
@@ -43,6 +44,8 @@ Gasho Canary は、自分の設定ファイル（`gpui-canary.json`）がまだ�
 ### Linux のデスクトップのエントリー
 
 Gasho Canary は、`gasho-gpui-canary.desktop` とそのアイコンを置きます。前のリリース（1 つのアプリだったころ）が置いた `gasho-gpui.desktop` が、Gasho Canary と同じ実行ファイルを指しているときは、それとそのアイコンを消します（`app_icon::remove_replaced`）。別の場所に入れた Gasho のエントリーは残します。
+
+apt・dnf・pacman・Homebrew のパッケージは、自分のエントリーを持つので、そこから動くアプリは置きません。前に置いたエントリーの実行ファイルがもう無ければ、それとアイコンを消します（`app_icon::remove_gone`）。残すと、同じ名前のパッケージのエントリーより先に使われ、何も開かなくなるためです。AppImage のエントリーは、AppImage のファイルを指します。エントリーには `TryExec` があるので、実行ファイルを消すと、メニューに出なくなります。
 
 ## trial の機能の分け方
 
@@ -116,4 +119,4 @@ CI は、`ci.yml` の `clippy (linux-x64)`・`test (linux-x64)`・`windows-x64` 
 - Gasho Canary：`release.yml` が 15 分ごとに出します（タグ `gpui-v<版>`、`GASHO_NATIVE_FEATURES=canary`）。2 つのアプリに分ける前のリリースでは Beta の機能をみなが使えたので、同じ名前のファイルを Gasho に替えると、使っていた機能が消えます。そのため、これまでのタグとファイルの名前は Gasho Canary が使います
 - Gasho：人が Gasho Canary の版を選び、`stable.yml` で切り出します（タグ `gpui-stable-v<版>`）
 
-macOS では、裸の `gasho-gpui` の tar.gz のほかに、`Gasho Canary.app` か `Gasho.app` の zip も出します（`scripts/app.ts`）。`scripts/check-release.ts` は、もう片方のアプリのものが混じったリリースを通しません。
+macOS では、裸の `gasho-gpui` の tar.gz のほかに、`Gasho Canary.app` か `Gasho.app` の zip も出します（`scripts/app.ts`）。Gasho Canary のリリースには、dmg と Linux のパッケージも入ります（[release.md](release.md)）。`scripts/check-release.ts` は、もう片方のアプリのものが混じったリリースを通しません。

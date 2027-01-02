@@ -36,7 +36,7 @@ use sha2::{Digest, Sha256};
 use crate::hub::Releases;
 use crate::{edition, i18n, not_shown};
 use feed::{Archive, Feed, Malformed, Release, Version};
-use place::{ByHand, Place};
+use place::{ByHand, Package, Place};
 use replace::{Limits, Plan};
 
 /// The arguments one version of the app starts another with, which every version has to keep taking: the one before
@@ -336,6 +336,7 @@ pub fn prepare(
         plan: Plan {
             target: place.target.clone(),
             inner: place.inner.clone(),
+            package: place.package,
             new: PathBuf::new(),
             old: run.join("old").join(name(&place.target)),
             started: run.join("started.json"),
@@ -367,19 +368,27 @@ pub fn prepare(
         .try_for_each(|check| check(&got))
         .map_err(Error::Refused)?;
     let new = run.join("new");
-    unpack::unpack(&file, &new).map_err(|e| {
-        Error::Refused(i18n::text_with(
-            "app-update-not-unpacked",
-            [("file", archive.file.as_str().into()), ("error", e.to_string().into())],
-        ))
-    })?;
-    fs::remove_file(&file).ok();
-    ready.plan.new = unpacked(place, &new).ok_or_else(|| {
-        Error::Refused(i18n::text_with(
-            "app-update-without-app",
-            [("file", archive.file.as_str().into())],
-        ))
-    })?;
+    if place.package == Some(Package::AppImage) {
+        // The app itself, with nothing to unpack.
+        ready.plan.new = new.join(name(&place.target));
+        fs::rename(&file, &ready.plan.new)
+            .and_then(|()| runnable(&ready.plan.new))
+            .map_err(here("app-update-not-written"))?;
+    } else {
+        unpack::unpack(&file, &new).map_err(|e| {
+            Error::Refused(i18n::text_with(
+                "app-update-not-unpacked",
+                [("file", archive.file.as_str().into()), ("error", e.to_string().into())],
+            ))
+        })?;
+        fs::remove_file(&file).ok();
+        ready.plan.new = unpacked(place, &new).ok_or_else(|| {
+            Error::Refused(i18n::text_with(
+                "app-update-without-app",
+                [("file", archive.file.as_str().into())],
+            ))
+        })?;
+    }
     let program = place.program_in(&ready.plan.new);
     let app = check::Unpacked {
         program: &program,
@@ -392,6 +401,15 @@ pub fn prepare(
         .try_for_each(|check| check(&app))
         .map_err(Error::Refused)?;
     Ok(ready)
+}
+
+/// Lets the file `program` be run, by whom it can be read.
+fn runnable(program: &Path) -> io::Result<()> {
+    #[cfg(unix)]
+    fs::set_permissions(program, std::os::unix::fs::PermissionsExt::from_mode(0o755))?;
+    #[cfg(not(unix))]
+    let _ = program;
+    Ok(())
 }
 
 /// The app in the folder `new` an archive was unpacked into: the one `.app` at its top, or the program there.

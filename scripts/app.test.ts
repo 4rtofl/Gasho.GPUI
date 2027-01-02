@@ -40,6 +40,8 @@ test("each app has the name and the bundle id of crates/core/src/edition.rs", ()
     const mod = edition.slice(start, edition.indexOf("\n}", start));
     assert.ok(mod.includes(`pub const NAME: &str = "${app.name}";`), app.name);
     assert.ok(mod.includes(`pub const BUNDLE_ID: &str = "${app.identifier}";`), app.identifier);
+    assert.ok(mod.includes(`pub const APP_ID: &str = "${app.id}";`), app.id);
+    assert.ok(mod.includes(`pub const PACKAGE: &str = "${app.package}";`), app.package);
     assert.ok(mod.includes(`include_bytes!("../../../${app.icons}/icon-256.png")`), app.icons);
     assert.ok(mod.includes(`include_bytes!("../../../${app.icons}/icon-mac-256.png")`), app.icons);
   }
@@ -151,6 +153,22 @@ test("a program that cannot be run, or an icon that is not one, is refused", () 
   // A symbolic link, which a zip says in the mode.
   assert.deepEqual(problems(changed(PROGRAM, () => ({ mode: 0o120755 }))), [`${APP}'s Contents/MacOS/gasho-gpui is not a file`]);
   assert.match(problems(changed(ICON, () => ({ data: Buffer.from("a picture") }))).join("\n"), /^Gasho Canary\.app's Contents\/Resources\/gasho\.icns cannot be read: not an icns/);
+});
+
+// 4rtofl/Gasho.GPUI#1270, 1 and 9.
+test("Gasho Canary.app has the gasho-daemon that comes with it among its resources, and Gasho.app has none", () => {
+  const daemon = `${APP}/Contents/Resources/gasho-daemon`;
+  const names = fakeApp().map((e) => e.name);
+  for (const name of ["gasho-daemon", "gasho-terminal-host", "claude-plugin/plugin.json"]) assert.ok(names.includes(`${daemon}/${name}`), name);
+  assert.deepEqual(problems(changed(`${daemon}/gasho-terminal-host`)), [`${APP} has no Contents/Resources/gasho-daemon/gasho-terminal-host`]);
+  assert.deepEqual(problems(changed(`${daemon}/gasho-daemon`, () => ({ mode: 0o644 }))), [`${APP}'s gasho-daemon is not executable`]);
+  // A link, as gasho-daemon's own release could have one: the apps there are refuse a zip with it.
+  const link = `${daemon}/gasho-terminal-host`;
+  assert.deepEqual(problems(changed(link, () => ({ mode: 0o120755 }))), [`${APP} has ${link}, neither a file nor a folder: no app could update itself to it`]);
+  const stable = fakeApp("1.8.0", undefined, GASHO);
+  assert.ok(stable.every((e) => !e.name.includes("gasho-daemon")));
+  const more = { name: "Gasho.app/Contents/Resources/gasho-daemon/gasho-daemon", data: Buffer.from("x"), mode: 0o755 };
+  assert.deepEqual(problems([...stable, more], "1.8.0", GASHO), ["Gasho.app has a gasho-daemon, which comes with Gasho Canary alone"]);
 });
 
 test("anything beside the app is refused, such as the __MACOSX folder ditto puts attributes in", () => {

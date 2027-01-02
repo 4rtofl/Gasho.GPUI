@@ -16,7 +16,7 @@ use std::time::{Duration, Instant};
 
 use serde::{Deserialize, Serialize};
 
-use super::place::Place;
+use super::place::{Package, Place};
 use super::{APPLYING, BACK, HELD, Identity, REPLACE, STARTED, lock, run};
 use crate::not_shown;
 
@@ -49,6 +49,7 @@ impl Default for Limits {
 pub struct Plan {
     pub target: PathBuf,
     pub inner: Option<PathBuf>,
+    pub package: Option<Package>,
     /// The new version, unpacked and checked.
     pub new: PathBuf,
     /// Where the version before is kept.
@@ -77,6 +78,7 @@ pub fn replace(plan: &Path) -> Result<(), String> {
     let place = Place {
         target: plan.target.clone(),
         inner: plan.inner.clone(),
+        package: plan.package,
     };
     let work = place.work();
     // Held from before the app lets go of its own lock, so that no other update comes between.
@@ -189,7 +191,8 @@ fn watch(child: &mut Child, plan: &Plan) -> Result<(), String> {
 
 /// What goes with the program where there is some: the version Gasho.Installer wrote beside it, and the licenses.
 fn settle(place: &Place, plan: &Plan) {
-    if place.inner.is_some() {
+    // An AppImage has all of it in its file, and what is beside that is the person's.
+    if place.inner.is_some() || place.package.is_some() {
         return;
     }
     let version = place.installed_version();

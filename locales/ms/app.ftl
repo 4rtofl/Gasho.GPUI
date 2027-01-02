@@ -50,6 +50,7 @@ app-list-unread = Tidak dapat membaca senarai.
 ## A newer version of the app, on its card in the 端末 screen (src/ui/app_update.rs)
 
 app-update-by-hand = Versi { $version } kini tersedia. Kemas kini dengan cara yang sama seperti semasa anda memasangnya.
+app-update-by-package = Versi { $version } kini tersedia. Kemas kini dengan perintah ini.
 app-update-move-app = Versi { $version } kini tersedia. Untuk mengemas kini dari sini, pindahkan { $app }.app ke folder Aplikasi, kemudian buka semula.
 app-update-downloading = Memuat turun versi { $version } ({ $percent }%)
 app-update-checking = Menyemak versi { $version }…

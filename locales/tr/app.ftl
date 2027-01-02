@@ -50,6 +50,7 @@ app-list-unread = Liste okunamadı.
 ## A newer version of the app, on its card in the 端末 screen (src/ui/app_update.rs)
 
 app-update-by-hand = { $version } sürümü kullanılabilir. Uygulamayı, yüklerken kullandığınız yöntemle güncelleyin.
+app-update-by-package = { $version } sürümü kullanılabilir. Uygulamayı bu komutla güncelleyebilirsiniz.
 app-update-move-app = { $version } sürümü kullanılabilir. Buradan güncellemek için { $app }.app uygulamasını Uygulamalar klasörüne taşıyıp yeniden açın.
 app-update-downloading = { $version } sürümü indiriliyor (%{ $percent })
 app-update-checking = { $version } sürümü denetleniyor…

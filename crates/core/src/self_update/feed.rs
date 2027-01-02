@@ -60,7 +60,9 @@ impl Archive {
         let plain = |b: u8| b.is_ascii_alphanumeric() || matches!(b, b'.' | b'-' | b'_');
         self.file.bytes().all(plain)
             && !self.file.starts_with('.')
-            && (self.file.ends_with(".zip") || self.file.ends_with(".tar.gz"))
+            && [".zip", ".tar.gz", ".AppImage"]
+                .iter()
+                .any(|kind| self.file.ends_with(kind))
             && self.sha256.len() == 64
             && self.sha256.bytes().all(|b| b.is_ascii_hexdigit())
             && (1..=MAX_ARCHIVE).contains(&self.size)

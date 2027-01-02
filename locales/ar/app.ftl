@@ -59,6 +59,7 @@ app-list-unread = تعذّرت قراءة القائمة.
 
 # Where the app can't replace itself: as it was installed by a package manager, for one.
 app-update-by-hand = يتوفر الإصدار { $version }. حدّث التطبيق بالطريقة نفسها التي ثُبّت بها.
+app-update-by-package = يتوفر الإصدار { $version }. حدّث التطبيق بتشغيل هذا الأمر.
 app-update-move-app = يتوفر الإصدار { $version }. للتحديث من هنا، انقل { "\u2066" }{ $app }.app{ "\u2069" } إلى مجلد التطبيقات ثم أعد فتحه.
 app-update-downloading = جارٍ تنزيل الإصدار { $version } ({ "\u2066" }{ $percent }%{ "\u2069" })
 app-update-checking = جارٍ التحقق من الإصدار { $version }…
