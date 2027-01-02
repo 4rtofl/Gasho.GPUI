@@ -22,7 +22,7 @@ g2rusl = { git = "https://github.com/4rtofl/Gasho.Daemon", rev = "32dfad82dc7c1c
 # The run log (src/runlog.rs, docs/run-log.md), written as gasho-daemon's: its files on a computer, and what hides the
 # secrets in a line everywhere. And what gpui and the other crates tell their warnings by, at the version they bring in
 # Cargo.lock. Gasho Canary's alone.
-gasho-log = { git = "https://github.com/4rtofl/Gasho.Daemon", rev = "a6ae3615f82b0a4a9d7679a2b2783e6ba266d5b8", optional = true }
+gasho-log = { git = "https://github.com/4rtofl/Gasho.Daemon", rev = "646be07b5667ecbfd6a0acc5184e88e50703b0ab", optional = true }
 log = { version = "0.4", optional = true }
 # What gasho-hub and the app say to each other (crates/protocol). Its feature is this crate's below.
 gasho-gpui-protocol = { path = "../protocol" }
