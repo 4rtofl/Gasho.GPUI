@@ -480,8 +480,8 @@ fn why_the_first_check_fails_is_told_once_without_where_it_asked_nor_what_was_an
             let registered = serde_json::json!({ "server": url, "deviceId": "d1", "token": TOKEN, "name": "desk" });
             fs::write(&config, registered.to_string()).unwrap();
             for _ in 0..times {
-                let checked = connection_controller::check(&agent(), &config, &HubEndpoint::Saved);
-                assert!(block_on(checked).is_err(), "{url}");
+                let checked = block_on(connection_controller::check(&agent(), &config, &HubEndpoint::Saved));
+                assert!(checked.is_err(), "{url}");
             }
         }
         // A URL that is none is not in the line either.
