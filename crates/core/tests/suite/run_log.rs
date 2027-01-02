@@ -13,16 +13,17 @@ use std::fs;
 use std::io::Read;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output};
-use std::sync::Arc;
 use std::sync::atomic::{AtomicI64, Ordering};
+use std::sync::{Arc, mpsc};
 use std::time::{Duration, Instant};
 
+use gasho_gpui_core::config::Device;
 use gasho_gpui_core::connection_controller::{self, HubEndpoint};
 use gasho_gpui_core::http::block_on;
 use gasho_gpui_core::hub::agent;
 use gasho_gpui_core::runlog::{self, DIR_VAR, Level};
 use gasho_gpui_core::session;
-use gasho_gpui_core::ws::Event;
+use gasho_gpui_core::ws::{self, Event};
 use gasho_gpui_test_support::{Reply, Server, health, not_found, temp_dir};
 use gasho_log::{Clock, Line, Log, Options, Sweep};
 
@@ -443,6 +444,17 @@ fn the_folder_is_the_one_named_or_beside_settings_put_elsewhere_or_the_system_s(
     assert_eq!(runlog::folder(None, None, None), None);
 }
 
+/// What the system says where no one listens, which is not the same everywhere.
+fn refused() -> std::io::Error {
+    std::io::Error::from_raw_os_error(if cfg!(windows) {
+        10061
+    } else if cfg!(target_os = "macos") {
+        61
+    } else {
+        111
+    })
+}
+
 // 4rtofl/Gasho.iOS#50 の完了の条件 1 の、起動したときの最初の確かめのこと。自動で試し直すあいだも、同じ理由は 1 回だけ残る
 #[test]
 fn why_the_first_check_fails_is_told_once_without_where_it_asked_nor_what_was_answered() {
@@ -498,15 +510,7 @@ fn why_the_first_check_fails_is_told_once_without_where_it_asked_nor_what_was_an
     let all: Vec<_> = lines(&dir).into_iter().filter(|line| line.from == "hub").collect();
     assert!(all.iter().all(|line| line.level == Level::Warn), "{all:?}");
     let told: Vec<_> = all.iter().map(|line| line.text.as_str()).collect();
-    // As the system names it, which is not the same everywhere.
-    let refused = std::io::Error::from_raw_os_error(if cfg!(windows) {
-        10061
-    } else if cfg!(target_os = "macos") {
-        61
-    } else {
-        111
-    });
-    assert_eq!(told[0], format!("disconnected: not opened: {refused}"));
+    assert_eq!(told[0], format!("disconnected: not opened: {}", refused()));
     assert_eq!(
         told[1..],
         [
@@ -520,4 +524,67 @@ fn why_the_first_check_fails_is_told_once_without_where_it_asked_nor_what_was_an
     for words in [TOKEN, WROTE, "127.0.0.1", "://", "no-url-at-all"] {
         assert!(!told.iter().any(|text| text.contains(words)), "{words}: {told:?}");
     }
+}
+
+// 最初の確かめのあとの、/ws/client と、そのたびに先に聞く /api/health のこと
+#[test]
+fn why_it_is_not_connected_after_that_is_told_by_its_kind_alone() {
+    const TOKEN: &str = "plain-words-of-a-token";
+    const WROTE: &str = "what-the-hub-wrote";
+    if is_again() {
+        runlog::start();
+        let says = |status| Reply::json(status, &format!(r#"{{"error":"{WROTE}"}}"#));
+        let no_one = std::net::TcpListener::bind("127.0.0.1:0")
+            .unwrap()
+            .local_addr()
+            .unwrap();
+        let down = Server::start(move |_| says(503));
+        let other = Server::start(move |_| says(200));
+        let refusing = Server::start(move |request| match request.route().as_str() {
+            "GET /api/health" => health(1),
+            _ => says(502),
+        });
+        let device = Device {
+            device_id: "d1".into(),
+            token: TOKEN.into(),
+            name: "desk".into(),
+        };
+        let options = ws::Options {
+            min_backoff: Duration::from_millis(20),
+            max_backoff: Duration::from_millis(20),
+            ..ws::Options::default()
+        };
+        for url in [&format!("http://{no_one}"), &down.url, &other.url, &refusing.url] {
+            let (tell, told) = mpsc::channel();
+            let client = ws::Client::start_checked(url, &device, options.clone(), agent(), move |event| {
+                tell.send(event).ok();
+            });
+            let client = client.unwrap();
+            // It is tried again.
+            for _ in 0..2 {
+                while !matches!(
+                    told.recv_timeout(Duration::from_secs(30)).expect(url),
+                    Event::Reconnecting { .. }
+                ) {}
+            }
+            client.join();
+        }
+        return;
+    }
+    let dir = temp_dir("run-log-again");
+    let out = again("why_it_is_not_connected_after_that_is_told_by_its_kind_alone", &dir);
+    assert!(out.status.success(), "{out:?}");
+    let told: Vec<_> = (lines(&dir).into_iter())
+        .filter(|line| line.from == "hub")
+        .map(|line| line.text)
+        .collect();
+    assert_eq!(
+        told,
+        [
+            format!("disconnected: not opened: {}", refused()),
+            "disconnected: not opened: HTTP 503".into(),
+            "disconnected: not opened: the answer could not be used".into(),
+            "disconnected: not opened: HTTP 502".into(),
+        ]
+    );
 }

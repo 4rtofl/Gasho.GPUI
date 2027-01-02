@@ -682,3 +682,46 @@ fn tcp_connect(uri: &Uri, timeout: Duration) -> io::Result<TcpStream> {
     }
     Err(last)
 }
+
+#[cfg(test)]
+mod tests {
+    use tungstenite::error::{ProtocolError, UrlError};
+
+    use super::*;
+
+    #[test]
+    fn what_went_wrong_is_in_the_run_log_by_its_kind_alone_and_shown_as_it_is_said() {
+        use tungstenite::Error as E;
+        const WROTE: &str = "https://hub.example/ABCD-1234";
+        let os = || io::Error::from_raw_os_error(1);
+        for (error, opened, logged) in [
+            (E::Io(os()), false, format!("not opened: {}", os())),
+            (E::Io(os()), true, format!("cut: {}", os())),
+            (E::Io(io::Error::other(WROTE)), false, "not opened: no answer".into()),
+            (E::Io(io::Error::other(WROTE)), true, "cut".into()),
+            (
+                E::Protocol(ProtocolError::ResetWithoutClosingHandshake),
+                true,
+                "cut: connection closed".into(),
+            ),
+            (
+                E::Protocol(ProtocolError::HandshakeIncomplete),
+                false,
+                "not opened: WebSocket protocol".into(),
+            ),
+            (E::Utf8(WROTE.into()), true, "cut".into()),
+            (
+                E::Url(UrlError::UnableToConnect(WROTE.into())),
+                false,
+                "not opened: no answer".into(),
+            ),
+        ] {
+            let said = error.to_string();
+            let lost = Lost::from(error);
+            assert_eq!(lost.logged(opened), logged, "{said}");
+            assert_eq!(lost.told(), said);
+        }
+        let late = Lost::from(io::Error::from(io::ErrorKind::TimedOut));
+        assert_eq!(late.logged(false), "not opened: timed out");
+    }
+}
