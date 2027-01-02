@@ -116,6 +116,15 @@ impl Playback {
         playback
     }
 
+    /// A sound all read, which plays from its start.
+    pub(super) fn whole(rate: u32, samples: Vec<i16>) -> Self {
+        let frames = samples.len() as u64 / 2;
+        let mut playback = Self::in_parts(rate, frames, frames.max(1));
+        playback.keep(0, samples);
+        playback.play();
+        playback
+    }
+
     /// How long it is, in seconds.
     pub(super) fn length(&self) -> f64 {
         self.frames as f64 / f64::from(self.rate)

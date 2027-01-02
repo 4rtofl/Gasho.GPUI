@@ -84,6 +84,8 @@ mod agent_tools_tests;
 #[cfg(all(test, target_os = "linux", feature = "canary"))]
 mod direct_tests;
 #[cfg(all(test, target_os = "linux"))]
+mod gassho_tests;
+#[cfg(all(test, target_os = "linux"))]
 mod slash_command_tests;
 #[cfg(all(test, target_os = "linux"))]
 mod subtask_tests;

@@ -82,3 +82,9 @@ machines-agy-needs-relay = لاستخدامه، حدّث خادم الترحيل
 machines-update-relay-title = هل تريد تحديث خادم الترحيل إلى { $version }؟
 machines-revert-relay-title = هل تريد إرجاع خادم الترحيل إلى { $version }؟
 machines-restart-note = تستمر الجلسات في العمل. أثناء إعادة التشغيل (نحو 10 ثوانٍ)، لا يصل إلى Gasho أي شيء من هذه الآلة.
+
+machines-gassho-on = وضع Gassho مفعّل
+machines-gassho-turn-off = إيقاف
+machines-gassho-switched-on = تم تفعيل وضع Gassho. لن يظهر في الردود من الرموز التعبيرية سوى 🙏.
+machines-gassho-switched-off = تم إيقاف وضع Gassho.
+machines-gassho-not-saved = تعذّر حفظ إعداد وضع Gassho. { $error }

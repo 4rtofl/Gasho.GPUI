@@ -5,6 +5,7 @@
 //! Gasho Canary's side of [`crate::trial`]: the trial features outside the screens.
 
 use crate::i18n::{self, Language};
+use crate::model::supports;
 use crate::state::{ANTIGRAVITY, CODEX, MachineInfo, QWEN};
 
 /// orchestration (4rtofl/Gasho.Epic#1941): the tabs of a worktree leave out the subtasks beside their orchestrator, whose
@@ -32,6 +33,16 @@ pub fn asks_for_tables(machine: Option<&MachineInfo>) -> bool {
 /// ([`MachineInfo::can_launch_g2rusl`]). A reply's cards are drawn in place of their tickets (`src/ui/g2rusl.rs`).
 pub fn asks_for_g2rusl(machine: Option<&MachineInfo>) -> bool {
     machine.is_some_and(|machine| machine.can_launch_g2rusl)
+}
+
+/// gassho-mode (4rtofl/Gasho.Epic#2263): what an input and a launch tell `agent` of 合掌モード (`gasshoMode`), which is `on` or
+/// not. An agent that takes it is told that it is off too, for a session told before that it is on. None is said where the
+/// working server or the agent does not take it: gasho-hub refuses the whole message then.
+pub fn gassho_mode(machine: Option<&MachineInfo>, agent: &str, on: bool) -> Option<bool> {
+    const TAKES: &str = "gasshoMode";
+    let machine = machine?;
+    let operations = machine.agents.get(agent)?.operations.as_ref()?;
+    (supports(&machine.features, TAKES) && operations.iter().any(|o| o == TAKES)).then_some(on)
 }
 
 /// …and a reply's `data-table` block is a figure ([`crate::reply_visual::read_block`]).

@@ -62,3 +62,9 @@ machines-agy-needs-relay = A használatához frissítse a közvetítőszervert l
 machines-update-relay-title = Frissíti a közvetítőszervert { $version } verzióra?
 machines-revert-relay-title = Visszaállítja a közvetítőszervert { $version } verzióra?
 machines-restart-note = A munkamenetek tovább futnak. Az újraindítás alatt (kb. 10 másodperc) a Gasho nem kap adatot erről a gépről.
+
+machines-gassho-on = Gassho mód bekapcsolva
+machines-gassho-turn-off = Kikapcsolás
+machines-gassho-switched-on = A Gassho mód bekapcsolva. A válaszokban a 🙏 lesz az egyetlen emoji.
+machines-gassho-switched-off = A Gassho mód kikapcsolva.
+machines-gassho-not-saved = Nem sikerült menteni a Gassho mód beállítását. { $error }

@@ -278,6 +278,7 @@ impl Root {
             return;
         };
         let request_id = self.request_id();
+        let gassho = super::trial::gassho_mode(self);
         let Screen::Connected(live) = &mut self.screen else {
             return;
         };
@@ -307,7 +308,7 @@ impl Root {
             account,
             orchestration: None,
         };
-        match live.send(&launch.message(&request_id, false, &live.machines)) {
+        match live.send(&launch.message(&request_id, false, &live.machines, gassho)) {
             Ok(()) => {
                 live.tab_launch = Some(TabLaunch {
                     request_id,

@@ -189,7 +189,11 @@ impl Root {
             account,
             orchestration,
         };
-        let sent = self.send_for_launcher(|request_id, machines| launch.message(request_id, false, machines), cx);
+        let gassho = trial::gassho_mode(self);
+        let sent = self.send_for_launcher(
+            |request_id, machines| launch.message(request_id, false, machines, gassho),
+            cx,
+        );
         if let Some(request_id) = sent {
             self.change_launcher(cx, |launcher| launcher.flow.sent(launch, request_id, false));
         }
@@ -204,7 +208,11 @@ impl Root {
         else {
             return;
         };
-        let sent = self.send_for_launcher(|request_id, machines| launch.message(request_id, true, machines), cx);
+        let gassho = trial::gassho_mode(self);
+        let sent = self.send_for_launcher(
+            |request_id, machines| launch.message(request_id, true, machines, gassho),
+            cx,
+        );
         if let Some(request_id) = sent {
             self.change_launcher(cx, |launcher| launcher.flow.sent(launch, request_id, true));
         }

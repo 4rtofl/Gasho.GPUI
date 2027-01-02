@@ -144,7 +144,7 @@ impl Root {
             return None;
         }
         // The setup takes its keys itself.
-        if trial::server_setup_shown(self) || trial::setup_over_asks(self, cx) {
+        if trial::server_setup_shown(self) || trial::setup_over_asks(self, cx) || trial::gassho_open(self) {
             return None;
         }
         if !matches!(self.screen, Screen::Connected(_)) {

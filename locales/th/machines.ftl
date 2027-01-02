@@ -62,3 +62,9 @@ machines-agy-needs-relay = อัปเดตเซิร์ฟเวอร์�
 machines-update-relay-title = อัปเดตเซิร์ฟเวอร์รีเลย์เป็น { $version } ไหม
 machines-revert-relay-title = ย้อนเซิร์ฟเวอร์รีเลย์กลับเป็น { $version } ไหม
 machines-restart-note = เซสชันจะทำงานต่อโดยไม่หยุด ระหว่างรีสตาร์ต (ประมาณ 10 วินาที) Gasho จะไม่ได้รับข้อมูลจากเครื่องนี้
+
+machines-gassho-on = โหมด Gassho เปิดอยู่
+machines-gassho-turn-off = ปิด
+machines-gassho-switched-on = เปิดโหมด Gassho แล้ว คำตอบจะมีอีโมจิเพียง 🙏 เท่านั้น
+machines-gassho-switched-off = ปิดโหมด Gassho แล้ว
+machines-gassho-not-saved = บันทึกการตั้งค่าโหมด Gassho ไม่ได้ { $error }

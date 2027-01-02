@@ -52,6 +52,8 @@ mod footer;
 mod forms;
 #[cfg(feature = "canary")]
 mod g2rusl;
+#[cfg(feature = "canary")]
+mod gassho;
 mod gauge;
 mod graph_panel;
 mod heatmap;
@@ -1561,6 +1563,9 @@ pub struct Root {
     /// The header over a session as an island, and whether it is one (header-island).
     #[cfg(feature = "canary")]
     island: session_header::Island,
+    /// 合掌モード, and the easter egg that switches it (gassho-mode).
+    #[cfg(feature = "canary")]
+    gassho: gassho::Gassho,
     /// The theme picked in 「表示」, drawn with whichever theme plugin is enabled; none until one is (theme-setting).
     #[cfg(feature = "canary")]
     picked_theme: Option<theme::builtin::BuiltinTheme>,
@@ -1599,6 +1604,8 @@ impl Root {
         let picked_theme = settings::themes::picked(saved.as_ref());
         #[cfg(feature = "canary")]
         let island = session_header::Island::new(settings::island::chosen(saved.as_ref()), cx);
+        #[cfg(feature = "canary")]
+        let gassho = gassho::Gassho::new(saved.as_ref());
         let chat_text_size = saved
             .as_ref()
             .and_then(|c| c.chat_text_size)
@@ -1870,6 +1877,8 @@ impl Root {
             ctrl_enter_send,
             #[cfg(feature = "canary")]
             island,
+            #[cfg(feature = "canary")]
+            gassho,
             #[cfg(feature = "canary")]
             picked_theme,
             #[cfg(feature = "canary")]
@@ -2703,6 +2712,7 @@ impl Render for Root {
             && !trial::update_lock_focused(self, window)
             && !trial::server_setup_shown(self)
             && !trial::setup_over_asks(self, cx)
+            && !trial::gassho_open(self)
             && !trial::header_focused(self, window, cx)
             && !self.edge_focus.has(window)
             && !on_tile

@@ -70,8 +70,8 @@ mod word;
 use std::path::Path;
 use std::process::Command;
 use std::rc::Rc;
-use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, Mutex};
 
 use gasho_gpui::attachment::remote_file_name;
 use gasho_gpui::config::Device;
@@ -131,6 +131,17 @@ pub(super) use self::views::PanelView;
 type SaveTo = Box<dyn FnOnce(&Path) -> Result<u64, hub::Error> + Send>;
 
 pub(super) use self::video::{has_window, sent as sent_video};
+
+/// All of a short sound an app file has, and its frames a second: the left and the right of each. None when it cannot be
+/// read.
+pub(super) fn whole_sound(bytes: Vec<u8>) -> Option<(u32, Vec<i16>)> {
+    audio::whole(bytes)
+}
+
+/// A sound of `rate` frames a second, the left and the right of each in `samples`, for a device to play once.
+pub(super) fn played_once(rate: u32, samples: Vec<i16>) -> super::sound_output::Shared {
+    Arc::new(Mutex::new(playback::Playback::whole(rate, samples)))
+}
 
 /// The largest file whose contents are read whole, whatever its format.
 const MAX_BYTES: u64 = 50 * 1024 * 1024;

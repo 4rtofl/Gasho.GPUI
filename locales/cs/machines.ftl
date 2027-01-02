@@ -76,3 +76,9 @@ machines-agy-needs-relay = Chcete-li ho používat, aktualizujte předávací se
 machines-update-relay-title = Aktualizovat předávací server na verzi { $version }?
 machines-revert-relay-title = Vrátit předávací server na verzi { $version }?
 machines-restart-note = Relace běží dál. Během restartu (asi 10 sekund) Gasho z tohoto počítače nic nedostává.
+
+machines-gassho-on = Režim Gassho zapnutý
+machines-gassho-turn-off = Vypnout
+machines-gassho-switched-on = Režim Gassho je zapnutý. Jediným emoji v odpovědích bude 🙏.
+machines-gassho-switched-off = Režim Gassho je vypnutý.
+machines-gassho-not-saved = Nastavení režimu Gassho se nepodařilo uložit. { $error }

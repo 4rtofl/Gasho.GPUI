@@ -143,6 +143,7 @@ impl Root {
     /// they closed, but where what they closed for took it.
     pub(in crate::ui) fn sync_settings_modal(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.sync_monitor(cx);
+        self.sync_gassho(window, cx);
         let category = self.settings_page(cx).category();
         let left = self.focus.is_focused(window) || self.settings_focused(window, cx);
         let covered = self.dialog_open(cx) || self.palette_open(cx);

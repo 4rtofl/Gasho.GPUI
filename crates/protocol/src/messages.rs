@@ -134,6 +134,11 @@ pub enum ClientToHub {
         /// when absent. Sent only to an agent whose [`AgentInfo::operations`] has "simplify".
         #[serde(skip_serializing_if = "Option::is_none")]
         simplify: Option<bool>,
+        /// Whether 合掌モード is on (4rtofl/Gasho.Epic#2263): the agent is then told to put no emoji in its replies but one 🙏
+        /// where it asks the person for something. Gasho Canary's only (`trial::gassho_mode`), on or off, where both
+        /// [`MachineInfo::features`] and the agent's [`AgentInfo::operations`] have "gasshoMode".
+        #[serde(skip_serializing_if = "Option::is_none")]
+        gassho_mode: Option<bool>,
         /// For a session of an agent that lists its models ([`AgentInfo::models`]): one of them (its `id`), and one of
         /// that model's `efforts`, for this reply and the next ones.
         #[serde(skip_serializing_if = "Option::is_none")]
@@ -389,6 +394,9 @@ pub enum ClientToHub {
         /// [`MachineInfo::can_launch_orchestration`]. gasho-hub refuses it for any other working server.
         #[serde(skip_serializing_if = "std::ops::Not::not")]
         orchestration: bool,
+        /// Whether 合掌モード is on, as `session.input`'s.
+        #[serde(skip_serializing_if = "Option::is_none")]
+        gassho_mode: Option<bool>,
     },
     #[serde(rename = "session.interrupt", rename_all = "camelCase")]
     SessionInterrupt {
@@ -1263,7 +1271,7 @@ pub struct MachineInfo {
     #[serde(default)]
     pub claude_subscription_type: Option<String>,
     /// What gasho-daemon can switch or carry with an input ("model", "effort", "ultracode", "fast", "files", "plan",
-    /// "goal", "orchestration", "simplify").
+    /// "goal", "orchestration", "simplify", "gasshoMode").
     #[serde(default, deserialize_with = "null_as_default")]
     pub features: Vec<String>,
     /// Whether it ends the Claude Codes started outside Gasho (`session.end`).
@@ -1516,7 +1524,7 @@ pub struct AgentInfo {
     #[serde(default)]
     pub can_launch: bool,
     /// What its sessions can do ("model", "effort", "ultracode", "fast", "files", "fork", "background", "skills",
-    /// "shell", "plan", "goal", "orchestration", "simplify").
+    /// "shell", "plan", "goal", "orchestration", "simplify", "gasshoMode").
     /// Absent from a gasho-daemon that does not tell.
     #[serde(default)]
     pub operations: Option<Vec<String>>,

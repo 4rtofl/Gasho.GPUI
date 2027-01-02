@@ -1395,7 +1395,7 @@ mod window_tests {
             };
             let launch = Launch::at("m1", "/a");
             let why = live
-                .send(&launch.message("r", false, &live.machines))
+                .send(&launch.message("r", false, &live.machines, false))
                 .expect_err("no gasho-hub in a test")
                 .to_string();
             root.launch(cx);

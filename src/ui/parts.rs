@@ -917,6 +917,7 @@ impl Shell {
             .children(super::trial::monitor_layer(root, cx))
             // What 「端末」 asks over them, deferred after them.
             .children(super::trial::setup_over_view(root).map(|view| div().absolute().inset_0().child(view)))
+            .children(super::trial::gassho_layer(root))
             .child(parts.over_overlays.clone())
             // Deferred after the tabs' popover, of the same priority: gpui draws them in the order they were deferred.
             .child(deferred(parts.over_tabs_popover.clone()).with_priority(1))

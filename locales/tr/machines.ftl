@@ -62,3 +62,9 @@ machines-agy-needs-relay = Kullanmak için aktarma sunucusunu { $version } veya 
 machines-update-relay-title = Aktarma sunucusu { $version } sürümüne güncellensin mi?
 machines-revert-relay-title = Aktarma sunucusu { $version } sürümüne geri döndürülsün mü?
 machines-restart-note = Oturumlar çalışmaya devam eder. Yeniden başlatma sırasında (yaklaşık 10 saniye) Gasho bu makineden bilgi alamaz.
+
+machines-gassho-on = Gassho modu açık
+machines-gassho-turn-off = Kapat
+machines-gassho-switched-on = Gassho modu açıldı. Yanıtlardaki tek emoji 🙏 olacak.
+machines-gassho-switched-off = Gassho modu kapatıldı.
+machines-gassho-not-saved = Gassho modu ayarı kaydedilemedi. { $error }

@@ -79,3 +79,9 @@ machines-agy-needs-relay = Aby z niego korzystać, zaktualizuj serwer pośrednic
 machines-update-relay-title = Zaktualizować serwer pośredniczący do { $version }?
 machines-revert-relay-title = Przywrócić wersję { $version } serwera pośredniczącego?
 machines-restart-note = Sesje działają dalej. Podczas ponownego uruchamiania (około 10 sekund) Gasho nie otrzymuje danych z tej maszyny.
+
+machines-gassho-on = Tryb Gassho włączony
+machines-gassho-turn-off = Wyłącz
+machines-gassho-switched-on = Tryb Gassho jest włączony. Jedynym emoji w odpowiedziach będzie 🙏.
+machines-gassho-switched-off = Tryb Gassho jest wyłączony.
+machines-gassho-not-saved = Nie udało się zapisać ustawienia trybu Gassho. { $error }

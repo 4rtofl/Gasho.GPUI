@@ -62,3 +62,9 @@ machines-agy-needs-relay = 중계 서버를 { $version } 이상으로 업데이�
 machines-update-relay-title = 중계 서버를 { $version } 버전으로 업데이트하시겠습니까?
 machines-revert-relay-title = 중계 서버를 { $version } 버전으로 되돌리시겠습니까?
 machines-restart-note = 세션은 중지되지 않습니다. 다시 시작하는 동안(약 10초)에는 이 머신의 상태를 받을 수 없습니다.
+
+machines-gassho-on = 합장 모드 켬
+machines-gassho-turn-off = 끄기
+machines-gassho-switched-on = 합장 모드를 켰습니다. 응답의 이모지는 🙏만 쓰입니다.
+machines-gassho-switched-off = 합장 모드를 껐습니다.
+machines-gassho-not-saved = 합장 모드 설정을 저장하지 못했습니다. { $error }

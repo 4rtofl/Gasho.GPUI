@@ -73,3 +73,9 @@ machines-agy-needs-relay = Para o usar, atualize o servidor de retransmissão pa
 machines-update-relay-title = Atualizar o servidor de retransmissão para { $version }?
 machines-revert-relay-title = Reverter o servidor de retransmissão para { $version }?
 machines-restart-note = As sessões continuam a funcionar. Durante o reinício (cerca de 10 segundos), o Gasho não recebe nada desta máquina.
+
+machines-gassho-on = Modo Gassho ativado
+machines-gassho-turn-off = Desativar
+machines-gassho-switched-on = O modo Gassho está ativado. 🙏 será o único emoji nas respostas.
+machines-gassho-switched-off = O modo Gassho está desativado.
+machines-gassho-not-saved = Não foi possível guardar a definição do modo Gassho. { $error }

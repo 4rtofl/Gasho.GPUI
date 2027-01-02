@@ -71,6 +71,19 @@ pub(in crate::ui) fn header_layer(_: &Root) -> Option<AnyElement> {
     None
 }
 
+/// 合掌モード is not there, whatever the settings have of it, nor what switches it (no gassho-mode).
+pub(in crate::ui) fn gassho_mode(_: &Root) -> bool {
+    false
+}
+
+pub(in crate::ui) fn gassho_open(_: &Root) -> bool {
+    false
+}
+
+pub(in crate::ui) fn gassho_layer(_: &Root) -> Option<AnyElement> {
+    None
+}
+
 pub(in crate::ui) fn header_focused(_: &Root, _: &Window, _: &App) -> bool {
     false
 }

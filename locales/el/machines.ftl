@@ -73,3 +73,9 @@ machines-agy-needs-relay = Για να το χρησιμοποιήσετε, εν
 machines-update-relay-title = Ενημέρωση του διακομιστή αναμετάδοσης στην έκδοση { $version };
 machines-revert-relay-title = Επαναφορά του διακομιστή αναμετάδοσης στην έκδοση { $version };
 machines-restart-note = Οι συνεδρίες συνεχίζουν να εκτελούνται. Κατά την επανεκκίνηση (περίπου 10 δευτερόλεπτα) το Gasho δεν λαμβάνει τίποτα από αυτό το μηχάνημα.
+
+machines-gassho-on = Λειτουργία Gassho: ναι
+machines-gassho-turn-off = Απενεργοποίηση
+machines-gassho-switched-on = Η λειτουργία Gassho ενεργοποιήθηκε. Το μόνο emoji στις απαντήσεις θα είναι το 🙏.
+machines-gassho-switched-off = Η λειτουργία Gassho απενεργοποιήθηκε.
+machines-gassho-not-saved = Δεν ήταν δυνατή η αποθήκευση της ρύθμισης της λειτουργίας Gassho. { $error }

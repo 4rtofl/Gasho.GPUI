@@ -33,6 +33,7 @@ fn paired() -> Config {
         ctrl_enter_send: false,
         sent_cards: Vec::new(),
         island_header: false,
+        gassho_mode: false,
         language: None,
         plugin_kept: Default::default(),
         #[cfg(feature = "canary")]
@@ -262,6 +263,7 @@ fn saves_the_island_header_and_reads_old_configs() {
 
     let on = Config {
         island_header: true,
+        gassho_mode: true,
         ..paired()
     };
     config::save(&path, &on).unwrap();

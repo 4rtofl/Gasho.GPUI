@@ -201,12 +201,24 @@ precedence = "override"
 SPDX-FileCopyrightText = "2014 Titus Wormer <tituswormer@gmail.com>"
 SPDX-License-Identifier = "MIT"
 
-# The logo of the READMEs: Twemoji's 🙏, changed.
+# The logo of the READMEs: Twemoji's 🙏, changed. assets/gassho has its hands, each in a file of its own.
 [[annotations]]
-path = "assets/readme/logo.svg"
+path = [
+  "assets/readme/logo.svg",
+  "assets/gassho/left-hand.svg",
+  "assets/gassho/right-hand.svg",
+]
 precedence = "override"
 SPDX-FileCopyrightText = "2019 Twitter, Inc and other contributors"
 SPDX-License-Identifier = "CC-BY-4.0"
+
+# The clap of the easter egg of Gasho Canary (src/ui/gassho/clap.rs): the MP3 preview of "HandClap1.wav", unchanged, the
+# same file as Gasho.Web's.
+[[annotations]]
+path = "assets/sounds/clap.mp3"
+precedence = "override"
+SPDX-FileCopyrightText = "Landau00 (https://freesound.org/people/Landau00/sounds/463687/)"
+SPDX-License-Identifier = "CC0-1.0"
 
 # The pictures at the top of the READMEs: a drawing of the app with made-up repositories, which has the logo above in it.
 [[annotations]]

@@ -62,3 +62,9 @@ machines-agy-needs-relay = Cập nhật máy chủ chuyển tiếp lên { $versi
 machines-update-relay-title = Cập nhật máy chủ chuyển tiếp lên { $version }?
 machines-revert-relay-title = Hoàn nguyên máy chủ chuyển tiếp về { $version }?
 machines-restart-note = Các phiên vẫn tiếp tục chạy. Trong khi khởi động lại (khoảng 10 giây), Gasho không nhận được gì từ máy này.
+
+machines-gassho-on = Chế độ Gassho đang bật
+machines-gassho-turn-off = Tắt
+machines-gassho-switched-on = Đã bật chế độ Gassho. 🙏 là emoji duy nhất trong câu trả lời.
+machines-gassho-switched-off = Đã tắt chế độ Gassho.
+machines-gassho-not-saved = Không thể lưu cài đặt chế độ Gassho. { $error }
