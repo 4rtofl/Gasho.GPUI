@@ -9,7 +9,8 @@ import { type CacheLike, type Env, handle, route, stableVersion } from "../src/i
 
 const RELEASES = "https://github.com/4rtofl/Gasho.GPUI/releases";
 const STABLE = "https://raw.githubusercontent.com/4rtofl/Gasho.Epic/main/stable.json";
-const env: Env = { RELEASES, STABLE };
+const PACKAGES = "https://raw.githubusercontent.com/4rtofl/Gasho.GPUI/packages/repository.json";
+const env: Env = { RELEASES, STABLE, PACKAGES };
 const BASE = "https://gasho.4rtofl.org";
 const ARCHIVES = ["gasho-gpui-darwin-arm64.tar.gz", "gasho-gpui-darwin-arm64.zip", "gasho-gpui-linux-x64.tar.gz", "gasho-gpui-windows-x64.zip"];
 
@@ -100,6 +101,14 @@ test("routes the paths of the table in the issue", () => {
 		kind: "redirect",
 		url: `${RELEASES}/download/gpui-v123456789.0.10/gasho-gpui-linux-x64.tar.gz`,
 	});
+});
+
+// 4rtofl/Gasho.GPUI#1275: an app installed by the MSI gets the next one here.
+test("the MSI of Gasho Canary is routed, and of Gasho there is none", () => {
+	const msi = "gasho-canary-windows-x64.msi";
+	assert.deepEqual(route(`/gpui/1.107.0/${msi}`, RELEASES), { kind: "redirect", url: `${RELEASES}/download/gpui-v1.107.0/${msi}` });
+	assert.equal(route(`/gpui/1.107.100/${msi}`, RELEASES), null);
+	assert.equal(route("/gpui/1.107.0/gasho-windows-x64.msi", RELEASES), null);
 });
 
 test("anything else is not routed", () => {
@@ -417,7 +426,7 @@ test("cloudflare.config.ts keeps the name, route, zone, variables, workersDev, o
 		"workersDev: false",
 		"observability: { enabled: true, }",
 		'triggers: [ triggers.fetch({ pattern: "gasho.4rtofl.org/gpui/*", zone: "4rtofl.org", }), ]',
-		`env: { RELEASES: bindings.text("${RELEASES}"), STABLE: bindings.text("${STABLE}"), }`,
+		`env: { RELEASES: bindings.text("${RELEASES}"), STABLE: bindings.text("${STABLE}"), PACKAGES: bindings.text("${PACKAGES}"), }`,
 	]) {
 		assert.ok(config.includes(setting), setting);
 	}

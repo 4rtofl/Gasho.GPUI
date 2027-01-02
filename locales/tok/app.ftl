@@ -59,6 +59,7 @@ app-list-unread = mi ken ala lukin e kulupu.
 
 # Where the app can't replace itself: as it was installed by a package manager, for one.
 app-update-by-hand = nanpa sin { $version } li lon. sina kama jo e ilo kepeken nasin la o sin e ona kepeken nasin sama.
+app-update-by-package = nanpa sin { $version } li lon. o sin e ilo kepeken nimi lawa ni.
 app-update-move-app = nanpa sin { $version } li lon. o tawa e { $app }.app tawa poki pi ilo ale, o open sin. ni li pini la mi ken sin tan ni.
 app-update-downloading = mi kama jo e nanpa { $version }… ({ $percent }%)
 app-update-checking = mi lukin e nanpa { $version }…
@@ -361,3 +362,12 @@ app-page-version = version pi gashoHost li sama ala (lipu: { $page }, ilo ni: { 
 app-page-stopped = ilo ni li pini e pali: { $error }
 app-page-no-reason = lipu li toki ala e tan
 app-page-no-answer = lipu li pana ala e toki
+app-direct-registers-both = ilo lawa Gasho li kama jo e ilo gasho-daemon pi ilo ni lon tenpo sama. nimi kulupu en nasin ilo li awen.
+app-direct-back = o kepeken, o kama jo ala
+app-direct-moved = ilo lawa Gasho li kama jo e ilo gasho-daemon pi ilo ni. sina kama jo e ilo ni la sina ken awen pali.
+app-direct-not-registered = mi ken ala kama jo e ilo gasho-daemon pi ilo ni: { $error }
+
+## Errors of the app of Android that holds this app (src/android_host.rs)
+
+# The host: what the app of Android gives this app, to keep the settings and to show the notifications.
+app-shell-no-host = ilo selo li pana ala e ilo wile

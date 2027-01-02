@@ -816,3 +816,41 @@ fn on_its_way_to_the_latest_a_conversation_goes_to_its_end_as_the_working_server
     }
     assert_at_its_end(&root, cx, "back");
 }
+
+/// Set for the run of the test below that decodes the file.
+#[cfg(feature = "canary")]
+const WARNS: &str = "GASHO_TEST_SVG_WARNS";
+
+// 4rtofl/Gasho.GPUI#1257: usvg warns of the mask by its name, which the file has.
+#[cfg(feature = "canary")]
+#[gpui::test]
+fn what_a_file_has_is_not_in_the_log_as_its_decoder_warns_of_it(cx: &mut TestAppContext) {
+    const NAME: &str = "private-project-name";
+    if std::env::var_os(WARNS).is_some() {
+        gasho_gpui::runlog::start();
+        let svg = format!(
+            r##"<svg xmlns="http://www.w3.org/2000/svg" width="40" height="30"><mask id="{NAME}" width="0"/><rect width="40" height="30" mask="url(#{NAME})"/></svg>"##
+        );
+        let renderer = cx.update(|cx| cx.svg_renderer());
+        super::media::decoded("a.svg", "image/svg+xml", svg.into_bytes(), renderer);
+        return;
+    }
+    let dir = super::test_hub::temp_dir("run-log-svg");
+    let run = std::process::Command::new(std::env::current_exe().unwrap())
+        .args([
+            "ui::media_tests::what_a_file_has_is_not_in_the_log_as_its_decoder_warns_of_it",
+            "--exact",
+        ])
+        .env(WARNS, "1")
+        .env(gasho_gpui::runlog::DIR_VAR, &dir)
+        .output()
+        .unwrap();
+    assert!(run.status.success(), "{run:?}");
+    let files = dir.read_dir().unwrap().map(|file| file.unwrap().path());
+    let held: String = (files.filter(|file| file.extension().is_some_and(|end| end == "jsonl")))
+        .map(|file| std::fs::read_to_string(file).unwrap())
+        .collect();
+    let warned = |line: &str| line.contains("\"from\":\"usvg::parser::mask\"") && line.contains("mask.rs:");
+    assert!(held.lines().any(warned), "it warned, and where is kept: {held}");
+    assert!(!held.contains(NAME), "{held}");
+}

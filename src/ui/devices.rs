@@ -6,9 +6,11 @@ use std::{borrow::Cow, cell::Cell, collections::HashMap, time::Duration};
 
 use gasho_gpui::{
     bulk_update::{self, UpdateAll, UpdateTarget},
+    direct,
     hub::{self, DeviceInfo, PairingCode},
     i18n,
     state::{ClientToHub, CommandResult, not_connected},
+    trial::devices_text,
     usage::now_ms,
 };
 use gasho_gpui_ui_kit::confirm::{ConfirmText, Confirmed};
@@ -51,7 +53,10 @@ pub enum UpdateAsk {
     One(UpdateTarget),
     All(Vec<UpdateTarget>),
     /// This app, to the version.
-    #[cfg_attr(target_family = "wasm", expect(dead_code))]
+    #[cfg_attr(
+        any(feature = "canary", target_family = "wasm", target_os = "android"),
+        allow(dead_code)
+    )]
     App(String),
     /// Several at once, or a Senju alone, in Gasho Canary (update-together).
     #[cfg_attr(not(feature = "canary"), allow(dead_code))]
@@ -67,12 +72,17 @@ pub struct UpdateDialog {
 
 /// Revoking a device's registration, in a dialog over the screen.
 pub struct DeviceRevoke {
+    /// What is revoked now: of a machine, each of `beside` in its turn, and the one refused once more.
     pub id: String,
     /// Its name when the dialog opened, which the dialog says.
     pub name: String,
     pub kind: String,
     /// It is this device: revoking it takes this one back to the pairing screen.
     pub current: bool,
+    /// What else is registered from the same machine and is left, whose registrations are revoked after its own.
+    beside: Vec<String>,
+    /// It opened with something in `beside`.
+    of_several: bool,
     /// Who waits for the answer to the request sent.
     pub busy: Option<Answer>,
     /// The files not saved were asked about, and are left.
@@ -86,6 +96,8 @@ impl DeviceRevoke {
             name: device.name.clone(),
             kind: device.kind.clone(),
             current: device.current,
+            beside: vec![],
+            of_several: false,
             busy: None,
             leaves: false,
         }
@@ -188,14 +200,14 @@ fn refusal(names_device: bool, error: hub::Error) -> Refusal {
 /// What the 端末 screen keeps and shows ([`DevicesView`]).
 pub(super) struct Devices {
     /// The devices registered, as gasho-hub listed them.
-    rows: Option<Vec<DeviceInfo>>,
+    pub(super) rows: Option<Vec<DeviceInfo>>,
     /// Why they were not read, which shows in the browsers' place.
-    error: Option<String>,
+    pub(super) error: Option<String>,
     http: Option<DeviceHttp>,
     reload: bool,
     clock: Option<Task<()>>,
     /// When a time the screen shows, as last drawn, first reads otherwise: the clock draws it again only then.
-    redraw_at: Cell<f64>,
+    pub(super) redraw_at: Cell<f64>,
     pending: HashMap<String, (UpdateTarget, f64)>,
     started: HashMap<Option<String>, String>,
     /// 「すべて更新」: the run under way, or the last one, whose failures the cards say until the next or until the screen
@@ -208,7 +220,7 @@ pub(super) struct Devices {
     /// The focus of the screen's controls Tab goes among.
     pub(super) stops: Stops,
     /// Where the cards' 「…」s were laid out, by card: their menus open under them.
-    triggers: Triggers,
+    pub(super) triggers: Triggers,
 }
 
 impl Devices {
@@ -263,8 +275,9 @@ impl Devices {
 }
 
 impl Root {
-    pub(super) fn devices_open(&self) -> bool {
+    pub(super) fn devices_open(&self, cx: &App) -> bool {
         matches!(&self.screen, Screen::Connected(live) if live.route == Route::Devices)
+            || trial::machines_shown(self, cx)
     }
 
     pub(super) fn devices_reset(&mut self, cx: &mut Context<Self>) {
@@ -273,7 +286,7 @@ impl Root {
     }
 
     pub(super) fn devices_reload(&mut self, cx: &mut Context<Self>) {
-        if !self.devices_open() || self.task.is_some() {
+        if !self.devices_open(cx) || self.task.is_some() {
             return;
         }
         if self.devices.read(cx).page.clock.is_none() {
@@ -282,7 +295,7 @@ impl Root {
                 loop {
                     executor.timer(Duration::from_secs(1)).await;
                     let keep = this.update(cx, |this, cx| {
-                        if !this.devices_open() && this.devices.read(cx).page.pending.is_empty() {
+                        if !this.devices_open(cx) && this.devices.read(cx).page.pending.is_empty() {
                             this.devices.update(cx, |devices, _| devices.page.clock = None);
                             return false;
                         }
@@ -301,7 +314,9 @@ impl Root {
             devices.page.reload |= waits;
             waits
         });
-        if !waits {
+        // gasho-daemon alone, on its direct way, has no list of devices.
+        let listed = (self.connection.connected()).is_some_and(|connected| !direct::is_direct(&connected.server));
+        if !waits && listed {
             self.device_request(DeviceRequest::List, cx);
         }
     }
@@ -309,7 +324,7 @@ impl Root {
     /// What a second's passing does: an update not started in time is given up. Draws again what reads otherwise, and
     /// says whether any does.
     fn devices_tick(&mut self, now: f64, cx: &mut Context<Self>) -> bool {
-        let open = self.devices_open();
+        let open = self.devices_open(cx);
         let (given_up, waiting, due) = self.devices.update(cx, |devices, _| {
             let page = &mut devices.page;
             let pending = page.pending.len();
@@ -395,6 +410,13 @@ impl Root {
     /// What gasho-hub answered: a change closes its dialog and shows in the list, a refusal stays in the dialog, unless
     /// the device is gone. The list, or why it was not read, shows in the screen alone.
     fn device_answered(&mut self, in_dialog: bool, result: Result<DeviceReply, Refusal>, cx: &mut Context<Self>) {
+        // One of a machine's that is gone meanwhile is as it was asked to be: what is left of the machine goes on.
+        let result = match (result, &self.overlay.read(cx).dialog) {
+            (Err(Refusal::Gone), Some(Dialog::DeviceRevoke(d))) if d.of_several && d.busy.is_some() => {
+                Ok(DeviceReply::Revoked(d.id.clone()))
+            }
+            (result, _) => result,
+        };
         let changed = matches!(result, Ok(DeviceReply::Renamed { .. } | DeviceReply::Revoked(_)));
         let reload = (self.devices).update(cx, |devices, _| std::mem::take(&mut devices.page.reload));
         if reload || changed {
@@ -423,7 +445,22 @@ impl Root {
                         rows.retain(|d| d.id != id);
                     }
                 });
-                self.close_device_dialog(cx);
+                // The dialog is of the next one from now on: pressed again after a refusal, it asks for that one.
+                let next = match &mut self.overlay.as_mut(cx).dialog {
+                    Some(Dialog::DeviceRevoke(d)) => d.beside.pop().inspect(|next| d.id.clone_from(next)),
+                    _ => None,
+                };
+                match next {
+                    None => self.close_device_dialog(cx),
+                    Some(next) => {
+                        if !self.device_request(DeviceRequest::Revoke(next), cx)
+                            && let Some(Dialog::DeviceRevoke(d)) = &mut self.overlay.as_mut(cx).dialog
+                        {
+                            // Not asked for: the dialog stays, to be pressed again.
+                            d.busy = None;
+                        }
+                    }
+                }
             }
             Err(Refusal::Gone) => {
                 self.close_device_dialog(cx);
@@ -450,10 +487,10 @@ impl Root {
     /// 「一覧を読み込み直す」 of the band [`device_gone`]: the devices' screen, its list read again.
     pub(super) fn read_devices_again(&mut self, cx: &mut Context<Self>) {
         self.notice = None;
-        if self.devices_open() {
+        if self.devices_open(cx) {
             self.devices_reload(cx);
         } else {
-            self.go(Route::Devices, cx);
+            trial::open_devices(self, cx);
         }
         cx.notify();
     }
@@ -487,6 +524,12 @@ impl Root {
         }
     }
 
+    /// A machine has another name where this app keeps how it is connected to: so it is named in Gasho too.
+    #[cfg(feature = "canary")]
+    pub(super) fn rename_machine(&mut self, id: String, name: String, cx: &mut Context<Self>) {
+        self.device_request(DeviceRequest::Rename { id, name }, cx);
+    }
+
     /// Opens the dialog that renames `device`, with its name written: whether it opened.
     fn open_device_rename(&mut self, device: &DeviceInfo, cx: &mut Context<Self>) -> bool {
         if !matches!(&self.screen, Screen::Connected(live) if !live.modal_busy(cx)) {
@@ -503,11 +546,21 @@ impl Root {
         true
     }
 
-    pub(super) fn open_device_revoke(&mut self, device: &DeviceInfo, cx: &mut Context<Self>) -> bool {
+    pub(super) fn open_device_revoke(
+        &mut self,
+        device: &DeviceInfo,
+        beside: Vec<String>,
+        cx: &mut Context<Self>,
+    ) -> bool {
         if !matches!(&self.screen, Screen::Connected(live) if !live.modal_busy(cx)) {
             return false;
         }
-        self.open_dialog(Dialog::DeviceRevoke(DeviceRevoke::new(device)), cx);
+        let revoke = DeviceRevoke {
+            of_several: !beside.is_empty(),
+            beside,
+            ..DeviceRevoke::new(device)
+        };
+        self.open_dialog(Dialog::DeviceRevoke(revoke), cx);
         true
     }
 
@@ -622,7 +675,7 @@ impl Root {
     }
 
     /// 「すべて更新」: asked first, with what it updates in its order.
-    fn ask_update_all(&mut self, window: &Window, cx: &mut Context<Self>) {
+    pub(super) fn ask_update_all(&mut self, window: &Window, cx: &mut Context<Self>) {
         if trial::ask_update_together(self, window, cx) {
             return;
         }
@@ -689,7 +742,7 @@ impl Root {
         Confirmed::NotStarted
     }
 
-    fn check_latest(&mut self, cx: &mut Context<Self>) {
+    pub(super) fn check_latest(&mut self, cx: &mut Context<Self>) {
         if let Screen::Connected(live) = &self.screen
             && matches!(live.link, Link::Online)
             && let Err(error) = live.send(&ClientToHub::LatestCheck)
@@ -816,7 +869,7 @@ impl Root {
             if result.ok {
                 self.overlay.as_mut(cx).dialog = None;
             }
-        } else if !result.ok && !in_all && self.devices_open() {
+        } else if !result.ok && !in_all && self.devices_open(cx) {
             // Off the screen, as `devices_tick`.
             self.notice = Some(super::failed(&i18n::text("devices-start-failed-why"), result));
         }
@@ -925,7 +978,7 @@ pub(super) fn one_update_text(live: &Live, target: &UpdateTarget) -> (String, Ve
                 } else {
                     "devices-machine-installs"
                 }),
-                i18n::text("devices-machine-restart").into(),
+                i18n::text(devices_text("devices-machine-restart")).into(),
             ];
             // A version older than the running one may not go back by itself.
             if let Some(ms) = update.and_then(|u| u.trial_ms).filter(|_| !back) {
@@ -961,11 +1014,11 @@ pub(super) fn one_update_text(live: &Live, target: &UpdateTarget) -> (String, Ve
                 i18n::text("devices-goes-back").into(),
             ];
             let from = server.map(|s| s.version.clone()).filter(|_| !back);
-            let title = with_version(if back {
+            let title = with_version(devices_text(if back {
                 "devices-revert-hub-title"
             } else {
                 "devices-update-hub-title"
-            });
+            }));
             (title, lines, from)
         }
     }
@@ -985,7 +1038,7 @@ pub(super) fn app_update_text(version: &str) -> (String, Vec<String>) {
 pub(super) fn update_text(live: &Live, d: &UpdateDialog) -> ConfirmText {
     let run = SharedString::from(i18n::text("devices-update-run"));
     let (title, confirm) = match &d.ask {
-        UpdateAsk::Together(ask) => trial::together_text(ask),
+        UpdateAsk::Together(ask) => trial::together_text(live, ask),
         UpdateAsk::One(target) => {
             let run = if target.back {
                 i18n::text("devices-revert-run").into()
@@ -1145,6 +1198,8 @@ fn target_label(d: &DeviceRevoke) -> String {
 pub(super) fn revoke_title(d: &DeviceRevoke) -> String {
     if d.current {
         i18n::text("devices-unregister-this-title").into()
+    } else if let Some(title) = trial::revoke_title(&d.name) {
+        title
     } else {
         i18n::text_with("devices-unregister-title", [("device", target_label(d).into())])
     }
@@ -1556,7 +1611,13 @@ mod dialog_tests {
                         back,
                     };
                     let (title, lines, changes_from) = one_update_text(live, &target);
-                    assert_eq!(title, format!("Gasho サーバーを 1.61.0 に{asks}？"));
+                    // 「端末」 of Gasho Canary calls it 「中継サーバー」 (4rtofl/Gasho.GPUI#1268).
+                    let hub = if cfg!(feature = "canary") {
+                        "中継サーバー"
+                    } else {
+                        "Gasho サーバー"
+                    };
+                    assert_eq!(title, format!("{hub}を 1.61.0 に{asks}？"));
                     assert_eq!(
                         lines,
                         [
@@ -1785,17 +1846,22 @@ mod dialog_tests {
             root.update(cx, |root, cx| {
                 let build = device("dev2", "build", "machine", false);
 
-                root.open_device_revoke(&build, cx);
+                root.open_device_revoke(&build, vec![], cx);
                 assert_eq!(
                     revoke_title(open_revoke(root, cx)),
-                    "working server「build」の登録を取り消しますか？"
+                    // Gasho Canary says a machine's name alone.
+                    if cfg!(feature = "canary") {
+                        "「build」の登録を取り消しますか？"
+                    } else {
+                        "working server「build」の登録を取り消しますか？"
+                    }
                 );
                 root.close_modal(cx);
                 assert!(dialog(root, cx).is_none());
                 assert!(page(root, cx).http.is_none());
                 assert_eq!(names(root, cx), ["この Mac", "build"]);
 
-                root.open_device_revoke(&build, cx);
+                root.open_device_revoke(&build, vec![], cx);
                 root.revoke_device(cx);
                 assert!(open_revoke(root, cx).busy.is_some());
                 root.close_modal(cx);
@@ -1823,7 +1889,7 @@ mod dialog_tests {
             let root = cx.new(devices_root);
             root.update(cx, |root, cx| {
                 let this = device("dev", "この Mac", "browser", true);
-                root.open_device_revoke(&this, cx);
+                root.open_device_revoke(&this, vec![], cx);
                 let d = open_revoke(root, cx);
                 assert!(d.current);
                 // This app, where gasho-web's says this browser: 「この端末」, as its row's badge.
@@ -1840,7 +1906,14 @@ mod dialog_tests {
     #[test]
     fn a_browser_is_named_as_one() {
         let d = DeviceRevoke::new(&device("dev3", "Firefox", "browser", false));
-        assert_eq!(revoke_title(&d), "ブラウザ「Firefox」の登録を取り消しますか？");
+        assert_eq!(
+            revoke_title(&d),
+            if cfg!(feature = "canary") {
+                "「Firefox」の登録を取り消しますか？"
+            } else {
+                "ブラウザ「Firefox」の登録を取り消しますか？"
+            }
+        );
         assert_eq!(revoke_description(&d), "取り消すと、もう一度登録するまで使えません。");
     }
 
@@ -2151,7 +2224,9 @@ mod dialog_tests {
 
         let (root, cx) = screen(app);
         type Open = fn(&mut Root, &DeviceInfo, &mut Context<Root>) -> bool;
-        let opened: [Open; 2] = [Root::open_device_rename, Root::open_device_revoke];
+        let opened: [Open; 2] = [Root::open_device_rename, |root, device, cx| {
+            root.open_device_revoke(device, vec![], cx)
+        }];
         for open in opened {
             root.update(cx, |root, cx| {
                 let device = page(root, cx).rows.as_ref().expect("listed")[0].clone();

@@ -14,11 +14,16 @@ SPDX-License-Identifier: MPL-2.0
 | `/gpui/stable/latest.json` | `stable.json` の `gpui` の版のリリースの `manifest.json`。Gasho（Stable） |
 | `/gpui/<版>/manifest.json` | その版の tag のリリースのもの（pre-release も） |
 | `/gpui/<版>/gasho-gpui-<platform>.tar.gz`・`/gpui/<版>/gasho-gpui-darwin-arm64.zip`（macOS の `.app`）・`/gpui/<版>/gasho-gpui-windows-x64.zip` | `https://github.com/4rtofl/Gasho.GPUI/releases/download/<その版の tag>/<ファイル>` への 302 |
+| `/gpui/<版>/gasho-canary-darwin-arm64.dmg`・`gasho-canary-linux-x64.AppImage`・`gasho-canary-linux-x64.tar.gz`・`gasho-canary-windows-x64.msi` | その版のリリースのファイルへの 302。Gasho Canary だけ |
+| `/gpui/latest/<上の 4 つ>` | 最新のリリースのファイルへの 302 |
+| `/gpui/apt/dists/…`・`/gpui/rpm/repodata/…`・`/gpui/arch/x86_64/gasho.*`・`/gpui/gasho.asc`・`/gpui/gasho.repo`・`/gpui/packages/<パッケージ>.json` | apt・dnf・pacman のリポジトリの目録、公開鍵、dnf の設定、出ている版。ブランチ `packages` の `repository.json` から（下） |
+| `/gpui/apt/pool/<deb>`・`/gpui/arch/x86_64/<pkg.tar.zst>` | 名前の版のリリースのファイルへの 302 |
+| `/gpui/rpm/packages/<rpm>`・`/gpui/arch/x86_64/<pkg.tar.zst>.sig` | リリース `gpui-packages-v<版>` のファイルへの 302 |
 
 - 版の tag は、z が 100 以上なら `gpui-stable-v<版>`、ほかは `gpui-v<版>`。Stable の版は、切り出した Canary の z に 1 を足して 100 倍した番号（1.122.0 → 1.122.100、直しは 1.122.101）なので必ず 100 以上になり、100 未満の Canary と、版だけで見分けられる
 - JSON は、Worker が GitHub から取って（GitHub のリダイレクトをたどる）200 で返す。`Content-Type` は `application/json`
 - アーカイブは Worker を通さない。Worker は GitHub に問い合わせずに 302 を返し、GitHub がさらにファイルの置き場（`release-assets.githubusercontent.com`）へ 302 する。取る側は 2 段のリダイレクトをたどる。無い版・無いファイルは、たどった先で GitHub が 404 を返す
-- 受け付けるのは、`x.y.z`（`/^\d{1,9}\.\d{1,9}\.\d{1,9}$/`）の版と、上のファイル名（`gasho-gpui-darwin-arm64.tar.gz`・`gasho-gpui-darwin-arm64.zip`・`gasho-gpui-linux-x64.tar.gz`・`gasho-gpui-windows-x64.zip`）だけ。ほかは 404。メソッドは GET と HEAD だけ（ほかは 405）
+- 受け付けるのは、`x.y.z`（`/^\d{1,9}\.\d{1,9}\.\d{1,9}$/`）の版と、上のファイル名（`gasho-gpui-darwin-arm64.tar.gz`・`gasho-gpui-darwin-arm64.zip`・`gasho-gpui-linux-x64.tar.gz`・`gasho-gpui-windows-x64.zip`・Gasho Canary のパッケージ 4 つ）と、リポジトリのパスだけ。ほかは 404。メソッドは GET と HEAD だけ（ほかは 405）
 - GitHub が 404 を返したものは 404。GitHub の `releases/latest` は pre-release を返さないので、pre-release しか無いあいだ（`GPUI_PRERELEASE=true`）、`/gpui/latest.json` は 404 になる。無い版も 404
 - GitHub が 404 のほかの失敗を返したとき・つながらないとき・5 秒のうちにファイルを送り終えないときは、GitHub の同じファイルへの 302 を返す（`Cache-Control: no-store`。キャッシュしない）。取る側は、GitHub から直接取る。取れなかった理由はログに出す
 - キャッシュ：GitHub から取ったものは、Cloudflare の Cache API に、200 は 5 分、404 は 1 分置く（キーはパス。クエリは見ない）。応答の `Cache-Control` も同じ長さ（`public, max-age=300`・`max-age=60`）。アーカイブの 302 と、受け付けないパスの 404 は `max-age=300`。そのため、新しいリリースを公開してから `/gpui/latest.json` に出るまで、最長 5 分（それまで 404 だったものは 1 分）かかる
@@ -33,6 +38,15 @@ SPDX-License-Identifier: MPL-2.0
 - `stable.json` が読めない（404 のほかの失敗・つながらない・5 秒のうちに読み終えない）、JSON のオブジェクトでない、`gpui` が `x.y.z` の版でない、z が 100 未満（Canary の版）のときは 502（キャッシュしない）。`stable.json` へは転送しない。ログに理由を出す
 - 版が分かったあとに、その版の `manifest.json` を GitHub から取れないときは、上と同じく、GitHub のその版の `manifest.json` への 302 を返す
 - `/gpui/latest.json` は `stable.json` を読まない。GitHub の `releases/latest` を返すので、Stable のリリースには latest の印を付けない
+
+## apt・dnf・pacman のリポジトリ
+
+`src/repository.ts` が答えます（[4rtofl/Gasho.Epic#2168](https://github.com/4rtofl/Gasho.Epic/issues/2168)）。作る側は `scripts/repository.ts` で、[docs/release.md](../../docs/release.md) にあります。
+
+- 目録は互いを署名やハッシュで指すので、別々の版が混じらないよう、1 つのファイル `repository.json`（`cloudflare.config.ts` の `env.PACKAGES`）から返す。Worker は 5 分キャッシュし、応答の `Cache-Control` は 1 分にする
+- `repository.json` が読めないときは、最後に読めたもの（7 日まで）で答える。それも無ければ 502。まだ何も出していないあいだは 404
+- パッケージの置き場は、ファイルの名前の版だけで決める。古い目録を持つ人が頼む前の版も、GitHub にあるかぎり取れる
+- pacman は、パッケージを GitHub から取ったあと、`.sig` をこの Worker の元の URL の隣に取りに来る
 
 ## デプロイの手順
 

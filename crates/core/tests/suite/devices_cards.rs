@@ -71,9 +71,22 @@ fn knowing(latest: Option<&LatestVersions>) -> PartOf<'_> {
     }
 }
 
+/// `text` as the app built says it: 「端末」 of Gasho Canary calls the Gasho server 「中継サーバー」 and a working server
+/// 「マシン」 (4rtofl/Gasho.GPUI#1268), and Gasho's is as it was.
+fn called(text: &str) -> String {
+    if cfg!(feature = "canary") {
+        (text.replace("この Gasho サーバー", "この中継サーバー"))
+            .replace("Gasho サーバー", "中継サーバー")
+            .replace("working server の", "マシンの")
+            .replace("working server", "マシン")
+    } else {
+        text.to_owned()
+    }
+}
+
 fn hub_card() -> Part {
     Part {
-        name: "Gasho サーバー".into(),
+        name: called("Gasho サーバー"),
         ..Part::default()
     }
 }
@@ -141,8 +154,8 @@ fn at_now(o: &SummaryOf) -> Summary {
 fn said(mark: SummaryMark, title: &str, sub: Option<&str>, update: bool, check: bool) -> Summary {
     Summary {
         mark,
-        title: title.into(),
-        sub: sub.map(str::to_owned),
+        title: called(title),
+        sub: sub.map(called),
         bar: None,
         update,
         check,
@@ -179,10 +192,10 @@ fn the_sentence_tells_of_the_run_first_with_how_far_it_is() {
         }
     );
     // On trial, it is as good as done.
-    let trial = at_now(&running(&parts, None, "Gasho サーバー", 1, 2));
+    let trial = at_now(&running(&parts, None, &called("Gasho サーバー"), 1, 2));
     assert_eq!(
-        trial.sub.as_deref(),
-        Some("Gasho サーバー：新しいバージョンを確かめています")
+        trial.sub,
+        Some(called("Gasho サーバー：新しいバージョンを確かめています"))
     );
     assert_eq!(trial.bar, Some(0.45));
     // One not started yet is named alone.
@@ -420,7 +433,7 @@ fn then_the_updates_named_together_those_by_a_command_and_those_updated() {
             ..machine_card("m2")
         },
     ];
-    assert_eq!(names_of(&parts), "Gasho サーバー・working server 2 台");
+    assert_eq!(names_of(&parts), called("Gasho サーバー・working server 2 台"));
     assert_eq!(
         at_now(&with_latest(&l, &parts)),
         said(
@@ -439,10 +452,12 @@ fn then_the_updates_named_together_those_by_a_command_and_those_updated() {
     });
     let s = at_now(&with_latest(&l, &with_manual));
     assert_eq!(
-        (s.title.as_str(), s.sub.as_deref()),
+        (s.title.as_str(), s.sub),
         (
             "1.5.0 が出ています",
-            Some("working server 1 台は、そのマシンでコマンドを実行して更新します")
+            Some(called(
+                "working server 1 台は、そのマシンでコマンドを実行して更新します"
+            ))
         )
     );
 
@@ -799,7 +814,9 @@ fn the_gasho_servers_card_says_since_when_it_cannot_write_its_database() {
         hub_notes(Some(&server), true, false, None, &t),
         [CardNote {
             tone: Tone::Error,
-            text: "データベース（hub.db）に書き込めていません（1時間30分前から。最後の失敗は2 分前）。画面の更新と操作は続きますが、そのあいだのイベント・通知・操作の記録は残りません。Gasho サーバーのマシンのディスクの空きと、hub.db に書き込めるかを確かめてください。".into(),
+            text: called(
+                "データベース（hub.db）に書き込めていません（1時間30分前から。最後の失敗は2 分前）。画面の更新と操作は続きますが、そのあいだのイベント・通知・操作の記録は残りません。Gasho サーバーのマシンのディスクの空きと、hub.db に書き込めるかを確かめてください。"
+            ),
             detail: Some("disk I/O error".into()),
             command: None,
         }]
@@ -808,7 +825,9 @@ fn the_gasho_servers_card_says_since_when_it_cannot_write_its_database() {
     let notes = hub_notes(Some(&server), false, true, None, &t);
     assert_eq!(
         notes.iter().map(|n| n.text.as_str()).collect::<Vec<_>>(),
-        ["起動し直してから2分以上たっても、つながりません。Gasho サーバーのマシンでログを見てください。"]
+        [called(
+            "起動し直してから2分以上たっても、つながりません。Gasho サーバーのマシンでログを見てください。"
+        )]
     );
     assert_eq!(
         hub_notes(None, true, false, None, &t)[0].command.as_deref(),
@@ -925,8 +944,8 @@ fn an_agents_line_says_its_problem_and_the_command_to_log_in() {
     let lines = agent_lines(&m, Some("1.27.1"));
     assert_eq!((lines[1].state, lines[1].note.as_deref()), (AgentState::Ok, None));
     assert_eq!(
-        lines[2].note.as_deref(),
-        Some("Gasho サーバーを 1.27.2 以降に更新すると使えます")
+        lines[2].note,
+        Some(called("Gasho サーバーを 1.27.2 以降に更新すると使えます"))
     );
     m.connected = false;
     assert!(agent_lines(&m, Some("1.30.0")).is_empty());
@@ -985,4 +1004,46 @@ fn the_run_tells_the_one_it_updates_and_those_still_to_come() {
     run.cancel();
     assert_eq!(run.running(), None);
     assert!(!run.waits(Some("m2")));
+}
+
+// 4rtofl/Gasho.GPUI#1268: 「端末」 of Gasho Canary says 「中継サーバー」 and 「マシン」. The texts the two apps both show are as
+// they were: Gasho Canary's are its own.
+#[cfg(feature = "canary")]
+#[test]
+fn devices_of_gasho_canary_name_neither_the_gasho_server_nor_a_working_server() {
+    use gasho_gpui_core::i18n::{ENGLISH, JAPANESE, plain, text_with, use_language_on_this_thread};
+    use gasho_gpui_core::trial::devices_text;
+
+    // With all that any of them fills in.
+    let text = |id: &str| {
+        let words = ["version", "elapsed", "ago"].map(|name| (name, "1".into()));
+        text_with(id, words.into_iter().chain([("count", plain(2))]))
+    };
+    for id in [
+        "common-gasho-server",
+        "devices-agy-needs-hub",
+        "devices-db-failed",
+        "devices-db-failing",
+        "devices-does-not-check",
+        "devices-lost-hub",
+        "devices-lost-hub-note",
+        "devices-lost-machine-note",
+        "devices-machine-count",
+        "devices-machine-restart",
+        "devices-offline",
+        "devices-revert-hub-title",
+        "devices-update-hub-title",
+    ] {
+        for (language, [hub, daemon]) in [
+            (&JAPANESE, ["Gasho サーバー", "working server"]),
+            (&ENGLISH, ["Gasho server", "working server"]),
+        ] {
+            use_language_on_this_thread(language);
+            let (shared, own) = (text(id), text(devices_text(id)));
+            assert!(shared.contains(hub) || shared.contains(daemon), "{id}: {shared}");
+            assert!(!own.contains(hub) && !own.contains(daemon), "{id}: {own}");
+        }
+    }
+    // Any other is the one both show.
+    assert_eq!(devices_text("devices-all-latest"), "devices-all-latest");
 }

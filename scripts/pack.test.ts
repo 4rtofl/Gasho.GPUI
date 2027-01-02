@@ -10,7 +10,7 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { after, test } from "node:test";
-import { APP_ARCHIVE, APP_PLATFORM, APP_ZIP, appProblems, GASHO, GASHO_CANARY, macApp, type MacApp } from "./app.ts";
+import { APPIMAGE_PLATFORM, MSI_PLATFORM, packageFiles, PACKAGES, APP_ARCHIVE, APP_PLATFORM, APP_ZIP, appProblems, GASHO, GASHO_CANARY, macApp, type MacApp } from "./app.ts";
 import { check } from "./check-release.ts";
 import { fakeApp, type FakeEntry } from "./fake-app.ts";
 import { fakeElf } from "./fake-elf.ts";
@@ -61,6 +61,17 @@ function source(platforms = Object.keys(RELEASE_TARGETS), app?: FakeEntry[] | nu
     fs.writeFileSync(path.join(native, binaryName(platform)), programOf(platform, edition));
     if (platform === "darwin-arm64" && app !== null) fs.writeFileSync(path.join(native, APP_ZIP), zip(app ?? appOf(edition)));
     fs.writeFileSync(path.join(native, SOURCE_FILE), `${sourceHash(root)}\n`);
+  }
+  return root;
+}
+
+/** Puts a stand-in for each package of Gasho Canary beside the programs, as packages.ts and native.ts do. */
+function withPackages(root: string): string {
+  const { dmg, msi, ...linux } = packageFiles(GASHO_CANARY, gpuiVersion(root));
+  for (const [platform, files] of [["darwin-arm64", [dmg]], ["windows-x64", [msi]], ["linux-x64", Object.values(linux)]] as const) {
+    const dir = path.join(root, "native", platform, PACKAGES);
+    fs.mkdirSync(dir, { recursive: true });
+    for (const f of files) fs.writeFileSync(path.join(dir, f), `the package ${f}\n`);
   }
   return root;
 }
@@ -279,6 +290,38 @@ test("pack puts macOS's app in gasho-gpui-darwin-arm64.zip as it was zipped, and
   assert.equal(entries.find((e) => e.name.endsWith("/MacOS/gasho-gpui"))!.mode! & 0o777, 0o755);
 });
 
+// 4rtofl/Gasho.GPUI#1270, 1 and 2, and #1275, 1 and 7: the packages come beside what there was, which stays as the apps
+// already out read it, the zip of Windows among it.
+test("the packages go on Gasho Canary's release, and of manifest.json only linux-x64-appimage and windows-x64-msi are new", () => {
+  const before = pack(source());
+  const root = withPackages(source());
+  const manifest = pack(root);
+  const out = outDir(root);
+  const { [APPIMAGE_PLATFORM]: appimage, [MSI_PLATFORM]: msi, ...others } = manifest.platforms;
+  assert.deepEqual(others, before.platforms);
+  assert.equal(others["windows-x64"].file, "gasho-gpui-windows-x64.zip");
+  assert.deepEqual(Object.keys(manifest), ["version", "platforms"]);
+  const file = path.join(out, "gasho-canary-linux-x64.AppImage");
+  assert.deepEqual(appimage, { file: path.basename(file), sha256: sha256(file), size: fs.statSync(file).size });
+  const installer = path.join(out, "gasho-canary-windows-x64.msi");
+  assert.deepEqual(msi, { file: path.basename(installer), sha256: sha256(installer), size: fs.statSync(installer).size });
+  const packages = ["gasho-canary_1.8.0_amd64.deb", "gasho-canary-1.8.0-1.x86_64.rpm", "gasho-canary-1.8.0-1-x86_64.pkg.tar.zst", "gasho-canary-linux-x64.AppImage", "gasho-canary-linux-x64.tar.gz", "gasho-canary-darwin-arm64.dmg", "gasho-canary-windows-x64.msi"];
+  const files = releaseFiles(manifest, out);
+  assert.deepEqual([...files].sort(), [...releaseFiles(before, out).filter((f) => !packages.includes(f)), ...packages].sort());
+  assert.equal(files.at(-1), MANIFEST);
+  assert.deepEqual(fs.readdirSync(out).sort(), [...files].sort());
+  assert.deepEqual(check(out, root, { ...CANARY, GASHO_NATIVE_REQUIRED: "1" }), []);
+  fs.rmSync(path.join(out, packages[0]));
+  assert.deepEqual(check(out, root, { ...CANARY, GASHO_NATIVE_REQUIRED: "1" }), [`no package ${packages[0]}`]);
+});
+
+// 4rtofl/Gasho.GPUI#1270: Gasho's release stays as it is.
+test("check-release refuses a package of Gasho Canary's in Gasho's release", () => {
+  const root = withPackages(source(undefined, undefined, GASHO));
+  pack(root);
+  assert.match(check(outDir(root), root, STABLE).join("\n"), /^it has gasho-canary_1\.8\.0_amd64\.deb, .*, which only Gasho Canary has$/);
+});
+
 // 4rtofl/Gasho.GPUI#766, 2: the installers already out look for gasho-gpui at the top of darwin-arm64's archive.
 test("darwin-arm64's .tar.gz and its entry in manifest.json are the same with the app or without it", () => {
   const with_ = pack(source());
@@ -316,11 +359,11 @@ test("check-release refuses an app without its Info.plist, its program or its ic
 test("with GASHO_NATIVE_REQUIRED=1 (the release), pack and check-release refuse a release without the app", () => {
   const root = source(undefined, null);
   pack(root);
-  assert.deepEqual(check(outDir(root), root, { ...CANARY, GASHO_NATIVE_REQUIRED: "1" }), ["no archive for darwin-arm64-app"]);
+  assert.deepEqual(check(outDir(root), root, { ...CANARY, GASHO_NATIVE_REQUIRED: "1" }), ["no archive for darwin-arm64-app", `no package ${Object.values(packageFiles(GASHO_CANARY, "1.8.0")).join(", ")}`]);
   process.env.GASHO_NATIVE_REQUIRED = "1";
   try {
     assert.throws(() => pack(root), /no app built for darwin-arm64/);
-    const whole = source();
+    const whole = withPackages(source());
     pack(whole);
     assert.deepEqual(check(outDir(whole), whole, { ...CANARY, GASHO_NATIVE_REQUIRED: "1" }), []);
   } finally {

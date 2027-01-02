@@ -961,6 +961,9 @@ pub enum Menu {
     /// A card's 「…」 on the 端末 screen: a device's, by id, or the Gasho server's (none). Its updates cannot be asked
     /// while 「すべて更新」 runs, as it did when the menu opened.
     DeviceCard { card: Option<String>, running: bool },
+    /// A machine's 「…」 in 「端末」 of the settings (4rtofl/Gasho.Epic#2165).
+    #[cfg(feature = "canary")]
+    Machine(super::settings::machines::MachineMenu),
 }
 
 pub struct OpenMenu {
@@ -1015,6 +1018,8 @@ impl Menu {
                 .any(|a| a.accounts.iter().any(|a| a.id == *account)),
             // A device's is answered over HTTP, apart from the connection: its card says when it is gone.
             Self::DeviceCard { .. } => true,
+            #[cfg(feature = "canary")]
+            Self::Machine(_) => true,
         }
     }
 }
@@ -2159,6 +2164,9 @@ pub enum MenuAction {
     DeviceRename(String),
     /// Asks to revoke a device's registration, by id.
     DeviceRevoke(String),
+    /// Writes how this app connects to a machine, by its id.
+    #[cfg(feature = "canary")]
+    MachineEdit(String),
 }
 
 /// What the items of `menu` do, in the order they show: `None` for one that cannot be used now. Empty once what it
@@ -2294,6 +2302,10 @@ pub fn menu_actions(live: &Live, menu: &Menu) -> Vec<Option<MenuAction>> {
             actions
         }
         Menu::DeviceCard { card, running } => (devices::cards::card_items(live, card.as_deref(), *running).into_iter())
+            .map(|item| item.action)
+            .collect(),
+        #[cfg(feature = "canary")]
+        Menu::Machine(menu) => (super::settings::machines::menu_items(live, menu).into_iter())
             .map(|item| item.action)
             .collect(),
     }
@@ -2459,6 +2471,15 @@ pub fn render_menu(live: &Live, open: &OpenMenu, cx: &Context<Root>) -> AnyEleme
     let lit = |i: usize| open.highlight == Some(i);
     let entry = |item, i: usize| menu_entry(item, i, actions.get(i).cloned().flatten(), cx);
     let usable = |i: usize| actions.get(i).is_some_and(Option::is_some);
+    // A device's, or a machine's.
+    let card_menu = |items: Vec<devices::cards::CardItem>| {
+        div().children(items.into_iter().enumerate().map(|(i, item)| {
+            let enabled = item.action.is_some();
+            let item = text_item(("menu-device-card", i), item.label, enabled, lit(i))
+                .when(item.danger, |b| b.text_color(rgb(RED_400)));
+            entry(item, i)
+        }))
+    };
     let content = match &open.menu {
         Menu::Worktree(key) => {
             let entries = live.machines.list.worktrees();
@@ -2822,16 +2843,9 @@ pub fn render_menu(live: &Live, open: &OpenMenu, cx: &Context<Root>) -> AnyEleme
                     logout,
                 ))
         }
-        Menu::DeviceCard { card, running } => div().children(
-            (devices::cards::card_items(live, card.as_deref(), *running).into_iter())
-                .enumerate()
-                .map(|(i, item)| {
-                    let enabled = item.action.is_some();
-                    let item = text_item(("menu-device-card", i), item.label, enabled, lit(i))
-                        .when(item.danger, |b| b.text_color(rgb(RED_400)));
-                    entry(item, i)
-                }),
-        ),
+        Menu::DeviceCard { card, running } => card_menu(devices::cards::card_items(live, card.as_deref(), *running)),
+        #[cfg(feature = "canary")]
+        Menu::Machine(menu) => card_menu(super::settings::machines::menu_items(live, menu)),
     };
     deferred(
         anchored()
@@ -2929,6 +2943,8 @@ impl Root {
             action @ (MenuAction::DeviceUpdate(_) | MenuAction::DeviceRename(_) | MenuAction::DeviceRevoke(_)) => {
                 self.run_card_action(action, window, cx)
             }
+            #[cfg(feature = "canary")]
+            action @ MenuAction::MachineEdit(_) => self.run_card_action(action, window, cx),
         }
         cx.notify();
     }

@@ -271,7 +271,10 @@ fn no_category_of_the_settings_has_a_badge_of_where_it_is_kept() {
         Category::Qwen,
         Category::Sidebar,
         Category::Plugins,
+        #[cfg(not(feature = "canary"))]
         Category::About,
+        #[cfg(feature = "canary")]
+        Category::Devices,
     ] {
         show(&root, cx, category);
         assert_eq!(find(cx, "settings-scope"), None, "{}", category as usize);
@@ -314,9 +317,13 @@ fn the_cards_of_the_settings_have_their_marks_but_the_versions() {
         press_in_settings(&root, cx, id);
         assert!(bubble(cx, id).is_some(), "{id}");
     }
-    show(&root, cx, Category::About);
-    at(cx, "version-row-0");
-    assert_eq!(find(cx, "info-tip-mark"), None);
+    // Gasho Canary has the versions in 「端末」.
+    #[cfg(not(feature = "canary"))]
+    {
+        show(&root, cx, Category::About);
+        at(cx, "version-row-0");
+        assert_eq!(find(cx, "info-tip-mark"), None);
+    }
 }
 
 // 6

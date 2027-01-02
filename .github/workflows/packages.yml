@@ -1,0 +1,130 @@
+# SPDX-FileCopyrightText: 2027 4rtofl
+#
+# SPDX-License-Identifier: MPL-2.0
+
+# Gasho Canary's packages for Linux (scripts/packages.ts, 4rtofl/Gasho.Epic#2168), made as the release makes them and then
+# installed, opened and taken away again (scripts/check-install.ts) on the systems they are for, each in a container of
+# its own. The newest Fedora and Arch Linux are meant: what they change is to be seen here.
+#
+# For a pull request that changes the packages or what the app does in them, and for any branch when asked:
+#
+#   gh workflow run packages.yml -R 4rtofl/Gasho.GPUI --ref <branch>
+#
+# Not a required check: it builds for release, in about a quarter of an hour. The packages stay a few days in the Artifact
+# packages. macOS's .dmg is checked by darwin-check.yml. It is given no secret: nothing of Linux's is signed here.
+#
+# No Swatinem/rust-cache, as in build.yml.
+name: Packages
+
+on:
+  workflow_dispatch:
+  pull_request:
+    paths:
+      - .github/workflows/packages.yml
+      - scripts/packages.ts
+      - scripts/daemon.ts
+      - scripts/check-install.ts
+      - crates/core/src/app_icon.rs
+      - crates/core/src/self_update/place.rs
+      - crates/core/src/server_setup/this_machine.rs
+
+permissions:
+  contents: read
+
+concurrency:
+  group: packages-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  build:
+    name: packages (linux-x64)
+    runs-on: ubuntu-latest
+    container: ubuntu:22.04
+    env:
+      GASHO_NATIVE_FEATURES: canary
+    steps:
+      # The same as the release's (.github/workflows/release-build.yml, scripts/linux-build.test.ts).
+      - name: Ubuntu 22.04's libraries and Rust
+        run: |
+          apt-get update
+          apt-get install -y --no-install-recommends build-essential ca-certificates curl git pkg-config \
+            libxkbcommon-dev libxkbcommon-x11-dev libwayland-dev libx11-xcb-dev libfontconfig-dev libfreetype-dev
+          curl -fsSL --retry 3 -o /tmp/rustup-init https://static.rust-lang.org/rustup/archive/1.29.4/x86_64-unknown-linux-gnu/rustup-init
+          echo "dd881cd289f588cae10e098b675fe77e2dc66cba7246a2ef2381f33a0f363c13  /tmp/rustup-init" | sha256sum -c
+          chmod +x /tmp/rustup-init
+          /tmp/rustup-init -y --no-modify-path --profile minimal --default-toolchain none
+          echo "$HOME/.cargo/bin" >> "$GITHUB_PATH"
+        env:
+          DEBIAN_FRONTEND: noninteractive
+      - run: git config --global core.autocrlf false
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+      - run: node scripts/native.ts linux-x64
+      - name: packages
+        run: |
+          apt-get install -y --no-install-recommends patchelf squashfs-tools rpm zstd
+          node scripts/packages.ts
+        env:
+          DEBIAN_FRONTEND: noninteractive
+      - uses: actions/upload-artifact@v4
+        with:
+          name: packages
+          path: native/linux-x64/packages/
+          if-no-files-found: error
+          retention-days: 3
+          # They are compressed already.
+          compression-level: 0
+
+  install:
+    name: install (${{ matrix.image }}, ${{ matrix.package }})
+    needs: build
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - image: ubuntu:22.04
+            package: gasho-canary_*.deb
+            prepare: apt-get update -qq && apt-get install -y -qq --no-install-recommends ca-certificates mesa-vulkan-drivers xvfb xauth x11-utils
+          - image: ubuntu:24.04
+            package: gasho-canary_*.deb
+            prepare: apt-get update -qq && apt-get install -y -qq --no-install-recommends ca-certificates mesa-vulkan-drivers xvfb xauth x11-utils
+          - image: fedora:latest
+            package: gasho-canary-*.rpm
+            prepare: dnf install -y -q --setopt=install_weak_deps=False mesa-vulkan-drivers xorg-x11-server-Xvfb xorg-x11-xauth xwininfo
+          - image: archlinux:latest
+            package: gasho-canary-*.pkg.tar.zst
+            prepare: pacman -Syu --noconfirm --needed vulkan-swrast xorg-server-xvfb xorg-xauth xorg-xwininfo
+          # An Ubuntu desktop has fuse3, and no libfuse2. Of what the AppImage is given, a container has neither: the
+          # device, and the right to mount, which a person has by fusermount3.
+          - image: ubuntu:24.04
+            package: gasho-canary-*.AppImage
+            prepare: apt-get update -qq && apt-get install -y -qq --no-install-recommends ca-certificates fuse3 mesa-vulkan-drivers xvfb xauth x11-utils
+            docker: --device /dev/fuse --cap-add SYS_ADMIN --security-opt apparmor=unconfined
+          - image: ubuntu:24.04
+            package: gasho-canary-*.tar.gz
+            prepare: apt-get update -qq && apt-get install -y -qq --no-install-recommends ca-certificates mesa-vulkan-drivers xvfb xauth x11-utils
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+      - uses: actions/download-artifact@v4
+        with:
+          name: packages
+          path: dist/packages
+      # With docker run, not as the job's container: node is the runner's, which Arch Linux and Fedora need not have.
+      # --init: as the first process of a container, Ubuntu's xvfb-run waits for ever.
+      - run: |
+          node=$(dirname "$(dirname "$(readlink -f "$(command -v node)")")")
+          # shellcheck disable=SC2086 # the options of docker are several words
+          docker run --init --rm $DOCKER -v "$PWD:/src:ro" -v "$node:/node:ro" -w /src -e PREPARE -e PACKAGE -e DEBIAN_FRONTEND=noninteractive "$IMAGE" \
+            bash -euc 'eval "$PREPARE"; PATH=/node/bin:$PATH; xvfb-run -a -s "-screen 0 1600x1000x24" node scripts/check-install.ts dist/packages/$PACKAGE'
+        env:
+          DOCKER: ${{ matrix.docker }}
+          IMAGE: ${{ matrix.image }}
+          PACKAGE: ${{ matrix.package }}
+          PREPARE: ${{ matrix.prepare }}

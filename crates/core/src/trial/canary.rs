@@ -188,3 +188,24 @@ pub fn stopped_event(state: Option<&str>, name: Option<&str>) -> Option<String> 
         None => what.into(),
     })
 }
+
+/// devices-in-settings (4rtofl/Gasho.GPUI#1268): what 「端末」 says in the place of the shared text `id`. It calls the
+/// Gasho server 「中継サーバー」 and a working server 「マシン」, as the setup does; the shared texts are Gasho's too.
+pub fn devices_text(id: &'static str) -> &'static str {
+    match id {
+        "common-gasho-server" => "setup-relay",
+        "devices-agy-needs-hub" => "machines-agy-needs-relay",
+        "devices-db-failed" => "machines-db-failed",
+        "devices-db-failing" => "machines-db-failing",
+        "devices-does-not-check" => "machines-does-not-check",
+        "devices-lost-hub" => "machines-lost-relay",
+        "devices-lost-hub-note" => "machines-lost-relay-note",
+        "devices-lost-machine-note" => "machines-lost-note",
+        "devices-machine-count" => "machines-count",
+        "devices-machine-restart" => "machines-restart-note",
+        "devices-offline" => "machines-offline",
+        "devices-revert-hub-title" => "machines-revert-relay-title",
+        "devices-update-hub-title" => "machines-update-relay-title",
+        id => id,
+    }
+}

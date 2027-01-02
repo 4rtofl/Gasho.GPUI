@@ -7,12 +7,7 @@
 
 ## What is updated, as the sentence at the top names it
 
-together-hub-name = Gasho-server
 # In a list of what can be updated: 「Gasho サーバー・working server 2 台・Senju 1 台・GPUI」.
-together-names-daemons = { $count ->
-    [one] { $count } arbetsserver
-   *[other] { $count } arbetsservrar
-}
 together-names-senju = { $count } Senju
 # Between the names of that list.
 together-names-separator = ,{ " " }
@@ -24,38 +19,21 @@ together-summary-can-close = Kan uppdateras: { $names }
 
 ## The dialog that asks before the updates start
 
-together-ask-all-to = Vill du uppdatera { $count } objekt till { $version }?
-# Where they do not all go to one version.
-together-ask-all = Vill du uppdatera { $count } objekt?
-together-ask-together = De uppdateras samtidigt. Du kan inte använda Gasho förrän det är klart (1–2 minuter). Sessionerna fortsätter att köras.
-together-ask-back = Det som inte startar som det ska återgår automatiskt till den tidigare versionen.
-# Only when this app is one of them.
-together-ask-app-last = Sist öppnas den här appen igen. Om du har text som du inte har skickat får du en fråga först.
 # The last line of the dialog of one card's update.
 together-ask-lock = Du kan inte använda Gasho förrän det är klart.
-together-ask-senju = Vill du uppdatera gasho-senju på ”{ $name }” till { $version }?
-together-ask-senju-does = Installerar { $version }, byter till den och startar om gasho-senju. Om det inte fungerar ändras inget.
-together-ask-senju-meanwhile = Under omstarten (några sekunder) kan sessionerna inte styra den här Senju-enheten.
 # Under a working server in the list, where something waits on it.
 together-ask-inputs = { $count ->
-    [one] { $count } prompt väntar på att skickas. Bytet sker när den har skickats. Om den fortfarande väntar efter 5 minuter avbryts uppdateringen av den här arbetsservern.
-   *[other] { $count } prompter väntar på att skickas. Bytet sker när de har skickats. Om någon fortfarande väntar efter 5 minuter avbryts uppdateringen av den här arbetsservern.
+    [one] { $count } prompt väntar på att skickas. Bytet sker när den har skickats. Om den fortfarande väntar efter 5 minuter avbryts uppdateringen av den här maskinen.
+   *[other] { $count } prompter väntar på att skickas. Bytet sker när de har skickats. Om någon fortfarande väntar efter 5 minuter avbryts uppdateringen av den här maskinen.
 }
 together-ask-requests = { $count ->
     [one] { $count } behörighetsbegäran väntar. Efter omstarten kan du inte svara på den från Gasho, så svara i terminalen eller den officiella appen.
    *[other] { $count } behörighetsbegäranden väntar. Efter omstarten kan du inte svara på dem från Gasho, så svara i terminalen eller den officiella appen.
 }
-# The tooltip of the versions in the list, which open the changes.
-together-ask-changes = Visa ändringarna på GitHub
 together-ask-run = Uppdatera
 
 ## The panel over the whole window while the updates run
 
-together-lock-title = Uppdaterar { $count } objekt
-# Of one card's update. { $name }: what is updated, which ends in Latin letters…
-together-lock-title-one = Uppdaterar { $name }
-# …or does not.
-together-lock-title-one-close = Uppdaterar { $name }
 together-lock-sub = Du kan inte använda Gasho förrän det är klart. Sessionerna fortsätter att köras.
 together-lock-leaving = Öppnar igen med { $version }…
 together-lock-failed = Allt kunde inte uppdateras till { $version }

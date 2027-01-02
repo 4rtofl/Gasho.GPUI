@@ -739,7 +739,10 @@ impl Machines {
             | HubToClient::PluginViewScreen { .. }
             | HubToClient::PluginViewRefresh { .. }
             | HubToClient::AutomationRun { .. }
+            | HubToClient::SetupTool { .. }
             | HubToClient::Unrecognized => return Some(message),
+            #[cfg(feature = "canary")]
+            HubToClient::MachineMonitor { .. } => return Some(message),
         }
         if self.list.version() != version {
             self.checks.follow(&self.list, self.list.kept(), &self.asked_again);

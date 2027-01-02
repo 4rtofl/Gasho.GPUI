@@ -109,6 +109,16 @@ impl State {
             ),
             Self::Offered(Offer { version, how }) => match how {
                 How::Replace(_) => (None, Some(Action::Update(*version)), None),
+                How::ByHand(ByHand::Package(package)) => (
+                    Some(CardNote {
+                        tone: Tone::Muted,
+                        text: of_version("app-update-by-package", *version),
+                        detail: None,
+                        command: package.command(),
+                    }),
+                    None,
+                    None,
+                ),
                 How::ByHand(why) => (
                     said(Tone::Muted, by_hand_text(*version, *why)),
                     Some(Action::Release(*version)),
@@ -434,7 +444,7 @@ impl Root {
     fn press_app_update(&mut self, action: Action, window: &mut Window, cx: &mut Context<Self>) {
         match action {
             Action::Update(version) => {
-                self.confirm_device_action(UpdateAsk::App(version.to_string()), window, cx);
+                self.confirm_device_action(trial::app_update_ask(version.to_string()), window, cx);
             }
             Action::Retry => self.start_update(cx),
             Action::Release(version) => cx.open_url(&feed::page(version)),
@@ -469,7 +479,7 @@ fn back_text(back: &Back) -> String {
 
 fn by_hand_text(version: Version, why: ByHand) -> String {
     match why {
-        ByHand::Elsewhere => of_version("app-update-by-hand", version),
+        ByHand::Elsewhere | ByHand::Package(_) => of_version("app-update-by-hand", version),
         ByHand::Translocated => i18n::text_with(
             "app-update-move-app",
             [("version", version.to_string().into()), ("app", edition::NAME.into())],

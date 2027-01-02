@@ -207,6 +207,39 @@ settings-versions-update = Actualizar a { $version }
 settings-versions-newer = { $version } está disponible
 settings-versions-open-updates = Abrir las actualizaciones en la pantalla Dispositivos
 
+## モニタ
+
+settings-monitor = Monitor
+settings-monitor-words = hardware monitor CPU GPU memoria disco red carga uso
+settings-monitor-every = Se actualiza cada 2 segundos
+settings-monitor-outdated = Actualiza gasho-daemon y el servidor de Gasho para verlo.
+settings-monitor-outdated-direct = Actualiza gasho-daemon para verlo.
+settings-monitor-behind = La actualización se detiene mientras la ventana está detrás de otra.
+settings-monitor-stopped = La actualización se ha detenido.
+settings-monitor-cores = { $count ->
+    [one] { $count } núcleo
+   *[other] { $count } núcleos
+}
+settings-monitor-load = Carga { $load }
+settings-monitor-disk = Disco
+settings-monitor-network = Red
+settings-monitor-read = Lectura { $speed }
+settings-monitor-written = Escritura { $speed }
+settings-monitor-received = Recibido { $speed }
+settings-monitor-sent = Enviado { $speed }
+settings-monitor-speed = { $amount }/s
+settings-monitor-highest = Máximo { $speed }
+settings-monitor-graph = Últimos 5 minutos: { $values }
+settings-monitor-range = de { $low } a { $high }
+settings-monitor-gpus-unreadable = No se pueden leer los valores de la GPU
+settings-monitor-no-gpu = No hay GPU
+settings-monitor-gpu-driver = No se puede leer el uso porque nvidia-smi no está disponible
+settings-monitor-gpu-permission = No se puede leer el uso sin permiso
+settings-monitor-gpu-unsupported = No se puede leer el uso de esta GPU
+settings-monitor-unreadable = No se puede leer
+settings-monitor-disk-space-unreadable = No se puede leer el espacio usado
+settings-monitor-disk-speed-unreadable = No se puede leer la velocidad de lectura y escritura
+
 ## Errors
 
 settings-file-missing = No se encontró el archivo de configuración.

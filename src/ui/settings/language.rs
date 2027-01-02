@@ -525,16 +525,11 @@ impl Root {
     /// Goes by `key` to another language of the list, in view; whether it is a key that does.
     fn step_language(&mut self, key: &str, cx: &mut Context<Self>) -> bool {
         let rows = self.language.rows(cx);
-        let Some(last) = rows.len().checked_sub(1) else {
-            return false;
-        };
         let at = rows.iter().position(|row| *row == self.language.looked);
-        let to = match (key, at) {
-            ("home", _) | ("down", None) => 0,
-            ("end", _) | ("up", None) => last,
-            ("down", Some(at)) => (at + 1) % rows.len(),
-            ("up", Some(at)) => at.checked_sub(1).unwrap_or(last),
-            _ => return false,
+        let Some(to) =
+            gasho_gpui::selectable_list::step_row(at, rows.len(), key, gasho_gpui::selectable_list::Ends::Wrap)
+        else {
+            return false;
         };
         self.language.list.scroll_to_item(to);
         self.look_at_language(rows[to], cx);

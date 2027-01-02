@@ -50,6 +50,7 @@ app-list-unread = 无法读取列表。
 ## A newer version of the app, on its card in the 端末 screen (src/ui/app_update.rs)
 
 app-update-by-hand = { $version } 已发布。请用当初安装时的方式更新。
+app-update-by-package = { $version } 已发布。可以用以下命令更新。
 app-update-move-app = { $version } 已发布。将 { $app }.app 移到“应用程序”文件夹并重新打开后，即可从这里更新。
 app-update-downloading = 正在下载 { $version }（{ $percent }%）
 app-update-checking = 正在检查 { $version }…
@@ -313,3 +314,12 @@ app-page-version = gashoHost 的版本不一致（页面：{ $page }，此应用
 app-page-stopped = 应用已停止：{ $error }
 app-page-no-reason = 页面没有给出原因
 app-page-no-answer = 页面没有响应
+app-direct-registers-both = 此机器上的 gasho-daemon 也会一并注册，分组和设置会保留。
+app-direct-back = 不注册，直接使用
+app-direct-moved = 此机器上的 gasho-daemon 已注册到 Gasho 服务器。把此设备也注册后，即可继续使用。
+app-direct-not-registered = 无法注册此机器上的 gasho-daemon：{ $error }
+
+## Errors of the app of Android that holds this app (src/android_host.rs)
+
+# The host: what the app of Android gives this app, to keep the settings and to show the notifications.
+app-shell-no-host = Android 应用没有提供宿主

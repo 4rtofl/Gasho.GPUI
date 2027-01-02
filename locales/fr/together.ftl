@@ -7,12 +7,7 @@
 
 ## What is updated, as the sentence at the top names it
 
-together-hub-name = Serveur Gasho
 # In a list of what can be updated: 「Gasho サーバー・working server 2 台・Senju 1 台・GPUI」.
-together-names-daemons = { $count ->
-    [one] { $count } serveur d’exécution
-   *[other] { $count } serveurs d’exécution
-}
 together-names-senju = { $count } Senju
 # Between the names of that list.
 together-names-separator = ,{ " " }
@@ -24,47 +19,21 @@ together-summary-can-close = Mise à jour possible : { $names }
 
 ## The dialog that asks before the updates start
 
-together-ask-all-to = { $count ->
-    [one] Mettre à jour { $count } élément vers { $version } ?
-   *[other] Mettre à jour { $count } éléments vers { $version } ?
-}
-# Where they do not all go to one version.
-together-ask-all = { $count ->
-    [one] Mettre à jour { $count } élément ?
-   *[other] Mettre à jour { $count } éléments ?
-}
-together-ask-together = Les mises à jour se font en même temps. Gasho est inutilisable jusqu’à la fin (1 à 2 minutes). Les sessions continuent.
-together-ask-back = Si un élément ne démarre pas correctement, sa version précédente est rétablie automatiquement.
-# Only when this app is one of them.
-together-ask-app-last = Cette application est rouverte en dernier. Si vous avez du texte non envoyé, une confirmation vous est demandée avant.
 # The last line of the dialog of one card's update.
 together-ask-lock = Gasho est inutilisable jusqu’à la fin.
-together-ask-senju = Mettre à jour gasho-senju sur « { $name } » vers { $version } ?
-together-ask-senju-does = Installe { $version }, l’active, puis redémarre gasho-senju. En cas d’échec, rien n’est modifié.
-together-ask-senju-meanwhile = Pendant le redémarrage (quelques secondes), les sessions ne peuvent pas contrôler ce Senju.
 # Under a working server in the list, where something waits on it.
 together-ask-inputs = { $count ->
-    [one] { $count } prompt attend d’être envoyé. Le changement de version se fera après son envoi. S’il attend encore après 5 minutes, la mise à jour de ce serveur d’exécution est annulée.
-   *[other] { $count } prompts attendent d’être envoyés. Le changement de version se fera après leur envoi. S’il en reste après 5 minutes, la mise à jour de ce serveur d’exécution est annulée.
+    [one] { $count } prompt attend d’être envoyé. Le changement de version se fera après son envoi. S’il attend encore après 5 minutes, la mise à jour de cette machine est annulée.
+   *[other] { $count } prompts attendent d’être envoyés. Le changement de version se fera après leur envoi. S’il en reste après 5 minutes, la mise à jour de cette machine est annulée.
 }
 together-ask-requests = { $count ->
     [one] { $count } demande d’autorisation est en attente. Après le redémarrage, vous ne pourrez plus y répondre depuis Gasho : répondez-y dans le terminal ou l’application officielle.
    *[other] { $count } demandes d’autorisation sont en attente. Après le redémarrage, vous ne pourrez plus y répondre depuis Gasho : répondez-y dans le terminal ou l’application officielle.
 }
-# The tooltip of the versions in the list, which open the changes.
-together-ask-changes = Voir les changements sur GitHub
 together-ask-run = Mettre à jour
 
 ## The panel over the whole window while the updates run
 
-together-lock-title = { $count ->
-    [one] Mise à jour de { $count } élément en cours
-   *[other] Mise à jour de { $count } éléments en cours
-}
-# Of one card's update. { $name }: what is updated, which ends in Latin letters…
-together-lock-title-one = Mise à jour en cours : { $name }
-# …or does not.
-together-lock-title-one-close = Mise à jour en cours : { $name }
 together-lock-sub = Gasho est inutilisable jusqu’à la fin. Les sessions continuent.
 together-lock-leaving = Réouverture avec { $version }…
 together-lock-failed = Certaines mises à jour vers { $version } ont échoué

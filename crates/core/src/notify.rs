@@ -14,13 +14,17 @@ use crate::i18n::{self, JAPANESE};
 use crate::not_shown;
 use crate::state::{GashoNotification, Machines, SessionInfo};
 
+#[cfg(any(target_os = "android", test))]
+pub(crate) mod android;
+#[cfg(target_os = "android")]
+pub use android::Desktop;
 #[cfg(target_os = "windows")]
 mod windows;
 #[cfg(target_os = "windows")]
 pub use self::windows::{Desktop, register};
-#[cfg(all(unix, not(target_os = "macos")))]
+#[cfg(all(unix, not(any(target_os = "macos", target_os = "android"))))]
 mod xdg;
-#[cfg(all(unix, not(target_os = "macos")))]
+#[cfg(all(unix, not(any(target_os = "macos", target_os = "android"))))]
 pub use self::xdg::Desktop;
 
 /// The kinds turned on with the notifications: "idle" mostly follows "done".

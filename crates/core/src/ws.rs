@@ -19,6 +19,8 @@ use crate::{i18n, not_shown};
 mod link;
 #[cfg(not(target_family = "wasm"))]
 mod native;
+#[cfg(not(target_family = "wasm"))]
+pub(crate) mod polled;
 #[cfg(target_family = "wasm")]
 mod web;
 
@@ -187,6 +189,61 @@ impl Outgoing {
 }
 
 const PING: &str = r#"{"type":"ping"}"#;
+
+/// What gasho-hub says as it closes the connection of an app, always in these words (Gasho.Hub's `go/internal/relay`).
+const CLOSE_REASONS: [&str; 2] = ["registration revoked", "this browser is not registered"];
+
+/// Why a connection is gone, or could not be made.
+enum Lost {
+    /// Closed by the other side, with what it wrote: 1005 where it gave no code, and 1006 where the page says that the
+    /// connection was cut (docs/web-host.md).
+    Closed { code: u16, reason: String },
+    /// Refused as it was to be opened, with the HTTP status.
+    Refused { status: u16, message: String },
+    /// As this app or the system says it.
+    Failed(String),
+}
+
+impl From<String> for Lost {
+    fn from(error: String) -> Self {
+        Self::Failed(error)
+    }
+}
+
+impl Lost {
+    /// As the screen is told it.
+    fn told(&self) -> String {
+        let (code, reason) = match self {
+            Self::Closed { code, reason } => (*code, reason),
+            Self::Refused { message, .. } | Self::Failed(message) => return message.clone(),
+        };
+        match code {
+            1005 => i18n::text("app-ws-closed").into(),
+            1006 => i18n::text("app-ws-cut").into(),
+            _ if reason.is_empty() => i18n::text_with("app-ws-closed-code", [("code", code.to_string().into())]),
+            _ => i18n::text_with(
+                "app-ws-closed-why",
+                [("code", code.to_string().into()), ("reason", reason.as_str().into())],
+            ),
+        }
+    }
+
+    /// As the run log keeps it, of a connection that was `opened` or was not yet: without what the other side wrote, which
+    /// may be of a conversation, unless it is what gasho-hub always says.
+    fn logged(&self, opened: bool) -> String {
+        match self {
+            Self::Closed { code: 1005, .. } => "closed".into(),
+            Self::Closed { code: 1006, .. } => "cut".into(),
+            Self::Closed { code, reason } if CLOSE_REASONS.contains(&reason.as_str()) => {
+                format!("closed ({code}: {reason})")
+            }
+            Self::Closed { code, .. } => format!("closed ({code})"),
+            Self::Refused { status, .. } => format!("not opened: HTTP {status}"),
+            Self::Failed(error) if opened => format!("cut: {error}"),
+            Self::Failed(error) => format!("not opened: {error}"),
+        }
+    }
+}
 
 /// Told where nothing came after a ping.
 fn silent() -> String {

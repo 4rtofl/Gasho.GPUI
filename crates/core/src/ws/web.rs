@@ -19,6 +19,7 @@ use super::link::{Link, SocketEvent, Step};
 use super::{Event, Options, Outgoing, client_url, mismatch_of};
 use crate::config::Device;
 use crate::hub::{self, Agent, Error, ProtocolMismatch};
+use crate::runlog;
 use crate::state::{self, ClientToHub};
 use crate::web_host::{self, HostSocket, field};
 
@@ -192,6 +193,7 @@ impl Task {
             match step {
                 Step::Tell(event) => {
                     if !self.stop.load(Ordering::SeqCst) {
+                        runlog::link(&event);
                         (self.emit)(event);
                     }
                 }

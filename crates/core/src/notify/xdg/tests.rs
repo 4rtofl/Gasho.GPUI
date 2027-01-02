@@ -154,11 +154,17 @@ fn a_notification_has_the_app_s_name_its_icon_s_file_and_its_desktop_entry() {
         assert_eq!((name.as_str(), replaces, timeout), (edition::NAME, place, -1));
         assert_eq!((title.as_str(), body.as_str()), ("設計", "応答が終わりました"));
         assert_eq!(actions, ["default", "開く"]);
-        // By its file: mako looks for a name under /usr/share alone, and the app's icon is under the user's folder.
-        let data = app_icon::data_dir(|name| std::env::var_os(name)).unwrap();
-        let icon = Url::parse(&icon).unwrap().to_file_path().unwrap();
-        assert_eq!(icon, app_icon::icon_path(&data));
-        assert_eq!(<&str>::try_from(&*hints["desktop-entry"]).unwrap(), app_icon::APP_ID);
+        // By its file: mako looks for a name under /usr/share alone, and the app's icon is under the user's folder. None
+        // where the app was never started: there is no file.
+        let var = |name: &str| std::env::var_os(name);
+        let dirs: Vec<_> = app_icon::data_dir(var)
+            .into_iter()
+            .chain(app_icon::system_data_dirs(var))
+            .collect();
+        let (entry, file) = app_icon::notified_as(&dirs);
+        let icon = (!icon.is_empty()).then(|| Url::parse(&icon).unwrap().to_file_path().unwrap());
+        assert_eq!(icon, file);
+        assert_eq!(<&str>::try_from(&*hints["desktop-entry"]).unwrap(), entry);
     }
 }
 

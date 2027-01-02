@@ -115,7 +115,7 @@ pub(super) fn online(root: &Entity<Root>, cx: &mut VisualTestContext) -> bool {
 }
 
 /// The app started with no registration saved.
-fn unregistered(app: &mut TestAppContext) -> (Entity<Root>, &mut VisualTestContext, PathBuf) {
+pub(super) fn unregistered(app: &mut TestAppContext) -> (Entity<Root>, &mut VisualTestContext, PathBuf) {
     app.executor().allow_parking();
     let dir = temp_dir("unregistered");
     let path = dir.join("gpui.json");
@@ -774,4 +774,135 @@ fn a_4401_amid_a_logout_that_fails_leaves_it_to_be_asked_for_again(app: &mut Tes
     assert!(to_register(&root, cx));
     assert_eq!(saved(&dir).device, None);
     end(&root, cx, dir);
+}
+
+/// Revoking the registrations of a machine, the gasho-daemon's `daemon` and then the gasho-senju's `senju`
+/// (4rtofl/Gasho.Epic#2165), with a Gasho server that answers each as it is told.
+struct Revoking<'a> {
+    root: Entity<Root>,
+    cx: &'a mut VisualTestContext,
+    dir: PathBuf,
+    /// The statuses to answer with, and the devices that were asked to be revoked.
+    answers: Arc<Mutex<(Vec<u16>, Vec<String>)>>,
+    _sockets: (HubSocket, Receiver<HubSocket>),
+}
+
+impl<'a> Revoking<'a> {
+    fn new(app: &'a mut TestAppContext) -> Self {
+        let answers = Arc::new(Mutex::new((vec![], vec![])));
+        let told = answers.clone();
+        let (root, cx, dir, socket, sockets) = connected(app, move |request| {
+            let Some(id) = request.path.strip_prefix("/api/devices/") else {
+                return hub(request);
+            };
+            let (statuses, asked) = &mut *told.lock().unwrap();
+            asked.push(format!("{} {id}", request.method));
+            match statuses.remove(0) {
+                200 => Reply::json(200, r#"{"ok":true}"#),
+                404 => Reply::json(404, r#"{"error":"no such device"}"#),
+                _ => busy(),
+            }
+        });
+        Self {
+            root,
+            cx,
+            dir,
+            answers,
+            _sockets: (socket, sockets),
+        }
+    }
+
+    fn open(&mut self) {
+        let machine = DeviceInfo {
+            id: "daemon".into(),
+            kind: "machine".into(),
+            name: "build".into(),
+            created_at: 1.,
+            last_seen_at: None,
+            current: false,
+        };
+        let opened = (self.root).update(self.cx, |root, cx| {
+            root.open_device_revoke(&machine, vec!["senju".into()], cx)
+        });
+        assert!(opened);
+    }
+
+    /// Presses 「取り消す」 with `statuses` to come: what was asked of the Gasho server, and why the dialog stays, or none
+    /// where it closed.
+    fn press(&mut self, statuses: &[u16]) -> (Vec<String>, Option<SharedString>) {
+        self.answers.lock().unwrap().0 = statuses.to_vec();
+        told::last();
+        self.root.update_in(self.cx, |root, window, cx| {
+            let _ = root.confirm_device_revoke(window, cx);
+        });
+        let root = &self.root;
+        run_until(self.cx, |cx| {
+            root.read_with(cx, |root, cx| match &root.overlay.read(cx).dialog {
+                Some(Dialog::DeviceRevoke(dialog)) => dialog.busy.is_none(),
+                _ => true,
+            })
+        });
+        let (left, asked) = std::mem::take(&mut *self.answers.lock().unwrap());
+        assert!(left.is_empty(), "each was asked for: {asked:?}");
+        let open = (self.root).read_with(self.cx, |root, cx| root.overlay.read(cx).dialog.is_some());
+        let why = told::last();
+        assert_eq!(open, why.is_some(), "it stays to say why, and closes else: {why:?}");
+        (asked, why)
+    }
+
+    fn notice(&mut self) -> Option<SharedString> {
+        self.root.update(self.cx, |root, _| root.notice.take())
+    }
+}
+
+#[gpui::test]
+fn a_machine_whose_daemon_is_refused_is_asked_for_from_the_daemon_again(app: &mut TestAppContext) {
+    let mut revoking = Revoking::new(app);
+    revoking.open();
+    let (asked, why) = revoking.press(&[500]);
+    assert_eq!(asked, ["DELETE daemon"], "the gasho-senju keeps its own meanwhile");
+    assert!(why.is_some_and(|why| why.contains("busy")));
+    let (asked, why) = revoking.press(&[200, 200]);
+    assert_eq!(asked, ["DELETE daemon", "DELETE senju"]);
+    assert_eq!((why, revoking.notice()), (None, None));
+    end(&revoking.root, revoking.cx, revoking.dir);
+}
+
+#[gpui::test]
+fn a_machine_whose_senju_is_refused_is_asked_for_the_senju_alone_again(app: &mut TestAppContext) {
+    let mut revoking = Revoking::new(app);
+    revoking.open();
+    let (asked, why) = revoking.press(&[200, 500]);
+    assert_eq!(asked, ["DELETE daemon", "DELETE senju"]);
+    assert!(why.is_some_and(|why| why.contains("busy")));
+    // As often as it is refused.
+    let (asked, why) = revoking.press(&[500]);
+    assert_eq!(asked, ["DELETE senju"]);
+    assert!(why.is_some());
+    let (asked, why) = revoking.press(&[200]);
+    assert_eq!(asked, ["DELETE senju"]);
+    assert_eq!((why, revoking.notice()), (None, None));
+    end(&revoking.root, revoking.cx, revoking.dir);
+}
+
+#[gpui::test]
+fn one_of_a_machine_s_gone_meanwhile_does_not_leave_the_other(app: &mut TestAppContext) {
+    let mut revoking = Revoking::new(app);
+    for statuses in [[404, 200], [200, 404], [404, 404]] {
+        revoking.open();
+        let (asked, why) = revoking.press(&statuses);
+        assert_eq!(asked, ["DELETE daemon", "DELETE senju"], "{statuses:?}");
+        assert_eq!(
+            (why, revoking.notice()),
+            (None, None),
+            "{statuses:?}: nothing of it is left"
+        );
+    }
+    // The one left is gone by the time it is asked for again.
+    revoking.open();
+    assert!(revoking.press(&[404, 500]).1.is_some());
+    let (asked, why) = revoking.press(&[404]);
+    assert_eq!(asked, ["DELETE senju"]);
+    assert_eq!((why, revoking.notice()), (None, None));
+    end(&revoking.root, revoking.cx, revoking.dir);
 }

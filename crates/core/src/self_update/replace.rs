@@ -5,6 +5,8 @@
 //! The process that puts the new version in the app's place, once the app that made it ready has ended: this same
 //! program, started with [`REPLACE`]. It keeps the version before beside it, starts the new one, and waits for it to say
 //! that its window is open. One that does not say so in time, or ends, is taken away again, and the one before is opened.
+//! Where Windows Installer keeps the app, it is given the new MSI, and keeps none of the version before once it is done:
+//! the new one is opened, and goes on however it does.
 
 use std::ffi::OsStr;
 use std::fs;
@@ -16,8 +18,8 @@ use std::time::{Duration, Instant};
 
 use serde::{Deserialize, Serialize};
 
-use super::place::Place;
-use super::{APPLYING, BACK, HELD, Identity, REPLACE, STARTED, lock, run};
+use super::place::{Package, Place};
+use super::{APPLYING, BACK, HELD, Identity, REPLACE, STARTED, lock, msi, run};
 use crate::not_shown;
 
 /// How long each step may take.
@@ -49,7 +51,8 @@ impl Default for Limits {
 pub struct Plan {
     pub target: PathBuf,
     pub inner: Option<PathBuf>,
-    /// The new version, unpacked and checked.
+    pub package: Option<Package>,
+    /// The new version, unpacked and checked, or the MSI that has it.
     pub new: PathBuf,
     /// Where the version before is kept.
     pub old: PathBuf,
@@ -77,6 +80,7 @@ pub fn replace(plan: &Path) -> Result<(), String> {
     let place = Place {
         target: plan.target.clone(),
         inner: plan.inner.clone(),
+        package: plan.package,
     };
     let work = place.work();
     // Held from before the app lets go of its own lock, so that no other update comes between.
@@ -104,11 +108,19 @@ pub fn replace(plan: &Path) -> Result<(), String> {
         thread::sleep(run::EVERY);
     };
 
-    if let Err(e) = put(&plan) {
+    let by_msi = place.package == Some(Package::Msi);
+    let put = if by_msi { msi::install(&plan.new) } else { put(&plan) };
+    if let Err(e) = put {
         open_before(&place, &plan, NOT_PUT);
         return Err(not_shown!(format!("置き換えられませんでした: {e}")));
     }
     say("replaced");
+    if by_msi {
+        let opened = run::on_its_own(&place.program(), [""; 0]).spawn();
+        opened.map_err(|e| not_shown!(format!("起動できません: {e}")))?;
+        say("done");
+        return Ok(());
+    }
     let started = run::on_its_own(&place.program(), [OsStr::new(STARTED), plan.started.as_os_str()])
         .spawn()
         .map_err(|e| not_shown!(format!("起動できません: {e}")))
@@ -189,7 +201,8 @@ fn watch(child: &mut Child, plan: &Plan) -> Result<(), String> {
 
 /// What goes with the program where there is some: the version Gasho.Installer wrote beside it, and the licenses.
 fn settle(place: &Place, plan: &Plan) {
-    if place.inner.is_some() {
+    // An AppImage has all of it in its file, and what is beside that is the person's.
+    if place.inner.is_some() || place.package.is_some() {
         return;
     }
     let version = place.installed_version();

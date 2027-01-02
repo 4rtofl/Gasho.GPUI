@@ -118,6 +118,24 @@ jobs:
           APPLE_NOTARY_KEY: ${{ matrix.platform == 'darwin-arm64' && secrets.APPLE_NOTARY_KEY || '' }}
           APPLE_NOTARY_KEY_ID: ${{ matrix.platform == 'darwin-arm64' && secrets.APPLE_NOTARY_KEY_ID || '' }}
           APPLE_NOTARY_ISSUER_ID: ${{ matrix.platform == 'darwin-arm64' && secrets.APPLE_NOTARY_ISSUER_ID || '' }}
+      # Gasho Canary's packages for Linux, in native/linux-x64/packages/ (scripts/packages.ts): Gasho's release has none, and
+      # nor has one of a commit from before them. The libraries that go along in the AppImage are this container's. macOS's
+      # .dmg is made by native.ts above.
+      - name: packages
+        if: matrix.platform == 'linux-x64' && inputs.features == 'canary' && hashFiles('scripts/packages.ts') != ''
+        run: |
+          apt-get install -y --no-install-recommends patchelf squashfs-tools rpm zstd
+          node scripts/packages.ts
+        env:
+          DEBIAN_FRONTEND: noninteractive
+          GASHO_NATIVE_FEATURES: ${{ inputs.features }}
+      # Gasho Canary's installer for Windows, in native/windows-x64/packages/, made with the WiX the runner has
+      # (scripts/msi.ts). Gasho's release has none, and nor has one of a commit from before it.
+      - name: MSI
+        if: matrix.platform == 'windows-x64' && inputs.features == 'canary' && hashFiles('scripts/msi.ts') != ''
+        run: node scripts/msi.ts
+        env:
+          GASHO_NATIVE_FEATURES: ${{ inputs.features }}
       # Signed with Developer ID: the archive of it, as the release job packs it, is checked here, on a Mac (the release
       # job runs on Linux, which has no codesign): Developer ID of APPLE_TEAM_ID, the identifier, the hardened runtime and
       # Apple's timestamp, and of the app's zip the ticket stapled to it and Gatekeeper's assessment too
@@ -183,6 +201,12 @@ jobs:
           subject-path: |
             dist/release/*.tar.gz
             dist/release/*.zip
+            dist/release/*.dmg
+            dist/release/*.AppImage
+            dist/release/*.deb
+            dist/release/*.rpm
+            dist/release/*.pkg.tar.zst
+            dist/release/*.msi
       - if: steps.tag.outputs.tag != ''
         run: node scripts/release.ts publish
         env:

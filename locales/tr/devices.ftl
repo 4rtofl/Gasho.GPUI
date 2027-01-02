@@ -166,3 +166,6 @@ devices-register-copy = Kayıt kodunu kopyala
 ## Claude Codes started outside Gasho (src/outside.rs)
 
 devices-outside-ended = { $count } konuşmadaki Claude Code kapatıldı. Bunları, sekmelerin solundaki geçmiş konuşmalardan Gasho’da yeniden açabilirsiniz.
+devices-direct-state = Doğrudan bu makineye bağlı
+devices-direct-note = Eklentileri ve Senju’yu kullanmak ya da Gasho’yu başka cihazlardan da kullanmak için bir aktarma sunucusu gerekir.
+devices-direct-register = Aktarma sunucusuna kaydet

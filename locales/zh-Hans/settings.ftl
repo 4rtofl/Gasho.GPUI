@@ -192,6 +192,36 @@ settings-versions-update = 更新到 { $version }
 settings-versions-newer = { $version } 已发布
 settings-versions-open-updates = 在“设备”页面查看更新
 
+## モニタ
+
+settings-monitor = 监视器
+settings-monitor-words = 硬件 监视器 CPU GPU 内存 磁盘 网络 负载 使用率
+settings-monitor-every = 每 2 秒更新一次
+settings-monitor-outdated = 更新 gasho-daemon 和 Gasho 服务器后即可查看。
+settings-monitor-outdated-direct = 更新 gasho-daemon 后即可查看。
+settings-monitor-behind = 窗口位于后方时，会暂停更新。
+settings-monitor-stopped = 更新已停止。
+settings-monitor-cores = { $count } 核
+settings-monitor-load = 负载 { $load }
+settings-monitor-disk = 磁盘
+settings-monitor-network = 网络
+settings-monitor-read = 读取 { $speed }
+settings-monitor-written = 写入 { $speed }
+settings-monitor-received = 接收 { $speed }
+settings-monitor-sent = 发送 { $speed }
+settings-monitor-speed = { $amount }/秒
+settings-monitor-highest = 最高 { $speed }
+settings-monitor-graph = 过去 5 分钟：{ $values }
+settings-monitor-range = { $low } 至 { $high }
+settings-monitor-gpus-unreadable = 无法读取 GPU 的数值
+settings-monitor-no-gpu = 没有 GPU
+settings-monitor-gpu-driver = 无法使用 nvidia-smi，因此读取不到使用率
+settings-monitor-gpu-permission = 没有权限，因此读取不到使用率
+settings-monitor-gpu-unsupported = 无法读取此 GPU 的使用率
+settings-monitor-unreadable = 无法读取
+settings-monitor-disk-space-unreadable = 无法读取已用空间
+settings-monitor-disk-speed-unreadable = 无法读取读写速度
+
 ## Errors
 
 settings-file-missing = 找不到设置文件。

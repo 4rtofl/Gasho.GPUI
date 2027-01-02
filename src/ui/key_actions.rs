@@ -143,6 +143,10 @@ impl Root {
         if self.composing_in_focus(window, cx) {
             return None;
         }
+        // The setup takes its keys itself.
+        if trial::server_setup_shown(self) || trial::setup_over_asks(self, cx) {
+            return None;
+        }
         if !matches!(self.screen, Screen::Connected(_)) {
             return (keystroke.key == "tab").then(|| control(keystroke));
         }
@@ -402,7 +406,8 @@ impl Root {
             return true;
         }
         let in_prompt = self.in_prompt(self.focus(INPUT, cx).is_focused(window));
-        self.card_answered(keystroke, window, cx) || self.escape_last(in_prompt, cx)
+        // The button back, pressed to leave, refuses nothing: the card stays, to be answered by its buttons.
+        !self.esc_is_back && self.card_answered(keystroke, window, cx) || self.escape_last(in_prompt, cx)
     }
 
     /// Moves the focus among the controls of the topmost of what is open, or of the screen: whether it did.

@@ -16,6 +16,7 @@ use crate::state::{
     MachineInfo, OTHER_AGENTS, ServerInfo, UpdateFailure, UpdateInfo, UpdateProgress, UpdateRollback,
     agent_login_command, agent_name, agent_status_label,
 };
+use crate::trial::devices_text;
 use crate::usage::{elapsed_time, relative_time};
 use crate::version::version_key;
 
@@ -281,7 +282,7 @@ pub fn hub_part(server: Option<&ServerInfo>, connected: bool, o: &PartOf, t: &im
     let running = server.map(|s| s.version.as_str());
     let mut part = Part {
         machine: None,
-        name: i18n::text("common-gasho-server").into(),
+        name: i18n::text(devices_text("common-gasho-server")).into(),
         to: o.to.clone().filter(|_| connected),
         ..Part::default()
     };
@@ -428,7 +429,12 @@ pub fn names_of(parts: &[Part]) -> String {
 
 fn names<'a>(parts: impl Iterator<Item = &'a Part> + Clone) -> String {
     let machines = parts.clone().filter(|p| p.machine.is_some()).count();
-    let machines = (machines > 0).then(|| i18n::text_with("devices-machine-count", [("count", i18n::plain(machines))]));
+    let machines = (machines > 0).then(|| {
+        i18n::text_with(
+            devices_text("devices-machine-count"),
+            [("count", i18n::plain(machines))],
+        )
+    });
     i18n::dotted((parts.filter(|p| p.machine.is_none()).map(|p| p.name.clone())).chain(machines))
 }
 
@@ -477,7 +483,10 @@ pub fn summarize(o: &SummaryOf, t: &impl Times) -> Summary {
         let (title, since) = if lost.machine.is_some() {
             (lost_machine(&lost.name), "devices-lost-machine-since")
         } else {
-            (i18n::text("devices-lost-hub").into(), "devices-lost-hub-since")
+            (
+                i18n::text(devices_text("devices-lost-hub")).into(),
+                "devices-lost-hub-since",
+            )
         };
         return says(Warn, title, Some(i18n::text(since).into()), false, false);
     }
@@ -495,7 +504,13 @@ pub fn summarize(o: &SummaryOf, t: &impl Times) -> Summary {
     }
     if !o.connected {
         let sub = i18n::text("devices-offline-note");
-        return says(Off, i18n::text("devices-offline"), Some(sub.into()), false, false);
+        return says(
+            Off,
+            i18n::text(devices_text("devices-offline")),
+            Some(sub.into()),
+            false,
+            false,
+        );
     }
     let update = parts.iter().any(|p| p.to.is_some());
     let not_updated: Vec<&NotUpdated> = (parts.iter().chain(o.app))
@@ -520,7 +535,13 @@ pub fn summarize(o: &SummaryOf, t: &impl Times) -> Summary {
     }
     if o.db_failing {
         let sub = i18n::text("devices-db-failing-note");
-        return says(Warn, i18n::text("devices-db-failing"), Some(sub.into()), update, true);
+        return says(
+            Warn,
+            i18n::text(devices_text("devices-db-failing")),
+            Some(sub.into()),
+            update,
+            true,
+        );
     }
     if o.latest.is_some_and(|l| l.checking) {
         return says(Busy, i18n::text("devices-checking"), None, false, true);
@@ -548,7 +569,13 @@ pub fn summarize(o: &SummaryOf, t: &impl Times) -> Summary {
         return says(Done, title, Some(names(updated)), false, true);
     }
     let Some(latest) = o.latest else {
-        return says(Latest, i18n::text("devices-does-not-check"), None, false, false);
+        return says(
+            Latest,
+            i18n::text(devices_text("devices-does-not-check")),
+            None,
+            false,
+            false,
+        );
     };
     if let Some(error) = &latest.error {
         let title = i18n::text("devices-check-failed");
@@ -634,7 +661,7 @@ pub fn machine_notes(
     if lost {
         notes.push(note(
             Tone::Warn,
-            i18n::text("devices-lost-machine-note"),
+            i18n::text(devices_text("devices-lost-machine-note")),
             Some(i18n::text("devices-lost-machine-log").into()),
             None,
         ));
@@ -682,7 +709,7 @@ pub fn hub_notes(
     if lost {
         notes.push(note(
             Tone::Warn,
-            i18n::text("devices-lost-hub-note"),
+            i18n::text(devices_text("devices-lost-hub-note")),
             Some(i18n::text("devices-lost-hub-log").into()),
             None,
         ));
@@ -714,7 +741,7 @@ pub fn hub_notes(
     }
     if let Some(f) = server.and_then(|s| s.db_write_failed.as_ref()) {
         let text = i18n::text_with(
-            "devices-db-failed",
+            devices_text("devices-db-failed"),
             [("elapsed", t.elapsed(f.since).into()), ("ago", t.ago(f.at).into())],
         );
         notes.push(note(
@@ -790,7 +817,7 @@ pub fn agent_lines(m: &MachineInfo, hub_version: Option<&str>) -> Vec<AgentLine>
     if let Some(absence) = m.antigravity_absence(hub_version) {
         let note = match absence {
             AntigravityAbsence::Agy => i18n::text("devices-agy-missing").into(),
-            AntigravityAbsence::Hub => with_version("devices-agy-needs-hub", ANTIGRAVITY_HUB_VERSION),
+            AntigravityAbsence::Hub => with_version(devices_text("devices-agy-needs-hub"), ANTIGRAVITY_HUB_VERSION),
         };
         lines.push(AgentLine {
             agent: ANTIGRAVITY,

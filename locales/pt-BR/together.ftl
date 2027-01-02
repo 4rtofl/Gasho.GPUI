@@ -7,12 +7,7 @@
 
 ## What is updated, as the sentence at the top names it
 
-together-hub-name = Servidor Gasho
 # In a list of what can be updated: 「Gasho サーバー・working server 2 台・Senju 1 台・GPUI」.
-together-names-daemons = { $count ->
-    [one] { $count } servidor de trabalho
-   *[other] { $count } servidores de trabalho
-}
 together-names-senju = { $count } Senju
 # Between the names of that list.
 together-names-separator = ,{ " " }
@@ -24,47 +19,21 @@ together-summary-can-close = Atualização disponível: { $names }
 
 ## The dialog that asks before the updates start
 
-together-ask-all-to = { $count ->
-    [one] Atualizar { $count } item para { $version }?
-   *[other] Atualizar { $count } itens para { $version }?
-}
-# Where they do not all go to one version.
-together-ask-all = { $count ->
-    [one] Atualizar { $count } item?
-   *[other] Atualizar { $count } itens?
-}
-together-ask-together = Tudo é atualizado ao mesmo tempo. Até terminar (1 a 2 minutos), não é possível usar o Gasho. As sessões continuam em execução.
-together-ask-back = O que não iniciar corretamente volta automaticamente para a versão anterior.
-# Only when this app is one of them.
-together-ask-app-last = Por último, este app é reaberto. Se houver texto não enviado, o app pergunta antes.
 # The last line of the dialog of one card's update.
 together-ask-lock = Até terminar, não é possível usar o Gasho.
-together-ask-senju = Atualizar o gasho-senju em “{ $name }” para { $version }?
-together-ask-senju-does = Instala { $version }, troca para ela e reinicia o gasho-senju. Se isso não funcionar, nada será alterado.
-together-ask-senju-meanwhile = Durante a reinicialização (alguns segundos), as sessões não podem controlar este Senju.
 # Under a working server in the list, where something waits on it.
 together-ask-inputs = { $count ->
-    [one] { $count } prompt está na fila para envio. A troca acontece depois que ele for enviado. Se ele ainda estiver na fila após 5 minutos, a atualização deste servidor de trabalho será cancelada.
-   *[other] { $count } prompts estão na fila para envio. A troca acontece depois que eles forem enviados. Se ainda houver algum na fila após 5 minutos, a atualização deste servidor de trabalho será cancelada.
+    [one] { $count } prompt está na fila para envio. A troca acontece depois que ele for enviado. Se ele ainda estiver na fila após 5 minutos, a atualização desta máquina será cancelada.
+   *[other] { $count } prompts estão na fila para envio. A troca acontece depois que eles forem enviados. Se ainda houver algum na fila após 5 minutos, a atualização desta máquina será cancelada.
 }
 together-ask-requests = { $count ->
     [one] { $count } solicitação de permissão está aguardando você. Depois da reinicialização, não será possível respondê-la pelo Gasho, então responda no terminal ou no app oficial.
    *[other] { $count } solicitações de permissão estão aguardando você. Depois da reinicialização, não será possível respondê-las pelo Gasho, então responda no terminal ou no app oficial.
 }
-# The tooltip of the versions in the list, which open the changes.
-together-ask-changes = Ver as alterações no GitHub
 together-ask-run = Atualizar
 
 ## The panel over the whole window while the updates run
 
-together-lock-title = { $count ->
-    [one] Atualizando { $count } item
-   *[other] Atualizando { $count } itens
-}
-# Of one card's update. { $name }: what is updated, which ends in Latin letters…
-together-lock-title-one = Atualizando: { $name }
-# …or does not.
-together-lock-title-one-close = Atualizando: { $name }
 together-lock-sub = Até terminar, não é possível usar o Gasho. As sessões continuam em execução.
 together-lock-leaving = Reabrindo com a versão { $version }…
 together-lock-failed = Não foi possível atualizar alguns itens para { $version }

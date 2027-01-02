@@ -193,3 +193,6 @@ devices-outside-ended = { $count ->
     [one] Avsluttet Claude Code i { $count } samtale. Du kan åpne den på nytt i Gasho fra de tidligere samtalene, til venstre for fanene.
    *[other] Avsluttet Claude Code i { $count } samtaler. Du kan åpne dem på nytt i Gasho fra de tidligere samtalene, til venstre for fanene.
 }
+devices-direct-state = Koblet direkte til denne maskinen
+devices-direct-note = Du trenger en reléserver for å bruke pluginer og Senju, eller for å bruke Gasho fra andre enheter.
+devices-direct-register = Registrer på en reléserver
