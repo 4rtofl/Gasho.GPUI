@@ -17,6 +17,7 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicI64, Ordering};
 use std::time::{Duration, Instant};
 
+use gasho_gpui_core::connection_controller::{self, HubEndpoint};
 use gasho_gpui_core::http::block_on;
 use gasho_gpui_core::hub::agent;
 use gasho_gpui_core::runlog::{self, DIR_VAR, Level};
@@ -440,4 +441,77 @@ fn the_folder_is_the_one_named_or_beside_settings_put_elsewhere_or_the_system_s(
     assert_eq!(of("/named", "/t/gpui.json"), at("/named"));
     assert_eq!(of("off", "/t/gpui.json"), None);
     assert_eq!(runlog::folder(None, None, None), None);
+}
+
+// 4rtofl/Gasho.iOS#50 の完了の条件 1 の、起動したときの最初の確かめのこと。自動で試し直すあいだも、同じ理由は 1 回だけ残る
+#[test]
+fn why_the_first_check_fails_is_told_once_without_where_it_asked_nor_what_was_answered() {
+    const TOKEN: &str = "plain-words-of-a-token";
+    const WROTE: &str = "what-the-hub-wrote";
+    if is_again() {
+        runlog::start();
+        let says = |status| Reply::json(status, &format!(r#"{{"error":"{WROTE}"}}"#));
+        let no_one = std::net::TcpListener::bind("127.0.0.1:0")
+            .unwrap()
+            .local_addr()
+            .unwrap();
+        let down = Server::start(move |request| match request.route().as_str() {
+            "GET /api/health" => says(503),
+            _ => says(404),
+        });
+        let other = Server::start(move |_| says(200));
+        let failing = Server::start(move |request| match request.route().as_str() {
+            "GET /api/health" => health(1),
+            _ => says(500),
+        });
+        let revoked = Server::start(move |request| match request.route().as_str() {
+            "GET /api/health" => health(1),
+            _ => says(401),
+        });
+        let config = temp_dir("run-log-check-config").join("gpui.json");
+        let no_one = format!("http://{no_one}");
+        for (url, times) in [
+            (&no_one, 2),
+            (&down.url, 3),
+            (&other.url, 2),
+            (&failing.url, 2),
+            (&revoked.url, 1),
+        ] {
+            let registered = serde_json::json!({ "server": url, "deviceId": "d1", "token": TOKEN, "name": "desk" });
+            fs::write(&config, registered.to_string()).unwrap();
+            for _ in 0..times {
+                let checked = connection_controller::check(&agent(), &config, &HubEndpoint::Saved);
+                assert!(block_on(checked).is_err(), "{url}");
+            }
+        }
+        // A URL that is none is not in the line either.
+        let none = HubEndpoint::Url("no-url-at-all".into());
+        assert!(block_on(connection_controller::check(&agent(), &config, &none)).is_err());
+        return;
+    }
+    let dir = temp_dir("run-log-check");
+    let out = again(
+        "why_the_first_check_fails_is_told_once_without_where_it_asked_nor_what_was_answered",
+        &dir,
+    );
+    assert!(out.status.success(), "{out:?}");
+    let all: Vec<_> = lines(&dir).into_iter().filter(|line| line.from == "hub").collect();
+    assert!(all.iter().all(|line| line.level == Level::Warn), "{all:?}");
+    let told: Vec<_> = all.iter().map(|line| line.text.as_str()).collect();
+    // As the system says it, which is not the same everywhere.
+    let no_one = told[0].strip_prefix("disconnected: not opened: ").unwrap_or_default();
+    assert!(!no_one.is_empty() && !no_one.starts_with("HTTP"), "{told:?}");
+    assert_eq!(
+        told[1..],
+        [
+            "disconnected: not opened: HTTP 503",
+            "disconnected: not opened: no answer of gasho-hub's",
+            "disconnected: not opened: HTTP 500",
+            "disconnected: not opened: HTTP 401",
+            "disconnected: not opened: nothing could be asked",
+        ]
+    );
+    for words in [TOKEN, WROTE, "127.0.0.1", "://", "no-url-at-all"] {
+        assert!(!told.iter().any(|text| text.contains(words)), "{words}: {told:?}");
+    }
 }

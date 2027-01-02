@@ -100,7 +100,7 @@ mod open {
     use std::process::Child;
     use std::sync::mpsc::Receiver;
 
-    use gasho_gpui_test_support::{HubSocket, Reply, Server, health, not_found};
+    use gasho_gpui_test_support::{HubSocket, Reply, Request, Server, health, not_found};
     use serde_json::{Value, json};
 
     use super::*;
@@ -125,11 +125,16 @@ mod open {
     impl Open {
         /// Registered with a stand-in for gasho-hub, and begun with its log in `logs`.
         fn start(home: PathBuf, logs: &Path) -> Self {
-            let (hub, opened) = Server::start_hub(|request| match request.route().as_str() {
+            Self::start_with(home, logs, |request| match request.route().as_str() {
                 "GET /api/health" => health(1),
                 "GET /api/me" => Reply::json(200, r#"{"id":"d1","name":"desk"}"#),
                 _ => not_found(),
-            });
+            })
+        }
+
+        /// [`Self::start`], where the stand-in `answers`.
+        fn start_with(home: PathBuf, logs: &Path, answers: impl Fn(&Request) -> Reply + Send + 'static) -> Self {
+            let (hub, opened) = Server::start_hub(answers);
             let config = json!({ "server": hub.url, "deviceId": "d1", "token": TOKEN, "name": "desk" });
             std::fs::write(home.join("gpui.json"), config.to_string()).unwrap();
             let app = the_app(&home)
@@ -205,6 +210,22 @@ mod open {
         });
         let held = open.held();
         for words in wrote {
+            assert!(!held.contains(words), "{words}: {held}");
+        }
+    }
+
+    // 4rtofl/Gasho.iOS#50 の完了の条件 1。1 度もつながらないまま、何度も試し直すときは crates/core/tests/suite/run_log.rs
+    #[test]
+    fn why_the_app_does_not_connect_as_it_starts_is_in_the_log() {
+        let home = temp_dir("run-log-not-there");
+        let open = Open::start_with(home.clone(), &logs(&home), |_| {
+            Reply::json(503, r#"{"error":"what-the-hub-wrote"}"#)
+        });
+        open.line("why it does not connect", |line| {
+            line["text"] == "disconnected: not opened: HTTP 503" && line["level"] == "warn"
+        });
+        let held = open.held();
+        for words in ["what-the-hub-wrote", TOKEN, "127.0.0.1"] {
             assert!(!held.contains(words), "{words}: {held}");
         }
     }
