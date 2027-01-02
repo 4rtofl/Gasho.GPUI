@@ -107,6 +107,7 @@ fn open(connected: &Connected) -> (Client, Receiver<Event>) {
 }
 
 /// The events until the first that `want` takes, which it returns.
+#[track_caller]
 fn until<T>(events: &Receiver<Event>, mut want: impl FnMut(&Event) -> Option<T>) -> T {
     let deadline = Instant::now() + WAIT;
     loop {
@@ -118,6 +119,7 @@ fn until<T>(events: &Receiver<Event>, mut want: impl FnMut(&Event) -> Option<T>)
     }
 }
 
+#[track_caller]
 fn online(events: &Receiver<Event>) {
     until(events, |event| (*event == Event::Connected).then_some(()));
 }
@@ -133,6 +135,7 @@ fn snapshot(status: &str) -> Value {
     })
 }
 
+#[track_caller]
 fn sessions(events: &Receiver<Event>) -> Vec<String> {
     until(events, |event| match event {
         Event::Message(HubToClient::Snapshot { machines, .. }) => Some(

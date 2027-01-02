@@ -26,7 +26,9 @@ on:
       - crates/core/src/server_setup/this_machine.rs
       - crates/core/src/server_setup/this_machine/**
       - crates/core/src/ws/native.rs
+      - crates/core/tests/suite/direct.rs
       - crates/core/tests/windows_daemon.rs
+      - crates/test-support/src/direct_windows.rs
 
 permissions:
   contents: read
@@ -58,6 +60,9 @@ jobs:
         env:
           GASHO_MOCK_AGENTS: "1"
           GASHO_TEST_DAEMON: ${{ runner.temp }}\gasho-daemon
+      # Those of ci.yml's windows-x64 on the same way, which come here long before.
+      - name: the direct way
+        run: cargo test -p gasho-gpui-core --locked --features canary --test suite direct::
       - name: gasho-daemon's log
         if: failure()
         run: cat "$LOCALAPPDATA/gasho/daemon/gasho-daemon.log"

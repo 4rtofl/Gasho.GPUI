@@ -30,8 +30,8 @@ use windows::Win32::Security::{
 use windows::Win32::Storage::FileSystem::{FILE_FLAG_OVERLAPPED, PIPE_ACCESS_DUPLEX, ReadFile, WriteFile};
 use windows::Win32::System::IO::{CancelIoEx, GetOverlappedResult, OVERLAPPED};
 use windows::Win32::System::Pipes::{
-    ConnectNamedPipe, CreateNamedPipeW, PIPE_READMODE_BYTE, PIPE_REJECT_REMOTE_CLIENTS, PIPE_TYPE_BYTE,
-    PIPE_UNLIMITED_INSTANCES, PIPE_WAIT,
+    ConnectNamedPipe, CreateNamedPipeW, DisconnectNamedPipe, PIPE_READMODE_BYTE, PIPE_REJECT_REMOTE_CLIENTS,
+    PIPE_TYPE_BYTE, PIPE_UNLIMITED_INSTANCES, PIPE_WAIT,
 };
 use windows::Win32::System::Threading::{
     CreateEventW, GetCurrentProcess, INFINITE, OpenProcessToken, SetEvent, WaitForMultipleObjects,
@@ -93,7 +93,9 @@ impl DirectWay {
                 let (back_from, back_to) = (there.try_clone().unwrap(), here.clone());
                 thread::spawn(move || {
                     pass(&*here, &there);
-                    // The pipe is closed once the other thread has let go of it too, which waits for the server.
+                    // The other thread has the pipe open for as long as it waits for the server, and the app would not
+                    // see that the way is closed.
+                    here.disconnect();
                     there.shutdown(Shutdown::Both).ok();
                 });
                 thread::spawn(move || {
@@ -250,6 +252,12 @@ impl Pipe {
     fn cut(&self) {
         // SAFETY: the event is this pipe's own.
         unsafe { SetEvent(raw(&self.cut)) }.unwrap();
+    }
+
+    /// Lets go of the app, whoever still has this end: it reads that the pipe is broken.
+    fn disconnect(&self) {
+        // SAFETY: the handle is open. What is under way on it ends.
+        unsafe { DisconnectNamedPipe(raw(&self.handle)) }.ok();
     }
 
     /// Runs what `start` starts to its end, or until the way is over. `start` gives its OVERLAPPED to one operation on the
