@@ -16,8 +16,8 @@ use std::thread;
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use windows::Win32::Foundation::{
-    ERROR_IO_PENDING, ERROR_NOT_ALL_ASSIGNED, ERROR_PIPE_CONNECTED, GetLastError, HANDLE, HLOCAL, LUID, LocalFree,
-    WAIT_OBJECT_0,
+    ERROR_IO_PENDING, ERROR_NO_DATA, ERROR_NOT_ALL_ASSIGNED, ERROR_PIPE_CONNECTED, GetLastError, HANDLE, HLOCAL, LUID,
+    LocalFree, WAIT_OBJECT_0,
 };
 use windows::Win32::Security::Authorization::{
     ConvertStringSecurityDescriptorToSecurityDescriptorW, SDDL_REVISION_1, SE_FILE_OBJECT, SetNamedSecurityInfoW,
@@ -238,8 +238,14 @@ impl Pipe {
         // SAFETY: as `wait` asks.
         self.wait(
             |pipe, overlapped| match unsafe { ConnectNamedPipe(pipe, Some(overlapped)) } {
-                // It connected between the pipe's making and this.
-                Err(e) if e.code() == ERROR_PIPE_CONNECTED.to_hresult() => Ok(false),
+                // It connected between the pipe's making and this, and may have gone again.
+                Err(e)
+                    if [ERROR_PIPE_CONNECTED, ERROR_NO_DATA]
+                        .map(|code| code.to_hresult())
+                        .contains(&e.code()) =>
+                {
+                    Ok(false)
+                }
                 ended => ended.map(|()| true),
             },
         )
@@ -317,5 +323,23 @@ fn pass(mut from: impl Read, mut to: impl Write) {
         if to.write_all(&bytes[..read]).is_err() {
             return;
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    // Who looks whether the way is open connects, and is gone at once. The next is accepted all the same.
+    #[test]
+    fn one_who_is_gone_before_it_is_accepted_does_not_end_the_way() {
+        let name = pipe_name();
+        let pipe = Pipe::new(&name, None, Arc::new(event()));
+        let looks = || std::fs::OpenOptions::new().read(true).write(true).open(&name);
+        drop(looks().unwrap());
+        pipe.accept().unwrap();
+        let next = Pipe::new(&name, None, Arc::new(event()));
+        let _stays = looks().unwrap();
+        next.accept().unwrap();
     }
 }
