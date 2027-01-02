@@ -384,6 +384,147 @@ mod tests {
         });
     }
 
+    /// m1 with those of `ids` of 設計 (s1) and what it started: 実装 (w1), which was w0 before its /clear, and 調査 (o1), which
+    /// started 検索 (w2) while it was o0.
+    fn team(ids: &[&str]) -> Value {
+        let by = |id: &str| json!({"sessionId": id, "cwd": "/repo"});
+        let sessions: Vec<_> = [
+            ("s1", "設計", Value::Null, json!([])),
+            ("w1", "実装", by("s1"), json!(["w0"])),
+            ("o1", "調査", by("s1"), json!(["o0"])),
+            ("w2", "検索", by("o0"), json!([])),
+        ]
+        .into_iter()
+        .filter(|(id, ..)| ids.contains(id))
+        .map(|(id, title, launched_by, previous)| {
+            json!({"sessionId": id, "managed": true, "cwd": "/repo", "status": "idle", "title": title,
+                "launchedBy": launched_by, "previousSessionIds": previous})
+        })
+        .collect();
+        json!({"id": "m1", "name": "box", "connected": true, "sessions": sessions})
+    }
+
+    /// The snapshot of a connection to the whole [`team`], and `notifications`.
+    fn team_snapshot(notifications: &[Value]) -> ws::Event {
+        let machines = [team(&["s1", "w1", "o1", "w2"])];
+        hub_event(json!({"type": "snapshot", "machines": machines, "notifications": notifications}))
+    }
+
+    /// The settings as the file keeps them, every kind on: with nothing said of the workers, or with them `muted`.
+    fn every_kind(muted: bool) -> gasho_gpui::config::Notify {
+        let mut saved = json!({"enabled": true, "kinds": ["done", "permission", "idle", "error"]});
+        if muted {
+            saved["workersMuted"] = json!(true);
+        }
+        serde_json::from_value(saved).unwrap()
+    }
+
+    fn of_kind(kind: &str, session: &str) -> Value {
+        let mut told = told(&format!("{session}-{kind}"), session, false);
+        told["kind"] = json!(kind);
+        told
+    }
+
+    /// Whether the notification of `kind` of `session` shows as it comes.
+    fn shows(root: &mut Root, shown: &Shown, kind: &str, session: &str, cx: &mut Context<Root>) -> bool {
+        let told = of_kind(kind, session);
+        root.ws_event(hub_event(json!({"type": "notification", "notification": told})), cx);
+        !shown.take().is_empty()
+    }
+
+    // 4rtofl/Gasho.GPUI#1287 の完了の条件 1.
+    #[test]
+    fn that_workers_ended_or_wait_for_input_shows_while_the_settings_say_nothing_of_them() {
+        run(|root, shown, cx| {
+            root.notify = every_kind(false);
+            root.ws_event(team_snapshot(&[]), cx);
+            for worker in ["w1", "w2"] {
+                for kind in ["done", "idle"] {
+                    assert!(shows(root, shown, kind, worker, cx), "{kind} of {worker}");
+                }
+            }
+        });
+    }
+
+    // 4rtofl/Gasho.GPUI#1287 の完了の条件 2.
+    #[cfg(feature = "canary")]
+    #[test]
+    fn that_workers_ended_or_wait_for_input_does_not_show_while_they_are_muted() {
+        run(|root, shown, cx| {
+            root.notify = every_kind(true);
+            root.ws_event(team_snapshot(&[]), cx);
+            for worker in ["w1", "w0", "w2"] {
+                for kind in ["done", "idle"] {
+                    assert!(!shows(root, shown, kind, worker, cx), "{kind} of {worker}");
+                }
+            }
+            // What 調査 started is not in the list any more: it is a worker as the others.
+            root.ws_event(
+                hub_event(json!({"type": "machine", "machine": team(&["s1", "w1", "o1"])})),
+                cx,
+            );
+            assert!(!shows(root, shown, "done", "o1", cx));
+        });
+    }
+
+    // 4rtofl/Gasho.GPUI#1287 の完了の条件 3.
+    #[cfg(feature = "canary")]
+    #[test]
+    fn what_muted_workers_ask_and_their_errors_show_where_their_kinds_are_on() {
+        run(|root, shown, cx| {
+            root.notify = every_kind(true);
+            root.ws_event(team_snapshot(&[]), cx);
+            for kind in ["permission", "error"] {
+                assert!(shows(root, shown, kind, "w1", cx), "{kind}");
+                root.notify.kinds.retain(|on| on != kind);
+                assert!(!shows(root, shown, kind, "w2", cx), "{kind}, turned off");
+            }
+        });
+    }
+
+    // 4rtofl/Gasho.GPUI#1287 の完了の条件 4.
+    #[cfg(feature = "canary")]
+    #[test]
+    fn orchestrators_show_all_the_same_while_workers_are_muted() {
+        run(|root, shown, cx| {
+            root.notify = every_kind(true);
+            root.ws_event(team_snapshot(&[]), cx);
+            for orchestrator in ["s1", "o1"] {
+                for kind in ["done", "idle"] {
+                    assert!(shows(root, shown, kind, orchestrator, cx), "{kind} of {orchestrator}");
+                }
+            }
+        });
+    }
+
+    // 4rtofl/Gasho.GPUI#1287 の完了の条件 5.
+    #[cfg(feature = "canary")]
+    #[test]
+    fn what_muted_workers_did_while_the_connection_was_lost_does_not_show() {
+        run(|root, shown, cx| {
+            root.notify = every_kind(true);
+            root.ws_event(team_snapshot(&[]), cx);
+            root.ws_event(ws::Event::Reconnecting { error: "lost".into() }, cx);
+            root.ws_event(ws::Event::Connected, cx);
+            let missed = [of_kind("done", "w1"), of_kind("idle", "w2"), of_kind("done", "o1")];
+            root.ws_event(team_snapshot(&missed), cx);
+            assert_eq!(shown.take(), [done("調査")]);
+        });
+    }
+
+    // 4rtofl/Gasho.GPUI#1287 の完了の条件 7.
+    #[cfg(not(feature = "canary"))]
+    #[test]
+    fn gasho_shows_what_workers_did_whatever_its_settings_say_of_them() {
+        run(|root, shown, cx| {
+            root.notify = every_kind(true);
+            root.ws_event(team_snapshot(&[]), cx);
+            for kind in ["done", "idle"] {
+                assert!(shows(root, shown, kind, "w1", cx), "{kind}");
+            }
+        });
+    }
+
     // gpui's web side says that its window is the active one until it is closed, also while the page is not seen
     // (4rtofl/Gasho.GPUI#868).
     #[gpui::test]
