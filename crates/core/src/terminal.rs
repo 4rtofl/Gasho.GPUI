@@ -392,6 +392,15 @@ impl Terminal {
         }
     }
 
+    /// Whether any text is selected.
+    pub fn has_selection(&self) -> bool {
+        self.selected().is_some()
+    }
+
+    pub fn clear_selection(&mut self) {
+        self.selection = None;
+    }
+
     /// The cells selected in `row` of the screen as it is drawn.
     pub fn selected_cols(&self, row: u16) -> Option<Range<u16>> {
         let (start, end) = self.selected()?;
@@ -789,6 +798,22 @@ mod tests {
         terminal.select(1, 0, 3);
         write(&mut terminal, "\x1bc");
         assert_eq!(selected(&mut terminal), None, "a reset clears it");
+    }
+
+    // 4rtofl/Gasho.GPUI#1290's 完了の条件 1.
+    #[test]
+    fn a_selection_is_told_of_and_cleared() {
+        let mut terminal = wrote(20, 2, "hello world");
+        assert!(!terminal.has_selection());
+        terminal.select(0, 0, 1);
+        assert!(!terminal.has_selection(), "a click selects nothing");
+        terminal.select(0, 0, 2);
+        assert!(terminal.has_selection());
+        assert_eq!(selected(&mut terminal), Some("hello".into()));
+        assert!(terminal.has_selection(), "it stays as it is copied");
+        terminal.clear_selection();
+        assert!(!terminal.has_selection());
+        assert_eq!(selected(&mut terminal), None);
     }
 
     #[test]
