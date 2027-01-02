@@ -136,12 +136,7 @@ impl Link {
     }
 
     /// `/api/health` answered `attempt`: whether this app cannot use gasho-hub's protocol, or why it is not reached.
-    pub fn health(
-        &mut self,
-        attempt: u64,
-        answer: Result<Option<ProtocolMismatch>, String>,
-        now: Instant,
-    ) -> Vec<Step> {
+    pub fn health(&mut self, attempt: u64, answer: Result<Option<ProtocolMismatch>, Lost>, now: Instant) -> Vec<Step> {
         if attempt != self.attempt || !matches!(self.state, State::Asking) {
             return vec![];
         }
@@ -151,7 +146,7 @@ impl Link {
                 self.state = State::Opening;
                 vec![Step::Open]
             }
-            Err(error) => self.lost(error.into(), now),
+            Err(lost) => self.lost(lost, now),
         }
     }
 
@@ -180,7 +175,7 @@ impl Link {
                 status: Some(status),
                 message,
             } => self.lost(Lost::Refused { status, message }, now),
-            SocketEvent::Failed { status: None, message } => self.lost(message.into(), now),
+            SocketEvent::Failed { status: None, message } => self.lost(Lost::page(message), now),
         }
     }
 
@@ -282,7 +277,7 @@ impl Link {
             return None;
         }
         self.backoff = self.options.min_backoff;
-        let steps = self.wait(&silent().into(), SILENT_WAIT.min(self.backoff), self.backoff, now);
+        let steps = self.wait(&silent(), SILENT_WAIT.min(self.backoff), self.backoff, now);
         Some([Step::Close].into_iter().chain(steps).collect())
     }
 

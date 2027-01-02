@@ -23,6 +23,8 @@ mod web;
 mod worker;
 
 #[cfg(not(target_family = "wasm"))]
+pub(crate) use native::io_kind;
+#[cfg(not(target_family = "wasm"))]
 pub use native::{Agent, Response, block_on};
 #[cfg(target_family = "wasm")]
 pub use web::{Agent, Response};
@@ -55,8 +57,8 @@ pub(crate) fn connection_cut() -> Cow<'static, str> {
     i18n::text("http-cut-off")
 }
 
-/// What the run log is told of a [`SendError`] whose kind is not known.
-const NO_ANSWER: &str = "no answer";
+/// What the run log is told where no answer came, and the kind of what went wrong is not known.
+pub(crate) const NO_ANSWER: &str = "no answer";
 
 /// Why no answer came: nothing answered, or not in time.
 #[derive(Debug)]

@@ -108,7 +108,7 @@ impl From<ureq::Error> for SendError {
 fn logged(error: &ureq::Error) -> Cow<'static, str> {
     use ureq::Error as E;
     match error {
-        E::Io(e) => io_logged(e),
+        E::Io(e) => io_kind(e).unwrap_or(NO_ANSWER.into()),
         E::Timeout(_) => "timed out".into(),
         E::HostNotFound => "host not found".into(),
         E::ConnectionFailed => "connection failed".into(),
@@ -119,24 +119,25 @@ fn logged(error: &ureq::Error) -> Cow<'static, str> {
     }
 }
 
-fn io_logged(e: &io::Error) -> Cow<'static, str> {
+/// What the run log is told of `e`: see [`logged`]. None where its kind is not known.
+pub(crate) fn io_kind(e: &io::Error) -> Option<Cow<'static, str>> {
     /// As std says of a name that the system does not find, which has no number.
     const LOOKUP: &str = "failed to lookup address information";
     if let Some(number) = e.raw_os_error() {
-        return io::Error::from_raw_os_error(number).to_string().into();
+        return Some(io::Error::from_raw_os_error(number).to_string().into());
     }
     if closed(e) {
-        return "connection closed".into();
+        return Some("connection closed".into());
     }
     if e.get_ref().is_some_and(|inner| inner.is::<rustls::Error>()) {
-        return "TLS".into();
+        return Some("TLS".into());
     }
     if e.to_string().starts_with(LOOKUP) {
-        return "host not found".into();
+        return Some("host not found".into());
     }
     match e.kind() {
-        io::ErrorKind::Other => NO_ANSWER.into(),
-        kind => kind.to_string().into(),
+        io::ErrorKind::Other => None,
+        kind => Some(kind.to_string().into()),
     }
 }
 

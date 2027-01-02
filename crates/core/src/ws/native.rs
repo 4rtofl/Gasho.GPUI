@@ -22,11 +22,11 @@ use tungstenite::stream::MaybeTlsStream;
 use tungstenite::{Connector, Message, WebSocket};
 
 use super::{
-    CLOSE_UNAUTHORIZED, Event, Lost, Options, Outgoing, PING, SILENT_WAIT, client_url, mismatch_of, read, silent,
+    CLOSE_UNAUTHORIZED, Event, Lost, Options, Outgoing, PING, SILENT_WAIT, check_health, client_url, read, silent,
 };
 use crate::config::Device;
 use crate::direct::{self, Socket};
-use crate::http::block_on;
+use crate::http::{block_on, io_kind};
 use crate::hub::{self, Agent, Error, ProtocolMismatch};
 use crate::state::{ClientToHub, HubToClient, not_connected};
 use crate::{i18n, runlog};
@@ -276,6 +276,36 @@ fn tls_config() -> rustls::ClientConfig {
         .with_no_client_auth()
 }
 
+impl From<io::Error> for Lost {
+    fn from(error: io::Error) -> Self {
+        Self::Failed {
+            says: error.to_string(),
+            kind: io_kind(&error),
+        }
+    }
+}
+
+impl From<tungstenite::Error> for Lost {
+    fn from(error: tungstenite::Error) -> Self {
+        use tungstenite::Error as E;
+        use tungstenite::error::ProtocolError::ResetWithoutClosingHandshake;
+        let kind = match &error {
+            E::Io(e) => io_kind(e),
+            E::ConnectionClosed | E::AlreadyClosed | E::Protocol(ResetWithoutClosingHandshake) => {
+                Some("connection closed".into())
+            }
+            E::Protocol(_) => Some("WebSocket protocol".into()),
+            E::Capacity(_) => Some("a message too large".into()),
+            E::Tls(_) => Some("TLS".into()),
+            _ => None,
+        };
+        Self::Failed {
+            says: error.to_string(),
+            kind,
+        }
+    }
+}
+
 /// How a connection ended.
 enum End {
     Stopped,
@@ -419,7 +449,8 @@ impl Worker {
                 }
                 End::Silent => {
                     backoff = self.options.min_backoff;
-                    self.gone(&silent().into(), opened, Event::Reconnecting { error: silent() });
+                    let lost = silent();
+                    self.gone(&lost, opened, Event::Reconnecting { error: lost.told() });
                     if matches!(self.sleep(SILENT_WAIT.min(backoff)), Slept::Stopped) {
                         return;
                     }
@@ -451,8 +482,7 @@ impl Worker {
         let Some((agent, server)) = &self.health_check else {
             return Ok(None);
         };
-        let answer = block_on(hub::check_health(agent, server));
-        let mismatch = mismatch_of(answer).map_err(|error| End::Lost(error.into(), false))?;
+        let mismatch = block_on(check_health(agent, server)).map_err(|lost| End::Lost(lost, false))?;
         if self.stopped() {
             return Err(End::Stopped);
         }
@@ -460,13 +490,12 @@ impl Worker {
     }
 
     fn open(&self) -> Result<WebSocket<MaybeTlsStream<Socket>>, End> {
-        let lost = |e: String| End::Lost(e.into(), false);
+        let lost = |e: io::Error| End::Lost(e.into(), false);
         let uri = self.request.uri();
-        let tcp =
-            direct::open(uri, || tcp_connect(uri, self.options.connect_timeout)).map_err(|e| lost(e.to_string()))?;
+        let tcp = direct::open(uri, || tcp_connect(uri, self.options.connect_timeout)).map_err(lost)?;
         let timeout = Some(self.options.connect_timeout);
-        tcp.set_read_timeout(timeout).map_err(|e| lost(e.to_string()))?;
-        tcp.set_write_timeout(timeout).map_err(|e| lost(e.to_string()))?;
+        tcp.set_read_timeout(timeout).map_err(lost)?;
+        tcp.set_write_timeout(timeout).map_err(lost)?;
         match tungstenite::client_tls_with_config(
             self.request.clone(),
             tcp,
@@ -475,19 +504,21 @@ impl Worker {
         ) {
             Ok((socket, _)) => Ok(socket),
             Err(HandshakeError::Failure(e)) => {
-                let message = e.to_string();
-                let tungstenite::Error::Http(response) = e else {
-                    return Err(lost(message));
+                let status = match &e {
+                    tungstenite::Error::Http(response) => response.status().as_u16(),
+                    _ => return Err(End::Lost(e.into(), false)),
                 };
-                let status = response.status().as_u16();
-                let refused = Lost::Refused { status, message };
+                let refused = Lost::Refused {
+                    status,
+                    message: e.to_string(),
+                };
                 Err(if status == 401 {
                     End::Unauthorized(refused)
                 } else {
                     End::Lost(refused, false)
                 })
             }
-            Err(HandshakeError::Interrupted(_)) => Err(lost(i18n::text("app-ws-handshake").into())),
+            Err(HandshakeError::Interrupted(_)) => Err(End::Lost(Lost::app(i18n::text("app-ws-handshake")), false)),
         }
     }
 
@@ -508,7 +539,7 @@ impl Worker {
         // queued to send, it is asked to stop, or the heartbeat is due.
         let mut conn = match Registered::new(socket, self.poller.clone()) {
             Ok(conn) => conn,
-            Err(e) => return End::Lost(e.to_string().into(), false),
+            Err(e) => return End::Lost(e.into(), false),
         };
         let mut events = polling::Events::new();
         // Queued by a sender that saw the last connection open just before it ended.
@@ -552,7 +583,7 @@ impl Worker {
                     // long taken nothing: it is asked all the same, and has as long to say something.
                     Err(e) if would_block(&e) => unwritten = true,
                     Err(tungstenite::Error::WriteBufferFull(_)) => unwritten = true,
-                    Err(e) => return End::Lost(e.to_string().into(), settled),
+                    Err(e) => return End::Lost(e.into(), settled),
                 }
                 ping_sent = Some(now);
             }
@@ -560,7 +591,7 @@ impl Worker {
                 match socket.flush() {
                     Ok(()) => unwritten = false,
                     Err(e) if would_block(&e) => {}
-                    Err(e) => return End::Lost(e.to_string().into(), settled),
+                    Err(e) => return End::Lost(e.into(), settled),
                 }
             }
             while !unwritten {
@@ -574,7 +605,7 @@ impl Worker {
                 // Only one made here: its sender has been told that it is queued, so that the connection ends, as
                 // gasho-hub would end it.
                 if text.len() > MAX_MESSAGE {
-                    return End::Lost(Lost::Failed(i18n::text("app-ws-too-large").into()), settled);
+                    return End::Lost(Lost::app(i18n::text("app-ws-too-large")), settled);
                 }
                 match socket.send(Message::text(text)) {
                     Ok(()) => {}
@@ -582,7 +613,7 @@ impl Worker {
                         unwritten = true;
                         writing = Some(room);
                     }
-                    Err(e) => return End::Lost(e.to_string().into(), settled),
+                    Err(e) => return End::Lost(e.into(), settled),
                 }
             }
             match socket.read() {
@@ -625,7 +656,7 @@ impl Worker {
                         match socket.flush() {
                             Ok(()) => {}
                             Err(e) if would_block(&e) => unwritten = true,
-                            Err(e) => return End::Lost(e.to_string().into(), settled),
+                            Err(e) => return End::Lost(e.into(), settled),
                         }
                     }
                     // The next ping, or the end of the wait for its pong; none before a snapshot asks for the
@@ -635,11 +666,11 @@ impl Worker {
                         None => heartbeat,
                     };
                     if let Err(e) = conn.wait(polling::Event::new(SOCKET, true, unwritten), deadline, &mut events) {
-                        return End::Lost(e.to_string().into(), settled);
+                        return End::Lost(e.into(), settled);
                     }
                     self.wakes.fetch_add(1, Ordering::SeqCst);
                 }
-                Err(e) => return End::Lost(e.to_string().into(), settled),
+                Err(e) => return End::Lost(e.into(), settled),
             }
         }
     }
