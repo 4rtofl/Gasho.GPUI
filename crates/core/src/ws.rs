@@ -6,12 +6,14 @@
 //! gasho-hub no longer knows the token. On a computer, on a thread of its own ([`native`]); on the web, where there is
 //! no other thread, in a task of the page's ([`web`]), which does what [`link`] says.
 
+use std::borrow::Cow;
 use std::fmt;
 use std::time::Duration;
 
 use serde::Deserialize;
 
-use crate::hub::{self, Error, ProtocolMismatch};
+use crate::http::NO_ANSWER;
+use crate::hub::{self, Agent, Error, ProtocolMismatch};
 use crate::state::{ClientToHub, HubToClient};
 use crate::{i18n, not_shown};
 
@@ -200,22 +202,34 @@ enum Lost {
     Closed { code: u16, reason: String },
     /// Refused as it was to be opened, with the HTTP status.
     Refused { status: u16, message: String },
-    /// As this app or the system says it.
-    Failed(String),
-}
-
-impl From<String> for Lost {
-    fn from(error: String) -> Self {
-        Self::Failed(error)
-    }
+    /// As this app, the system or the page `says` it, which may have what the other side wrote or where that is.
+    Failed {
+        says: String,
+        /// What the run log is told of it: its kind alone, and none where that is not known.
+        kind: Option<Cow<'static, str>>,
+    },
 }
 
 impl Lost {
+    /// The app itself `says` it, always in these words.
+    fn app(says: Cow<'static, str>) -> Self {
+        Self::Failed {
+            says: says.clone().into_owned(),
+            kind: Some(says),
+        }
+    }
+
+    /// The page `says` it, which may be anything.
+    #[cfg(any(target_family = "wasm", test))]
+    fn page(says: String) -> Self {
+        Self::Failed { says, kind: None }
+    }
+
     /// As the screen is told it.
     fn told(&self) -> String {
         let (code, reason) = match self {
             Self::Closed { code, reason } => (*code, reason),
-            Self::Refused { message, .. } | Self::Failed(message) => return message.clone(),
+            Self::Refused { message: says, .. } | Self::Failed { says, .. } => return says.clone(),
         };
         match code {
             1005 => i18n::text("app-ws-closed").into(),
@@ -239,15 +253,16 @@ impl Lost {
             }
             Self::Closed { code, .. } => format!("closed ({code})"),
             Self::Refused { status, .. } => format!("not opened: HTTP {status}"),
-            Self::Failed(error) if opened => format!("cut: {error}"),
-            Self::Failed(error) => format!("not opened: {error}"),
+            Self::Failed { kind: Some(kind), .. } if opened => format!("cut: {kind}"),
+            Self::Failed { kind: None, .. } if opened => "cut".into(),
+            Self::Failed { kind, .. } => format!("not opened: {}", kind.as_deref().unwrap_or(NO_ANSWER)),
         }
     }
 }
 
-/// Told where nothing came after a ping.
-fn silent() -> String {
-    i18n::text("app-ws-ping").into()
+/// Nothing came after a ping.
+fn silent() -> Lost {
+    Lost::app(i18n::text("app-ws-ping"))
 }
 
 /// What `/ws/client` of the gasho-hub at `server` is opened at: the latest operations only, as the instructions are
@@ -256,12 +271,16 @@ fn client_url(server: &str) -> Result<String, Error> {
     Ok(format!("{}?operations=latest", hub::ws_url(server)?))
 }
 
-/// The answer of gasho-hub's `/api/health`, asked before a connection: whether this app cannot use its protocol, or
-/// why the connection is not to be made.
-fn mismatch_of(answer: Result<(), Error>) -> Result<Option<ProtocolMismatch>, String> {
-    match answer {
+/// Asks `/api/health` of the gasho-hub at `server` before a connection: whether this app cannot use its protocol, or why
+/// the connection is not to be made.
+async fn check_health(agent: &Agent, server: &str) -> Result<Option<ProtocolMismatch>, Lost> {
+    let (agent, notes) = agent.noted();
+    match hub::check_health(&agent, server).await {
         Ok(()) => Ok(None),
         Err(Error::Protocol(mismatch)) => Ok(Some(mismatch)),
-        Err(error) => Err(error.to_string()),
+        Err(error) => Err(Lost::Failed {
+            says: error.to_string(),
+            kind: Some(notes.why().into()),
+        }),
     }
 }

@@ -102,6 +102,7 @@ SPDX-License-Identifier: MPL-2.0
 | footer | फ़ुटर | |
 | tab | टैब | |
 | notification | नोटिफ़िकेशन | 男性 |
+| log | लॉग | |
 | plugin | प्लगइन | |
 | automation | ऑटोमेशन | |
 | draft | ड्राफ़्ट | |

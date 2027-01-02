@@ -57,6 +57,7 @@ machines-db-failing = Pelayan geganti tidak dapat menulis ke pangkalan datanya
 machines-does-not-check = Pelayan geganti ini tidak menyemak versi terkini
 machines-lost-note = Dimulakan semula lebih 2 minit lalu tetapi masih tidak dapat dihubungi. Semak log mesin.
 machines-lost-relay-note = Dimulakan semula lebih 2 minit lalu tetapi masih tidak dapat dihubungi. Semak log pada mesin pelayan geganti.
+machines-see-log = Lihat log
 machines-db-failed = Pangkalan data (hub.db) tidak dapat ditulis selama { $elapsed } (kegagalan terakhir: { $ago }). Skrin masih dikemas kini dan boleh digunakan, tetapi peristiwa, pemberitahuan dan tindakan tidak direkodkan sementara itu. Pada mesin pelayan geganti, semak ruang cakera kosong dan sama ada hub.db boleh ditulis.
 machines-agy-needs-relay = Kemas kini pelayan geganti kepada { $version } atau lebih baharu untuk menggunakannya
 machines-update-relay-title = Kemas kini pelayan geganti kepada { $version }?

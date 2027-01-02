@@ -101,6 +101,7 @@ SPDX-License-Identifier: MPL-2.0
 | footer | υποσέλιδο | |
 | tab | καρτέλα | |
 | notification | ειδοποίηση | |
+| log | αρχείο καταγραφής | |
 | plugin | πρόσθετο | |
 | automation | αυτοματισμός | |
 | draft | πρόχειρο | |

@@ -107,6 +107,7 @@ SPDX-License-Identifier: MPL-2.0
 | footer | subsol | |
 | tab | filă | 複数は file。ファイルは fișier |
 | notification | notificare | |
+| log | jurnal | |
 | plugin | plugin | 複数は pluginuri |
 | automation | automatizare | |
 | draft | ciornă | |

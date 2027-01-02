@@ -196,8 +196,16 @@ const LOGS = {
   throws: 'log: () => { throw new Error("no room for the line"); },',
 };
 
-/** Opens the page in a browser set to `locale`, with a gashoHost of this version that kept `config`. */
-async function open(of: Of, config: unknown, { version = 1, locale = "ja-JP", logs = "kept" as keyof typeof LOGS } = {}): Promise<Opened> {
+/** What a gashoHost that refuses says, as one that hands on what the server wrote may: nothing of it is for the log. */
+const REFUSAL = "registration failed: ABCD-1234";
+
+/** Opens the page in a browser set to `locale`, with a gashoHost of this version that kept `config`, and that `refuses`
+ * each HTTP request or each WebSocket with REFUSAL, where it is told to. */
+async function open(
+  of: Of,
+  config: unknown,
+  { version = 1, locale = "ja-JP", logs = "kept", refuses }: { version?: number; locale?: string; logs?: keyof typeof LOGS; refuses?: "http" | "webSocket" } = {},
+): Promise<Opened> {
   const context = await browser.newContext({ viewport: { width, height }, deviceScaleFactor: Number(args.scale), isMobile: true, hasTouch: true, locale });
   const page = (await context.newPage()) as Page;
   const told: Told = { ready: 0, failed: [], saved: [], badge: [], notices: [], allows: 0, log: [], broken: [], console: [] };
@@ -234,10 +242,12 @@ async function open(of: Of, config: unknown, { version = 1, locale = "ja-JP", lo
       config: () => ${JSON.stringify(config === null ? null : JSON.stringify(config))},
       saveConfig: (json) => gashoSave(json),
       http: async (request) => {
+        ${refuses === "http" ? `throw new Error(${JSON.stringify(REFUSAL)});` : ""}
         const answer = await gashoHttp({ ...request, body: request.body && [...request.body] });
         return { ...answer, body: new Uint8Array(answer.body) };
       },
       webSocket: (request, on) => {
+        ${refuses === "webSocket" ? `setTimeout(() => on({ type: "failed", status: null, message: ${JSON.stringify(REFUSAL)} })); return { send() {}, close() {} };` : ""}
         const id = ++next;
         sockets.set(id, on);
         gashoOpen(id, request);
@@ -473,6 +483,16 @@ async function ballOf(page: Page, name: "red" | "blue"): Promise<{ x: number; y:
   return { x: (ball.left + ball.right) / 2, y: (ball.top + ball.bottom) / 2, high };
 }
 
+/** The log of a page that refuses tells once that the app did not connect, and nothing of what the page said. */
+async function refusedInTheLog({ page, told }: Opened): Promise<void> {
+  const lines = () => (told.log as { from: string; text: string }[]).filter((l) => l.from === "hub").map((l) => l.text);
+  await until(told, "the log tells that it did not connect", () => lines().length > 0, 60_000);
+  // It is tried again meanwhile.
+  await page.waitForTimeout(10_000);
+  assert.deepEqual(lines(), ["disconnected: not opened: no answer"]);
+  assert.ok(!JSON.stringify(told.log).includes("registration"), JSON.stringify(told.log));
+}
+
 const checks: Record<string, (of: Of) => Promise<void>> = {
   // 完了の条件 7
   async version(of) {
@@ -603,6 +623,21 @@ const checks: Record<string, (of: Of) => Promise<void>> = {
       assert.ok(["error", "warn", "info", "debug"].includes(line.level), line.level);
       assert.ok(!JSON.stringify(line).includes(phone.token), line.text);
     }
+    await hub.close();
+  },
+
+  // 4rtofl/Gasho.iOS#50 の完了の条件 1: why it does not connect as it opens is in the log, and nothing of what the page
+  // says of it, which may be anything.
+  async unreached(of) {
+    await refusedInTheLog(await open(of, { server: "http://127.0.0.1:9", ...device() }, { refuses: "http" }));
+  },
+
+  // The same of its WebSocket, once the server answered.
+  async unopened(of) {
+    const phone = device();
+    const hub = await hubOf(phone);
+    await refusedInTheLog(await open(of, { server: hub.url, ...phone }, { refuses: "webSocket" }));
+    assert.ok(routes(hub).includes("GET /api/me"), routes(hub).join(", "));
     await hub.close();
   },
 

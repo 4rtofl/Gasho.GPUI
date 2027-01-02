@@ -129,6 +129,7 @@ interface PickedFile { name: string; mime: string; bytes: Uint8Array }
 - `from` は、行を書いた部分の名前です（`start`・`hub`・`panic` と、`gpui::window` のような crate のモジュールの名前）。`text` は 1 つの文で、改行を含むことがあります
 - 時刻は渡しません。ホストが、受け取ったときの時刻を付けます。長さの上限も、ホストが決めます
 - アプリは、端末のトークンなどの秘密を `…` に置き換えてから渡します。会話・入力欄の文・返答の中身は渡しません。ホストも、書く前に、自分の知っている秘密を隠します
+- `http` が失敗したわけの文と、`webSocket` の `failed` の `message` も、何が入るか分からないので渡しません。アプリの行は `not opened: no answer` だけになります（HTTP の状態があるときは `not opened: HTTP 503` など）
 - アプリは、返りを待たず、投げられた例外を捨てます。panic の行は、`failed` の前に渡します。panic のあと、アプリは動きません。`failed` の文は、秘密を `…` にしておらず、標準ライブラリが引用した文も除いていないので、ログには `log` の行のほうを残します
 - `log` は、`version` が 1 のまま、あとから足したものです（[4rtofl/Gasho.GPUI#1257](https://github.com/4rtofl/Gasho.GPUI/issues/1257)）。無いページでも、アプリは今までと同じに動きます。`version` がアプリの知らない番号のページでは、アプリは `log` を呼びません
 

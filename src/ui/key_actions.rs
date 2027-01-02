@@ -170,7 +170,7 @@ impl Root {
     /// Viewer, and what is picked of it alone is copied. The terminal keeps its Ctrl+C, an interrupt.
     fn copy_picked(&mut self, _: &CopyPicked, window: &mut Window, cx: &mut Context<Self>) {
         let picked = if self.keys_owned(cx) || self.terminal_focused(window, cx) {
-            None
+            trial::picked_of_logs(self, window, cx)
         } else if self.viewing_file() {
             trial::picked_of_viewed_file(self, cx)
         } else if trial::file_text_focused(self, window, cx) {

@@ -107,6 +107,7 @@ SPDX-License-Identifier: MPL-2.0
 | footer | zápatí | |
 | tab | karta | セッションの header は záhlaví |
 | notification | oznámení | 「この端末に通知する」は upozorňovat |
+| log | log | |
 | plugin | plugin | 男性 |
 | automation | automatizace | |
 | draft | koncept | Reactions |

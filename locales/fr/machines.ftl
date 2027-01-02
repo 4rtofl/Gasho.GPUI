@@ -68,6 +68,7 @@ machines-db-failing = Le serveur relais ne peut pas écrire dans sa base de donn
 machines-does-not-check = Ce serveur relais ne recherche pas les dernières versions
 machines-lost-note = Toujours injoignable plus de 2 minutes après le redémarrage. Consultez le journal de la machine.
 machines-lost-relay-note = Toujours injoignable plus de 2 minutes après le redémarrage. Consultez le journal sur la machine du serveur relais.
+machines-see-log = Voir le journal
 machines-db-failed = L’écriture dans la base de données (hub.db) échoue depuis { $elapsed } (dernier échec : { $ago }). Les écrans restent à jour et utilisables, mais les événements, les notifications et les actions ne sont pas enregistrés pendant ce temps. Sur la machine du serveur relais, vérifiez l’espace disque libre et assurez-vous que l’écriture dans hub.db est possible.
 machines-agy-needs-relay = Pour l’utiliser, mettez le serveur relais à jour vers { $version } ou une version ultérieure
 machines-update-relay-title = Mettre à jour le serveur relais vers { $version } ?

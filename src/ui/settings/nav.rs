@@ -59,6 +59,8 @@ pub(in crate::ui) enum Category {
     Devices,
     /// Gasho Canary's alone (the trial feature monitor), and after the last for the reason above.
     Monitor,
+    /// Gasho Canary's alone (the trial feature log-view), and after the last for the reason above.
+    Logs,
 }
 
 impl Category {
@@ -101,12 +103,13 @@ impl Category {
             Self::About => "settings-versions-words",
             Self::Devices => return trial::devices_words(),
             Self::Monitor => "settings-monitor-words",
+            Self::Logs => "settings-logs-words",
         };
         i18n::text(id)
     }
 }
 
-/// neutral-600: the tiles of 「一般」, 「バージョン」 and 「モニタ」.
+/// neutral-600: the tiles of 「一般」, 「バージョン」, 「ログ」 and 「モニタ」.
 const NEUTRAL_600: u32 = 0x525252;
 
 /// fuchsia-700: the tile of 「プラグイン」.
@@ -127,6 +130,7 @@ const GROUPS: [(Option<&str>, &[Category]); 5] = [
             Category::Language,
             Category::Notify,
             Category::Devices,
+            Category::Logs,
             Category::Monitor,
         ],
     ),
@@ -322,6 +326,15 @@ pub(super) fn categories(
     } else {
         about
     });
+    rows.extend(trial::logs_name().map(|name| Row {
+        id: Category::Logs,
+        name,
+        icon: "file-text",
+        tile: NEUTRAL_600,
+        value: String::new(),
+        default: false,
+        words: String::new(),
+    }));
     rows.extend(trial::monitor_name().map(|name| Row {
         id: Category::Monitor,
         name,

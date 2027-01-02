@@ -260,6 +260,49 @@ settings-versions-newer = { $version } is out
 # Their tooltip.
 settings-versions-open-updates = Open the updates on the Devices screen
 
+## ログ (src/ui/settings/logs.rs)
+
+settings-logs = Logs
+# What 「設定を探す」 finds 「ログ」 by, never shown.
+settings-logs-words = log record error warning export
+# The names of the fields, read aloud: whose log it is, and what is picked out of it.
+settings-logs-source = Log to read
+settings-logs-level = Level
+settings-logs-level-all = All levels
+# The lines of this level and of those graver.
+settings-logs-level-info = Info and above
+settings-logs-level-warn = Warnings and above
+settings-logs-level-error = Errors only
+settings-logs-since = First day
+settings-logs-since-all = From the beginning
+# { $day } is a date, 今日 or 昨日.
+settings-logs-since-day = From: { $day }
+settings-logs-until = Last day
+settings-logs-until-all = Up to the latest
+settings-logs-until-day = Until: { $day }
+settings-logs-search = Filter by words
+settings-logs-refresh = Refresh
+settings-logs-export = Export
+# In place of the lines, or under them: why no more are read.
+settings-logs-offline = Can’t read the log because it’s not connected.
+# { $programs } is such as gasho-daemon、中継サーバー.
+settings-logs-outdated = To read the log, update: { $programs }
+settings-logs-off = It’s set not to keep a log.
+settings-logs-unreadable = Couldn’t read the log.
+settings-logs-no-answer = No answer came back.
+settings-logs-none = No lines match.
+settings-logs-empty = No logs yet.
+# Under the last line.
+settings-logs-end = No older logs.
+# Where many older lines were looked through and none was found, over the button that goes on.
+settings-logs-searched = No lines match so far.
+settings-logs-search-on = Keep searching
+# Lines of the files that are not of a log.
+settings-logs-skipped = Lines that couldn’t be read: { $count }
+# { $file } is a path, and { $error } what the system says.
+settings-logs-saved = Saved: { $file }
+settings-logs-not-saved = Couldn’t save: { $error }
+
 ## モニタ (src/ui/settings/monitor.rs)
 
 settings-monitor = Monitor

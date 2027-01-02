@@ -151,7 +151,7 @@ fn a_connection_that_does_not_answer_the_ping_is_lost_with_what_was_queued() {
     };
     assert_eq!(
         steps,
-        [Step::Close, Step::Tell(Event::Reconnecting { error: silent() })]
+        [Step::Close, Step::Tell(Event::Reconnecting { error: silent().told() })]
     );
     assert_eq!(link.takes(attempt, now + secs(33)), Err(vec![]));
     connects_after(&mut link, SILENT_WAIT, now + secs(33));
@@ -223,7 +223,7 @@ fn asks_the_health_before_each_connection() {
     let mut link = Link::new(options(), true);
     assert_eq!(link.start(), [Step::Tell(Event::Connecting), Step::AskHealth]);
     let first = link.attempt();
-    assert!(is_reconnecting(&link.health(first, Err("down".into()), now)));
+    assert!(is_reconnecting(&link.health(first, Err(Lost::app("down".into())), now)));
     assert_eq!(link.tick(now + secs(1)), [Step::AskHealth]);
     // The first's answer, late, is not the second's.
     assert_eq!(link.health(first, Ok(None), now), []);
@@ -251,6 +251,7 @@ fn stopped_it_closes_the_socket_and_does_nothing_more() {
 // 4rtofl/Gasho.GPUI#1257: what the other side writes may be of a conversation, or a code to register with.
 #[test]
 fn the_log_has_the_code_and_the_stage_and_of_what_was_said_only_what_gasho_hub_always_says() {
+    const SAID: &str = "registration failed: ABCD-1234";
     let closed = |code, reason: &str| Lost::Closed {
         code,
         reason: reason.into(),
@@ -273,8 +274,12 @@ fn the_log_has_the_code_and_the_stage_and_of_what_was_said_only_what_gasho_hub_a
             false,
             "not opened: HTTP 503",
         ),
-        ("refused".to_owned().into(), false, "not opened: refused"),
-        ("reset".to_owned().into(), true, "cut: reset"),
+        // What the page says, which may be anything.
+        (Lost::page(SAID.into()), false, "not opened: no answer"),
+        (Lost::page(SAID.into()), true, "cut"),
+        // What the app always says itself.
+        (Lost::app("too large".into()), true, "cut: too large"),
+        (Lost::app("too slow".into()), false, "not opened: too slow"),
     ] {
         assert_eq!(lost.logged(opened), logged);
     }
@@ -282,4 +287,5 @@ fn the_log_has_the_code_and_the_stage_and_of_what_was_said_only_what_gasho_hub_a
         closed(4000, "社外秘").told().contains("社外秘"),
         "the screen is told it as before"
     );
+    assert_eq!(Lost::page(SAID.into()).told(), SAID);
 }

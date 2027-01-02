@@ -106,6 +106,7 @@ SPDX-License-Identifier: MPL-2.0
 | footer | sidfot | |
 | tab | flik | |
 | notification | notis | macOS と同じ |
+| log | logg | |
 | plugin | tillägg | ett。単数と複数が同じ |
 | automation | automatisering | |
 | draft | utkast | |

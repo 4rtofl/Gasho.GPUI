@@ -1202,6 +1202,7 @@ impl Root {
                     .flatten(),
             )
             .chain(trial::language_field(self, cx).filter(move |_| under_none))
+            .chain(trial::logs_field(self, cx).filter(move |_| under_none))
             .chain(
                 (under_none && trial::settings_shown(self))
                     .then(|| trial::orchestration_fields(self.settings_page(cx)))

@@ -2844,10 +2844,21 @@ dependencies = [
 [[package]]
 name = "gasho-log"
 version = "0.1.0"
-source = "git+https://github.com/4rtofl/Gasho.Daemon?rev=e174a8ec2088133567f6b38f5e0be4fbe4fde8c7#e174a8ec2088133567f6b38f5e0be4fbe4fde8c7"
+source = "git+https://github.com/4rtofl/Gasho.Daemon?rev=97b493601fd3f6c5a439c5b85e60ae323917e083#97b493601fd3f6c5a439c5b85e60ae323917e083"
 dependencies = [
  "flate2",
+ "gasho-os",
+ "libc",
  "serde_json",
+]
+
+[[package]]
+name = "gasho-os"
+version = "0.1.0"
+source = "git+https://github.com/4rtofl/Gasho.Daemon?rev=97b493601fd3f6c5a439c5b85e60ae323917e083#97b493601fd3f6c5a439c5b85e60ae323917e083"
+dependencies = [
+ "libc",
+ "windows-sys 0.61.2",
 ]
 
 [[package]]

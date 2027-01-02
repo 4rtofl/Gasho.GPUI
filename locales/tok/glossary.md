@@ -157,7 +157,7 @@ toki pona（トキポナ）の訳は、下の「単語」と「名前」だけ�
 | 画面（Senju） | `sitelen ilo` | 見るは `lukin`、操作するは `lawa` |
 | 自動処理 | `pali ilo` | |
 | 出来事 | `ijo kama` | |
-| 記録（会話・動いた記録） | `lipu toki`・`lipu pali` | |
+| 記録（会話・動いた記録・ログ） | `lipu toki`・`lipu pali` | |
 | キャッシュ | `poki awen` | 取っておく入れ物 |
 | 絵文字 | `sitelen pilin` | |
 

@@ -71,6 +71,7 @@ machines-db-failing = Serverul de retransmisie nu poate scrie în baza sa de dat
 machines-does-not-check = Acest server de retransmisie nu caută cele mai noi versiuni
 machines-lost-note = A repornit în urmă cu peste 2 minute și încă nu poate fi contactat. Verificați jurnalul computerului.
 machines-lost-relay-note = A repornit în urmă cu peste 2 minute și încă nu poate fi contactat. Verificați jurnalul pe computerul serverului de retransmisie.
+machines-see-log = Vezi jurnalul
 machines-db-failed = De { $elapsed } nu se poate scrie în baza de date (hub.db) (ultima eroare: { $ago }). Ecranele se actualizează și funcționează în continuare, dar evenimentele, notificările și acțiunile nu sunt înregistrate între timp. Pe computerul serverului de retransmisie, verificați spațiul liber de pe disc și dacă se poate scrie în hub.db.
 machines-agy-needs-relay = Pentru a-l folosi, actualizați serverul de retransmisie la { $version } sau la o versiune ulterioară
 machines-update-relay-title = Actualizați serverul de retransmisie la { $version }?

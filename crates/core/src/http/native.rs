@@ -4,6 +4,7 @@
 
 //! [`super`] with ureq, which waits on a thread of its own ([`super::worker`]) for the head of an answer and for its body.
 
+use std::borrow::Cow;
 use std::io::{self, Read};
 use std::pin::pin;
 use std::sync::Arc;
@@ -14,16 +15,19 @@ use std::thread::{self, Thread};
 use std::time::Duration;
 
 use super::worker::{self, answer};
-use super::{MAX_REDIRECTS, Request, SendError, Times, connection_cut};
+use super::{MAX_REDIRECTS, NO_ANSWER, Notes, Request, SendError, Times, connection_cut};
 use crate::direct;
 use crate::i18n;
 
 #[derive(Clone)]
-pub struct Agent(ureq::Agent);
+pub struct Agent {
+    agent: ureq::Agent,
+    pub(super) notes: Option<Notes>,
+}
 
 impl From<ureq::Agent> for Agent {
     fn from(agent: ureq::Agent) -> Self {
-        Self(agent)
+        Self { agent, notes: None }
     }
 }
 
@@ -42,11 +46,11 @@ impl Agent {
     }
 
     pub fn config(&self) -> &ureq::config::Config {
-        self.0.config()
+        self.agent.config()
     }
 
     pub(crate) fn total_time(&self) -> Option<Duration> {
-        self.0.config().timeouts().global
+        self.agent.config().timeouts().global
     }
 }
 
@@ -57,7 +61,7 @@ impl Request<'_> {
     /// One thread sends the request and keeps the body until the [`Response`] is dropped, so that what is left of the
     /// request's time is never spent waiting for another thread.
     pub(super) async fn perform(self) -> Result<Response, SendError> {
-        let agent = self.agent.0.clone();
+        let agent = self.agent.agent.clone();
         let (method, url, headers, body) = (self.method, self.url, self.headers, self.body);
         let (follow, total) = (self.follow, self.total);
         let (reads, asked) = mpsc::channel::<BodyRead>();
@@ -74,11 +78,7 @@ impl Request<'_> {
                     Some(body) => run(&agent, request.body(body), follow, total),
                     None => run(&agent, request.body(()), follow, total),
                 };
-                let sent = sent.map_err(|e| match e {
-                    ureq::Error::Io(e) if closed(&e) => SendError(connection_cut().into_owned()),
-                    e => SendError(e.to_string()),
-                })?;
-                let (head, body) = sent.into_parts();
+                let (head, body) = sent?.into_parts();
                 body_left = Some(body);
                 Ok(head)
             });
@@ -87,6 +87,57 @@ impl Request<'_> {
             }
         }));
         told.await.map(|head| Response { head, reads })
+    }
+}
+
+impl From<ureq::Error> for SendError {
+    fn from(error: ureq::Error) -> Self {
+        let says = match &error {
+            ureq::Error::Io(e) if closed(e) => connection_cut().into_owned(),
+            error => error.to_string(),
+        };
+        Self {
+            says,
+            logged: logged(&error),
+        }
+    }
+}
+
+/// What the run log is told of `error`. Not its words, which may have where it was sent or what the other side wrote,
+/// but those of the system for the error's number, or what its kind is called here.
+fn logged(error: &ureq::Error) -> Cow<'static, str> {
+    use ureq::Error as E;
+    match error {
+        E::Io(e) => io_kind(e).unwrap_or(NO_ANSWER.into()),
+        E::Timeout(_) => "timed out".into(),
+        E::HostNotFound => "host not found".into(),
+        E::ConnectionFailed => "connection failed".into(),
+        E::TooManyRedirects => "too many redirects".into(),
+        E::Tls(_) | E::Rustls(_) | E::Pem(_) | E::TlsRequired => "TLS".into(),
+        E::Protocol(_) => "not an HTTP answer".into(),
+        _ => NO_ANSWER.into(),
+    }
+}
+
+/// What the run log is told of `e`: see [`logged`]. None where its kind is not known.
+pub(crate) fn io_kind(e: &io::Error) -> Option<Cow<'static, str>> {
+    /// As std says of a name that the system does not find, which has no number.
+    const LOOKUP: &str = "failed to lookup address information";
+    if let Some(number) = e.raw_os_error() {
+        return Some(io::Error::from_raw_os_error(number).to_string().into());
+    }
+    if closed(e) {
+        return Some("connection closed".into());
+    }
+    if e.get_ref().is_some_and(|inner| inner.is::<rustls::Error>()) {
+        return Some("TLS".into());
+    }
+    if e.to_string().starts_with(LOOKUP) {
+        return Some("host not found".into());
+    }
+    match e.kind() {
+        io::ErrorKind::Other => None,
+        kind => Some(kind.to_string().into()),
     }
 }
 
@@ -233,5 +284,60 @@ pub fn block_on<F: Future>(future: F) -> F::Output {
             Poll::Ready(output) => return output,
             Poll::Pending => thread::park(),
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn what_went_wrong_is_in_the_run_log_by_its_kind_alone() {
+        const WROTE: &str = "https://hub.example/ABCD-1234";
+        let os = || io::Error::from_raw_os_error(1);
+        let refused = io::Error::from(io::ErrorKind::ConnectionRefused);
+        for (error, logged) in [
+            (ureq::Error::Io(os()), os().to_string()),
+            (ureq::Error::Io(refused), "connection refused".into()),
+            (ureq::Error::Io(io::Error::other(WROTE)), "no answer".into()),
+            (
+                ureq::Error::Io(io::Error::new(io::ErrorKind::InvalidData, WROTE)),
+                "invalid data".into(),
+            ),
+            (
+                ureq::Error::Io(io::ErrorKind::ConnectionReset.into()),
+                "connection closed".into(),
+            ),
+            (ureq::Error::Timeout(ureq::Timeout::Connect), "timed out".into()),
+            (ureq::Error::HostNotFound, "host not found".into()),
+            (
+                ureq::Error::Io(io::Error::other("failed to lookup address information: none")),
+                "host not found".into(),
+            ),
+            (ureq::Error::TooManyRedirects, "too many redirects".into()),
+            (ureq::Error::Tls("a certificate"), "TLS".into()),
+            (
+                // As a certificate that is not taken is told of.
+                ureq::Error::Io(io::Error::new(
+                    io::ErrorKind::InvalidData,
+                    rustls::Error::General(WROTE.into()),
+                )),
+                "TLS".into(),
+            ),
+            (ureq::Error::BadUri(WROTE.into()), "no answer".into()),
+            (ureq::Error::ConnectProxyFailed(WROTE.into()), "no answer".into()),
+        ] {
+            let shown = format!("{error:?}");
+            assert_eq!(SendError::from(error).logged, logged, "{shown}");
+        }
+    }
+
+    /// What is shown of it is as it was.
+    #[test]
+    fn what_went_wrong_is_shown_as_it_is_said() {
+        let error = SendError::from(ureq::Error::BadUri("no-url".into()));
+        assert_eq!(error.to_string(), ureq::Error::BadUri("no-url".into()).to_string());
+        let cut = SendError::from(ureq::Error::Io(io::ErrorKind::UnexpectedEof.into()));
+        assert_eq!(cut.to_string(), connection_cut());
     }
 }

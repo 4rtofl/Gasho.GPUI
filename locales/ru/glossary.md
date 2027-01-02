@@ -104,6 +104,7 @@ SPDX-License-Identifier: MPL-2.0
 | footer | нижняя панель | ヘッダー（header）は верхняя панель |
 | tab | вкладка | |
 | notification | уведомление | |
+| log | журнал | |
 | plugin | плагин | |
 | automation | автоматизация | |
 | draft | черновик | |

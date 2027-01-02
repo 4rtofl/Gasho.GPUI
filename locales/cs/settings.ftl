@@ -212,6 +212,39 @@ settings-versions-update = Lze aktualizovat na { $version }
 settings-versions-newer = Vyšla verze { $version }
 settings-versions-open-updates = Otevřít aktualizace na obrazovce Zařízení
 
+## ログ
+
+settings-logs = Logy
+settings-logs-words = log záznam chyba varování export
+settings-logs-source = Zobrazený log
+settings-logs-level = Úroveň
+settings-logs-level-all = Všechny úrovně
+settings-logs-level-info = Informace a vyšší
+settings-logs-level-warn = Varování a vyšší
+settings-logs-level-error = Jen chyby
+settings-logs-since = První den
+settings-logs-since-all = Od začátku
+settings-logs-since-day = Od: { $day }
+settings-logs-until = Poslední den
+settings-logs-until-all = Po nejnovější
+settings-logs-until-day = Do: { $day }
+settings-logs-search = Filtrovat podle slov
+settings-logs-refresh = Načíst znovu
+settings-logs-export = Exportovat
+settings-logs-offline = Log nelze načíst, protože chybí připojení.
+settings-logs-outdated = Log půjde číst po aktualizaci: { $programs }
+settings-logs-off = Ukládání logu je v nastavení vypnuté.
+settings-logs-unreadable = Log se nepodařilo načíst.
+settings-logs-no-answer = Nepřišla žádná odpověď.
+settings-logs-none = Žádné řádky neodpovídají.
+settings-logs-empty = Zatím žádné logy.
+settings-logs-end = Žádné starší logy.
+settings-logs-searched = Zatím žádné odpovídající řádky.
+settings-logs-search-on = Hledat dál
+settings-logs-skipped = Řádky, které nešlo načíst: { $count }
+settings-logs-saved = Uloženo: { $file }
+settings-logs-not-saved = Uložení se nezdařilo: { $error }
+
 ## モニタ
 
 settings-monitor = Monitor

@@ -192,6 +192,39 @@ settings-versions-update = Cập nhật lên { $version }
 settings-versions-newer = Đã có { $version }
 settings-versions-open-updates = Mở phần cập nhật trong màn hình “Thiết bị”
 
+## ログ
+
+settings-logs = Nhật ký
+settings-logs-words = log nhật ký chạy lỗi cảnh báo xuất
+settings-logs-source = Nhật ký cần đọc
+settings-logs-level = Mức
+settings-logs-level-all = Tất cả các mức
+settings-logs-level-info = Thông tin trở lên
+settings-logs-level-warn = Cảnh báo trở lên
+settings-logs-level-error = Chỉ lỗi
+settings-logs-since = Ngày đầu
+settings-logs-since-all = Từ đầu
+settings-logs-since-day = Từ: { $day }
+settings-logs-until = Ngày cuối
+settings-logs-until-all = Đến mới nhất
+settings-logs-until-day = Đến: { $day }
+settings-logs-search = Lọc theo từ
+settings-logs-refresh = Tải lại
+settings-logs-export = Xuất
+settings-logs-offline = Không thể đọc nhật ký vì chưa kết nối.
+settings-logs-outdated = Để đọc nhật ký, hãy cập nhật: { $programs }
+settings-logs-off = Cài đặt hiện không lưu nhật ký.
+settings-logs-unreadable = Không thể đọc nhật ký.
+settings-logs-no-answer = Không có phản hồi.
+settings-logs-none = Không có dòng nào khớp.
+settings-logs-empty = Chưa có nhật ký.
+settings-logs-end = Không có nhật ký cũ hơn.
+settings-logs-searched = Đến đây chưa có dòng nào khớp.
+settings-logs-search-on = Tìm tiếp
+settings-logs-skipped = Số dòng không đọc được: { $count }
+settings-logs-saved = Đã lưu: { $file }
+settings-logs-not-saved = Không thể lưu: { $error }
+
 ## モニタ
 
 settings-monitor = Giám sát

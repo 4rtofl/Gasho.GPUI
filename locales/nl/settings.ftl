@@ -207,6 +207,39 @@ settings-versions-update = Bijwerken naar { $version }
 settings-versions-newer = { $version } is uitgebracht
 settings-versions-open-updates = De updates openen op het scherm Apparaten
 
+## ログ
+
+settings-logs = Logboeken
+settings-logs-words = log logboek fout waarschuwing exporteren
+settings-logs-source = Getoond logboek
+settings-logs-level = Niveau
+settings-logs-level-all = Alle niveaus
+settings-logs-level-info = Info en hoger
+settings-logs-level-warn = Waarschuwingen en hoger
+settings-logs-level-error = Alleen fouten
+settings-logs-since = Eerste dag
+settings-logs-since-all = Vanaf het begin
+settings-logs-since-day = Vanaf: { $day }
+settings-logs-until = Laatste dag
+settings-logs-until-all = Tot en met het nieuwste
+settings-logs-until-day = Tot en met: { $day }
+settings-logs-search = Filteren op woorden
+settings-logs-refresh = Opnieuw laden
+settings-logs-export = Exporteren
+settings-logs-offline = Het logboek kan niet worden gelezen, want er is geen verbinding.
+settings-logs-outdated = Werk bij om het logboek te lezen: { $programs }
+settings-logs-off = Het logboek staat uit in de instellingen.
+settings-logs-unreadable = Kan het logboek niet lezen.
+settings-logs-no-answer = Er kwam geen antwoord.
+settings-logs-none = Geen overeenkomende regels.
+settings-logs-empty = Nog geen logboeken.
+settings-logs-end = Geen oudere logboeken.
+settings-logs-searched = Tot hier geen overeenkomende regels.
+settings-logs-search-on = Verder zoeken
+settings-logs-skipped = Regels die niet konden worden gelezen: { $count }
+settings-logs-saved = Opgeslagen: { $file }
+settings-logs-not-saved = Opslaan mislukt: { $error }
+
 ## モニタ
 
 settings-monitor = Monitor

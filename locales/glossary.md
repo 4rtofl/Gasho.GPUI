@@ -122,6 +122,7 @@ Gasho・Gasho Canary・Senju・Just Chat・Reactions（1 つは Reaction）・Cl
 | テーマ | theme | سمة | ערכת נושא | |
 | ビューアー | viewer | العارض | מציג | ファイルや画像を、窓いっぱいに開いて見る画面 |
 | 通知 | notification | إشعار | התראה | |
+| ログ | log | سجل | לוג | gasho-daemon・gasho-hub・gasho-senju が、動いたあいだに書いた行 |
 | プラグイン | plugin | مكوّن إضافي | תוסף | |
 | component（プラグイン） | component | component | רכיב | プラグインの、アプリの中で動く部分（WebAssembly）。アラビア語は「مكوّن」がプラグインの訳と重なるので、訳さない |
 | 自動処理 | automation | أتمتة | אוטומציה | Reactions の前の名前 |

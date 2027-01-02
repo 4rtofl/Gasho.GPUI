@@ -106,6 +106,7 @@ SPDX-License-Identifier: MPL-2.0
 | footer | rodapé | |
 | tab | separador | |
 | notification | notificação | |
+| log | log | |
 | plugin | plugin | |
 | automation | automatização | |
 | draft | rascunho | |

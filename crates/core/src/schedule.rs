@@ -81,6 +81,11 @@ pub fn day_of(at: i64, clock: Clock) -> i64 {
     local(at, clock).div_euclid(DAY_MS)
 }
 
+/// The first instant of `day` on the clock: its midnight, or as long after it as the clock skips.
+pub fn start_of_day(day: i64, clock: Clock) -> i64 {
+    instant(day * DAY_MS, clock)
+}
+
 /// The slots of the day of `at`, from its midnight: none of the hour the clock skips.
 pub fn slots_of_day(at: i64, clock: Clock) -> Vec<i64> {
     let midnight = day_of(at, clock) * DAY_MS;

@@ -100,6 +100,7 @@ SPDX-License-Identifier: MPL-2.0
 | footer | Fußzeile | |
 | tab | Tab | 男性 |
 | notification | Benachrichtigung | |
+| log | Protokoll | |
 | plugin | Plugin | 中性 |
 | automation | Automatisierung | |
 | draft | Entwurf | |

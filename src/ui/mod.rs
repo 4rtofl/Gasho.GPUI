@@ -1550,6 +1550,9 @@ pub struct Root {
     /// What 「モニタ」 in the settings shows, and what is told of it to gasho-hub (monitor).
     #[cfg(feature = "canary")]
     monitor: Entity<settings::monitor::MonitorView>,
+    /// What 「ログ」 in the settings shows, and what of it is asked for (log-view).
+    #[cfg(feature = "canary")]
+    logs: Entity<settings::logs::LogsView>,
     accounts: Entity<accounts::AccountsView>,
     automations: Entity<automations::AutomationsView>,
     reactions: reactions::Reactions,
@@ -1862,6 +1865,8 @@ impl Root {
             settings_modal: settings::modal::Modal::default(),
             #[cfg(feature = "canary")]
             monitor: settings::monitor::view(cx),
+            #[cfg(feature = "canary")]
+            logs: settings::logs::view(cx),
             accounts,
             automations,
             reactions,

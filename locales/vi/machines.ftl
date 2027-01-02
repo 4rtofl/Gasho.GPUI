@@ -57,6 +57,7 @@ machines-db-failing = Máy chủ chuyển tiếp không thể ghi vào cơ sở 
 machines-does-not-check = Máy chủ chuyển tiếp này không kiểm tra phiên bản mới nhất
 machines-lost-note = Đã khởi động lại hơn 2 phút trước mà vẫn không kết nối được. Hãy kiểm tra nhật ký của máy.
 machines-lost-relay-note = Đã khởi động lại hơn 2 phút trước mà vẫn không kết nối được. Hãy kiểm tra nhật ký trên máy của máy chủ chuyển tiếp.
+machines-see-log = Xem nhật ký
 machines-db-failed = Đã { $elapsed } không thể ghi vào cơ sở dữ liệu (hub.db) (lần lỗi gần nhất: { $ago }). Màn hình vẫn cập nhật và bạn vẫn làm việc được, nhưng sự kiện, thông báo và thao tác trong thời gian này không được ghi lại. Trên máy của máy chủ chuyển tiếp, hãy kiểm tra dung lượng đĩa trống và xem có ghi được vào hub.db không.
 machines-agy-needs-relay = Cập nhật máy chủ chuyển tiếp lên { $version } trở lên để dùng
 machines-update-relay-title = Cập nhật máy chủ chuyển tiếp lên { $version }?

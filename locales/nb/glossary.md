@@ -101,6 +101,7 @@ SPDX-License-Identifier: MPL-2.0
 | footer | bunnlinje | |
 | tab | fane | |
 | notification | varsel | 複数は varsler |
+| log | logg | |
 | plugin | plugin | 男性。pluginen、pluginer |
 | automation | automatisering | |
 | draft | utkast | |

@@ -274,6 +274,39 @@ settings-versions-newer = صدر { $version }
 # Their tooltip.
 settings-versions-open-updates = فتح التحديثات في شاشة الأجهزة
 
+## ログ
+
+settings-logs = السجلات
+settings-logs-words = سجل تشغيل أخطاء تحذيرات تصدير
+settings-logs-source = السجل المعروض
+settings-logs-level = المستوى
+settings-logs-level-all = كل المستويات
+settings-logs-level-info = المعلومات فما فوق
+settings-logs-level-warn = التحذيرات فما فوق
+settings-logs-level-error = الأخطاء فقط
+settings-logs-since = اليوم الأول
+settings-logs-since-all = من البداية
+settings-logs-since-day = من: { $day }
+settings-logs-until = اليوم الأخير
+settings-logs-until-all = حتى الأحدث
+settings-logs-until-day = حتى: { $day }
+settings-logs-search = تصفية بالكلمات
+settings-logs-refresh = إعادة التحميل
+settings-logs-export = تصدير
+settings-logs-offline = تتعذر قراءة السجل لعدم وجود اتصال.
+settings-logs-outdated = لقراءة السجل يلزم تحديث: { $programs }
+settings-logs-off = حفظ السجل معطّل في الإعدادات.
+settings-logs-unreadable = تعذّرت قراءة السجل.
+settings-logs-no-answer = لم يصل أي رد.
+settings-logs-none = لا توجد أسطر مطابقة.
+settings-logs-empty = لا توجد سجلات بعد.
+settings-logs-end = لا توجد سجلات أقدم.
+settings-logs-searched = لا توجد أسطر مطابقة حتى هنا.
+settings-logs-search-on = متابعة البحث
+settings-logs-skipped = أسطر تعذّرت قراءتها: { $count }
+settings-logs-saved = تم الحفظ: { $file }
+settings-logs-not-saved = تعذّر الحفظ: { $error }
+
 ## モニタ
 
 settings-monitor = المراقبة

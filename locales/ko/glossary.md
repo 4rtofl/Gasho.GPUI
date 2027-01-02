@@ -114,6 +114,7 @@ SPDX-License-Identifier: MPL-2.0
 | footer | 푸터 | |
 | tab | 탭 | |
 | notification | 알림 | |
+| log | 로그 | |
 | plugin | 플러그인 | |
 | automation | 자동화 | |
 | draft | 초안 | |

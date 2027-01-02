@@ -56,7 +56,7 @@ fn now() -> i64 {
 }
 
 /// The clock where the app runs ([`gasho_gpui::schedule::Clock`]).
-fn clock(at: i64) -> i64 {
+pub(super) fn clock(at: i64) -> i64 {
     offset_seconds(at.div_euclid(1000))
 }
 

@@ -192,6 +192,39 @@ settings-versions-update = 更新到 { $version }
 settings-versions-newer = { $version } 已发布
 settings-versions-open-updates = 在“设备”页面查看更新
 
+## ログ
+
+settings-logs = 日志
+settings-logs-words = 运行日志 记录 错误 警告 导出
+settings-logs-source = 要读取的日志
+settings-logs-level = 级别
+settings-logs-level-all = 所有级别
+settings-logs-level-info = 信息及以上
+settings-logs-level-warn = 警告及以上
+settings-logs-level-error = 仅错误
+settings-logs-since = 起始日期
+settings-logs-since-all = 从最早开始
+settings-logs-since-day = 起始：{ $day }
+settings-logs-until = 结束日期
+settings-logs-until-all = 到最新为止
+settings-logs-until-day = 截至：{ $day }
+settings-logs-search = 按词筛选
+settings-logs-refresh = 刷新
+settings-logs-export = 导出
+settings-logs-offline = 未连接，无法读取日志。
+settings-logs-outdated = 更新以下程序后即可读取：{ $programs }
+settings-logs-off = 当前设置为不保留日志。
+settings-logs-unreadable = 未能读取日志。
+settings-logs-no-answer = 没有收到答复。
+settings-logs-none = 没有符合条件的行。
+settings-logs-empty = 还没有日志。
+settings-logs-end = 没有更早的日志了。
+settings-logs-searched = 到这里为止没有符合条件的行。
+settings-logs-search-on = 继续查找
+settings-logs-skipped = 无法读取的行：{ $count }
+settings-logs-saved = 已保存：{ $file }
+settings-logs-not-saved = 保存失败：{ $error }
+
 ## モニタ
 
 settings-monitor = 监视器

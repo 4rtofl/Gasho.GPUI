@@ -192,6 +192,39 @@ settings-versions-update = Perbarui ke { $version }
 settings-versions-newer = { $version } sudah dirilis
 settings-versions-open-updates = Buka pembaruan di halaman Perangkat
 
+## ログ
+
+settings-logs = Log
+settings-logs-words = log catatan error peringatan ekspor
+settings-logs-source = Log yang ditampilkan
+settings-logs-level = Level
+settings-logs-level-all = Semua level
+settings-logs-level-info = Info ke atas
+settings-logs-level-warn = Peringatan ke atas
+settings-logs-level-error = Hanya error
+settings-logs-since = Hari pertama
+settings-logs-since-all = Dari awal
+settings-logs-since-day = Dari: { $day }
+settings-logs-until = Hari terakhir
+settings-logs-until-all = Sampai yang terbaru
+settings-logs-until-day = Sampai: { $day }
+settings-logs-search = Filter dengan kata
+settings-logs-refresh = Muat ulang
+settings-logs-export = Ekspor
+settings-logs-offline = Log tidak dapat dibaca karena tidak terhubung.
+settings-logs-outdated = Untuk membaca log, perbarui: { $programs }
+settings-logs-off = Log dinonaktifkan di pengaturan.
+settings-logs-unreadable = Gagal membaca log.
+settings-logs-no-answer = Tidak ada jawaban.
+settings-logs-none = Tidak ada baris yang cocok.
+settings-logs-empty = Belum ada log.
+settings-logs-end = Tidak ada log yang lebih lama.
+settings-logs-searched = Belum ada baris yang cocok sampai di sini.
+settings-logs-search-on = Lanjutkan pencarian
+settings-logs-skipped = Baris yang tidak dapat dibaca: { $count }
+settings-logs-saved = Tersimpan: { $file }
+settings-logs-not-saved = Gagal menyimpan: { $error }
+
 ## モニタ
 
 settings-monitor = Monitor

@@ -100,6 +100,7 @@ SPDX-License-Identifier: MPL-2.0
 | footer | 頁尾 | |
 | tab | 分頁 | |
 | notification | 通知 | |
+| log | 記錄檔 | |
 | plugin | 外掛程式 | |
 | automation | 自動化 | |
 | draft | 草稿 | |

@@ -217,6 +217,39 @@ settings-versions-update = Обновить до { $version }
 settings-versions-newer = Вышла версия { $version }
 settings-versions-open-updates = Открыть обновления на экране «Устройства»
 
+## ログ
+
+settings-logs = Журналы
+settings-logs-words = лог журнал запись ошибка предупреждение экспорт
+settings-logs-source = Чей журнал показать
+settings-logs-level = Уровень
+settings-logs-level-all = Все уровни
+settings-logs-level-info = Сведения и выше
+settings-logs-level-warn = Предупреждения и выше
+settings-logs-level-error = Только ошибки
+settings-logs-since = Первый день
+settings-logs-since-all = С самого начала
+settings-logs-since-day = С: { $day }
+settings-logs-until = Последний день
+settings-logs-until-all = До самых новых
+settings-logs-until-day = По: { $day }
+settings-logs-search = Фильтр по словам
+settings-logs-refresh = Обновить
+settings-logs-export = Экспортировать
+settings-logs-offline = Не удаётся прочитать журнал: нет связи.
+settings-logs-outdated = Чтобы прочитать журнал, обновите: { $programs }
+settings-logs-off = Ведение журнала отключено в настройках.
+settings-logs-unreadable = Не удалось прочитать журнал.
+settings-logs-no-answer = Ответ не пришёл.
+settings-logs-none = Подходящих строк нет.
+settings-logs-empty = Журналов пока нет.
+settings-logs-end = Более старых записей нет.
+settings-logs-searched = Подходящих строк пока не нашлось.
+settings-logs-search-on = Искать дальше
+settings-logs-skipped = Строки, которые не удалось прочитать: { $count }
+settings-logs-saved = Сохранено: { $file }
+settings-logs-not-saved = Не удалось сохранить: { $error }
+
 ## モニタ
 
 settings-monitor = Монитор

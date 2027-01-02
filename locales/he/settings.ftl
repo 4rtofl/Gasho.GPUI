@@ -264,6 +264,39 @@ settings-versions-newer = יצאה גרסה { $version }
 # Their tooltip.
 settings-versions-open-updates = פתיחת העדכונים במסך המכשירים
 
+## ログ
+
+settings-logs = לוגים
+settings-logs-words = לוג רישום שגיאה אזהרה ייצוא
+settings-logs-source = הלוג המוצג
+settings-logs-level = רמה
+settings-logs-level-all = כל הרמות
+settings-logs-level-info = מידע ומעלה
+settings-logs-level-warn = אזהרות ומעלה
+settings-logs-level-error = שגיאות בלבד
+settings-logs-since = היום הראשון
+settings-logs-since-all = מההתחלה
+settings-logs-since-day = החל מ: { $day }
+settings-logs-until = היום האחרון
+settings-logs-until-all = עד החדש ביותר
+settings-logs-until-day = עד: { $day }
+settings-logs-search = סינון לפי מילים
+settings-logs-refresh = טעינה מחדש
+settings-logs-export = ייצוא
+settings-logs-offline = אי אפשר לקרוא את הלוג כי אין חיבור.
+settings-logs-outdated = כדי לקרוא את הלוג יש לעדכן: { $programs }
+settings-logs-off = שמירת הלוג כבויה בהגדרות.
+settings-logs-unreadable = קריאת הלוג נכשלה.
+settings-logs-no-answer = לא הגיעה תשובה.
+settings-logs-none = אין שורות מתאימות.
+settings-logs-empty = אין עדיין לוגים.
+settings-logs-end = אין לוגים ישנים יותר.
+settings-logs-searched = אין שורות מתאימות עד כאן.
+settings-logs-search-on = המשך החיפוש
+settings-logs-skipped = שורות שלא ניתן היה לקרוא: { $count }
+settings-logs-saved = נשמר: { $file }
+settings-logs-not-saved = השמירה נכשלה: { $error }
+
 ## モニタ
 
 settings-monitor = ניטור

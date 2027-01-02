@@ -104,6 +104,7 @@ SPDX-License-Identifier: MPL-2.0
 | footer | pied de page | |
 | tab | onglet | |
 | notification | notification | |
+| log | journal | |
 | plugin | plugin | 男性 |
 | automation | automatisation | |
 | draft | brouillon | |

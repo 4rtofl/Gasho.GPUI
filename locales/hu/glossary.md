@@ -107,6 +107,7 @@ SPDX-License-Identifier: MPL-2.0
 | footer | állapotsor | |
 | tab | lap | 画面・ページは képernyő・oldal |
 | notification | értesítés | |
+| log | napló | |
 | plugin | bővítmény | |
 | automation | automatizálás | |
 | draft | piszkozat | |

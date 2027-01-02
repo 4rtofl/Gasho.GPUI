@@ -16,7 +16,7 @@ use wasm_bindgen_futures::{JsFuture, spawn_local};
 use web_time::Instant;
 
 use super::link::{Link, SocketEvent, Step};
-use super::{Event, Options, Outgoing, client_url, mismatch_of};
+use super::{Event, Lost, Options, Outgoing, check_health, client_url};
 use crate::config::Device;
 use crate::hub::{self, Agent, Error, ProtocolMismatch};
 use crate::runlog;
@@ -25,7 +25,7 @@ use crate::web_host::{self, HostSocket, field};
 
 /// What the task is told: with the number of the attempt to connect it is of, where it is of one.
 enum Told {
-    Health(u64, Result<Option<ProtocolMismatch>, String>),
+    Health(u64, Result<Option<ProtocolMismatch>, Lost>),
     Socket(u64, SocketEvent),
     Queued(u64, Outgoing),
     Check,
@@ -223,7 +223,7 @@ impl Task {
         };
         let (tell, attempt) = (self.tell.clone(), self.link.attempt());
         spawn_local(async move {
-            let answer = mismatch_of(hub::check_health(&agent, &server).await);
+            let answer = check_health(&agent, &server).await;
             tell.try_send(Told::Health(attempt, answer)).ok();
         });
     }

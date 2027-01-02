@@ -68,6 +68,7 @@ machines-db-failing = Il server relay non riesce a scrivere nel database
 machines-does-not-check = Questo server relay non cerca le versioni più recenti
 machines-lost-note = Il riavvio risale a più di 2 minuti fa e la macchina non è ancora raggiungibile. Consulta il suo log.
 machines-lost-relay-note = Il riavvio risale a più di 2 minuti fa e il server relay non è ancora raggiungibile. Consulta il log sulla sua macchina.
+machines-see-log = Consulta il log
 machines-db-failed = Non è possibile scrivere nel database (hub.db) da { $elapsed } (ultimo errore: { $ago }). Le schermate continuano ad aggiornarsi e a funzionare, ma nel frattempo eventi, notifiche e azioni non vengono registrati. Sulla macchina del server relay, verifica lo spazio libero su disco e se si può scrivere in hub.db.
 machines-agy-needs-relay = Per usarlo, aggiorna il server relay alla versione { $version } o successiva
 machines-update-relay-title = Aggiornare il server relay a { $version }?

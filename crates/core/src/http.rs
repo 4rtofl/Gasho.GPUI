@@ -9,9 +9,8 @@
 use std::borrow::Cow;
 use std::fmt;
 #[cfg(target_family = "wasm")]
-use std::sync::Arc;
-#[cfg(target_family = "wasm")]
 use std::sync::atomic::AtomicBool;
+use std::sync::{Arc, Mutex, PoisonError};
 use std::time::Duration;
 
 use crate::i18n;
@@ -23,6 +22,8 @@ mod web;
 #[cfg(not(target_family = "wasm"))]
 mod worker;
 
+#[cfg(not(target_family = "wasm"))]
+pub(crate) use native::io_kind;
 #[cfg(not(target_family = "wasm"))]
 pub use native::{Agent, Response, block_on};
 #[cfg(target_family = "wasm")]
@@ -56,23 +57,83 @@ pub(crate) fn connection_cut() -> Cow<'static, str> {
     i18n::text("http-cut-off")
 }
 
+/// What the run log is told where no answer came, and the kind of what went wrong is not known.
+pub(crate) const NO_ANSWER: &str = "no answer";
+
 /// Why no answer came: nothing answered, or not in time.
 #[derive(Debug)]
-pub struct SendError(String);
+pub struct SendError {
+    says: String,
+    /// What the run log is told of it: its kind alone, as `says` may have what the page or the other side wrote.
+    logged: Cow<'static, str>,
+}
 
 impl SendError {
     pub(crate) fn too_many_redirects() -> Self {
-        Self("too many redirects".to_owned())
+        let says = "too many redirects";
+        Self {
+            says: says.into(),
+            logged: says.into(),
+        }
+    }
+
+    /// The page says `says` of it, which may be anything.
+    #[cfg(any(target_family = "wasm", test))]
+    fn by_page(says: String) -> Self {
+        Self {
+            says,
+            logged: NO_ANSWER.into(),
+        }
     }
 }
 
 impl fmt::Display for SendError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        f.write_str(&self.0)
+        f.write_str(&self.says)
     }
 }
 
 impl std::error::Error for SendError {}
+
+/// What came of the requests of an agent of [`Agent::noted`], for the run log: nothing of it tells where they were sent,
+/// nor what the other side wrote.
+#[derive(Clone, Default)]
+pub(crate) struct Notes(Arc<Mutex<Noted>>);
+
+#[derive(Default)]
+enum Noted {
+    #[default]
+    NothingAsked,
+    Answered,
+    /// The first that went wrong since one was answered with 200: those after it look elsewhere because of it.
+    Wrong(String),
+}
+
+impl Notes {
+    fn take(&self, answer: &Result<Response, SendError>) {
+        let mut noted = self.0.lock().unwrap_or_else(PoisonError::into_inner);
+        let wrong = match answer {
+            Ok(response) if response.status() == 200 => {
+                *noted = Noted::Answered;
+                return;
+            }
+            Ok(response) => format!("HTTP {}", response.status()),
+            Err(error) => error.logged.to_string(),
+        };
+        if !matches!(*noted, Noted::Wrong(_)) {
+            *noted = Noted::Wrong(wrong);
+        }
+    }
+
+    /// Why what the requests were for was not done.
+    pub fn why(&self) -> String {
+        match &*self.0.lock().unwrap_or_else(PoisonError::into_inner) {
+            Noted::NothingAsked => "nothing could be asked".into(),
+            Noted::Answered => "the answer could not be used".into(),
+            Noted::Wrong(why) => why.clone(),
+        }
+    }
+}
 
 /// A request to send with [`Self::call`], or with a body with [`Self::send`].
 pub(crate) struct Request<'a> {
@@ -89,6 +150,14 @@ pub(crate) struct Request<'a> {
 }
 
 impl Agent {
+    /// The same agent, and what comes of the requests it sends from now on.
+    pub(crate) fn noted(&self) -> (Self, Notes) {
+        let notes = Notes::default();
+        let mut agent = self.clone();
+        agent.notes = Some(notes.clone());
+        (agent, notes)
+    }
+
     pub(crate) fn get(&self, url: impl Into<String>) -> Request<'_> {
         self.request("GET", url)
     }
@@ -143,12 +212,17 @@ impl Request<'_> {
 
     /// Any status is an answer, 4xx and 5xx too.
     pub async fn call(self) -> Result<Response, SendError> {
-        self.perform().await
+        let notes = self.agent.notes.clone();
+        let answer = self.perform().await;
+        if let Some(notes) = notes {
+            notes.take(&answer);
+        }
+        answer
     }
 
     pub async fn send(mut self, body: impl Into<String>) -> Result<Response, SendError> {
         self.body = Some(body.into());
-        self.perform().await
+        self.call().await
     }
 }
 
@@ -161,5 +235,21 @@ impl Response {
 
     pub(crate) async fn bytes_up_to(&mut self, max: u64, stop: &Arc<AtomicBool>) -> Result<Vec<u8>, String> {
         self.read_up_to(max, stop)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// What a page's host may say of a request, as one that hands on what the server wrote does.
+    #[test]
+    fn what_the_page_says_of_a_request_is_shown_and_is_not_in_the_run_log() {
+        const SAID: &str = "registration failed: ABCD-1234";
+        let error = SendError::by_page(SAID.into());
+        assert_eq!(error.to_string(), SAID);
+        let notes = Notes::default();
+        notes.take(&Err(error));
+        assert_eq!(notes.why(), "no answer");
     }
 }

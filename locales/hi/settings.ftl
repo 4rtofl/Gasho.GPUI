@@ -195,6 +195,39 @@ settings-versions-update = { $version } पर अपडेट करें
 settings-versions-newer = { $version } आ गया है
 settings-versions-open-updates = “डिवाइस” स्क्रीन पर अपडेट खोलें
 
+## ログ
+
+settings-logs = लॉग
+settings-logs-words = रन लॉग रिकॉर्ड गड़बड़ी चेतावनी एक्सपोर्ट
+settings-logs-source = किसका लॉग देखना है
+settings-logs-level = लेवल
+settings-logs-level-all = सभी लेवल
+settings-logs-level-info = जानकारी और उससे ऊपर
+settings-logs-level-warn = चेतावनी और उससे ऊपर
+settings-logs-level-error = सिर्फ़ गड़बड़ियाँ
+settings-logs-since = पहला दिन
+settings-logs-since-all = शुरुआत से
+settings-logs-since-day = शुरू: { $day }
+settings-logs-until = आख़िरी दिन
+settings-logs-until-all = सबसे नए तक
+settings-logs-until-day = आख़िर: { $day }
+settings-logs-search = शब्दों से फ़िल्टर करें
+settings-logs-refresh = रीफ़्रेश करें
+settings-logs-export = एक्सपोर्ट करें
+settings-logs-offline = कनेक्ट न होने की वजह से लॉग नहीं पढ़ा जा सकता।
+settings-logs-outdated = लॉग पढ़ने के लिए अपडेट करें: { $programs }
+settings-logs-off = सेटिंग में लॉग रखना बंद है।
+settings-logs-unreadable = लॉग नहीं पढ़ा जा सका।
+settings-logs-no-answer = कोई जवाब नहीं आया।
+settings-logs-none = कोई लाइन मेल नहीं खाती।
+settings-logs-empty = अभी कोई लॉग नहीं है।
+settings-logs-end = इससे पुराना कोई लॉग नहीं है।
+settings-logs-searched = यहाँ तक कोई लाइन मेल नहीं खाती।
+settings-logs-search-on = और खोजें
+settings-logs-skipped = जो लाइनें नहीं पढ़ी जा सकीं: { $count }
+settings-logs-saved = सेव हो गई: { $file }
+settings-logs-not-saved = सेव नहीं हो सकी: { $error }
+
 ## モニタ
 
 settings-monitor = मॉनिटर

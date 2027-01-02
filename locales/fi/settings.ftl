@@ -207,6 +207,39 @@ settings-versions-update = Päivitä versioon { $version }
 settings-versions-newer = { $version } on julkaistu
 settings-versions-open-updates = Avaa päivitykset Laitteet-sivulla
 
+## ログ
+
+settings-logs = Lokit
+settings-logs-words = loki tallenne virhe varoitus vienti
+settings-logs-source = Näytettävä loki
+settings-logs-level = Taso
+settings-logs-level-all = Kaikki tasot
+settings-logs-level-info = Tiedot ja vakavammat
+settings-logs-level-warn = Varoitukset ja vakavammat
+settings-logs-level-error = Vain virheet
+settings-logs-since = Ensimmäinen päivä
+settings-logs-since-all = Alusta alkaen
+settings-logs-since-day = Alkaen: { $day }
+settings-logs-until = Viimeinen päivä
+settings-logs-until-all = Uusimpaan asti
+settings-logs-until-day = Päättyen: { $day }
+settings-logs-search = Suodata sanoilla
+settings-logs-refresh = Lataa uudelleen
+settings-logs-export = Vie
+settings-logs-offline = Lokia ei voi lukea, koska yhteyttä ei ole.
+settings-logs-outdated = Loki näkyy, kun nämä on päivitetty: { $programs }
+settings-logs-off = Lokin tallennus on poistettu käytöstä asetuksissa.
+settings-logs-unreadable = Lokia ei voitu lukea.
+settings-logs-no-answer = Vastausta ei tullut.
+settings-logs-none = Ei osumia.
+settings-logs-empty = Ei vielä lokeja.
+settings-logs-end = Ei vanhempia lokeja.
+settings-logs-searched = Ei osumia tähän mennessä.
+settings-logs-search-on = Jatka hakua
+settings-logs-skipped = Rivejä, joita ei voitu lukea: { $count }
+settings-logs-saved = Tallennettu: { $file }
+settings-logs-not-saved = Tallennus ei onnistunut: { $error }
+
 ## モニタ
 
 settings-monitor = Valvonta

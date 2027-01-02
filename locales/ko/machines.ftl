@@ -57,6 +57,7 @@ machines-db-failing = 중계 서버가 데이터베이스에 쓰지 못하고 �
 machines-does-not-check = 이 중계 서버는 최신 버전을 확인하지 않습니다
 machines-lost-note = 다시 시작한 지 2분이 넘었는데도 연결할 수 없습니다. 머신의 로그를 확인하세요.
 machines-lost-relay-note = 다시 시작한 지 2분이 넘었는데도 연결할 수 없습니다. 중계 서버의 머신에서 로그를 확인하세요.
+machines-see-log = 로그 보기
 machines-db-failed = { $elapsed } 전부터 데이터베이스(hub.db)에 쓰지 못하고 있습니다(마지막 실패: { $ago }). 화면은 계속 업데이트되고 사용할 수 있지만, 그동안의 이벤트, 알림, 활동은 기록되지 않습니다. 중계 서버 머신의 디스크 여유 공간과 hub.db에 쓸 수 있는지 확인하세요.
 machines-agy-needs-relay = 중계 서버를 { $version } 이상으로 업데이트하면 사용할 수 있습니다
 machines-update-relay-title = 중계 서버를 { $version } 버전으로 업데이트하시겠습니까?

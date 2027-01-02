@@ -57,6 +57,7 @@ machines-db-failing = A közvetítőszerver nem tud írni az adatbázisába
 machines-does-not-check = Ez a közvetítőszerver nem keresi a legújabb verziókat
 machines-lost-note = Több mint 2 perce indult újra, de még mindig nem érhető el. Nézze meg a gép naplóját.
 machines-lost-relay-note = Több mint 2 perce indult újra, de még mindig nem érhető el. Nézze meg a naplót a közvetítőszerver gépén.
+machines-see-log = Napló megtekintése
 machines-db-failed = Az adatbázis (hub.db) nem írható (ennyi ideje: { $elapsed }; legutóbbi hiba: { $ago }). A képernyők továbbra is frissülnek és működnek, de közben az események, az értesítések és a műveletek nem rögzülnek. Ellenőrizze a közvetítőszerver gépén a szabad lemezterületet, és azt, hogy írható-e a hub.db.
 machines-agy-needs-relay = A használatához frissítse a közvetítőszervert legalább { $version } verzióra
 machines-update-relay-title = Frissíti a közvetítőszervert { $version } verzióra?

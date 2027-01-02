@@ -71,6 +71,8 @@ machines-does-not-check = この中継サーバーは、最新のバージョン
 # Of a machine.
 machines-lost-note = 動かし直してから2分以上たっても、つながりません。マシンのログを見てください。
 machines-lost-relay-note = 起動し直してから2分以上たっても、つながりません。中継サーバーのマシンでログを見てください。
+# The button under the two above, which opens the log.
+machines-see-log = ログを見る
 machines-db-failed = データベース（hub.db）に書き込めていません（{ $elapsed }前から。最後の失敗は{ $ago }）。画面の更新と操作は続きますが、そのあいだのイベント・通知・操作の記録は残りません。中継サーバーのマシンのディスクの空きと、hub.db に書き込めるかを確かめてください。
 machines-agy-needs-relay = 中継サーバーを { $version } 以降に更新すると使えます
 machines-update-relay-title = 中継サーバーを { $version } に更新しますか？
