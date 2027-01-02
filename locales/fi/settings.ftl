@@ -86,6 +86,8 @@ settings-notify-idle = Valmis uuteen kehotteeseen
 settings-notify-idle-note = Kun vastauksen jälkeen ei vähään aikaan tule syötettä
 settings-notify-error = Virhe
 settings-notify-error-note = Kun istunto pysähtyy virheeseen
+settings-notify-workers = Ali-istunnot
+settings-notify-workers-note = Kun tämä on pois päältä, toisen istunnon käynnistämistä istunnoista ei tule ilmoituksia ”Valmis” ja ”Valmis uuteen kehotteeseen”. Ilmoitukset ”Odottaa sinua” ja ”Virhe” tulevat silti.
 
 ## The agents' defaults
 

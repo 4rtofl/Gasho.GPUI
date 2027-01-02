@@ -102,6 +102,9 @@ settings-notify-idle = 入力待ち
 settings-notify-idle-note = 応答のあと、しばらく入力がないとき
 settings-notify-error = エラー
 settings-notify-error-note = エラーで止まったとき
+# The switch under the kinds: whether those of the sessions another session started are shown too.
+settings-notify-workers = worker・子の通知
+settings-notify-workers-note = オフにすると、ほかのセッションが起動したセッションの「完了」と「入力待ち」を通知しません。「確認待ち」と「エラー」は、オフでも通知します。
 
 ## The agents' defaults
 

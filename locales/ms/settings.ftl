@@ -83,6 +83,8 @@ settings-notify-idle = Sedia untuk input
 settings-notify-idle-note = Apabila tiada input untuk seketika selepas balasan
 settings-notify-error = Ralat
 settings-notify-error-note = Apabila sesi terhenti kerana ralat
+settings-notify-workers = Sesi anak
+settings-notify-workers-note = Jika dimatikan, anda tidak menerima pemberitahuan “Selesai” dan “Sedia untuk input” daripada sesi yang dimulakan oleh sesi lain. Pemberitahuan “Menunggu anda” dan “Ralat” tetap anda terima.
 
 ## The agents' defaults
 

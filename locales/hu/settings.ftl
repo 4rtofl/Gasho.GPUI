@@ -83,6 +83,8 @@ settings-notify-idle = Utasításra kész
 settings-notify-idle-note = Ha a válasz után egy ideig nem érkezik új utasítás
 settings-notify-error = Hiba
 settings-notify-error-note = Ha egy munkamenet hiba miatt leáll
+settings-notify-workers = Alárendelt munkamenetek
+settings-notify-workers-note = Ha ki van kapcsolva, a más munkamenet által indított munkamenetektől nem kap „Kész” és „Utasításra kész” értesítést. Az „Önre vár” és a „Hiba” értesítés ekkor is megérkezik.
 
 ## The agents' defaults
 

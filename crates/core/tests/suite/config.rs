@@ -455,6 +455,7 @@ fn saves_notify_and_reads_old_configs() {
         notify: Some(config::Notify {
             enabled: true,
             kinds: vec!["permission".into(), "idle".into()],
+            ..config::Notify::default()
         }),
         ..old
     };

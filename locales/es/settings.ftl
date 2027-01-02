@@ -86,6 +86,8 @@ settings-notify-idle = Listo para seguir
 settings-notify-idle-note = Cuando no escribes nada durante un rato después de una respuesta
 settings-notify-error = Error
 settings-notify-error-note = Cuando una sesión se detiene por un error
+settings-notify-workers = Sesiones secundarias
+settings-notify-workers-note = Si lo desactivas, no recibirás las notificaciones “Completado” y “Listo para seguir” de las sesiones creadas por otra sesión. Las de “Espera tu respuesta” y “Error” te seguirán llegando.
 
 ## The agents' defaults
 

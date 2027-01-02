@@ -86,6 +86,8 @@ settings-notify-idle = Klar for ny prompt
 settings-notify-idle-note = Når du ikke har skrevet noe på en stund etter et svar
 settings-notify-error = Feil
 settings-notify-error-note = Når en økt stopper med en feil
+settings-notify-workers = Underordnede økter
+settings-notify-workers-note = Når dette er slått av, får du ikke varslene «Ferdig» og «Klar for ny prompt» fra økter som en annen økt har startet. Du får fortsatt «Venter på deg» og «Feil».
 
 ## The agents' defaults
 

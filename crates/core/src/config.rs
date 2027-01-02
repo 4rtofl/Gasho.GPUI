@@ -215,6 +215,11 @@ pub struct Notify {
     pub enabled: bool,
     /// `GashoNotification::kind`s: "done", "permission", "idle", "error".
     pub kinds: Vec<String>,
+    /// Those of the sessions another one started are left out, but what they ask and their errors, as switched in 設定 ›
+    /// 通知 of Gasho Canary (the trial feature worker-notices, 4rtofl/Gasho.Epic#2278). Gasho keeps it as it is, and
+    /// shows them.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub workers_muted: bool,
 }
 
 impl Default for Notify {
@@ -225,6 +230,7 @@ impl Default for Notify {
                 .iter()
                 .map(|&kind| kind.to_owned())
                 .collect(),
+            workers_muted: false,
         }
     }
 }

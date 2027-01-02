@@ -83,6 +83,8 @@ settings-notify-idle = Sẵn sàng nhận prompt
 settings-notify-idle-note = Khi không có prompt mới trong một lúc sau phản hồi
 settings-notify-error = Lỗi
 settings-notify-error-note = Khi một phiên dừng vì lỗi
+settings-notify-workers = Phiên con
+settings-notify-workers-note = Khi tắt, bạn không nhận thông báo “Xong” và “Sẵn sàng nhận prompt” từ các phiên do phiên khác bắt đầu. Bạn vẫn nhận thông báo “Chờ bạn” và “Lỗi”.
 
 ## The agents' defaults
 

@@ -105,6 +105,8 @@ settings-notify-idle = מוכן לקלט
 settings-notify-idle-note = כשאין קלט זמן מה אחרי תשובה
 settings-notify-error = שגיאה
 settings-notify-error-note = כשסשן נעצר בגלל שגיאה
+settings-notify-workers = סשנים משניים
+settings-notify-workers-note = כשההגדרה כבויה, לא מתקבלות התראות "הסתיים" ו"מוכן לקלט" מסשנים שסשן אחר התחיל. התראות "ממתין לך" ו"שגיאה" מתקבלות גם אז.
 
 ## The agents' defaults
 

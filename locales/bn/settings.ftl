@@ -83,6 +83,8 @@ settings-notify-idle = ইনপুটের জন্য তৈরি
 settings-notify-idle-note = জবাবের পর কিছুক্ষণ কোনো ইনপুট না এলে
 settings-notify-error = ত্রুটি
 settings-notify-error-note = ত্রুটির কারণে সেশন থেমে গেলে
+settings-notify-workers = অন্য সেশনের শুরু করা সেশন
+settings-notify-workers-note = এটি বন্ধ থাকলে, অন্য সেশনের শুরু করা সেশন থেকে “সম্পন্ন” ও “ইনপুটের জন্য তৈরি” বিজ্ঞপ্তি আসে না। “আপনার অপেক্ষায়” ও “ত্রুটি” বিজ্ঞপ্তি তখনও আসে।
 
 ## The agents' defaults
 

@@ -86,6 +86,8 @@ settings-notify-idle = Eingabebereit
 settings-notify-idle-note = Wenn nach einer Antwort eine Weile keine Eingabe erfolgt
 settings-notify-error = Fehler
 settings-notify-error-note = Wenn eine Sitzung durch einen Fehler gestoppt wird
+settings-notify-workers = Untergeordnete Sitzungen
+settings-notify-workers-note = Wenn dies ausgeschaltet ist, erhalten Sie von Sitzungen, die eine andere Sitzung gestartet hat, keine Benachrichtigungen „Fertig“ und „Eingabebereit“. „Wartet auf Sie“ und „Fehler“ erhalten Sie weiterhin.
 
 ## The agents' defaults
 

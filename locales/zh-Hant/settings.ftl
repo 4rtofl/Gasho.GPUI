@@ -83,6 +83,8 @@ settings-notify-idle = 可以輸入
 settings-notify-idle-note = 回覆之後有一段時間沒有輸入時
 settings-notify-error = 錯誤
 settings-notify-error-note = 工作階段因錯誤而停止時
+settings-notify-workers = 子工作階段的通知
+settings-notify-workers-note = 關閉後，不會通知由其他工作階段啟動的工作階段的「已完成」和「可以輸入」。「等你回應」和「錯誤」在關閉時仍會通知。
 
 ## The agents' defaults
 

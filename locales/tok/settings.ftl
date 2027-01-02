@@ -100,6 +100,8 @@ settings-notify-idle = awen
 settings-notify-idle-note = toki li pini, wile sina li kama ala lon tenpo suli la
 settings-notify-error = pakala
 settings-notify-error-note = pakala li pini e pali la
+settings-notify-workers = toki kama tan tenpo pali lili
+settings-notify-workers-note = tenpo pali ante li open e tenpo pali la ona li tenpo pali lili. ni li lape la “pini” en “awen” ona li kama ala. “wile e sina” en “pakala” ona li kama.
 
 ## The agents' defaults
 

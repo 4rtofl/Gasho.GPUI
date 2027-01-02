@@ -2055,6 +2055,8 @@ settings-notify-not-saved 4e05bcbd 80e1f5a1
 settings-notify-not-shown 36742e5e 5475011b
 settings-notify-permission ae6611af 01c88e0f
 settings-notify-permission-note 02447864 9fb52b25
+settings-notify-workers c44d22e7 e1693df7
+settings-notify-workers-note eaa59cc2 f7a18275
 settings-orchestration-words 17433841 a15e5ae9
 settings-plugins 33b83606 9514b7ff
 settings-plugins-words cf48d1ee 199d8f6e

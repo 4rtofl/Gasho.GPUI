@@ -243,7 +243,7 @@ pub(super) fn categories(
             i18n::text("settings-notifications-off").into()
         },
         default: false,
-        words: String::new(),
+        words: trial::worker_notices_words(),
     });
     let agents = agent_rows(live);
     if trial::SETTINGS_MODAL {

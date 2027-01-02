@@ -105,6 +105,9 @@ settings-notify-idle = Ready for input
 settings-notify-idle-note = When there’s no input for a while after a reply
 settings-notify-error = Error
 settings-notify-error-note = When a session stops with an error
+# The switch under the kinds: whether those of the sessions another session started are shown too.
+settings-notify-workers = Worker sessions
+settings-notify-workers-note = While this is off, you aren’t notified of “Done” and “Ready for input” from sessions that another session started. You’re still notified of “Waiting for you” and “Error”.
 
 ## The agents' defaults
 

@@ -5,7 +5,7 @@
 //! Gasho's side of [`crate::trial`]: none of the trial features.
 
 use crate::i18n::{JAPANESE, Language};
-use crate::state::{ANTIGRAVITY, CODEX, MachineInfo, QWEN, SessionInfo};
+use crate::state::{ANTIGRAVITY, CODEX, GashoNotification, MachineInfo, Machines, QWEN, SessionInfo};
 
 /// The tabs of a worktree have each session in it, whatever started it (no orchestration).
 pub fn in_tabs(_machine: &MachineInfo, _session: &SessionInfo) -> bool {
@@ -38,6 +38,12 @@ pub fn asks_for_g2rusl(_machine: Option<&MachineInfo>) -> bool {
 /// No agent is told of 合掌モード (`gasshoMode`), whatever it takes, and whatever Gasho Canary left in the settings.
 pub fn gassho_mode(_machine: Option<&MachineInfo>, _agent: &str, _on: bool) -> Option<bool> {
     None
+}
+
+/// No notification is left out for the session it is of, whatever Gasho Canary left in the settings (no
+/// worker-notices).
+pub fn can_be_muted(_machines: &Machines, _notification: &GashoNotification) -> bool {
+    false
 }
 
 /// A reply's `data-table` block is not a figure ([`crate::reply_visual::read_block`]).

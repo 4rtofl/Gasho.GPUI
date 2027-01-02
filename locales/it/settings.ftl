@@ -86,6 +86,8 @@ settings-notify-idle = Pronta per l’input
 settings-notify-idle-note = Quando dopo una risposta non c’è input per un po’
 settings-notify-error = Errore
 settings-notify-error-note = Quando una sessione si interrompe per un errore
+settings-notify-workers = Sessioni secondarie
+settings-notify-workers-note = Se disattivi questa opzione, non ricevi le notifiche “Completato” e “Pronta per l’input” dalle sessioni avviate da un’altra sessione. Ricevi comunque “In attesa di te” ed “Errore”.
 
 ## The agents' defaults
 

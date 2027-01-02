@@ -83,6 +83,8 @@ settings-notify-idle = 等待输入
 settings-notify-idle-note = 回复后一段时间没有输入时
 settings-notify-error = 错误
 settings-notify-error-note = 会话因错误停止时
+settings-notify-workers = 子会话的通知
+settings-notify-workers-note = 关闭后，不再通知其他会话启动的会话的“已完成”和“等待输入”。“等待确认”和“错误”在关闭时也会通知。
 
 ## The agents' defaults
 

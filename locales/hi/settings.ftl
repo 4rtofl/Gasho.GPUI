@@ -83,6 +83,8 @@ settings-notify-idle = इनपुट के लिए तैयार
 settings-notify-idle-note = जब जवाब के बाद कुछ देर तक कोई इनपुट न मिले
 settings-notify-error = गड़बड़ी
 settings-notify-error-note = जब कोई सेशन गड़बड़ी की वजह से रुक जाए
+settings-notify-workers = दूसरे सेशन के शुरू किए सेशन
+settings-notify-workers-note = इसे बंद रखने पर, किसी दूसरे सेशन के शुरू किए सेशन से “पूरा हुआ” और “इनपुट के लिए तैयार” के नोटिफ़िकेशन नहीं आते। “आपका इंतज़ार” और “गड़बड़ी” के नोटिफ़िकेशन तब भी आते हैं।
 
 ## The agents' defaults
 

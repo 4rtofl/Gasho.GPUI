@@ -88,6 +88,8 @@ settings-notify-idle = Готов к вводу
 settings-notify-idle-note = Когда после ответа какое-то время нет ввода
 settings-notify-error = Ошибка
 settings-notify-error-note = Когда сеанс останавливается из-за ошибки
+settings-notify-workers = Дочерние сеансы
+settings-notify-workers-note = Если выключено, уведомления «Готово» и «Готов к вводу» от сеансов, запущенных другим сеансом, не приходят. Уведомления «Ждёт вас» и «Ошибка» приходят и в этом случае.
 
 ## The agents' defaults
 

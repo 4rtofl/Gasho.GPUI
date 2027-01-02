@@ -13,6 +13,7 @@ use crate::config::Notify;
 use crate::i18n::{self, JAPANESE};
 use crate::not_shown;
 use crate::state::{GashoNotification, Machines, SessionInfo};
+use crate::trial;
 
 #[cfg(any(target_os = "android", test))]
 pub(crate) mod android;
@@ -43,10 +44,20 @@ pub const KINDS: [(&str, &str, &str); 4] = [
     ("error", "settings-notify-error", "settings-notify-error-note"),
 ];
 
-/// Whether `notification` is shown as a desktop notification: of an enabled kind, unread, and while the app is not in
-/// front (gasho-web's: gasho-hub sends no Web Push to a browser whose Gasho is on screen, `onScreen`).
-pub fn should_show(settings: &Notify, notification: &GashoNotification, window_active: bool) -> bool {
-    settings.enabled && !notification.read && settings.kinds.contains(&notification.kind) && !window_active
+/// Whether `notification` is shown as a desktop notification: of an enabled kind, unread, not of a worker muted
+/// ([`trial::can_be_muted`]), and while the app is not in front (gasho-web's: gasho-hub sends no Web Push to a browser
+/// whose Gasho is on screen, `onScreen`).
+pub fn should_show(
+    settings: &Notify,
+    machines: &Machines,
+    notification: &GashoNotification,
+    window_active: bool,
+) -> bool {
+    settings.enabled
+        && !notification.read
+        && settings.kinds.contains(&notification.kind)
+        && !(settings.workers_muted && trial::can_be_muted(machines, notification))
+        && !window_active
 }
 
 /// How the Gasho server ends a notification's title, after the name of its session, and the text that says the same in
@@ -94,7 +105,9 @@ pub fn missed<'a>(
 ) -> Vec<&'a GashoNotification> {
     let mut missed: Vec<_> = machines
         .listed_notifications()
-        .filter(|n| !known.contains(&n.id) && now - n.at < MISSED_FOR_MS && should_show(settings, n, window_active))
+        .filter(|n| {
+            !known.contains(&n.id) && now - n.at < MISSED_FOR_MS && should_show(settings, machines, n, window_active)
+        })
         .collect();
     missed.sort_by(|a, b| b.at.total_cmp(&a.at).then_with(|| b.id.cmp(&a.id)));
     let mut sessions = HashSet::new();
@@ -327,13 +340,19 @@ mod tests {
         Notify {
             enabled: true,
             kinds: kinds.iter().map(|&kind| kind.to_owned()).collect(),
+            ..Notify::default()
         }
+    }
+
+    /// [`should_show`] of a session not known.
+    fn shows(settings: &Notify, notification: &GashoNotification, window_active: bool) -> bool {
+        should_show(settings, &Machines::default(), notification, window_active)
     }
 
     #[test]
     fn shows_only_the_enabled_kinds() {
         let settings = on(&["permission", "error"]);
-        let shown = |kind| should_show(&settings, &notification(kind, false), false);
+        let shown = |kind| shows(&settings, &notification(kind, false), false);
         assert!(shown("permission"));
         assert!(shown("error"));
         assert!(!shown("done"));
@@ -347,12 +366,12 @@ mod tests {
             enabled: false,
             ..on(&["done"])
         };
-        assert!(!should_show(&settings, &notification("done", false), false));
+        assert!(!shows(&settings, &notification("done", false), false));
     }
 
     #[test]
     fn shows_nothing_read() {
-        assert!(!should_show(&on(&["done"]), &notification("done", true), false));
+        assert!(!shows(&on(&["done"]), &notification("done", true), false));
     }
 
     #[test]
@@ -360,8 +379,8 @@ mod tests {
         let settings = on(&["done"]);
         let done = notification("done", false);
         // In front, whatever screen it shows.
-        assert!(!should_show(&settings, &done, true));
-        assert!(should_show(&settings, &done, false));
+        assert!(!shows(&settings, &done, true));
+        assert!(shows(&settings, &done, false));
     }
 
     // The Gasho server puts the title together in Japanese (Gasho.Hub's `notificationFor`).
