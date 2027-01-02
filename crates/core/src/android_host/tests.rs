@@ -24,6 +24,7 @@ struct Fake {
     refuses: AtomicBool,
     opened: Mutex<Option<Opened>>,
     badge: Mutex<Vec<usize>>,
+    log: Mutex<Vec<[String; 3]>>,
 }
 
 impl Host for Arc<Fake> {
@@ -62,6 +63,12 @@ impl Host for Arc<Fake> {
     fn set_badge(&self, count: usize) -> Result<(), String> {
         self.badge.lock().unwrap().push(count);
         Ok(())
+    }
+
+    fn log(&self, level: &str, from: &str, text: &str) {
+        self.log.lock().unwrap().push([level, from, text].map(str::to_owned));
+        // As a shell does whose logger hands what it says of this to `runlog::forward`.
+        super::log("warn", "shell", "the line could not be kept");
     }
 }
 
@@ -158,4 +165,16 @@ fn the_host_names_the_phone_shows_the_badge_and_says_which_notification_was_pres
     });
     host.opened.lock().unwrap().as_ref().unwrap()("n1".into());
     assert_eq!(pressed.try_recv(), Ok("n1".to_owned()));
+}
+
+// 4rtofl/Gasho.GPUI#1257
+#[test]
+fn the_host_is_given_the_lines_of_the_log_and_not_what_it_says_as_it_keeps_one() {
+    let host = fake();
+    super::log("warn", "hub", "disconnected: cut");
+    super::log("info", "hub", "connected");
+    assert_eq!(
+        *host.log.lock().unwrap(),
+        [["warn", "hub", "disconnected: cut"], ["info", "hub", "connected"]]
+    );
 }

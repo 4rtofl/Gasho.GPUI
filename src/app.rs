@@ -27,7 +27,11 @@ pub fn clear_unused_files() {
 /// Opens the window, after the update `back` if one did not go through, and calls `opened` once it is open. Returns as
 /// `app`'s platform does: once the app ended on a computer.
 pub fn run(app: Application, back: Option<Back>, opened: impl FnOnce() + 'static) {
+    // Elsewhere, the program begins it (src/main.rs).
+    #[cfg(target_os = "android")]
+    crate::runlog::start();
     app.with_assets(ui::icons::Icons).run(move |cx: &mut App| {
+        tell_the_end(cx);
         // The Dock's and the taskbar's icon on macOS and Linux; Windows has it from the exe, and a page and Android none.
         #[cfg(target_os = "macos")]
         crate::app_icon::show(None);
@@ -62,6 +66,15 @@ pub fn run(app: Application, back: Option<Back>, opened: impl FnOnce() + 'static
     });
 }
 
+/// Has the run log told as the app ends (docs/run-log.md).
+fn tell_the_end(cx: &App) {
+    cx.on_app_quit(|_| {
+        crate::runlog::stopped();
+        std::future::ready(())
+    })
+    .detach();
+}
+
 #[cfg(not(any(target_family = "wasm", target_os = "android")))]
 fn window_options(cx: &App) -> WindowOptions {
     use gpui::{Bounds, WindowBounds, px, size};
@@ -87,5 +100,42 @@ fn window_options(_cx: &App) -> WindowOptions {
         // It is not focused while a sheet of the phone's is over it, and is seen all the same.
         inactive_frame_interval: None,
         ..Default::default()
+    }
+}
+
+// On Linux, whose tests start themselves again. A log is the process's one.
+#[cfg(all(test, feature = "canary", target_os = "linux"))]
+mod tests {
+    use gpui::TestAppContext;
+
+    use crate::runlog::{self, DIR_VAR};
+
+    /// Set for the run of the test below that writes the log.
+    const ENDS: &str = "GASHO_TEST_ENDS_THE_APP";
+
+    #[gpui::test]
+    fn the_end_of_the_app_is_in_its_log(cx: &mut TestAppContext) {
+        if std::env::var_os(ENDS).is_some() {
+            runlog::start();
+            cx.update(|cx| super::tell_the_end(cx));
+            return cx.quit();
+        }
+        let dir = gasho_gpui_test_support::temp_dir("run-log-end");
+        let run = std::process::Command::new(std::env::current_exe().unwrap())
+            .args(["app::tests::the_end_of_the_app_is_in_its_log", "--exact"])
+            .env(ENDS, "1")
+            .env(DIR_VAR, &dir)
+            .output()
+            .unwrap();
+        assert!(run.status.success(), "{run:?}");
+        let files = dir.read_dir().unwrap().map(|file| file.unwrap().path());
+        let held: String = (files.filter(|file| file.extension().is_some_and(|end| end == "jsonl")))
+            .map(|file| std::fs::read_to_string(file).unwrap())
+            .collect();
+        let last = held.lines().last().unwrap();
+        assert!(
+            last.contains("\"from\":\"stop\"") && last.contains(" stopped"),
+            "{held}"
+        );
     }
 }
