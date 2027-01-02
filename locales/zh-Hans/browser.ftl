@@ -65,6 +65,36 @@ browser-paste-too-long = 要粘贴的文字过长（最多 64 KB）。
 
 browser-options-cut = 仅显示前 { $count } 个选项
 
+## The comments on the page's elements (src/ui/browser_panel/bubble.rs, stack.rs)
+
+browser-comment-add = 添加评论
+browser-comment-end = 结束（Esc）
+browser-comment-hint = 写评论
+browser-comment-post-now = 立即发布
+browser-comment-post = 发布
+browser-comment-put = 添加
+browser-comment-delete = 删除
+browser-comment-maybe-sent = 可能未发送
+browser-comments-show = 显示评论列表
+browser-comments-hide = 关闭评论列表
+browser-comments-post-all = 发布所有评论
+browser-comments-post-all-now = 全部发布
+browser-comments-count = { $count } 条评论
+browser-comments-none = 没有评论。
+browser-comments-not-sent = 无法发送评论
+browser-comments-not-sent-why = 无法发送评论。{ $why }
+browser-session-takes-none = 目前无法向此会话发送内容。
+browser-comments-answer-first = 请先答复提问或权限请求，然后再发布。
+browser-comments-too-long = 一次最多发送 { $max } 个字符。请减少或缩短评论。
+browser-comment-post-now-not-kept = 无法保存“立即发布”设置。{ $error }
+
+## The page's image and its Console, for the conversation (src/ui/browser_panel/attach.rs, console.rs)
+
+browser-attach-image = 截图并添加到对话
+browser-console-attach = 添加到对话
+browser-console-errors = 控制台（{ $count } 个错误）
+browser-console-empty = 暂无内容。
+
 ## Clearing the data (src/ui/dialogs/browser_data.rs)
 
 browser-data-title = 要清除 Cookie 和已保存的数据吗？

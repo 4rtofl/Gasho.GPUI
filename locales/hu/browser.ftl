@@ -65,6 +65,36 @@ browser-paste-too-long = Túl hosszú a beillesztendő szöveg (legfeljebb 64 KB
 
 browser-options-cut = Csak az első { $count } lehetőség látható
 
+## The comments on the page's elements (src/ui/browser_panel/bubble.rs, stack.rs)
+
+browser-comment-add = Megjegyzés hozzáadása
+browser-comment-end = Befejezés (Esc)
+browser-comment-hint = Megjegyzés írása
+browser-comment-post-now = Azonnali közzététel
+browser-comment-post = Közzététel
+browser-comment-put = Hozzáadás
+browser-comment-delete = Törlés
+browser-comment-maybe-sent = Lehet, hogy nem lett elküldve
+browser-comments-show = Megjegyzéslista megjelenítése
+browser-comments-hide = Megjegyzéslista bezárása
+browser-comments-post-all = Összes megjegyzés közzététele
+browser-comments-post-all-now = Összes közzététele
+browser-comments-count = { $count } megjegyzés
+browser-comments-none = Nincsenek megjegyzések.
+browser-comments-not-sent = Nem sikerült elküldeni a megjegyzéseket
+browser-comments-not-sent-why = Nem sikerült elküldeni a megjegyzéseket. { $why }
+browser-session-takes-none = Ebbe a munkamenetbe most nem lehet küldeni.
+browser-comments-answer-first = Előbb válaszoljon a kérdésre vagy az engedélykérésre, utána tegye közzé.
+browser-comments-too-long = Egyszerre legfeljebb { $max } karakter küldhető el. Töröljön megjegyzéseket, vagy rövidítse le őket.
+browser-comment-post-now-not-kept = Nem sikerült menteni az „Azonnali közzététel” beállítást. { $error }
+
+## The page's image and its Console, for the conversation (src/ui/browser_panel/attach.rs, console.rs)
+
+browser-attach-image = Képernyőkép csatolása a beszélgetéshez
+browser-console-attach = Csatolás a beszélgetéshez
+browser-console-errors = Konzol ({ $count } hiba)
+browser-console-empty = Még nincs itt semmi.
+
 ## Clearing the data (src/ui/dialogs/browser_data.rs)
 
 browser-data-title = Törli a cookie-kat és a mentett adatokat?

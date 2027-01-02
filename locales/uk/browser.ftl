@@ -70,6 +70,46 @@ browser-options-cut = { $count ->
    *[other] Показано лише перші { $count } варіантів
 }
 
+## The comments on the page's elements (src/ui/browser_panel/bubble.rs, stack.rs)
+
+browser-comment-add = Додати коментар
+browser-comment-end = Завершити (Esc)
+browser-comment-hint = Напишіть коментар
+browser-comment-post-now = Публікувати одразу
+browser-comment-post = Опублікувати
+browser-comment-put = Додати
+browser-comment-delete = Видалити
+browser-comment-maybe-sent = Можливо, не надіслано
+browser-comments-show = Показати список коментарів
+browser-comments-hide = Закрити список коментарів
+browser-comments-post-all = Опублікувати всі коментарі
+browser-comments-post-all-now = Опублікувати всі
+browser-comments-count = { $count ->
+    [one] { $count } коментар
+    [few] { $count } коментарі
+    [many] { $count } коментарів
+   *[other] { $count } коментарів
+}
+browser-comments-none = Коментарів немає.
+browser-comments-not-sent = Не вдалося надіслати коментарі
+browser-comments-not-sent-why = Не вдалося надіслати коментарі. { $why }
+browser-session-takes-none = Зараз у цей сеанс нічого не можна надіслати.
+browser-comments-answer-first = Спершу дайте відповідь на запитання або запит дозволу, а потім публікуйте.
+browser-comments-too-long = За один раз можна надіслати не більше ніж { $max } символів. Приберіть частину коментарів або скоротіть їх.
+browser-comment-post-now-not-kept = Не вдалося зберегти налаштування «Публікувати одразу». { $error }
+
+## The page's image and its Console, for the conversation (src/ui/browser_panel/attach.rs, console.rs)
+
+browser-attach-image = Вкласти знімок екрана в розмову
+browser-console-attach = Вкласти в розмову
+browser-console-errors = { $count ->
+    [one] Консоль ({ $count } помилка)
+    [few] Консоль ({ $count } помилки)
+    [many] Консоль ({ $count } помилок)
+   *[other] Консоль ({ $count } помилок)
+}
+browser-console-empty = Поки що нічого немає.
+
 ## Clearing the data (src/ui/dialogs/browser_data.rs)
 
 browser-data-title = Видалити файли cookie та збережені дані?

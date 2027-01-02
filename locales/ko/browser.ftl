@@ -65,6 +65,36 @@ browser-paste-too-long = 붙여넣을 텍스트가 너무 깁니다(최대 64 KB
 
 browser-options-cut = 처음 { $count }개 옵션만 표시 중
 
+## The comments on the page's elements (src/ui/browser_panel/bubble.rs, stack.rs)
+
+browser-comment-add = 댓글 추가
+browser-comment-end = 끝내기(Esc)
+browser-comment-hint = 댓글 쓰기
+browser-comment-post-now = 바로 게시
+browser-comment-post = 게시
+browser-comment-put = 추가
+browser-comment-delete = 삭제
+browser-comment-maybe-sent = 전송되지 않았을 수 있음
+browser-comments-show = 댓글 목록 보기
+browser-comments-hide = 댓글 목록 닫기
+browser-comments-post-all = 댓글 모두 게시
+browser-comments-post-all-now = 모두 게시
+browser-comments-count = 댓글 { $count }개
+browser-comments-none = 댓글이 없습니다.
+browser-comments-not-sent = 댓글을 보내지 못했습니다
+browser-comments-not-sent-why = 댓글을 보내지 못했습니다. { $why }
+browser-session-takes-none = 지금은 이 세션에 보낼 수 없습니다.
+browser-comments-answer-first = 질문이나 권한 요청에 먼저 답변한 뒤 게시하세요.
+browser-comments-too-long = 한 번에 { $max }자까지 보낼 수 있습니다. 댓글을 줄이거나 짧게 쓰세요.
+browser-comment-post-now-not-kept = ‘바로 게시’ 설정을 저장하지 못했습니다. { $error }
+
+## The page's image and its Console, for the conversation (src/ui/browser_panel/attach.rs, console.rs)
+
+browser-attach-image = 화면을 캡처해 대화에 첨부
+browser-console-attach = 대화에 첨부
+browser-console-errors = 콘솔(오류 { $count }개)
+browser-console-empty = 아직 아무것도 없습니다.
+
 ## Clearing the data (src/ui/dialogs/browser_data.rs)
 
 browser-data-title = 쿠키와 저장된 데이터를 삭제하시겠습니까?

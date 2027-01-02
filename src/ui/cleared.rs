@@ -68,6 +68,9 @@ impl Root {
                 self.keep_draft(cx);
                 (cursor, picks)
             });
+            #[cfg(feature = "canary")]
+            self.browser(cx)
+                .update(cx, |browser, cx| browser.move_comments(&from, &to, cx));
             self.move_session_state(&from, &to, cx);
             if let Some((cursor, picks)) = kept {
                 self.replacing(cx, |this, cx| {

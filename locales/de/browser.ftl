@@ -68,6 +68,39 @@ browser-options-cut = { $count ->
    *[other] Nur die ersten { $count } Optionen werden angezeigt
 }
 
+## The comments on the page's elements (src/ui/browser_panel/bubble.rs, stack.rs)
+
+browser-comment-add = Kommentar hinzufügen
+browser-comment-end = Beenden (Esc)
+browser-comment-hint = Kommentar schreiben
+browser-comment-post-now = Sofort posten
+browser-comment-post = Posten
+browser-comment-put = Hinzufügen
+browser-comment-delete = Löschen
+browser-comment-maybe-sent = Möglicherweise nicht gesendet
+browser-comments-show = Kommentarstapel anzeigen
+browser-comments-hide = Kommentarstapel schließen
+browser-comments-post-all = Alle Kommentare posten
+browser-comments-post-all-now = Alle posten
+browser-comments-count = { $count ->
+    [one] { $count } Kommentar
+   *[other] { $count } Kommentare
+}
+browser-comments-none = Keine Kommentare vorhanden.
+browser-comments-not-sent = Kommentare konnten nicht gesendet werden
+browser-comments-not-sent-why = Kommentare konnten nicht gesendet werden. { $why }
+browser-session-takes-none = An diese Sitzung kann gerade nichts gesendet werden.
+browser-comments-answer-first = Bitte zuerst die Frage oder Berechtigungsanfrage beantworten, dann posten.
+browser-comments-too-long = Es können höchstens { $max } Zeichen auf einmal gesendet werden. Bitte Kommentare entfernen oder kürzen.
+browser-comment-post-now-not-kept = Die Einstellung „Sofort posten“ konnte nicht gespeichert werden. { $error }
+
+## The page's image and its Console, for the conversation (src/ui/browser_panel/attach.rs, console.rs)
+
+browser-attach-image = Screenshot an die Unterhaltung anhängen
+browser-console-attach = An die Unterhaltung anhängen
+browser-console-errors = Konsole ({ $count } Fehler)
+browser-console-empty = Noch nichts vorhanden.
+
 ## Clearing the data (src/ui/dialogs/browser_data.rs)
 
 browser-data-title = Cookies und gespeicherte Daten löschen?

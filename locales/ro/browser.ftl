@@ -69,6 +69,44 @@ browser-options-cut = { $count ->
    *[other] Se afișează doar primele { $count } de opțiuni
 }
 
+## The comments on the page's elements (src/ui/browser_panel/bubble.rs, stack.rs)
+
+browser-comment-add = Adaugă comentariu
+browser-comment-end = Termină (Esc)
+browser-comment-hint = Scrieți un comentariu
+browser-comment-post-now = Publică imediat
+browser-comment-post = Publică
+browser-comment-put = Adaugă
+browser-comment-delete = Șterge
+browser-comment-maybe-sent = Poate că nu s-a trimis
+browser-comments-show = Afișează lista de comentarii
+browser-comments-hide = Închide lista de comentarii
+browser-comments-post-all = Publică toate comentariile
+browser-comments-post-all-now = Publică tot
+browser-comments-count = { $count ->
+    [one] { $count } comentariu
+    [few] { $count } comentarii
+   *[other] { $count } de comentarii
+}
+browser-comments-none = Nu există comentarii.
+browser-comments-not-sent = Nu s-au putut trimite comentariile
+browser-comments-not-sent-why = Nu s-au putut trimite comentariile. { $why }
+browser-session-takes-none = În această sesiune nu se poate trimite nimic acum.
+browser-comments-answer-first = Răspundeți mai întâi la întrebare sau la cererea de permisiune, apoi publicați.
+browser-comments-too-long = Se pot trimite cel mult { $max } de caractere odată. Eliminați din comentarii sau scurtați-le.
+browser-comment-post-now-not-kept = Nu s-a putut salva setarea „Publică imediat”. { $error }
+
+## The page's image and its Console, for the conversation (src/ui/browser_panel/attach.rs, console.rs)
+
+browser-attach-image = Atașează o captură de ecran la conversație
+browser-console-attach = Atașează la conversație
+browser-console-errors = { $count ->
+    [one] Consolă ({ $count } eroare)
+    [few] Consolă ({ $count } erori)
+   *[other] Consolă ({ $count } de erori)
+}
+browser-console-empty = Încă nu este nimic aici.
+
 ## Clearing the data (src/ui/dialogs/browser_data.rs)
 
 browser-data-title = Ștergeți cookie-urile și datele salvate?

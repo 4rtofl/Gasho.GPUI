@@ -18,7 +18,7 @@ use gasho_gpui::image_view::is_more_image;
 use gasho_gpui::launch::Orchestration;
 use gasho_gpui::media_controller::Outcome;
 use gasho_gpui::plugin::{self, PluginEntry, PluginInfo, Tone};
-use gasho_gpui::state::{FileContent, FileImage, MachineInfo, SentFile, SentFileKind, SessionInfo};
+use gasho_gpui::state::{CommandResult, FileContent, FileImage, MachineInfo, SentFile, SentFileKind, SessionInfo};
 use gasho_gpui::usage::LimitRow;
 use gasho_gpui::worktree::grouping::Grouping;
 use gpui::{
@@ -27,6 +27,8 @@ use gpui::{
 };
 
 use super::super::anim::Hovered;
+use super::super::browser_panel::{self, Browser};
+use super::super::conversation_pick::TextPicks;
 use super::super::detail::View;
 use super::super::dialogs::{Menu, MenuAction, Stop};
 use super::super::dock_panel::{self, DockView};
@@ -594,6 +596,57 @@ pub(in crate::ui) fn page_focused(root: &Root, window: &Window, cx: &App) -> boo
 /// Esc in the browser's bars, before it closes the panel; whether it did anything.
 pub(in crate::ui) fn panel_escape(root: &mut Root, window: &mut Window, cx: &mut Context<Root>) -> bool {
     root.browser_escape(window, cx)
+}
+
+/// How much wider the panel is than it was given: the stack of the comments is beside the page.
+pub(in crate::ui) fn panel_extra(root: &Root, dock: &DockView, cx: &App) -> f32 {
+    if root.browser_shown() {
+        dock.browser.read(cx).beside_page()
+    } else {
+        0.
+    }
+}
+
+/// Whether a comment on a page is written and not sent, in whichever session: they are in memory alone.
+#[cfg(not(any(target_family = "wasm", target_os = "android")))]
+pub(in crate::ui) fn comments_written(root: &Root, cx: &App) -> bool {
+    root.browser(cx).read(cx).comments_written(cx)
+}
+
+/// What was written is forgotten, of every session: the comments on pages too.
+pub(in crate::ui) fn forget_comments(root: &Root, cx: &mut App) {
+    root.browser(cx).update(cx, Browser::forget_all_comments);
+}
+
+/// Whether the message `request`, sent to the session `key`, was taken (`sent`) is known now, or it is told of no more:
+/// the conversation shows it (`sent`), or one sent after it; whether it was of comments on a page, which are in their
+/// stack until then.
+pub(in crate::ui) fn input_answered(
+    root: &Root,
+    key: &(String, String),
+    request: &str,
+    sent: bool,
+    cx: &mut App,
+) -> bool {
+    root.browser(cx)
+        .update(cx, |browser, cx| browser.comments_answered(key, request, sent, cx))
+}
+
+/// The result of the message `request` was lost with the connection.
+pub(in crate::ui) fn input_lost(root: &Root, key: &(String, String), request: &str, cx: &mut App) {
+    root.browser(cx)
+        .update(cx, |browser, cx| browser.comments_lost(key, request, cx));
+}
+
+/// The message of comments was refused, as `result` says.
+pub(in crate::ui) fn input_refused(root: &mut Root, result: &CommandResult, cx: &mut Context<Root>) {
+    root.comments_refused(result, cx);
+}
+
+/// The message `text` the person sent, `key` in the conversation, where it is of comments on a page: the elements'
+/// names and the comments, in place of what the agent is told of them.
+pub(in crate::ui) fn comments_sent(key: &str, text: &str, picks: &TextPicks, scale: f32) -> Option<AnyElement> {
+    browser_panel::sent::render(key, text, picks, scale)
 }
 
 /// A `paragraph` of a reply with the cards its tickets are the places of (g2rusl, 4rtofl/Gasho.Epic#1460); none where

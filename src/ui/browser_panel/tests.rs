@@ -41,7 +41,7 @@ fn machine(more: Value) -> Value {
 }
 
 /// A window on the session s1 of [`machine`], with s2 beside it.
-fn window(app: &mut TestAppContext, more: Value) -> (Entity<Root>, &mut VisualTestContext) {
+pub(super) fn window(app: &mut TestAppContext, more: Value) -> (Entity<Root>, &mut VisualTestContext) {
     let m1 = machine(more);
     let (root, cx) = window_for_test(app, move |cx| {
         let mut root = root_for_test("m1", "s1", cx);
@@ -58,14 +58,14 @@ fn window(app: &mut TestAppContext, more: Value) -> (Entity<Root>, &mut VisualTe
     (root, cx)
 }
 
-fn redraw(root: &Entity<Root>, cx: &mut VisualTestContext) {
+pub(super) fn redraw(root: &Entity<Root>, cx: &mut VisualTestContext) {
     for _ in 0..3 {
         root.update(cx, |_, cx| cx.notify());
         cx.run_until_parked();
     }
 }
 
-fn browser(root: &Entity<Root>, cx: &mut VisualTestContext) -> Entity<Browser> {
+pub(super) fn browser(root: &Entity<Root>, cx: &mut VisualTestContext) -> Entity<Browser> {
     root.read_with(cx, |root, cx| root.browser(cx))
 }
 
@@ -76,17 +76,17 @@ fn focus_page(root: &Entity<Root>, cx: &mut VisualTestContext) {
     redraw(root, cx);
 }
 
-fn tell(root: &Entity<Root>, cx: &mut VisualTestContext, message: Value) {
+pub(super) fn tell(root: &Entity<Root>, cx: &mut VisualTestContext, message: Value) {
     let event = ws::Event::Message(serde_json::from_value(message).unwrap());
     root.update(cx, |root, cx| root.ws_event(event, cx));
     redraw(root, cx);
 }
 
-fn bounds(cx: &mut VisualTestContext, name: &'static str) -> Bounds<Pixels> {
+pub(super) fn bounds(cx: &mut VisualTestContext, name: &'static str) -> Bounds<Pixels> {
     cx.debug_bounds(name).unwrap_or_else(|| panic!("{name} is drawn"))
 }
 
-fn click(root: &Entity<Root>, cx: &mut VisualTestContext, name: &'static str) {
+pub(super) fn click(root: &Entity<Root>, cx: &mut VisualTestContext, name: &'static str) {
     let at = bounds(cx, name).center();
     cx.simulate_mouse_move(at, None, Modifiers::default());
     cx.simulate_click(at, Modifiers::default());
@@ -94,7 +94,7 @@ fn click(root: &Entity<Root>, cx: &mut VisualTestContext, name: &'static str) {
 }
 
 /// The panel opened, and the view v1 on the browser with it; what was asked to open it.
-fn open(root: &Entity<Root>, cx: &mut VisualTestContext, hub: &impl Fn() -> Value) -> Value {
+pub(super) fn open(root: &Entity<Root>, cx: &mut VisualTestContext, hub: &impl Fn() -> Value) -> Value {
     click(root, cx, "header-browser");
     let asked = hub();
     assert_eq!(asked["type"], "browser.open", "{asked}");
@@ -103,12 +103,12 @@ fn open(root: &Entity<Root>, cx: &mut VisualTestContext, hub: &impl Fn() -> Valu
     asked
 }
 
-fn state(tabs: Value, tab: &str) -> Value {
+pub(super) fn state(tabs: Value, tab: &str) -> Value {
     json!({"type": "browser.state", "view": "v1", "status": "ready", "tabs": tabs, "tab": tab})
 }
 
 /// The tab t1 on a page.
-fn on_page() -> Value {
+pub(super) fn on_page() -> Value {
     state(
         json!([{"id": "t1", "url": "http://localhost:3000/list?key=secret#top", "title": "一覧"}]),
         "t1",
@@ -116,7 +116,7 @@ fn on_page() -> Value {
 }
 
 /// The page of t1 as large as `asked` has it.
-fn frame(seq: u64, asked: &Value) -> Value {
+pub(super) fn frame(seq: u64, asked: &Value) -> Value {
     json!({"type": "browser.frame", "view": "v1", "tab": "t1", "seq": seq, "mime": "image/png", "width": 1, "height": 1,
         "cssWidth": asked["width"], "cssHeight": asked["height"], "data": PIXEL})
 }
@@ -130,7 +130,8 @@ fn clear_data(root: &Entity<Root>, cx: &mut VisualTestContext) -> Option<SharedS
 /// What the panel says in the page's place.
 fn said(root: &Entity<Root>, cx: &mut VisualTestContext) -> String {
     root.read_with(cx, |root, cx| {
-        match look::body(root.browser(cx).read(cx), &Around::of(root)) {
+        let browser = root.browser(cx).read(cx);
+        match look::body(browser, &Around::of(root, browser)) {
             Body::Page => "page".into(),
             Body::NewTab => "new tab".into(),
             Body::Said(text) => text.to_string(),
@@ -1131,13 +1132,13 @@ fn only_a_page_of_the_web_is_opened_in_the_browser_of_the_device() {
         click(&root, cx, "browser-open-outside");
         assert_eq!(cx.opened_url(), None, "{url}");
         assert!(
-            browser(&root, cx).read_with(cx, |browser, _| browser.menu),
+            browser(&root, cx).read_with(cx, |browser, _| browser.menu == Some(BarMenu::More)),
             "{url} is not to be pressed"
         );
     }
     for url in ["http://localhost:3000/list?key=1#top", "https://example.com/"] {
         tell(&root, cx, state(json!([{"id": "t1", "url": url, "title": ""}]), "t1"));
-        if !browser(&root, cx).read_with(cx, |browser, _| browser.menu) {
+        if !browser(&root, cx).read_with(cx, |browser, _| browser.menu == Some(BarMenu::More)) {
             click(&root, cx, "browser-more");
         }
         click(&root, cx, "browser-open-outside");

@@ -33,17 +33,25 @@ pub(super) struct Around {
     pub(super) unavailable: Option<String>,
     /// The working server's name.
     pub(super) machine: String,
+    /// How wide the whole panel is, with what it has beside the page.
+    pub(super) width: f32,
+    /// Ctrl+Enter sends what is written in the message box, and Enter breaks the line.
+    pub(super) ctrl_enter_send: bool,
     /// Where what goes on moving in it is laid out.
     pub(super) layer: Slots,
 }
 
 impl Around {
-    pub(super) fn of(root: &Root) -> Self {
+    /// For `browser`, which [`Root`] cannot read as it is drawn.
+    pub(super) fn of(root: &Root, browser: &Browser) -> Self {
+        let dock = root.dock_as(browser.full, browser.beside_page(), root.room());
         Self {
             alone: root.panel_alone(),
             viewing: root.viewing(),
             unavailable: root.browser_unavailable(),
             machine: root.browser_machine(),
+            width: dock.map_or(root.sidebar.window_width, |dock| dock.width),
+            ctrl_enter_send: root.ctrl_enter_send && gasho_gpui::trial::CTRL_ENTER_SEND,
             layer: root.parts.dock_motion.clone(),
         }
     }
@@ -200,16 +208,24 @@ impl Root {
         self.browser_shown() && self.browser(cx).update(cx, |browser, cx| browser.escape(window, cx))
     }
 
-    /// The field of the address, while it is written.
+    /// The field written in: the address's, or a comment's.
     pub(in crate::ui) fn browser_field<'a>(&self, cx: &'a App) -> Option<&'a Entity<TextInput>> {
         let browser = self.dock.read(cx).browser.read(cx);
-        (self.browser_shown() && browser.editing).then_some(&browser.address)
+        if !self.browser_shown() {
+            None
+        } else if browser.editing {
+            Some(&browser.address)
+        } else {
+            let comments = &browser.comments;
+            comments.bubble.is_some().then_some(&comments.field)
+        }
     }
 
     /// Whether the keys are the panel's, asked as the window is drawn.
     pub(in crate::ui) fn browser_keeps_focus(&self, window: &Window, cx: &App) -> bool {
         let browser = self.dock.read(cx).browser.read(cx);
-        self.browser_shown() && (browser.focus_page || browser.panel.contains_focused(window, cx))
+        let taking = browser.focus_page || browser.comments.takes_focus();
+        self.browser_shown() && (taking || browser.panel.contains_focused(window, cx))
     }
 
     /// Asks whether to clear what the browser of `of` keeps.

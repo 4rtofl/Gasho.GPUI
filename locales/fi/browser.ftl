@@ -68,6 +68,42 @@ browser-options-cut = { $count ->
    *[other] Vain { $count } ensimmäistä vaihtoehtoa näytetään
 }
 
+## The comments on the page's elements (src/ui/browser_panel/bubble.rs, stack.rs)
+
+browser-comment-add = Lisää kommentti
+browser-comment-end = Lopeta (Esc)
+browser-comment-hint = Kirjoita kommentti
+browser-comment-post-now = Julkaise heti
+browser-comment-post = Julkaise
+browser-comment-put = Lisää
+browser-comment-delete = Poista
+browser-comment-maybe-sent = Ei ehkä lähetetty
+browser-comments-show = Näytä kommenttipino
+browser-comments-hide = Sulje kommenttipino
+browser-comments-post-all = Julkaise kaikki kommentit
+browser-comments-post-all-now = Julkaise kaikki
+browser-comments-count = { $count ->
+    [one] { $count } kommentti
+   *[other] { $count } kommenttia
+}
+browser-comments-none = Kommentteja ei ole.
+browser-comments-not-sent = Kommenttien lähetys ei onnistunut
+browser-comments-not-sent-why = Kommenttien lähetys ei onnistunut. { $why }
+browser-session-takes-none = Tähän istuntoon ei voi nyt lähettää mitään.
+browser-comments-answer-first = Vastaa ensin kysymykseen tai lupapyyntöön ja julkaise sitten.
+browser-comments-too-long = Kerralla voi lähettää enintään { $max } merkkiä. Poista kommentteja tai lyhennä niitä.
+browser-comment-post-now-not-kept = Asetuksen ”Julkaise heti” tallennus ei onnistunut. { $error }
+
+## The page's image and its Console, for the conversation (src/ui/browser_panel/attach.rs, console.rs)
+
+browser-attach-image = Liitä kuvakaappaus keskusteluun
+browser-console-attach = Liitä keskusteluun
+browser-console-errors = { $count ->
+    [one] Konsoli ({ $count } virhe)
+   *[other] Konsoli ({ $count } virhettä)
+}
+browser-console-empty = Täällä ei ole vielä mitään.
+
 ## Clearing the data (src/ui/dialogs/browser_data.rs)
 
 browser-data-title = Poistetaanko evästeet ja tallennetut tiedot?

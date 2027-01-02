@@ -68,6 +68,39 @@ browser-options-cut = { $count ->
    *[other] Viser kun de første { $count } muligheder
 }
 
+## The comments on the page's elements (src/ui/browser_panel/bubble.rs, stack.rs)
+
+browser-comment-add = Tilføj kommentar
+browser-comment-end = Afslut (Esc)
+browser-comment-hint = Skriv en kommentar
+browser-comment-post-now = Send med det samme
+browser-comment-post = Send
+browser-comment-put = Tilføj
+browser-comment-delete = Slet
+browser-comment-maybe-sent = Er måske ikke sendt
+browser-comments-show = Vis kommentarstak
+browser-comments-hide = Luk kommentarstak
+browser-comments-post-all = Send alle kommentarer
+browser-comments-post-all-now = Send alle
+browser-comments-count = { $count ->
+    [one] { $count } kommentar
+   *[other] { $count } kommentarer
+}
+browser-comments-none = Der er ingen kommentarer.
+browser-comments-not-sent = Kunne ikke sende kommentarerne
+browser-comments-not-sent-why = Kunne ikke sende kommentarerne. { $why }
+browser-session-takes-none = Der kan ikke sendes noget til denne session lige nu.
+browser-comments-answer-first = Besvar først spørgsmålet eller anmodningen om tilladelse, og send derefter.
+browser-comments-too-long = Der kan højst sendes { $max } tegn ad gangen. Fjern nogle kommentarer, eller gør dem kortere.
+browser-comment-post-now-not-kept = Kunne ikke gemme indstillingen “Send med det samme”. { $error }
+
+## The page's image and its Console, for the conversation (src/ui/browser_panel/attach.rs, console.rs)
+
+browser-attach-image = Vedhæft et skærmbillede til samtalen
+browser-console-attach = Vedhæft til samtalen
+browser-console-errors = Konsol ({ $count } fejl)
+browser-console-empty = Her er ikke noget endnu.
+
 ## Clearing the data (src/ui/dialogs/browser_data.rs)
 
 browser-data-title = Vil du rydde cookies og gemte data?

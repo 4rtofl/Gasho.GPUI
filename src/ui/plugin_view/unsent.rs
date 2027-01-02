@@ -19,7 +19,7 @@ use gpui::{App, Context, Entity};
 use super::super::composer::bubble::Source;
 use super::super::detail::UnsentView;
 use super::super::plugin_tree_view::Talk;
-use super::super::{Root, Screen, Unsent, settle_unsent_list};
+use super::super::{Root, Screen, Unsent, settle_unsent_list, trial};
 use super::PluginView;
 use super::embeds::{Errand, Message};
 
@@ -28,10 +28,10 @@ fn key(of: &SessionRef) -> (String, String) {
 }
 
 impl Root {
-    /// The messages `lost` on their way from the views to their sessions, as they were sent, are kept with those of the
-    /// sessions' own boxes. One whose session is gone meanwhile has no box to go back to.
-    pub(super) fn keep_unsent(&mut self, lost: Vec<(SessionRef, Message)>, cx: &mut Context<Self>) {
-        for (session, message) in lost {
+    /// The messages `lost` on their way from the views to their sessions, each with its request, are kept with those of
+    /// the sessions' own boxes. One whose session is gone meanwhile has no box to go back to.
+    pub(super) fn keep_unsent(&mut self, lost: Vec<(SessionRef, String, Message)>, cx: &mut Context<Self>) {
+        for (session, request_id, message) in lost {
             let there = (self.live_mut())
                 .is_some_and(|live| (live.machines.session(&session.machine, &session.session_id)).is_some());
             if !there {
@@ -42,6 +42,7 @@ impl Root {
                 .map(|pending| pending.request_id.clone())
                 .collect();
             let unsent = Unsent {
+                request_id,
                 waited,
                 text: message.text,
                 goal: None,
@@ -67,6 +68,8 @@ impl Root {
         let Some(live) = self.live_mut() else { return };
         let views: Vec<_> = live.plugin_views.all().cloned().collect();
         let mut gone = false;
+        // Those told of no more, and whether they are known to have been sent.
+        let mut settled = Vec::new();
         for view in views {
             let kept = view.read(cx).kept.clone();
             let mut talk = kept.talk.borrow_mut();
@@ -83,14 +86,24 @@ impl Root {
                     return false;
                 };
                 let before = list.len();
-                settle_unsent_list(list, talk.transcript());
-                list.retain(|unsent| delivered.is_none_or(|at| unsent.at >= at));
+                let recorded = settle_unsent_list(list, talk.transcript());
+                settled.extend(recorded.into_iter().map(|request| (key.clone(), request, true)));
+                list.retain(|unsent| {
+                    let kept = delivered.is_none_or(|at| unsent.at >= at);
+                    if !kept {
+                        settled.push((key.clone(), unsent.request_id.clone(), false));
+                    }
+                    kept
+                });
                 let gone = list.len() < before;
                 if list.is_empty() {
                     composer.unsent.remove(&key);
                 }
                 gone
             });
+        }
+        for (key, request, sent) in settled {
+            trial::input_answered(self, &key, &request, sent, cx);
         }
         if gone {
             self.tell_unsent(cx);
@@ -154,19 +167,21 @@ impl Root {
             return;
         }
         let key = key(of);
-        let text = self.update_composer(cx, |composer| {
+        let taken = self.update_composer(cx, |composer| {
             let list = composer.unsent.get_mut(&key)?;
             let first = list.first_mut().filter(|first| !first.text.is_empty())?;
-            let text = std::mem::take(&mut first.text);
+            let taken = (std::mem::take(&mut first.text), first.request_id.clone());
             if first.attachments.is_empty() {
                 list.remove(0);
             }
             if list.is_empty() {
                 composer.unsent.remove(&key);
             }
-            Some(text)
+            Some(taken)
         });
-        let Some(text) = text else { return };
+        let Some((text, request_id)) = taken else { return };
+        // It is in the box of the view, and nowhere else.
+        trial::input_answered(self, &key, &request_id, true, cx);
         view.update(cx, |view, cx| view.takes_back(&text, cx));
         self.tell_unsent(cx);
         cx.notify();
@@ -174,7 +189,11 @@ impl Root {
 
     /// Forgets those of the session `of`, as [`Root::dismiss_unsent`] does on its own screen.
     pub(super) fn forget_unsent(&mut self, of: &SessionRef, cx: &mut Context<Self>) {
-        self.update_composer(cx, |composer| composer.unsent.remove(&key(of)));
+        let key = key(of);
+        let list = self.update_composer(cx, |composer| composer.unsent.remove(&key));
+        for unsent in list.unwrap_or_default() {
+            trial::input_answered(self, &key, &unsent.request_id, false, cx);
+        }
         self.tell_unsent(cx);
         cx.notify();
     }

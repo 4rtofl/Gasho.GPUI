@@ -34,6 +34,9 @@ icu_normalizer = { version = "2.4", default-features = false, features = ["compi
 indexmap = "2.14"
 # With the fix of the root's [patch.crates-io.markdown] (../../Cargo.toml).
 markdown = "1.0.0"
+# Writes the images that go with the comments on a page's elements (src/browser/shot.rs): the version gpui 0.3.0 already
+# brings in Cargo.lock. Gasho Canary's alone (the trial feature integrated-browser).
+png = { version = "0.18", optional = true }
 serde = { version = "1", features = ["derive"] }
 # The check of a reply's `gasho-ui` block (src/reply_visual/check.rs) reads its JSON as JavaScript does: the keys in their
 # order, the numbers to the last bit. gpui 0.3.0 already has `preserve_order` on.
@@ -144,4 +147,4 @@ gasho-gpui-test-support = { path = "../test-support" }
 # The root's of the same name, which turns this on (../../Cargo.toml). The root does not build with others.
 [features]
 # wasm-plugins' app parts run with gasho-wasm-host (wasmtime), which Gasho is built without.
-canary = ["dep:g2rusl", "dep:gasho-log", "dep:gasho-wasm-host", "dep:futures", "dep:log", "dep:tokio", "gasho-gpui-protocol/canary"]
+canary = ["dep:g2rusl", "dep:gasho-log", "dep:gasho-wasm-host", "dep:futures", "dep:log", "dep:png", "dep:tokio", "gasho-gpui-protocol/canary"]

@@ -76,6 +76,46 @@ browser-paste-too-long = 貼り付ける文字が長すぎます（64 KB まで�
 
 browser-options-cut = はじめの { $count } 件だけを出しています
 
+## The comments on the page's elements (src/ui/browser_panel/bubble.rs, stack.rs)
+
+# The button that starts picking the elements to comment on.
+browser-comment-add = コメントを追加
+# Ends the picking, over the same button.
+browser-comment-end = 終える（Esc）
+browser-comment-hint = コメントを書く
+# The switch that sends each comment to the agent as it is written.
+browser-comment-post-now = 即時投稿
+# The bubble's button: sends the comment at once.
+browser-comment-post = 投稿
+# The bubble's button: puts the comment in the stack.
+browser-comment-put = 追加
+browser-comment-delete = 消す
+# The connection was lost before it was known whether the comment was sent.
+browser-comment-maybe-sent = 送れたか分かりません
+# The stack: the list, beside the page, of the comments not sent yet.
+browser-comments-show = コメントスタックを表示
+browser-comments-hide = コメントスタックを閉じる
+browser-comments-post-all = コメントをすべて投稿する
+browser-comments-post-all-now = すべて投稿する
+browser-comments-count = { $count } 件
+browser-comments-none = コメントはありません。
+# What failed, before 「: 」 and why.
+browser-comments-not-sent = コメントを送れませんでした
+# { $why }: a sentence.
+browser-comments-not-sent-why = コメントを送れませんでした。{ $why }
+browser-session-takes-none = このセッションには、いまは送れません。
+browser-comments-answer-first = 質問か許可の確認に答えてから、投稿してください。
+browser-comments-too-long = 一度に送れるのは { $max } 文字までです。コメントを減らすか、短くしてください。
+# { $error }: why, a sentence.
+browser-comment-post-now-not-kept = 即時投稿の設定を保存できませんでした。{ $error }
+
+## The page's image and its Console, for the conversation (src/ui/browser_panel/attach.rs, console.rs)
+
+browser-attach-image = 画面を撮って会話に添付
+browser-console-attach = 会話に添付
+browser-console-errors = Console（エラー { $count } 件）
+browser-console-empty = まだ何も出ていません。
+
 ## Clearing the data (src/ui/dialogs/browser_data.rs)
 
 browser-data-title = cookie と保存したデータを消しますか？

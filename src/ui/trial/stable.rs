@@ -17,7 +17,7 @@ use gasho_gpui::i18n;
 use gasho_gpui::launch::Orchestration;
 use gasho_gpui::media_controller::Outcome;
 use gasho_gpui::plugin::{self, PluginEntry, PluginInfo, Tone};
-use gasho_gpui::state::{FileContent, FileImage, MachineInfo, SentFile, SessionInfo};
+use gasho_gpui::state::{CommandResult, FileContent, FileImage, MachineInfo, SentFile, SessionInfo};
 use gasho_gpui::usage::LimitRow;
 use gasho_gpui::worktree::grouping::Grouping;
 use gpui::{
@@ -26,6 +26,7 @@ use gpui::{
 };
 
 use super::super::anim::{Hovered, Slots};
+use super::super::conversation_pick::TextPicks;
 use super::super::detail::View;
 use super::super::dialogs::{Menu, MenuAction, Stop};
 use super::super::dock_panel::{self, DockView};
@@ -533,6 +534,31 @@ pub(in crate::ui) fn page_focused(_: &Root, _: &Window, _: &App) -> bool {
 
 pub(in crate::ui) fn panel_escape(_: &mut Root, _: &mut Window, _: &mut Context<Root>) -> bool {
     false
+}
+
+pub(in crate::ui) fn panel_extra(_: &Root, _: &DockView, _: &App) -> f32 {
+    0.
+}
+
+/// No page has comments.
+pub(in crate::ui) fn comments_written(_: &Root, _: &App) -> bool {
+    false
+}
+
+pub(in crate::ui) fn forget_comments(_: &Root, _: &mut App) {}
+
+/// No message is of comments on a page: each is of the message box.
+pub(in crate::ui) fn input_answered(_: &Root, _: &(String, String), _request: &str, _sent: bool, _: &mut App) -> bool {
+    false
+}
+
+pub(in crate::ui) fn input_lost(_: &Root, _: &(String, String), _request: &str, _: &mut App) {}
+
+pub(in crate::ui) fn input_refused(_: &mut Root, _: &CommandResult, _: &mut Context<Root>) {}
+
+/// Each message the person sent is as it is written.
+pub(in crate::ui) fn comments_sent(_key: &str, _text: &str, _: &TextPicks, _scale: f32) -> Option<AnyElement> {
+    None
 }
 
 /// A reply's paragraphs are its words alone (no g2rusl): a ticket is the line it is written as…

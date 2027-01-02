@@ -65,6 +65,36 @@ browser-paste-too-long = Teks yang akan ditempel terlalu panjang (maksimal 64 KB
 
 browser-options-cut = Hanya menampilkan { $count } opsi pertama
 
+## The comments on the page's elements (src/ui/browser_panel/bubble.rs, stack.rs)
+
+browser-comment-add = Tambahkan komentar
+browser-comment-end = Selesai (Esc)
+browser-comment-hint = Tulis komentar
+browser-comment-post-now = Langsung posting
+browser-comment-post = Posting
+browser-comment-put = Tambahkan
+browser-comment-delete = Hapus
+browser-comment-maybe-sent = Mungkin belum terkirim
+browser-comments-show = Tampilkan daftar komentar
+browser-comments-hide = Tutup daftar komentar
+browser-comments-post-all = Posting semua komentar
+browser-comments-post-all-now = Posting semua
+browser-comments-count = { $count } komentar
+browser-comments-none = Tidak ada komentar.
+browser-comments-not-sent = Gagal mengirim komentar
+browser-comments-not-sent-why = Gagal mengirim komentar. { $why }
+browser-session-takes-none = Saat ini tidak dapat mengirim ke sesi ini.
+browser-comments-answer-first = Jawab dulu pertanyaan atau permintaan izin, lalu posting.
+browser-comments-too-long = Maksimal { $max } karakter dapat dikirim sekaligus. Kurangi atau persingkat komentar.
+browser-comment-post-now-not-kept = Gagal menyimpan pengaturan “Langsung posting”. { $error }
+
+## The page's image and its Console, for the conversation (src/ui/browser_panel/attach.rs, console.rs)
+
+browser-attach-image = Lampirkan tangkapan layar ke percakapan
+browser-console-attach = Lampirkan ke percakapan
+browser-console-errors = Konsol ({ $count } error)
+browser-console-empty = Belum ada apa-apa.
+
 ## Clearing the data (src/ui/dialogs/browser_data.rs)
 
 browser-data-title = Hapus cookie dan data tersimpan?

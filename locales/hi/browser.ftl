@@ -65,6 +65,39 @@ browser-paste-too-long = पेस्ट किया जाने वाला 
 
 browser-options-cut = सिर्फ़ पहले { $count } विकल्प दिखाए जा रहे हैं
 
+## The comments on the page's elements (src/ui/browser_panel/bubble.rs, stack.rs)
+
+browser-comment-add = कमेंट जोड़ें
+browser-comment-end = खत्म करें (Esc)
+browser-comment-hint = कमेंट लिखें
+browser-comment-post-now = तुरंत पोस्ट
+browser-comment-post = पोस्ट करें
+browser-comment-put = जोड़ें
+browser-comment-delete = मिटाएँ
+browser-comment-maybe-sent = शायद नहीं भेजा गया
+browser-comments-show = कमेंट की सूची दिखाएँ
+browser-comments-hide = कमेंट की सूची बंद करें
+browser-comments-post-all = सभी कमेंट पोस्ट करें
+browser-comments-post-all-now = सभी पोस्ट करें
+browser-comments-count = { $count } कमेंट
+browser-comments-none = कोई कमेंट नहीं है।
+browser-comments-not-sent = कमेंट नहीं भेजे जा सके
+browser-comments-not-sent-why = कमेंट नहीं भेजे जा सके। { $why }
+browser-session-takes-none = इस सेशन में अभी कुछ नहीं भेजा जा सकता।
+browser-comments-answer-first = पहले सवाल या अनुमति के अनुरोध का जवाब दें, फिर पोस्ट करें।
+browser-comments-too-long = एक बार में { $max } अक्षर तक भेजे जा सकते हैं। कमेंट कम करें या छोटे करें।
+browser-comment-post-now-not-kept = “तुरंत पोस्ट” सेटिंग सेव नहीं हो सकी। { $error }
+
+## The page's image and its Console, for the conversation (src/ui/browser_panel/attach.rs, console.rs)
+
+browser-attach-image = स्क्रीनशॉट लेकर बातचीत में अटैच करें
+browser-console-attach = बातचीत में अटैच करें
+browser-console-errors = { $count ->
+    [one] कंसोल ({ $count } गड़बड़ी)
+   *[other] कंसोल ({ $count } गड़बड़ियाँ)
+}
+browser-console-empty = अभी यहाँ कुछ नहीं है।
+
 ## Clearing the data (src/ui/dialogs/browser_data.rs)
 
 browser-data-title = कुकी और सेव किया गया डेटा मिटाएँ?

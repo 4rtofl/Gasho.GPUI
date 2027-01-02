@@ -68,6 +68,42 @@ browser-options-cut = { $count ->
    *[other] Alleen de eerste { $count } opties worden getoond
 }
 
+## The comments on the page's elements (src/ui/browser_panel/bubble.rs, stack.rs)
+
+browser-comment-add = Opmerking toevoegen
+browser-comment-end = Stoppen (Esc)
+browser-comment-hint = Schrijf een opmerking
+browser-comment-post-now = Direct plaatsen
+browser-comment-post = Plaatsen
+browser-comment-put = Toevoegen
+browser-comment-delete = Verwijderen
+browser-comment-maybe-sent = Misschien niet verzonden
+browser-comments-show = Stapel opmerkingen tonen
+browser-comments-hide = Stapel opmerkingen sluiten
+browser-comments-post-all = Alle opmerkingen plaatsen
+browser-comments-post-all-now = Alles plaatsen
+browser-comments-count = { $count ->
+    [one] { $count } opmerking
+   *[other] { $count } opmerkingen
+}
+browser-comments-none = Er zijn geen opmerkingen.
+browser-comments-not-sent = Kon de opmerkingen niet verzenden
+browser-comments-not-sent-why = Kon de opmerkingen niet verzenden. { $why }
+browser-session-takes-none = Kan nu niets naar deze sessie verzenden.
+browser-comments-answer-first = Beantwoord eerst de vraag of het toestemmingsverzoek en plaats daarna.
+browser-comments-too-long = Je kunt maximaal { $max } tekens tegelijk verzenden. Haal opmerkingen weg of maak ze korter.
+browser-comment-post-now-not-kept = Kon de instelling “Direct plaatsen” niet opslaan. { $error }
+
+## The page's image and its Console, for the conversation (src/ui/browser_panel/attach.rs, console.rs)
+
+browser-attach-image = Schermafbeelding bij het gesprek voegen
+browser-console-attach = Bij het gesprek voegen
+browser-console-errors = { $count ->
+    [one] Console ({ $count } fout)
+   *[other] Console ({ $count } fouten)
+}
+browser-console-empty = Nog niets te zien.
+
 ## Clearing the data (src/ui/dialogs/browser_data.rs)
 
 browser-data-title = Cookies en opgeslagen gegevens wissen?

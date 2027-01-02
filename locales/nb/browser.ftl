@@ -68,6 +68,39 @@ browser-options-cut = { $count ->
    *[other] Viser bare de første { $count } alternativene
 }
 
+## The comments on the page's elements (src/ui/browser_panel/bubble.rs, stack.rs)
+
+browser-comment-add = Legg til kommentar
+browser-comment-end = Avslutt (Esc)
+browser-comment-hint = Skriv en kommentar
+browser-comment-post-now = Publiser med en gang
+browser-comment-post = Publiser
+browser-comment-put = Legg til
+browser-comment-delete = Slett
+browser-comment-maybe-sent = Er kanskje ikke sendt
+browser-comments-show = Vis kommentarstabel
+browser-comments-hide = Lukk kommentarstabel
+browser-comments-post-all = Publiser alle kommentarer
+browser-comments-post-all-now = Publiser alle
+browser-comments-count = { $count ->
+    [one] { $count } kommentar
+   *[other] { $count } kommentarer
+}
+browser-comments-none = Det er ingen kommentarer.
+browser-comments-not-sent = Kunne ikke sende kommentarene
+browser-comments-not-sent-why = Kunne ikke sende kommentarene. { $why }
+browser-session-takes-none = Kan ikke sende noe til denne økten nå.
+browser-comments-answer-first = Svar på spørsmålet eller forespørselen om tillatelse først, og publiser etterpå.
+browser-comments-too-long = Du kan sende opptil { $max } tegn om gangen. Fjern noen kommentarer eller gjør dem kortere.
+browser-comment-post-now-not-kept = Kunne ikke lagre innstillingen «Publiser med en gang». { $error }
+
+## The page's image and its Console, for the conversation (src/ui/browser_panel/attach.rs, console.rs)
+
+browser-attach-image = Legg ved et skjermbilde i samtalen
+browser-console-attach = Legg ved i samtalen
+browser-console-errors = Konsoll ({ $count } feil)
+browser-console-empty = Ingenting her ennå.
+
 ## Clearing the data (src/ui/dialogs/browser_data.rs)
 
 browser-data-title = Vil du slette informasjonskapsler og lagrede data?

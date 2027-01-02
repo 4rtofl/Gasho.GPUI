@@ -65,6 +65,36 @@ browser-paste-too-long = Văn bản cần dán quá dài (tối đa 64 KB).
 
 browser-options-cut = Chỉ hiển thị { $count } lựa chọn đầu tiên
 
+## The comments on the page's elements (src/ui/browser_panel/bubble.rs, stack.rs)
+
+browser-comment-add = Thêm bình luận
+browser-comment-end = Kết thúc (Esc)
+browser-comment-hint = Viết bình luận
+browser-comment-post-now = Đăng ngay
+browser-comment-post = Đăng
+browser-comment-put = Thêm
+browser-comment-delete = Xóa
+browser-comment-maybe-sent = Có thể chưa gửi được
+browser-comments-show = Hiện danh sách bình luận
+browser-comments-hide = Đóng danh sách bình luận
+browser-comments-post-all = Đăng tất cả bình luận
+browser-comments-post-all-now = Đăng tất cả
+browser-comments-count = { $count } bình luận
+browser-comments-none = Không có bình luận nào.
+browser-comments-not-sent = Không thể gửi bình luận
+browser-comments-not-sent-why = Không thể gửi bình luận. { $why }
+browser-session-takes-none = Hiện không thể gửi đến phiên này.
+browser-comments-answer-first = Hãy trả lời câu hỏi hoặc yêu cầu cấp quyền trước, rồi đăng.
+browser-comments-too-long = Mỗi lần gửi được tối đa { $max } ký tự. Hãy bớt bình luận hoặc viết ngắn lại.
+browser-comment-post-now-not-kept = Không thể lưu cài đặt “Đăng ngay”. { $error }
+
+## The page's image and its Console, for the conversation (src/ui/browser_panel/attach.rs, console.rs)
+
+browser-attach-image = Đính kèm ảnh chụp màn hình vào cuộc trò chuyện
+browser-console-attach = Đính kèm vào cuộc trò chuyện
+browser-console-errors = Console ({ $count } lỗi)
+browser-console-empty = Chưa có gì.
+
 ## Clearing the data (src/ui/dialogs/browser_data.rs)
 
 browser-data-title = Xóa cookie và dữ liệu đã lưu?

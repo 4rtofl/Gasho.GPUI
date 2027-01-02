@@ -22,8 +22,7 @@ use gpui::{AnyElement, App, Context, Task, Window, prelude::*, px};
 use super::devices::{AppUpdate, UpdateAsk, UpdateDialog};
 use super::dialogs::{Dialog, primary, secondary};
 use super::tab_stops::{KeyedExt, Stops, act};
-use super::trial;
-use super::{Root, Screen};
+use super::{Root, Screen, trial};
 
 /// How long after a look the next one is: also after one that did not go (offline, no release yet).
 const EVERY: Duration = Duration::from_secs(60 * 60);
@@ -383,10 +382,10 @@ impl Root {
     }
 
     /// Whether something is written and not sent or saved, which the app does not keep as it ends: a message, an answer,
-    /// what a plugin's view asks for, an API connection's form, a file. Not looked at are the searches, the names,
-    /// places and codes of the other dialogs and the settings, and what is picked rather than written
-    /// (docs/self-update.md).
-    fn something_written(&self, cx: &App) -> bool {
+    /// what a plugin's view asks for, an API connection's form, a file, a comment on a page. Not looked at are the
+    /// searches, the names, places and codes of the other dialogs and the settings, and what is picked rather than
+    /// written (docs/self-update.md).
+    pub(super) fn something_written(&self, cx: &App) -> bool {
         let on_the_screen = match &self.screen {
             Screen::Connected(live) => {
                 live.plugin_views.written(cx)
@@ -403,6 +402,7 @@ impl Root {
             || !composer.sending_inputs.is_empty()
             || composer.unsent.values().any(|list| !list.is_empty())
             || self.unsaved_files(cx)
+            || trial::comments_written(self, cx)
     }
 
     /// What this app's card on the 端末 screen shows of its update.

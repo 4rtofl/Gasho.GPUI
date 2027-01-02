@@ -68,6 +68,39 @@ browser-options-cut = { $count ->
    *[other] Bara de första { $count } alternativen visas
 }
 
+## The comments on the page's elements (src/ui/browser_panel/bubble.rs, stack.rs)
+
+browser-comment-add = Lägg till kommentar
+browser-comment-end = Avsluta (Esc)
+browser-comment-hint = Skriv en kommentar
+browser-comment-post-now = Publicera direkt
+browser-comment-post = Publicera
+browser-comment-put = Lägg till
+browser-comment-delete = Radera
+browser-comment-maybe-sent = Kanske inte skickad
+browser-comments-show = Visa kommentarsstapel
+browser-comments-hide = Stäng kommentarsstapel
+browser-comments-post-all = Publicera alla kommentarer
+browser-comments-post-all-now = Publicera alla
+browser-comments-count = { $count ->
+    [one] { $count } kommentar
+   *[other] { $count } kommentarer
+}
+browser-comments-none = Det finns inga kommentarer.
+browser-comments-not-sent = Kunde inte skicka kommentarerna
+browser-comments-not-sent-why = Kunde inte skicka kommentarerna. { $why }
+browser-session-takes-none = Det går inte att skicka något till den här sessionen just nu.
+browser-comments-answer-first = Svara på frågan eller behörighetsbegäran först och publicera sedan.
+browser-comments-too-long = Det går att skicka högst { $max } tecken åt gången. Ta bort några kommentarer eller korta ner dem.
+browser-comment-post-now-not-kept = Kunde inte spara inställningen ”Publicera direkt”. { $error }
+
+## The page's image and its Console, for the conversation (src/ui/browser_panel/attach.rs, console.rs)
+
+browser-attach-image = Bifoga en skärmbild i konversationen
+browser-console-attach = Bifoga i konversationen
+browser-console-errors = Konsol ({ $count } fel)
+browser-console-empty = Inget här än.
+
 ## Clearing the data (src/ui/dialogs/browser_data.rs)
 
 browser-data-title = Rensa cookies och sparade data?

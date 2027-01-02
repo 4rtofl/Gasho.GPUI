@@ -79,6 +79,52 @@ browser-options-cut = { $count ->
    *[other] Showing only the first { $count } options
 }
 
+## The comments on the page's elements (src/ui/browser_panel/bubble.rs, stack.rs)
+
+# The button that starts picking the elements to comment on.
+browser-comment-add = Add comment
+# Ends the picking, over the same button.
+browser-comment-end = Finish (Esc)
+browser-comment-hint = Write a comment
+# The switch that sends each comment to the agent as it is written.
+browser-comment-post-now = Post right away
+# The bubble's button: sends the comment at once.
+browser-comment-post = Post
+# The bubble's button: puts the comment in the stack.
+browser-comment-put = Add
+browser-comment-delete = Delete
+# The connection was lost before it was known whether the comment was sent.
+browser-comment-maybe-sent = May not have been sent
+# The stack: the list, beside the page, of the comments not sent yet.
+browser-comments-show = Show comment stack
+browser-comments-hide = Close comment stack
+browser-comments-post-all = Post all comments
+browser-comments-post-all-now = Post all
+browser-comments-count = { $count ->
+    [one] { $count } comment
+   *[other] { $count } comments
+}
+browser-comments-none = There are no comments.
+# What failed, before 「: 」 and why.
+browser-comments-not-sent = Couldn’t send the comments
+# { $why }: a sentence.
+browser-comments-not-sent-why = Couldn’t send the comments. { $why }
+browser-session-takes-none = Nothing can be sent to this session right now.
+browser-comments-answer-first = Answer the question or permission request first, then post.
+browser-comments-too-long = Up to { $max } characters can be sent at once. Remove some comments or shorten them.
+# { $error }: why, a sentence.
+browser-comment-post-now-not-kept = Couldn’t save the “Post right away” setting. { $error }
+
+## The page's image and its Console, for the conversation (src/ui/browser_panel/attach.rs, console.rs)
+
+browser-attach-image = Attach a screenshot to the conversation
+browser-console-attach = Attach to conversation
+browser-console-errors = { $count ->
+    [one] Console ({ $count } error)
+   *[other] Console ({ $count } errors)
+}
+browser-console-empty = Nothing here yet.
+
 ## Clearing the data (src/ui/dialogs/browser_data.rs)
 
 browser-data-title = Clear cookies and saved data?

@@ -76,6 +76,46 @@ browser-paste-too-long = sitelen ni li suli ike. ona li ken 64 KB taso.
 
 browser-options-cut = mi pana e ijo open { $count } taso
 
+## The comments on the page's elements (src/ui/browser_panel/bubble.rs, stack.rs)
+
+# The button that starts picking the elements to comment on.
+browser-comment-add = o sitelen e toki lili
+# Ends the picking, over the same button.
+browser-comment-end = o pini (Esc)
+browser-comment-hint = toki lili sina
+# The switch that sends each comment to the agent as it is written.
+browser-comment-post-now = pana lon tenpo ni
+# The bubble's button: sends the comment at once.
+browser-comment-post = o pana
+# The bubble's button: puts the comment in the stack.
+browser-comment-put = o kama jo
+browser-comment-delete = o weka
+# The connection was lost before it was known whether the comment was sent.
+browser-comment-maybe-sent = mi sona ala e ni: mi pana ala pana e ona
+# The stack: the list, beside the page, of the comments not sent yet.
+browser-comments-show = o lukin e kulupu pi toki lili
+browser-comments-hide = o len e kulupu pi toki lili
+browser-comments-post-all = o pana e toki lili ale
+browser-comments-post-all-now = o pana e ale
+browser-comments-count = toki lili { $count }
+browser-comments-none = toki lili li lon ala.
+# What failed, before 「: 」 and why.
+browser-comments-not-sent = mi ken ala pana e toki lili
+# { $why }: a sentence.
+browser-comments-not-sent-why = mi ken ala pana e toki lili. { $why }
+browser-session-takes-none = tenpo ni la mi ken ala pana tawa tenpo pali ni.
+browser-comments-answer-first = o pana e sona tawa toki seme anu wile ken. ni li pini la o pana e toki lili.
+browser-comments-too-long = mi ken pana e sitelen { $max } taso lon tenpo wan. o weka e toki lili, anu o lili e ona.
+# { $error }: why, a sentence.
+browser-comment-post-now-not-kept = mi ken ala awen e nasin pi pana lon tenpo ni. { $error }
+
+## The page's image and its Console, for the conversation (src/ui/browser_panel/attach.rs, console.rs)
+
+browser-attach-image = o sitelen e lipu, o jo e ona lon toki
+browser-console-attach = o jo e ni lon toki
+browser-console-errors = Console (pakala { $count })
+browser-console-empty = ijo ala li lon.
+
 ## Clearing the data (src/ui/dialogs/browser_data.rs)
 
 browser-data-title = sina wile ala wile weka e cookie e sona awen?

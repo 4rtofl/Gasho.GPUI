@@ -71,6 +71,48 @@ browser-options-cut = { $count ->
    *[other] يظهر أول { $count } خيار فقط
 }
 
+## The comments on the page's elements (src/ui/browser_panel/bubble.rs, stack.rs)
+
+browser-comment-add = إضافة تعليق
+browser-comment-end = إنهاء (Esc)
+browser-comment-hint = اكتب تعليقًا
+browser-comment-post-now = نشر فوري
+browser-comment-post = نشر
+browser-comment-put = إضافة
+browser-comment-delete = حذف
+browser-comment-maybe-sent = قد لا يكون قد أُرسل
+browser-comments-show = عرض قائمة التعليقات
+browser-comments-hide = إغلاق قائمة التعليقات
+browser-comments-post-all = نشر كل التعليقات
+browser-comments-post-all-now = نشر الكل
+browser-comments-count = { $count ->
+    [one] تعليق واحد
+    [two] تعليقان
+    [few] { $count } تعليقات
+    [many] { $count } تعليقًا
+   *[other] { $count } تعليق
+}
+browser-comments-none = لا توجد تعليقات.
+browser-comments-not-sent = تعذّر إرسال التعليقات
+browser-comments-not-sent-why = تعذّر إرسال التعليقات. { $why }
+browser-session-takes-none = لا يمكن الإرسال إلى هذه الجلسة الآن.
+browser-comments-answer-first = أجب عن السؤال أو طلب الإذن أولًا، ثم انشر التعليقات.
+browser-comments-too-long = الحد الأقصى للإرسال دفعة واحدة هو { $max } حرف. احذف بعض التعليقات أو اختصرها.
+browser-comment-post-now-not-kept = تعذّر حفظ إعداد «نشر فوري». { $error }
+
+## The page's image and its Console, for the conversation (src/ui/browser_panel/attach.rs, console.rs)
+
+browser-attach-image = إرفاق لقطة للصفحة بالمحادثة
+browser-console-attach = إرفاق بالمحادثة
+browser-console-errors = { $count ->
+    [one] وحدة التحكم (خطأ واحد)
+    [two] وحدة التحكم (خطآن)
+    [few] وحدة التحكم ({ $count } أخطاء)
+    [many] وحدة التحكم ({ $count } خطأً)
+   *[other] وحدة التحكم ({ $count } خطأ)
+}
+browser-console-empty = لا يوجد شيء هنا بعد.
+
 ## Clearing the data (src/ui/dialogs/browser_data.rs)
 
 browser-data-title = مسح ملفات تعريف الارتباط والبيانات المحفوظة؟

@@ -1011,7 +1011,8 @@ fn settle_pending_list(pending: &mut Vec<Pending>, transcript: &Transcript) -> V
 }
 
 /// Drops the inputs that may not have been sent once the conversation shows them (gasho-web's `notRecordedYet`).
-fn settle_unsent_list(unsent: &mut Vec<Unsent>, transcript: &Transcript) {
+/// Tells their requests.
+fn settle_unsent_list(unsent: &mut Vec<Unsent>, transcript: &Transcript) -> Vec<String> {
     let names: Vec<Vec<String>> = unsent.iter().map(|u| u.attachments.names()).collect();
     let sent: Vec<pending::SentAs<'_>> = unsent
         .iter()
@@ -1024,13 +1025,18 @@ fn settle_unsent_list(unsent: &mut Vec<Unsent>, transcript: &Transcript) {
         })
         .collect();
     let mut left = pending::not_recorded_yet(&sent, &transcript.entries, transcript.start).into_iter();
+    let mut recorded = Vec::new();
     unsent.retain_mut(|u| match left.next().flatten() {
         Some(after) => {
             u.after = after;
             true
         }
-        None => false,
+        None => {
+            recorded.push(std::mem::take(&mut u.request_id));
+            false
+        }
     });
+    recorded
 }
 
 /// An input currently waiting for its `command.result` from gasho-hub. The box was emptied as it was sent (gasho-web's
@@ -1070,10 +1076,20 @@ impl Sending {
     }
 }
 
+/// Why a message cannot be sent now ([`Root::sendable`]).
+enum NotSent {
+    /// There is nothing to send, or no session that takes it: nothing is said.
+    Nothing,
+    /// Of its files: said for a while, as of files not attached.
+    Files(SharedString),
+    Said(SharedString),
+}
+
 /// An input sent when the connection closed before its result came: it may have been typed into the session, so it is
 /// not put back in the box until asked (gasho-web's `unsent`, `views/session.tsx`), and goes once the conversation
 /// shows it.
 struct Unsent {
+    request_id: String,
     text: String,
     /// Whether the text was a goal ([`Picks::goal`]), as it is again once put back.
     goal: Option<bool>,
@@ -1893,7 +1909,11 @@ impl Root {
             parts: parts::Parts::new(cx),
         };
         #[cfg(feature = "canary")]
-        root.read_recent_pages(cx);
+        {
+            root.read_recent_pages(cx);
+            root.browser(cx)
+                .update(cx, |browser, _| browser.posts_at_once(panel_flags.browser_post_now));
+        }
         root.restore_sidebar(kept, cx);
         #[cfg(target_family = "wasm")]
         on_web::follow(cx);

@@ -32,11 +32,12 @@ impl Root {
         self.update_composer(cx, ComposerView::forget_kept);
         self.pending_inputs.clear();
         self.dock.update(cx, |dock, _| dock.files.forget_drafts());
+        trial::forget_comments(self, cx);
     }
 }
 
 #[cfg(all(test, target_os = "linux"))]
-mod tests {
+pub(super) mod tests {
     use gasho_gpui::config::Device;
     use gasho_gpui::hub::Me;
     use gasho_gpui::session::Connected;
@@ -97,7 +98,7 @@ mod tests {
     }
 
     /// The device of `root` registered again with the server at `url`, after `gasho-hub` ended its registration.
-    fn registered_again(root: &mut Root, url: &str, cx: &mut Context<Root>) {
+    pub(in crate::ui) fn registered_again(root: &mut Root, url: &str, cx: &mut Context<Root>) {
         root.ws_event(ws::Event::Unauthorized, cx);
         assert!(matches!(root.screen, Screen::Pair));
         let connected = Connected {

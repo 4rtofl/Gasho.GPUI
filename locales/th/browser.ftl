@@ -65,6 +65,36 @@ browser-paste-too-long = ข้อความที่จะวางยาว�
 
 browser-options-cut = แสดงเฉพาะ { $count } รายการแรก
 
+## The comments on the page's elements (src/ui/browser_panel/bubble.rs, stack.rs)
+
+browser-comment-add = เพิ่มคอมเมนต์
+browser-comment-end = เสร็จสิ้น (Esc)
+browser-comment-hint = เขียนคอมเมนต์
+browser-comment-post-now = โพสต์ทันที
+browser-comment-post = โพสต์
+browser-comment-put = เพิ่ม
+browser-comment-delete = ลบ
+browser-comment-maybe-sent = อาจยังไม่ได้ส่ง
+browser-comments-show = แสดงรายการคอมเมนต์
+browser-comments-hide = ปิดรายการคอมเมนต์
+browser-comments-post-all = โพสต์คอมเมนต์ทั้งหมด
+browser-comments-post-all-now = โพสต์ทั้งหมด
+browser-comments-count = { $count } คอมเมนต์
+browser-comments-none = ไม่มีคอมเมนต์
+browser-comments-not-sent = ส่งคอมเมนต์ไม่ได้
+browser-comments-not-sent-why = ส่งคอมเมนต์ไม่ได้ { $why }
+browser-session-takes-none = ตอนนี้ส่งไปยังเซสชันนี้ไม่ได้
+browser-comments-answer-first = โปรดตอบคำถามหรือคำขอสิทธิ์ก่อน แล้วจึงโพสต์
+browser-comments-too-long = ส่งได้ครั้งละไม่เกิน { $max } อักขระ โปรดลดจำนวนคอมเมนต์หรือเขียนให้สั้นลง
+browser-comment-post-now-not-kept = บันทึกการตั้งค่า “โพสต์ทันที” ไม่ได้ { $error }
+
+## The page's image and its Console, for the conversation (src/ui/browser_panel/attach.rs, console.rs)
+
+browser-attach-image = แนบภาพหน้าจอในบทสนทนา
+browser-console-attach = แนบในบทสนทนา
+browser-console-errors = คอนโซล (ข้อผิดพลาด { $count } รายการ)
+browser-console-empty = ยังไม่มีอะไร
+
 ## Clearing the data (src/ui/dialogs/browser_data.rs)
 
 browser-data-title = ลบคุกกี้และข้อมูลที่บันทึกไว้ไหม

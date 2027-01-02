@@ -68,6 +68,42 @@ browser-options-cut = { $count ->
    *[other] Εμφανίζονται μόνο οι πρώτες { $count } επιλογές
 }
 
+## The comments on the page's elements (src/ui/browser_panel/bubble.rs, stack.rs)
+
+browser-comment-add = Προσθήκη σχολίου
+browser-comment-end = Τέλος (Esc)
+browser-comment-hint = Γράψτε ένα σχόλιο
+browser-comment-post-now = Άμεση δημοσίευση
+browser-comment-post = Δημοσίευση
+browser-comment-put = Προσθήκη
+browser-comment-delete = Διαγραφή
+browser-comment-maybe-sent = Ίσως δεν στάλθηκε
+browser-comments-show = Εμφάνιση λίστας σχολίων
+browser-comments-hide = Κλείσιμο λίστας σχολίων
+browser-comments-post-all = Δημοσίευση όλων των σχολίων
+browser-comments-post-all-now = Δημοσίευση όλων
+browser-comments-count = { $count ->
+    [one] { $count } σχόλιο
+   *[other] { $count } σχόλια
+}
+browser-comments-none = Δεν υπάρχουν σχόλια.
+browser-comments-not-sent = Δεν ήταν δυνατή η αποστολή των σχολίων
+browser-comments-not-sent-why = Δεν ήταν δυνατή η αποστολή των σχολίων. { $why }
+browser-session-takes-none = Δεν είναι δυνατή η αποστολή σε αυτή τη συνεδρία αυτή τη στιγμή.
+browser-comments-answer-first = Απαντήστε πρώτα στην ερώτηση ή στο αίτημα άδειας και μετά δημοσιεύστε.
+browser-comments-too-long = Μπορούν να σταλούν έως { $max } χαρακτήρες τη φορά. Αφαιρέστε σχόλια ή συντομεύστε τα.
+browser-comment-post-now-not-kept = Δεν ήταν δυνατή η αποθήκευση της ρύθμισης «Άμεση δημοσίευση». { $error }
+
+## The page's image and its Console, for the conversation (src/ui/browser_panel/attach.rs, console.rs)
+
+browser-attach-image = Επισύναψη στιγμιότυπου στη συνομιλία
+browser-console-attach = Επισύναψη στη συνομιλία
+browser-console-errors = { $count ->
+    [one] Κονσόλα ({ $count } σφάλμα)
+   *[other] Κονσόλα ({ $count } σφάλματα)
+}
+browser-console-empty = Δεν υπάρχει τίποτα ακόμη.
+
 ## Clearing the data (src/ui/dialogs/browser_data.rs)
 
 browser-data-title = Διαγραφή cookie και αποθηκευμένων δεδομένων;

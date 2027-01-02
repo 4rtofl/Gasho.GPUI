@@ -65,6 +65,36 @@ browser-paste-too-long = Yapıştırılacak metin çok uzun (en fazla 64 KB).
 
 browser-options-cut = Yalnızca ilk { $count } seçenek gösteriliyor
 
+## The comments on the page's elements (src/ui/browser_panel/bubble.rs, stack.rs)
+
+browser-comment-add = Yorum ekle
+browser-comment-end = Bitir (Esc)
+browser-comment-hint = Yorum yazın
+browser-comment-post-now = Hemen paylaş
+browser-comment-post = Paylaş
+browser-comment-put = Ekle
+browser-comment-delete = Sil
+browser-comment-maybe-sent = Gönderilmemiş olabilir
+browser-comments-show = Yorum listesini göster
+browser-comments-hide = Yorum listesini kapat
+browser-comments-post-all = Tüm yorumları paylaş
+browser-comments-post-all-now = Tümünü paylaş
+browser-comments-count = { $count } yorum
+browser-comments-none = Yorum yok.
+browser-comments-not-sent = Yorumlar gönderilemedi
+browser-comments-not-sent-why = Yorumlar gönderilemedi. { $why }
+browser-session-takes-none = Şu anda bu oturuma bir şey gönderilemiyor.
+browser-comments-answer-first = Önce soruyu veya izin isteğini cevaplayın, sonra paylaşın.
+browser-comments-too-long = Tek seferde en fazla { $max } karakter gönderilebilir. Yorumları azaltın veya kısaltın.
+browser-comment-post-now-not-kept = “Hemen paylaş” ayarı kaydedilemedi. { $error }
+
+## The page's image and its Console, for the conversation (src/ui/browser_panel/attach.rs, console.rs)
+
+browser-attach-image = Ekran görüntüsünü konuşmaya ekle
+browser-console-attach = Konuşmaya ekle
+browser-console-errors = Konsol ({ $count } hata)
+browser-console-empty = Henüz bir şey yok.
+
 ## Clearing the data (src/ui/dialogs/browser_data.rs)
 
 browser-data-title = Çerezler ve kayıtlı veriler silinsin mi?

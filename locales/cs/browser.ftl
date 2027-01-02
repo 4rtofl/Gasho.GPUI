@@ -69,6 +69,44 @@ browser-options-cut = { $count ->
    *[other] Zobrazuje se jen prvních { $count } možností
 }
 
+## The comments on the page's elements (src/ui/browser_panel/bubble.rs, stack.rs)
+
+browser-comment-add = Přidat komentář
+browser-comment-end = Ukončit (Esc)
+browser-comment-hint = Napište komentář
+browser-comment-post-now = Zveřejnit hned
+browser-comment-post = Zveřejnit
+browser-comment-put = Přidat
+browser-comment-delete = Smazat
+browser-comment-maybe-sent = Možná se neodeslalo
+browser-comments-show = Zobrazit seznam komentářů
+browser-comments-hide = Zavřít seznam komentářů
+browser-comments-post-all = Zveřejnit všechny komentáře
+browser-comments-post-all-now = Zveřejnit vše
+browser-comments-count = { $count ->
+    [one] { $count } komentář
+    [few] { $count } komentáře
+   *[other] { $count } komentářů
+}
+browser-comments-none = Nejsou tu žádné komentáře.
+browser-comments-not-sent = Komentáře se nepodařilo odeslat
+browser-comments-not-sent-why = Komentáře se nepodařilo odeslat. { $why }
+browser-session-takes-none = Do této relace teď nelze nic odeslat.
+browser-comments-answer-first = Nejprve odpovězte na otázku nebo žádost o povolení, potom komentáře zveřejněte.
+browser-comments-too-long = Najednou lze odeslat nejvýše { $max } znaků. Uberte komentáře nebo je zkraťte.
+browser-comment-post-now-not-kept = Nastavení „Zveřejnit hned“ se nepodařilo uložit. { $error }
+
+## The page's image and its Console, for the conversation (src/ui/browser_panel/attach.rs, console.rs)
+
+browser-attach-image = Přiložit snímek stránky ke konverzaci
+browser-console-attach = Přiložit ke konverzaci
+browser-console-errors = { $count ->
+    [one] Konzole ({ $count } chyba)
+    [few] Konzole ({ $count } chyby)
+   *[other] Konzole ({ $count } chyb)
+}
+browser-console-empty = Zatím tu nic není.
+
 ## Clearing the data (src/ui/dialogs/browser_data.rs)
 
 browser-data-title = Smazat cookies a uložená data?

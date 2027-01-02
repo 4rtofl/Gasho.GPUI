@@ -22,12 +22,12 @@ use super::super::theme::*;
 use super::super::touch::{ScrollsAcross as _, ScrollsDown as _};
 use super::super::{tooltip, traffic_lights, window_controls};
 use super::host::Around;
-use super::{Browser, Open, View, page, select};
+use super::{BarMenu, Browser, Open, View, bubble, console, page, select, stack};
 
 /// The width of 「その他」 and, at the least, of the pages offered under the address.
 const MENU: f32 = 264.;
-/// What the bar has beside the address: its buttons, and the gaps.
-const BESIDE_ADDRESS: f32 = 156.;
+/// The width of the panel under which its bar shows no name of a button.
+const NARROW: f32 = 500.;
 
 /// What is under the bars.
 pub(super) enum Body<'a> {
@@ -121,6 +121,14 @@ pub(super) fn body<'a>(browser: &'a Browser, around: &Around) -> Body<'a> {
     }
 }
 
+/// What the bar has beside the address: its buttons, and the gaps.
+fn beside_address(panel: f32, alone: bool) -> f32 {
+    let split = if panel < NARROW { 63. } else { 159. };
+    let edges = if alone { 6. + 2. } else { 12. + 6. };
+    // Six buttons and the split one, each 2px from the next, and what is right of the split one.
+    6. * 28. + split + 7. * 2. + 4. + edges * 2.
+}
+
 /// The text of a browser that is being opened.
 const STARTING: &str = "browser-starting";
 
@@ -153,6 +161,33 @@ pub(super) fn render(browser: &Browser, around: &Around, cx: &Context<Browser>) 
         ),
         Body::Trouble(trouble) => Some(render_trouble(trouble, cx)),
     };
+    let page = div()
+        .id("browser-body")
+        .debug_selector(|| "browser-body".into())
+        .relative()
+        .flex_1()
+        .min_h_0()
+        .overflow_hidden()
+        .track_focus(&browser.focus)
+        .on_key_down(cx.listener(Browser::page_key_down))
+        .on_key_up(cx.listener(|browser, event, _, cx| browser.page_key_up(event, cx)))
+        .child(page::render(browser, shows_page, cx))
+        .children(shows_page.then(|| bubble::render(browser, cx)).flatten())
+        .children(shows_page.then(|| select::render(browser, cx)).flatten())
+        .children(over.map(|over| {
+            div().absolute().inset_0().flex().flex_col().child(
+                div()
+                    .id("browser-over")
+                    .flex_1()
+                    .min_h_0()
+                    .scroll_down()
+                    .track_scroll(&browser.list_scroll)
+                    .child(over)
+                    .scrollbars()
+                    .handle(&browser.list_scroll),
+            )
+        }));
+    let stack = (browser.comments.shown).then(|| stack::render(browser, stack::lies_over(around.width), cx));
     div()
         .debug_selector(|| "browser-panel".into())
         .track_focus(&browser.panel)
@@ -160,39 +195,30 @@ pub(super) fn render(browser: &Browser, around: &Around, cx: &Context<Browser>) 
         .flex()
         .flex_col()
         .child(tabs(browser, around, cx))
-        .child(bar(browser, around.alone, cx))
+        .child(bar(browser, around, cx))
         .child(
             div()
-                .id("browser-body")
-                .debug_selector(|| "browser-body".into())
                 .relative()
                 .flex_1()
                 .min_h_0()
-                .overflow_hidden()
-                .track_focus(&browser.focus)
-                .on_key_down(cx.listener(Browser::page_key_down))
-                .on_key_up(cx.listener(|browser, event, _, cx| browser.page_key_up(event, cx)))
-                .child(page::render(browser, shows_page, cx))
-                .children(shows_page.then(|| select::render(browser, cx)).flatten())
-                .children(over.map(|over| {
-                    div().absolute().inset_0().flex().flex_col().child(
-                        div()
-                            .id("browser-over")
-                            .flex_1()
-                            .min_h_0()
-                            .scroll_down()
-                            .track_scroll(&browser.list_scroll)
-                            .child(over)
-                            .scrollbars()
-                            .handle(&browser.list_scroll),
-                    )
-                })),
+                .flex()
+                .child(
+                    div()
+                        .flex_1()
+                        .min_w_0()
+                        .h_full()
+                        .flex()
+                        .flex_col()
+                        .child(page)
+                        .children((shows_page && browser.console.shown).then(|| console::render(browser, cx))),
+                )
+                .children(stack),
         )
         .into_any_element()
 }
 
 /// A button of an icon, `size` across, `lit` while what it opens is open. Without a `title`, it says nothing of itself.
-fn tool(
+pub(super) fn tool(
     id: &'static str,
     name: &'static str,
     (size, icon_size, radius): (f32, f32, f32),
@@ -403,8 +429,8 @@ fn render_tab(tab: &Tab, active: bool, layer: &Slots, cx: &Context<Browser>) -> 
         })
 }
 
-/// The bar under the tabs: back, forward, read again, the address and 「その他」.
-fn bar(browser: &Browser, alone: bool, cx: &Context<Browser>) -> impl IntoElement + use<> {
+/// The bar under the tabs: back, forward, read again, the address, what is done with the page, and 「その他」.
+fn bar(browser: &Browser, around: &Around, cx: &Context<Browser>) -> impl IntoElement + use<> {
     let open = browser.open();
     let ready = (open.and_then(|open| open.state.as_ref())).is_some_and(|state| state.status == Status::Ready);
     let tab = open.and_then(Open::tab).filter(|_| ready);
@@ -413,8 +439,14 @@ fn bar(browser: &Browser, alone: bool, cx: &Context<Browser>) -> impl IntoElemen
     let has_page = tab.is_some_and(|tab| !tab.url.is_empty());
     let button = (28., 16., RADIUS_MD);
     let small = (28., 15., RADIUS_MD);
+    let alone = around.alone;
+    // There is a page to comment on, and an image of it.
+    let shows_page = open.is_some_and(|open| open.page().is_some());
+    let drawn = shows_page && open.is_some_and(|open| open.frame.is_some());
+    let wide = around.width >= NARROW;
     // The menu opens where the button says what it is.
-    let more = if browser.menu {
+    let menu_open = browser.menu == Some(BarMenu::More);
+    let more = if menu_open {
         SharedString::default()
     } else {
         i18n::text("browser-more-actions").into()
@@ -460,17 +492,32 @@ fn bar(browser: &Browser, alone: bool, cx: &Context<Browser>) -> impl IntoElemen
         .child(
             tool("browser-reload", name, small, title, false, has_page).when(has_page, |b| b.on_click(history(action))),
         )
-        .child(address_box(browser, ready, alone, cx))
+        .child(address_box(browser, ready, around, cx))
+        .child(stack::split(browser, shows_page, wide, cx))
+        .child(
+            tool(
+                "browser-camera",
+                "camera",
+                small,
+                i18n::text("browser-attach-image"),
+                false,
+                drawn,
+            )
+            .when(drawn, |b| {
+                b.on_click(cx.listener(|browser, _, _, cx| browser.attach_page(cx)))
+            }),
+        )
+        .child(console::console_button(browser, shows_page, cx))
         .child(
             div()
                 .relative()
                 .flex_none()
                 .child(
-                    tool("browser-more", "ellipsis", button, more, browser.menu, ready).when(ready, |b| {
-                        b.on_click(cx.listener(|browser, _, _, cx| browser.toggle_menu(cx)))
+                    tool("browser-more", "ellipsis", button, more, menu_open, ready).when(ready, |b| {
+                        b.on_click(cx.listener(|browser, _, _, cx| browser.toggle_menu(BarMenu::More, cx)))
                     }),
                 )
-                .when(browser.menu && ready, |b| {
+                .when(menu_open && ready, |b| {
                     b.child(div().absolute().inset_0().child(menu(
                         browser,
                         tab.map(|tab| tab.url.clone()).filter(|url| !url.is_empty()),
@@ -497,7 +544,7 @@ fn bar(browser: &Browser, alone: bool, cx: &Context<Browser>) -> impl IntoElemen
         })
 }
 
-fn address_box(browser: &Browser, ready: bool, alone: bool, cx: &Context<Browser>) -> impl IntoElement + use<> {
+fn address_box(browser: &Browser, ready: bool, around: &Around, cx: &Context<Browser>) -> impl IntoElement + use<> {
     let editing = browser.editing && ready;
     let url = (browser.open().and_then(Open::tab)).map_or("", |tab| tab.url.as_str());
     let mark = if url.is_empty() {
@@ -516,7 +563,7 @@ fn address_box(browser: &Browser, ready: bool, alone: bool, cx: &Context<Browser
         .flex_1()
         .min_w_0()
         .h(px(32.))
-        .mx(px(if alone { 2. } else { 6. }))
+        .mx(px(if around.alone { 2. } else { 6. }))
         .px_3()
         .flex()
         .items_center()
@@ -558,12 +605,12 @@ fn address_box(browser: &Browser, ready: bool, alone: bool, cx: &Context<Browser
             }
         })
         .when(editing, |b| {
-            b.child(div().absolute().inset_0().children(suggestions(browser, cx)))
+            b.child(div().absolute().inset_0().children(suggestions(browser, around, cx)))
         })
 }
 
 /// The pages offered as the address is written, or what is wrong with it.
-fn suggestions(browser: &Browser, cx: &Context<Browser>) -> Option<AnyElement> {
+fn suggestions(browser: &Browser, around: &Around, cx: &Context<Browser>) -> Option<AnyElement> {
     let mut rows: Vec<AnyElement> = Vec::new();
     if let Some(error) = browser.address_error {
         rows.push(
@@ -608,14 +655,13 @@ fn suggestions(browser: &Browser, cx: &Context<Browser>) -> Option<AnyElement> {
             .into_any_element(),
         );
     }
-    let panel = browser.area.map_or(0., |(area, _)| f32::from(area.size.width));
     (!rows.is_empty()).then(|| {
         div()
             .size_full()
             .child(AnchoredList::new(
                 "browser-suggestions",
                 Side::Roomier,
-                (panel - BESIDE_ADDRESS).max(MENU),
+                (around.width - beside_address(around.width, around.alone)).max(MENU),
                 &browser.menu_scroll,
                 rows,
             ))
@@ -698,7 +744,7 @@ fn menu(browser: &Browser, url: Option<String>, cx: &Context<Browser>) -> impl I
         )
         .when_some(url, |b, url| {
             b.on_click(cx.listener(move |browser, _, _, cx| {
-                browser.menu = false;
+                browser.menu = None;
                 cx.open_url(&url);
                 cx.notify();
             }))

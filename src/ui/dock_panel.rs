@@ -459,12 +459,16 @@ impl Root {
     }
 
     /// The panel's width in `room`: the one its edge is dragged to, or was given, or 40% of the window.
-    pub(super) fn panel_width_in(&self, room: f32) -> f32 {
-        let width = self
-            .panel_edge
-            .dragged()
-            .or(self.panel_width)
-            .unwrap_or_else(|| default_width(self.sidebar.window_width));
+    pub(super) fn panel_width_in(&self, room: f32, cx: &App) -> f32 {
+        self.panel_width_with(trial::panel_extra(self, self.dock.read(cx), cx), room)
+    }
+
+    /// [`Self::panel_width_in`] of a panel `extra` wider for what it has beside what it shows ([`trial::panel_extra`]).
+    fn panel_width_with(&self, extra: f32, room: f32) -> f32 {
+        let width = self.panel_edge.dragged().unwrap_or_else(|| {
+            let given = self.panel_width;
+            given.unwrap_or_else(|| default_width(self.sidebar.window_width)) + extra
+        });
         self.fit_panel_width(width, room)
     }
 
@@ -483,11 +487,13 @@ impl Root {
 
     /// How the panel beside the conversation is laid out in `room`, while one is open beside it: the window is wide.
     pub(super) fn dock_layout(&self, room: f32, cx: &App) -> Option<Dock> {
-        self.dock_as(trial::panel_is_full(self, self.dock.read(cx), cx), room)
+        let dock = self.dock.read(cx);
+        let extra = trial::panel_extra(self, dock, cx);
+        self.dock_as(trial::panel_is_full(self, dock, cx), extra, room)
     }
 
-    /// [`Self::dock_layout`] of a panel that takes the conversation's place if `full`.
-    fn dock_as(&self, full: bool, room: f32) -> Option<Dock> {
+    /// [`Self::dock_layout`] of a panel that takes the conversation's place if `full`, and is `extra` wider if not.
+    pub(super) fn dock_as(&self, full: bool, extra: f32, room: f32) -> Option<Dock> {
         (!self.sidebar.narrow && self.panel != SidePanel::None && self.panel_session().is_some()).then(|| {
             if full {
                 Dock {
@@ -495,15 +501,16 @@ impl Root {
                     overlay: true,
                 }
             } else {
-                self.dock_in(room)
+                self.dock_in(extra, room)
             }
         })
     }
 
-    /// How a panel is laid out in `room`, beside what it opened from.
-    pub(super) fn dock_in(&self, room: f32) -> Dock {
+    /// How a panel, `extra` wider than it was given ([`trial::panel_extra`]), is laid out in `room`, beside what it
+    /// opened from.
+    pub(super) fn dock_in(&self, extra: f32, room: f32) -> Dock {
         Dock {
-            width: self.panel_width_in(room),
+            width: self.panel_width_with(extra, room),
             overlay: panel_is_overlay(room),
         }
     }
@@ -517,7 +524,7 @@ impl Root {
         cx: &Context<Self>,
     ) -> Option<AnyElement> {
         let full = trial::panel_is_full(self, view, cx);
-        let Dock { width, overlay } = self.dock_as(full, room)?;
+        let Dock { width, overlay } = self.dock_as(full, trial::panel_extra(self, view, cx), room)?;
         let body = self.panel_body(view, false, width, cx)?;
         Some(
             div()

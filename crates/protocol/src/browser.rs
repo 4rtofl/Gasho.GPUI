@@ -5,6 +5,7 @@
 //! The IntegratedBrowser (4rtofl/Gasho.Epic#1554), Gasho Canary's: the messages of a view on a session's browser
 //! (Gasho.Hub's `docs/browser.md`).
 
+pub mod console;
 pub mod input;
 
 use serde::{Deserialize, Serialize};
@@ -69,6 +70,35 @@ pub enum Request {
         #[serde(skip_serializing_if = "Option::is_none")]
         selected: Option<Vec<usize>>,
     },
+    /// Which element is at a place of the page.
+    #[serde(rename = "browser.element.get", rename_all = "camelCase")]
+    ElementGet {
+        view: String,
+        request_id: String,
+        tab: String,
+        x: f32,
+        y: f32,
+    },
+    /// Scrolls to an element.
+    #[serde(rename = "browser.element.reveal")]
+    ElementReveal {
+        view: String,
+        tab: String,
+        selector: Vec<String>,
+    },
+    /// The elements whose places come with each frame of the tab ([`Frame::marks`]), in place of those before.
+    #[serde(rename = "browser.marks.set")]
+    MarksSet {
+        view: String,
+        tab: String,
+        marks: Vec<Mark>,
+    },
+    #[serde(rename = "browser.console.get", rename_all = "camelCase")]
+    ConsoleGet {
+        view: String,
+        request_id: String,
+        tab: String,
+    },
     #[serde(rename = "browser.ports.get", rename_all = "camelCase")]
     PortsGet { view: String, request_id: String },
     #[serde(rename = "browser.data.clear", rename_all = "camelCase")]
@@ -76,6 +106,18 @@ pub enum Request {
     /// Fetches Chromium: sent only as the person asks for it.
     #[serde(rename = "browser.install")]
     Install { view: String },
+}
+
+/// How many marks a tab has at the most.
+pub const MAX_MARKS: usize = 100;
+
+/// An element whose place is told with each frame.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct Mark {
+    pub id: String,
+    /// The page it is in: elsewhere it has no place.
+    pub url: String,
+    pub selector: Vec<String>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
@@ -145,6 +187,9 @@ pub struct Tab {
     pub can_back: bool,
     #[serde(default)]
     pub can_forward: bool,
+    /// How many errors its Console has.
+    #[serde(default)]
+    pub errors: u32,
     /// Why its page is not shown.
     pub error: Option<PageError>,
 }
@@ -183,6 +228,9 @@ pub struct Frame {
     /// The page's size in its own coordinates, which the image is drawn over whatever its own size.
     pub css_width: f32,
     pub css_height: f32,
+    /// Where the elements of [`Request::MarksSet`] are in it, all of them.
+    #[serde(default)]
+    pub marks: Vec<MarkPlace>,
     /// In base64.
     pub data: String,
 }
@@ -195,6 +243,48 @@ impl std::fmt::Debug for Frame {
             .field("tab", &self.tab)
             .field("seq", &self.seq)
             .field("data", &self.data.len())
+            .finish_non_exhaustive()
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Deserialize)]
+pub struct MarkPlace {
+    pub id: String,
+    /// None: the element is not in the page.
+    pub rect: Option<Rect>,
+}
+
+/// The answer to [`Request::ElementGet`]: with neither, nothing is there.
+#[derive(Debug, Clone, PartialEq, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Found {
+    pub view: String,
+    pub request_id: String,
+    pub tab: String,
+    pub element: Option<Element>,
+    pub error: Option<String>,
+}
+
+#[derive(Clone, PartialEq, Deserialize)]
+pub struct Element {
+    /// Its tag and its first class ("button.btn").
+    pub label: String,
+    /// What it is and is called to a screen reader: never what a field holds.
+    pub role: Option<String>,
+    pub name: Option<String>,
+    /// CSS selectors: one, after one for each frame and each host of a shadow tree it is in.
+    pub selector: Vec<String>,
+    pub rect: Rect,
+    /// The address of its tab.
+    pub url: String,
+}
+
+// Not what the page says, which no log keeps.
+impl std::fmt::Debug for Element {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("Element")
+            .field("label", &self.label)
+            .field("rect", &self.rect)
             .finish_non_exhaustive()
     }
 }

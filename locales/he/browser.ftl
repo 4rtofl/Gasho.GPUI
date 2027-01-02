@@ -69,6 +69,44 @@ browser-options-cut = { $count ->
    *[other] מוצגות רק { $count } האפשרויות הראשונות
 }
 
+## The comments on the page's elements (src/ui/browser_panel/bubble.rs, stack.rs)
+
+browser-comment-add = הוספת תגובה
+browser-comment-end = סיום (Esc)
+browser-comment-hint = כתיבת תגובה
+browser-comment-post-now = פרסום מיידי
+browser-comment-post = פרסום
+browser-comment-put = הוספה
+browser-comment-delete = מחיקה
+browser-comment-maybe-sent = ייתכן שלא נשלחה
+browser-comments-show = הצגת רשימת התגובות
+browser-comments-hide = סגירת רשימת התגובות
+browser-comments-post-all = פרסום כל התגובות
+browser-comments-post-all-now = פרסום הכול
+browser-comments-count = { $count ->
+    [one] תגובה אחת
+    [two] 2 תגובות
+   *[other] { $count } תגובות
+}
+browser-comments-none = אין תגובות.
+browser-comments-not-sent = שליחת התגובות נכשלה
+browser-comments-not-sent-why = שליחת התגובות נכשלה. { $why }
+browser-session-takes-none = לא ניתן לשלוח כרגע לסשן הזה.
+browser-comments-answer-first = יש לענות קודם על השאלה או על בקשת ההרשאה, ואז לפרסם.
+browser-comments-too-long = ניתן לשלוח עד { $max } תווים בבת אחת. יש להסיר תגובות או לקצר אותן.
+browser-comment-post-now-not-kept = שמירת ההגדרה "פרסום מיידי" נכשלה. { $error }
+
+## The page's image and its Console, for the conversation (src/ui/browser_panel/attach.rs, console.rs)
+
+browser-attach-image = צירוף צילום מסך לשיחה
+browser-console-attach = צירוף לשיחה
+browser-console-errors = { $count ->
+    [one] מסוף (שגיאה אחת)
+    [two] מסוף (2 שגיאות)
+   *[other] מסוף ({ $count } שגיאות)
+}
+browser-console-empty = עדיין אין כאן כלום.
+
 ## Clearing the data (src/ui/dialogs/browser_data.rs)
 
 browser-data-title = למחוק קובצי cookie ונתונים שמורים?

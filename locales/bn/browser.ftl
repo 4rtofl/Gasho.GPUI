@@ -65,6 +65,36 @@ browser-paste-too-long = পেস্ট করার লেখা খুব ল
 
 browser-options-cut = শুধু প্রথম { $count }টি বিকল্প দেখানো হচ্ছে
 
+## The comments on the page's elements (src/ui/browser_panel/bubble.rs, stack.rs)
+
+browser-comment-add = মন্তব্য যোগ করুন
+browser-comment-end = শেষ করুন (Esc)
+browser-comment-hint = মন্তব্য লিখুন
+browser-comment-post-now = সঙ্গে সঙ্গে পোস্ট
+browser-comment-post = পোস্ট করুন
+browser-comment-put = যোগ করুন
+browser-comment-delete = মুছুন
+browser-comment-maybe-sent = হয়তো পাঠানো হয়নি
+browser-comments-show = মন্তব্যের তালিকা দেখান
+browser-comments-hide = মন্তব্যের তালিকা বন্ধ করুন
+browser-comments-post-all = সব মন্তব্য পোস্ট করুন
+browser-comments-post-all-now = সব পোস্ট করুন
+browser-comments-count = { $count }টি মন্তব্য
+browser-comments-none = কোনো মন্তব্য নেই।
+browser-comments-not-sent = মন্তব্য পাঠানো যায়নি
+browser-comments-not-sent-why = মন্তব্য পাঠানো যায়নি। { $why }
+browser-session-takes-none = এই সেশনে এখন কিছু পাঠানো যাচ্ছে না।
+browser-comments-answer-first = আগে প্রশ্ন বা অনুমতির অনুরোধের উত্তর দিন, তারপর পোস্ট করুন।
+browser-comments-too-long = একবারে সর্বোচ্চ { $max }টি অক্ষর পাঠানো যায়। মন্তব্য কমান বা ছোট করুন।
+browser-comment-post-now-not-kept = “সঙ্গে সঙ্গে পোস্ট” সেটিংটি সেভ করা যায়নি। { $error }
+
+## The page's image and its Console, for the conversation (src/ui/browser_panel/attach.rs, console.rs)
+
+browser-attach-image = স্ক্রিনশট নিয়ে কথোপকথনে অ্যাটাচ করুন
+browser-console-attach = কথোপকথনে অ্যাটাচ করুন
+browser-console-errors = কনসোল ({ $count }টি ত্রুটি)
+browser-console-empty = এখনও কিছু নেই।
+
 ## Clearing the data (src/ui/dialogs/browser_data.rs)
 
 browser-data-title = কুকি ও সেভ করা ডেটা মুছবেন?

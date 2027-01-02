@@ -6,8 +6,11 @@
 //! of the panel is in the page. Its messages are gasho-gpui-protocol's. Gasho Canary's alone (docs/canary.md).
 
 pub mod address;
+pub mod comments;
+pub mod console;
 pub mod input;
 pub mod recent;
+pub mod shot;
 
 pub use gasho_gpui_protocol::browser::*;
 
@@ -17,6 +20,16 @@ const SIDES: std::ops::RangeInclusive<f32> = 100.0..=4096.0;
 const SCALES: std::ops::RangeInclusive<f32> = 1.0..=4.0;
 /// What is left around a page as wide as a device.
 pub const DEVICE_MARGIN: f32 = 12.;
+
+/// Whether the addresses are of the same page: but for what follows `#`.
+pub fn same_page(a: &str, b: &str) -> bool {
+    a.split('#').next() == b.split('#').next()
+}
+
+/// Whether a line ends at it, but "\n" and "\r".
+fn breaks_a_line(c: char) -> bool {
+    matches!(c, '\u{b}' | '\u{c}' | '\u{85}' | '\u{2028}' | '\u{2029}')
+}
 
 /// Which frames are drawn: those of the tab shown, each newer than the one before.
 #[derive(Debug, Default)]

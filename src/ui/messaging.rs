@@ -21,56 +21,115 @@ impl Root {
             return;
         }
         let raw_text = self.message_box(cx).read(cx).text().to_owned();
-        let text = raw_text.trim().to_owned();
-        let over = over_limit(&raw_text);
-        let request_id = self.request_id();
-        let key = match self.detail_ref() {
-            Some(detail) => (
-                detail.transcript().machine.clone(),
-                detail.transcript().session_id.clone(),
-            ),
-            None => return,
-        };
-        let gassho = trial::gassho_mode(self);
-        let Screen::Connected(live) = &mut self.screen else {
+        let Some((attachments, picks)) =
+            (self.detail_ref()).map(|detail| (detail.attachments.clone(), detail.picks.clone()))
+        else {
             return;
         };
-        let (Some((machine, session)), Some(detail)) = (live.open_session(), &live.detail) else {
-            return;
-        };
-        if !session.managed || !machine.connected {
-            return;
-        }
-        if !detail.attachments.is_empty() && !attachment::allows_attachments(machine, session) {
-            if let Some(detail) = &mut live.detail {
-                detail.notice = None;
-                detail.error = Some(i18n::text("app-attach-remove").into());
-                cx.notify();
+        match self.sendable(&raw_text, &attachments) {
+            Ok(()) => {}
+            Err(NotSent::Nothing) => return,
+            Err(NotSent::Files(why)) => {
+                self.say_attach_error(why, cx);
+                return;
             }
-            return;
-        }
-        if let Err(err) = attachment::validate_send(&raw_text, &detail.attachments, over) {
-            if err == attachment::shell_takes_no_files() {
-                self.say_attach_error(err.into(), cx);
-            } else if !err.is_empty()
-                && let Some(detail) = &mut live.detail
-            {
-                detail.notice = None;
-                detail.error = Some(err.into());
-                cx.notify();
+            Err(NotSent::Said(why)) => {
+                if let Some(detail) = self.detail_mut() {
+                    detail.notice = None;
+                    detail.error = Some(why);
+                    cx.notify();
+                }
+                return;
             }
-            return;
         }
         #[cfg(feature = "canary")]
-        if trial::sends_later(detail) {
-            self.schedule_input(&text, cx);
+        if self.detail_ref().is_some_and(trial::sends_later) {
+            self.schedule_input(raw_text.trim(), cx);
             return;
         }
+        let sent = self.deliver(raw_text, attachments, picks, cx);
+        let Some(detail) = self.detail_mut() else {
+            return;
+        };
+        detail.notice = None;
+        let mut sending = match sent {
+            Ok(sending) => sending,
+            Err(why) => {
+                if let NotSent::Said(why) = why {
+                    detail.error = Some(why);
+                }
+                cx.notify();
+                return;
+            }
+        };
+        detail.error = None;
+        detail.sent_unknown = false;
+        detail.attach_error = None;
+        detail.picks.goal = None;
+        // Emptied at once, and in the history at once (gasho-web's `submit`): another can be written and sent while this
+        // one's result is awaited, and what it held comes back should it not be taken.
+        sending.attachments = std::mem::take(&mut detail.attachments);
+        sending.thumbs = std::mem::take(&mut detail.attachment_thumbs);
+        if !sending.text.is_empty() {
+            self.update_composer(cx, |composer| composer.remember(sending.key.clone(), &sending.text));
+        }
+        self.message_box(cx).update(cx, |input, cx| input.set_text("", cx));
+        self.update_composer(cx, |composer| composer.sending_inputs.push(sending));
+        cx.notify();
+    }
+
+    /// Whether `raw_text` with `attachments` can be sent now to the session open.
+    pub(super) fn sendable(&self, raw_text: &str, attachments: &AttachmentQueue) -> Result<(), NotSent> {
+        let Screen::Connected(live) = &self.screen else {
+            return Err(NotSent::Nothing);
+        };
+        let (Some((machine, session)), Some(_)) = (live.open_session(), &live.detail) else {
+            return Err(NotSent::Nothing);
+        };
+        if !session.managed || !machine.connected {
+            return Err(NotSent::Nothing);
+        }
+        if !attachments.is_empty() && !attachment::allows_attachments(machine, session) {
+            return Err(NotSent::Said(i18n::text("app-attach-remove").into()));
+        }
+        attachment::validate_send(raw_text, attachments, over_limit(raw_text)).map_err(|why| {
+            if why.is_empty() {
+                NotSent::Nothing
+            } else if why == attachment::shell_takes_no_files() {
+                NotSent::Files(why.into())
+            } else {
+                NotSent::Said(why.into())
+            }
+        })
+    }
+
+    /// Sends `raw_text` with `attachments` to the session open, which is to be [`Self::sendable`], switching it to
+    /// `picks`: what it is shown as in the conversation, and what is to be kept until its result comes
+    /// ([`ComposerView::sending_inputs`]), without the files, which whoever sends them gives.
+    pub(super) fn deliver(
+        &mut self,
+        raw_text: String,
+        attachments: AttachmentQueue,
+        picks: Picks,
+        cx: &mut Context<Self>,
+    ) -> Result<Sending, NotSent> {
+        let text = raw_text.trim().to_owned();
+        let request_id = self.request_id();
+        let gassho = trial::gassho_mode(self);
+        let Screen::Connected(live) = &mut self.screen else {
+            return Err(NotSent::Nothing);
+        };
+        let (Some((machine, session)), Some(detail)) = (live.open_session(), &live.detail) else {
+            return Err(NotSent::Nothing);
+        };
+        let key = (
+            detail.transcript().machine.clone(),
+            detail.transcript().session_id.clone(),
+        );
         // Only what differs from what the session uses now is switched.
-        let picks = &detail.picks;
-        let pickers::Switches { model, effort, own } = pickers::switches(machine, session, picks);
+        let pickers::Switches { model, effort, own } = pickers::switches(machine, session, &picks);
         let catalog = pickers::catalog_of(machine, session);
-        let next = pickers::next_claude_model(machine, session, picks, catalog);
+        let next = pickers::next_claude_model(machine, session, &picks, catalog);
         let ultracode = picks
             .ultracode
             .filter(|u| model::supports(&machine.features, "ultracode") && *u != session.ultracode);
@@ -80,7 +139,9 @@ impl Root {
                 && gasho_gpui::trial::PROMPT_TOOLS
                 && pickers::fast_offered(machine, session, &next, catalog)
         });
-        let tools = trial::agent_tools(machine, session, picks);
+        let file_names = attachments.names();
+        let attachments = (!attachments.is_empty()).then_some(attachments);
+        let tools = trial::agent_tools(machine, session, &picks);
         let switched = |tool: Option<pickers::Switch>| tool.and_then(pickers::Switch::switched);
         let fast = fast.or(switched(tools.fast));
         let (plan, goal, orchestration, simplify) = (
@@ -90,9 +151,6 @@ impl Root {
             switched(tools.simplify),
         );
         let gassho_mode = gasho_gpui::trial::gassho_mode(Some(machine), session.agent(), gassho);
-        let attachments = (!detail.attachments.is_empty()).then(|| detail.attachments.clone());
-        let file_names = detail.attachments.names();
-        let sent_picks = detail.picks.clone();
         let after = detail.transcript().start + detail.transcript().entries.len() as u64;
         // Sent while Claude is stopped, it shows at once as the newest page (gasho-web's `newPage`).
         let page = live.sends_new_page() && turns::begins_turn(&text);
@@ -120,24 +178,12 @@ impl Root {
             files: attachments.map(|a| a.to_input_files()),
             via,
         });
-        let Some(detail) = &mut live.detail else {
-            return;
-        };
-        detail.notice = None;
         if let Err(e) = sent {
-            detail.error = Some(e.to_string().into());
-            cx.notify();
-            return;
+            return Err(NotSent::Said(e.to_string().into()));
         }
-        detail.error = None;
-        detail.sent_unknown = false;
-        detail.attach_error = None;
-        detail.picks.goal = None;
-        detail.scroll_to_bottom();
-        // Emptied at once, and in the history at once (gasho-web's `submit`): another can be written and sent while this
-        // one's result is awaited, and what it held comes back should it not be taken.
-        let sent_attachments = std::mem::take(&mut detail.attachments);
-        let sent_thumbs = std::mem::take(&mut detail.attachment_thumbs);
+        if let Some(detail) = &mut live.detail {
+            detail.scroll_to_bottom();
+        }
         self.pending_inputs.entry(key.clone()).or_default().push(Pending {
             text: text.clone(),
             files: file_names,
@@ -149,23 +195,18 @@ impl Root {
             page,
             at: now_ms(),
         });
-        if !text.is_empty() {
-            self.update_composer(cx, |composer| composer.remember(key.clone(), &text));
-        }
-        self.message_box(cx).update(cx, |input, cx| input.set_text("", cx));
-        let sending = Sending {
+        cx.notify();
+        Ok(Sending {
             key,
             request_id,
             text,
             typed: raw_text,
-            attachments: sent_attachments,
-            thumbs: sent_thumbs,
-            picks: sent_picks,
+            attachments: AttachmentQueue::default(),
+            thumbs: HashMap::new(),
+            picks,
             after,
             at: now_ms(),
-        };
-        self.update_composer(cx, |composer| composer.sending_inputs.push(sending));
-        cx.notify();
+        })
     }
 
     /// The inputs whose results the connection took with it: kept to be put back when asked ([`Unsent`]), but for a
@@ -173,6 +214,7 @@ impl Root {
     pub(super) fn clear_inflight_inputs(&mut self, cx: &mut App) {
         let inflight = self.update_composer(cx, |composer| std::mem::take(&mut composer.sending_inputs));
         for sending in inflight {
+            trial::input_lost(self, &sending.key, &sending.request_id, cx);
             if let Some(list) = self.pending_inputs.get_mut(&sending.key) {
                 list.retain(|p| p.request_id != sending.request_id);
                 if list.is_empty() {
@@ -201,6 +243,7 @@ impl Root {
                 .map(|p| p.request_id.clone())
                 .collect();
             let unsent = Unsent {
+                request_id: sending.request_id,
                 waited,
                 text: sending.text,
                 goal: sending.picks.goal,
@@ -242,6 +285,7 @@ impl Root {
             return;
         };
         let text = std::mem::take(&mut first.text);
+        let request_id = first.request_id.clone();
         let goal = first.goal;
         let mut over = None;
         if let Screen::Connected(live) = &mut self.screen
@@ -266,7 +310,7 @@ impl Root {
         }
         self.update_composer(cx, |composer| {
             if !first.attachments.is_empty() {
-                composer.unsent.entry(key).or_default().insert(0, first);
+                composer.unsent.entry(key.clone()).or_default().insert(0, first);
             } else if composer.unsent.get(&key).is_some_and(Vec::is_empty) {
                 composer.unsent.remove(&key);
             }
@@ -293,16 +337,23 @@ impl Root {
         if let Some(over) = over {
             self.say_attach_error(over.into(), cx);
         }
+        // It is in the box, and nowhere else.
+        trial::input_answered(self, &key, &request_id, true, cx);
         window.focus(&self.focus(INPUT, cx), cx);
         cx.notify();
     }
 
     /// Forgets the inputs that may not have been sent, which the bubble over the box told of.
     pub(super) fn dismiss_unsent(&mut self, cx: &mut Context<Self>) {
-        let forgot = (self.open_key())
-            .is_some_and(|key| self.update_composer(cx, |composer| composer.unsent.remove(&key).is_some()));
+        let forgot = self.open_key().and_then(|key| {
+            let list = self.update_composer(cx, |composer| composer.unsent.remove(&key))?;
+            Some((key, list))
+        });
         // The views of the plugins tell of them too.
-        if forgot {
+        if let Some((key, list)) = forgot {
+            for unsent in list {
+                trial::input_answered(self, &key, &unsent.request_id, false, cx);
+            }
             cx.notify();
         } else {
             self.composer_shows(cx);
@@ -419,11 +470,20 @@ impl Root {
                 self.pending_inputs.remove(&key);
             }
         }
+        // Those told of no more, and whether they are known to have been sent.
+        let mut settled: Vec<(String, bool)> = Vec::new();
         self.composer.update(cx, |composer, _| {
             if let Some(list) = composer.unsent.get_mut(&key) {
-                settle_unsent_list(list, transcript);
+                let recorded = settle_unsent_list(list, transcript);
+                settled.extend(recorded.into_iter().map(|request| (request, true)));
                 // The bubble goes as an instruction sent after them is delivered.
-                list.retain(|u| delivered.iter().all(|id| u.waited.contains(id)));
+                list.retain(|u| {
+                    let kept = delivered.iter().all(|id| u.waited.contains(id));
+                    if !kept {
+                        settled.push((u.request_id.clone(), false));
+                    }
+                    kept
+                });
                 if list.is_empty() {
                     composer.unsent.remove(&key);
                 }
@@ -432,6 +492,9 @@ impl Root {
         let unswitched = detail.unswitched.as_ref().map(|(request, _)| request);
         if delivered.iter().any(|request| Some(request) != unswitched) {
             detail.notice = None;
+        }
+        for (request_id, sent) in settled {
+            trial::input_answered(self, &key, &request_id, sent, cx);
         }
     }
 
@@ -485,6 +548,7 @@ impl Root {
             _ => false,
         };
         let is_open = self.detail_ref().is_some_and(|d| d.transcript().is_for(&key.0, &key.1));
+        let of_page = trial::input_answered(self, &key, request_id, result.ok, cx);
         if result.ok {
             let shell = transcript_group::is_shell_input(&sending.text);
             let mut page = false;
@@ -524,6 +588,11 @@ impl Root {
             if list.is_empty() {
                 self.pending_inputs.remove(&key);
             }
+        }
+        // What was not written in the box does not go there.
+        if of_page {
+            trial::input_refused(self, result, cx);
+            return;
         }
         // Everything is put back, so that nothing typed is lost: the text into an empty box, the files where none are.
         if is_open {

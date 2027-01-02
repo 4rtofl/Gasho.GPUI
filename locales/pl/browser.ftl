@@ -70,6 +70,46 @@ browser-options-cut = { $count ->
    *[other] Widać tylko pierwsze { $count } opcji
 }
 
+## The comments on the page's elements (src/ui/browser_panel/bubble.rs, stack.rs)
+
+browser-comment-add = Dodaj komentarz
+browser-comment-end = Zakończ (Esc)
+browser-comment-hint = Napisz komentarz
+browser-comment-post-now = Publikuj od razu
+browser-comment-post = Opublikuj
+browser-comment-put = Dodaj
+browser-comment-delete = Usuń
+browser-comment-maybe-sent = Być może nie wysłano
+browser-comments-show = Pokaż listę komentarzy
+browser-comments-hide = Zamknij listę komentarzy
+browser-comments-post-all = Opublikuj wszystkie komentarze
+browser-comments-post-all-now = Opublikuj wszystkie
+browser-comments-count = { $count ->
+    [one] { $count } komentarz
+    [few] { $count } komentarze
+    [many] { $count } komentarzy
+   *[other] { $count } komentarzy
+}
+browser-comments-none = Nie ma komentarzy.
+browser-comments-not-sent = Nie udało się wysłać komentarzy
+browser-comments-not-sent-why = Nie udało się wysłać komentarzy. { $why }
+browser-session-takes-none = Teraz nie można nic wysłać do tej sesji.
+browser-comments-answer-first = Najpierw odpowiedz na pytanie lub prośbę o zgodę, a potem opublikuj.
+browser-comments-too-long = Jednorazowo można wysłać do { $max } znaków. Usuń część komentarzy lub je skróć.
+browser-comment-post-now-not-kept = Nie udało się zapisać ustawienia „Publikuj od razu”. { $error }
+
+## The page's image and its Console, for the conversation (src/ui/browser_panel/attach.rs, console.rs)
+
+browser-attach-image = Dołącz zrzut ekranu do rozmowy
+browser-console-attach = Dołącz do rozmowy
+browser-console-errors = { $count ->
+    [one] Konsola ({ $count } błąd)
+    [few] Konsola ({ $count } błędy)
+    [many] Konsola ({ $count } błędów)
+   *[other] Konsola ({ $count } błędów)
+}
+browser-console-empty = Jeszcze nic tu nie ma.
+
 ## Clearing the data (src/ui/dialogs/browser_data.rs)
 
 browser-data-title = Wyczyścić pliki cookie i zapisane dane?

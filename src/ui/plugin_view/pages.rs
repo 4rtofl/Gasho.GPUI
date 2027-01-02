@@ -36,7 +36,7 @@ use super::super::sidebar::items::Item;
 use super::super::tab_stops::Stops;
 use super::super::theme::*;
 use super::super::touch::ScrollsDown as _;
-use super::super::{Command, Live, Root, Route, Screen, resize_edge, window_controls};
+use super::super::{Command, Live, Root, Route, Screen, resize_edge, trial, window_controls};
 use super::head::{self, Head, Look};
 use super::view::{PluginView, SETTINGS, fitted};
 use super::{Views, plugin};
@@ -780,7 +780,7 @@ pub(in crate::ui) fn render(root: &Root, width: f32, window: &Window, cx: &Conte
             .child(div().flex_1().min_h_0().w_full().children(room(At::Panel)));
         return within.child(alone).into_any_element();
     }
-    let dock = root.dock_in(width);
+    let dock = root.dock_in(trial::panel_extra(root, root.dock.read(cx), cx), width);
     let heading = panel_heading(live, false, cx).beside_closing(
         at_top,
         cx.listener(|root, _, _, cx| {

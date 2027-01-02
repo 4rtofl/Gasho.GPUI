@@ -68,6 +68,42 @@ browser-options-cut = { $count ->
    *[other] Solo se muestran las primeras { $count } opciones
 }
 
+## The comments on the page's elements (src/ui/browser_panel/bubble.rs, stack.rs)
+
+browser-comment-add = Añadir comentario
+browser-comment-end = Terminar (Esc)
+browser-comment-hint = Escribe un comentario
+browser-comment-post-now = Publicar al instante
+browser-comment-post = Publicar
+browser-comment-put = Añadir
+browser-comment-delete = Eliminar
+browser-comment-maybe-sent = Puede que no se haya enviado
+browser-comments-show = Mostrar pila de comentarios
+browser-comments-hide = Cerrar pila de comentarios
+browser-comments-post-all = Publicar todos los comentarios
+browser-comments-post-all-now = Publicar todos
+browser-comments-count = { $count ->
+    [one] { $count } comentario
+   *[other] { $count } comentarios
+}
+browser-comments-none = No hay comentarios.
+browser-comments-not-sent = No se pudieron enviar los comentarios
+browser-comments-not-sent-why = No se pudieron enviar los comentarios. { $why }
+browser-session-takes-none = Ahora no se puede enviar nada a esta sesión.
+browser-comments-answer-first = Responde primero a la pregunta o a la solicitud de permiso y luego publica.
+browser-comments-too-long = Se pueden enviar hasta { $max } caracteres a la vez. Quita comentarios o acórtalos.
+browser-comment-post-now-not-kept = No se pudo guardar el ajuste “Publicar al instante”. { $error }
+
+## The page's image and its Console, for the conversation (src/ui/browser_panel/attach.rs, console.rs)
+
+browser-attach-image = Adjuntar una captura a la conversación
+browser-console-attach = Adjuntar a la conversación
+browser-console-errors = { $count ->
+    [one] Consola ({ $count } error)
+   *[other] Consola ({ $count } errores)
+}
+browser-console-empty = Todavía no hay nada.
+
 ## Clearing the data (src/ui/dialogs/browser_data.rs)
 
 browser-data-title = ¿Borrar cookies y datos guardados?

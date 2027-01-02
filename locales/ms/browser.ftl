@@ -65,6 +65,36 @@ browser-paste-too-long = Teks yang hendak ditampal terlalu panjang (maksimum 64 
 
 browser-options-cut = Hanya { $count } pilihan pertama dipaparkan
 
+## The comments on the page's elements (src/ui/browser_panel/bubble.rs, stack.rs)
+
+browser-comment-add = Tambah komen
+browser-comment-end = Tamat (Esc)
+browser-comment-hint = Tulis komen
+browser-comment-post-now = Siar serta-merta
+browser-comment-post = Siar
+browser-comment-put = Tambah
+browser-comment-delete = Padam
+browser-comment-maybe-sent = Mungkin belum dihantar
+browser-comments-show = Tunjukkan senarai komen
+browser-comments-hide = Tutup senarai komen
+browser-comments-post-all = Siar semua komen
+browser-comments-post-all-now = Siar semua
+browser-comments-count = { $count } komen
+browser-comments-none = Tiada komen.
+browser-comments-not-sent = Tidak dapat menghantar komen
+browser-comments-not-sent-why = Tidak dapat menghantar komen. { $why }
+browser-session-takes-none = Buat masa ini tiada apa-apa boleh dihantar ke sesi ini.
+browser-comments-answer-first = Jawab soalan atau permintaan kebenaran dahulu, kemudian siarkan.
+browser-comments-too-long = Paling banyak { $max } aksara boleh dihantar sekali gus. Kurangkan atau pendekkan komen.
+browser-comment-post-now-not-kept = Tidak dapat menyimpan tetapan “Siar serta-merta”. { $error }
+
+## The page's image and its Console, for the conversation (src/ui/browser_panel/attach.rs, console.rs)
+
+browser-attach-image = Lampirkan tangkapan skrin pada perbualan
+browser-console-attach = Lampirkan pada perbualan
+browser-console-errors = Konsol ({ $count } ralat)
+browser-console-empty = Belum ada apa-apa.
+
 ## Clearing the data (src/ui/dialogs/browser_data.rs)
 
 browser-data-title = Kosongkan kuki dan data yang disimpan?

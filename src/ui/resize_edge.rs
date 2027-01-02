@@ -205,10 +205,10 @@ impl Root {
     }
 
     /// The pane's width as it is drawn.
-    pub(super) fn pane_width(&self, pane: Pane) -> f32 {
+    pub(super) fn pane_width(&self, pane: Pane, cx: &App) -> f32 {
         match pane {
             Pane::Sidebar => self.sidebar.shown_width(),
-            Pane::Panel => self.panel_width_in(self.room()),
+            Pane::Panel => self.panel_width_in(self.room(), cx),
         }
     }
 
@@ -228,7 +228,9 @@ impl Root {
                 self.keep_sidebar(cx);
             }
             Pane::Panel => {
-                self.panel_width = width;
+                // What it has for a while beside what it shows is not the width it was given.
+                let extra = super::trial::panel_extra(self, self.dock.read(cx), cx);
+                self.panel_width = width.map(|width| (width - extra).max(super::dock_panel::MIN_WIDTH.min(width)));
                 self.keep_panel_width();
             }
         }
@@ -240,7 +242,7 @@ impl Root {
             self.edge_mut(pane).drag = None;
             self.keep_pane(pane, None, cx);
         } else {
-            let from = self.pane_width(pane);
+            let from = self.pane_width(pane, cx);
             self.edge_mut(pane).drag = Some(Drag { x, from, to: from });
         }
         cx.notify();
@@ -285,7 +287,7 @@ impl Root {
     /// Moves the focused edge `by`; at the end of the pane's widths, nothing is kept, so a wider width kept in a wider
     /// window stays.
     fn step_edge(&mut self, pane: Pane, by: f32, cx: &mut Context<Self>) {
-        let width = self.pane_width(pane);
+        let width = self.pane_width(pane, cx);
         let to = self.fit_pane(pane, width + by);
         if to != width {
             self.keep_pane(pane, Some(to), cx);

@@ -68,6 +68,42 @@ browser-options-cut = { $count ->
    *[other] Seules les { $count } premières options sont affichées
 }
 
+## The comments on the page's elements (src/ui/browser_panel/bubble.rs, stack.rs)
+
+browser-comment-add = Ajouter un commentaire
+browser-comment-end = Terminer (Esc)
+browser-comment-hint = Écrire un commentaire
+browser-comment-post-now = Publier aussitôt
+browser-comment-post = Publier
+browser-comment-put = Ajouter
+browser-comment-delete = Supprimer
+browser-comment-maybe-sent = Peut-être pas envoyé
+browser-comments-show = Afficher la pile de commentaires
+browser-comments-hide = Fermer la pile de commentaires
+browser-comments-post-all = Publier tous les commentaires
+browser-comments-post-all-now = Tout publier
+browser-comments-count = { $count ->
+    [one] { $count } commentaire
+   *[other] { $count } commentaires
+}
+browser-comments-none = Aucun commentaire.
+browser-comments-not-sent = Échec de l’envoi des commentaires
+browser-comments-not-sent-why = Échec de l’envoi des commentaires. { $why }
+browser-session-takes-none = Impossible d’envoyer quoi que ce soit à cette session pour le moment.
+browser-comments-answer-first = Répondez d’abord à la question ou à la demande d’autorisation, puis publiez.
+browser-comments-too-long = Impossible d’envoyer plus de { $max } caractères à la fois. Retirez des commentaires ou raccourcissez-les.
+browser-comment-post-now-not-kept = Impossible d’enregistrer le réglage « Publier aussitôt ». { $error }
+
+## The page's image and its Console, for the conversation (src/ui/browser_panel/attach.rs, console.rs)
+
+browser-attach-image = Joindre une capture à la conversation
+browser-console-attach = Joindre à la conversation
+browser-console-errors = { $count ->
+    [one] Console ({ $count } erreur)
+   *[other] Console ({ $count } erreurs)
+}
+browser-console-empty = Rien pour l’instant.
+
 ## Clearing the data (src/ui/dialogs/browser_data.rs)
 
 browser-data-title = Effacer les cookies et les données enregistrées ?

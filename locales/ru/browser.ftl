@@ -70,6 +70,46 @@ browser-options-cut = { $count ->
    *[other] Показаны только первые { $count } вариантов
 }
 
+## The comments on the page's elements (src/ui/browser_panel/bubble.rs, stack.rs)
+
+browser-comment-add = Добавить комментарий
+browser-comment-end = Завершить (Esc)
+browser-comment-hint = Напишите комментарий
+browser-comment-post-now = Публиковать сразу
+browser-comment-post = Опубликовать
+browser-comment-put = Добавить
+browser-comment-delete = Удалить
+browser-comment-maybe-sent = Возможно, не отправлено
+browser-comments-show = Показать список комментариев
+browser-comments-hide = Закрыть список комментариев
+browser-comments-post-all = Опубликовать все комментарии
+browser-comments-post-all-now = Опубликовать все
+browser-comments-count = { $count ->
+    [one] { $count } комментарий
+    [few] { $count } комментария
+    [many] { $count } комментариев
+   *[other] { $count } комментариев
+}
+browser-comments-none = Комментариев нет.
+browser-comments-not-sent = Не удалось отправить комментарии
+browser-comments-not-sent-why = Не удалось отправить комментарии. { $why }
+browser-session-takes-none = Сейчас в этот сеанс нельзя ничего отправить.
+browser-comments-answer-first = Сначала ответьте на вопрос или запрос разрешения, затем публикуйте.
+browser-comments-too-long = За один раз можно отправить не больше { $max } символов. Уберите часть комментариев или сократите их.
+browser-comment-post-now-not-kept = Не удалось сохранить настройку «Публиковать сразу». { $error }
+
+## The page's image and its Console, for the conversation (src/ui/browser_panel/attach.rs, console.rs)
+
+browser-attach-image = Прикрепить снимок экрана к беседе
+browser-console-attach = Прикрепить к беседе
+browser-console-errors = { $count ->
+    [one] Консоль ({ $count } ошибка)
+    [few] Консоль ({ $count } ошибки)
+    [many] Консоль ({ $count } ошибок)
+   *[other] Консоль ({ $count } ошибок)
+}
+browser-console-empty = Пока ничего нет.
+
 ## Clearing the data (src/ui/dialogs/browser_data.rs)
 
 browser-data-title = Удалить cookie и сохранённые данные?

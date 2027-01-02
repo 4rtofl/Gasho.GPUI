@@ -454,6 +454,8 @@ impl Root {
                 if let Some(key) = removed_session {
                     self.pending_inputs.remove(&key);
                     self.update_composer(cx, |composer| composer.forget_session(&key));
+                    #[cfg(feature = "canary")]
+                    self.browser(cx).update(cx, |browser, _| browser.forget_comments(&key));
                 }
                 if transcript_changed {
                     self.settle_open_pending(cx);

@@ -750,6 +750,8 @@ impl Machines {
             | HubToClient::BrowserClosed(_)
             | HubToClient::BrowserRefused(_)
             | HubToClient::BrowserSelection(_)
+            | HubToClient::BrowserElement(_)
+            | HubToClient::BrowserConsole(_)
             | HubToClient::BrowserPorts(_)
             | HubToClient::BrowserDataCleared(_)
             | HubToClient::MachineMonitor { .. } => return Some(message),

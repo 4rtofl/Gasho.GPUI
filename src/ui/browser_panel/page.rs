@@ -44,11 +44,11 @@ pub(super) fn placed(area: Bounds<Pixels>, width: PageWidth, css: (f32, f32)) ->
     )
 }
 
-fn bounds_of(rect: Rect) -> Bounds<Pixels> {
+pub(super) fn bounds_of(rect: Rect) -> Bounds<Pixels> {
     Bounds::new(point(px(rect.x), px(rect.y)), size(px(rect.width), px(rect.height)))
 }
 
-fn at(position: Point<Pixels>) -> (f32, f32) {
+pub(super) fn at(position: Point<Pixels>) -> (f32, f32) {
     (f32::from(position.x), f32::from(position.y))
 }
 
@@ -84,6 +84,11 @@ pub(super) fn render(browser: &Browser, shown: bool, cx: &Context<Browser>) -> A
     let caret = open.and_then(|open| open.caret.as_ref()).and_then(|focus| focus.rect);
     let focus = browser.focus.clone();
     let measured = browser.area;
+    let cursor = if browser.picking() {
+        CursorStyle::Crosshair
+    } else {
+        CursorStyle::Arrow
+    };
     let laid_out = entity.clone();
     canvas(
         move |bounds, window, cx| {
@@ -132,7 +137,7 @@ pub(super) fn render(browser: &Browser, shown: bool, cx: &Context<Browser>) -> A
                 window.invalidate_character_coordinates();
             }
             window.handle_input(&focus, ElementInputHandler::new(caret, entity.clone()), cx);
-            window.set_cursor_style(CursorStyle::Arrow, &hitbox);
+            window.set_cursor_style(cursor, &hitbox);
 
             let (browser, over) = (entity.clone(), hitbox.clone());
             window.on_mouse_event(move |event: &MouseDownEvent, phase, window, cx| {
@@ -273,6 +278,10 @@ impl Browser {
             cx.stop_propagation();
             return;
         }
+        if self.page_is_held() {
+            self.pick_pressed(event, cx);
+            return;
+        }
         window.focus(&self.focus, cx);
         let Some(space) = self.space().filter(|space| space.holds(at(event.position))) else {
             return;
@@ -319,6 +328,10 @@ impl Browser {
 
     /// The mouse moved, `over` the page's place or out of it: a drag from the page goes on out of it.
     fn page_moved(&mut self, event: &MouseMoveEvent, over: bool, cx: &mut Context<Self>) {
+        if self.page_is_held() {
+            self.pick_moved(at(event.position), over, cx);
+            return;
+        }
         if self.select_open() {
             return;
         }
@@ -357,6 +370,7 @@ impl Browser {
         let Some(space) = self.space().filter(|space| space.holds(at(event.position))) else {
             return;
         };
+        self.pick_scrolled(cx);
         let (x, y) = space.to_page(at(event.position));
         // gpui's are positive to the left and up.
         let (dx, dy) = space.by_page(at(event.delta.pixel_delta(LINE)));
@@ -377,6 +391,16 @@ impl Browser {
 
     pub(super) fn page_key_down(&mut self, event: &KeyDownEvent, window: &mut Window, cx: &mut Context<Self>) {
         if !self.has_keys(window, cx) {
+            return;
+        }
+        // While an element is picked, none is the page's: Esc ends it.
+        if self.page_is_held() {
+            if !event.keystroke.modifiers.platform {
+                if event.keystroke.key == "escape" {
+                    self.escape(window, cx);
+                }
+                cx.stop_propagation();
+            }
             return;
         }
         // The list of a `<select>` has them all, but the app's own.
@@ -470,7 +494,7 @@ impl Browser {
 
     /// `text` is put in the page, in place of what an IME composes there; empty, that goes.
     fn page_text(&mut self, text: String, cx: &mut Context<Self>) {
-        if self.select_open() {
+        if self.select_open() || self.page_is_held() {
             return;
         }
         let Some(open) = self.open_mut() else { return };
@@ -488,7 +512,7 @@ impl Browser {
 
     /// What an IME composes in the page, and what it selects of it, in UTF-16 units.
     fn page_compose(&mut self, text: &str, selected: Option<Range<usize>>, cx: &mut Context<Self>) {
-        if self.select_open() {
+        if self.select_open() || self.page_is_held() {
             return;
         }
         let Some(open) = self.open_mut() else { return };
@@ -591,8 +615,9 @@ impl EntityInputHandler for Browser {
 
     /// Whether an IME is of use: only while the page has a field with the keys, once it told.
     fn accepts_text_input(&self, _: &mut Window, _: &mut Context<Self>) -> bool {
-        (self.open())
-            .and_then(|open| open.caret.as_ref())
-            .is_none_or(|caret| caret.editable)
+        !self.page_is_held()
+            && (self.open())
+                .and_then(|open| open.caret.as_ref())
+                .is_none_or(|caret| caret.editable)
     }
 }
