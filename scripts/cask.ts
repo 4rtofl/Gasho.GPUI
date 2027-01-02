@@ -9,8 +9,9 @@
 // On macOS it puts the app of the .dmg in the Applications folder, which goes on to update itself (`auto_updates`: `brew
 // upgrade` leaves it alone). On Linux it unpacks the archive that packages.ts makes for Homebrew, and `brew upgrade` gets
 // the next version: the app says so (place.rs). Homebrew puts the command, the desktop entry and the icon, and takes them
-// away again; the settings go only with `--zap`.
-import { type MacApp, packageFiles } from "./app.ts";
+// away again; the settings go only with `--zap`. The entry and the icon have a name of Homebrew's own: where the app wrote
+// its (app_icon.rs), started from an archive or an AppImage, Homebrew would refuse to put a file, and it is not ours to take.
+import { homebrewId, type MacApp, packageFiles } from "./app.ts";
 
 /** Where the Worker of infra/install answers. */
 export const BASE = "https://gasho.4rtofl.org/gpui";
@@ -42,9 +43,9 @@ cask "${app.package}" do
 
     binary "${app.package}/gasho-gpui", target: "${app.package}"
     artifact "${app.package}/${app.id}.desktop",
-             target: "#{Dir.home}/.local/share/applications/${app.id}.desktop"
+             target: "#{Dir.home}/.local/share/applications/${homebrewId(app)}.desktop"
     artifact "${app.package}/${app.id}.png",
-             target: "#{Dir.home}/.local/share/icons/hicolor/256x256/apps/${app.id}.png"
+             target: "#{Dir.home}/.local/share/icons/hicolor/256x256/apps/${homebrewId(app)}.png"
 
     zap trash: "~/.config/gasho/${config}.json"
   end

@@ -61,6 +61,9 @@ test("the cask has the .dmg for macOS and the archive for Linux, each by its SHA
   assert.ok(mac.includes(`url "${BASE}/#{version}/gasho-canary-darwin-arm64.dmg"`) && mac.includes("auto_updates true") && mac.includes('app "Gasho Canary.app"'));
   assert.ok(linux.includes(`url "${BASE}/#{version}/gasho-canary-linux-x64.tar.gz"`) && !linux.includes("auto_updates"));
   assert.ok(linux.includes('binary "gasho-canary/gasho-gpui", target: "gasho-canary"'));
+  // The app writes an entry and an icon by its own id in the same folders, and Homebrew puts no file where one is.
+  const targets = [...linux.matchAll(/target: "#\{Dir\.home\}\/(.*)"/g)].map(([, target]) => target);
+  assert.deepEqual(targets, [".local/share/applications/gasho-gpui-canary-homebrew.desktop", ".local/share/icons/hicolor/256x256/apps/gasho-gpui-canary-homebrew.png"]);
   const stable = cask(GASHO, "1.10.100", { dmg: "a".repeat(64), brew: "b".repeat(64) });
   assert.ok(stable.startsWith("# Written") && stable.includes('cask "gasho" do') && !/canary/i.test(stable), "nothing in common with Gasho's");
 });

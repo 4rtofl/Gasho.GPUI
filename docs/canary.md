@@ -47,6 +47,10 @@ Gasho Canary は、`gasho-gpui-canary.desktop` とそのアイコンを置きま
 
 apt・dnf・pacman・Homebrew のパッケージは、自分のエントリーを持つので、そこから動くアプリは置きません。前に置いたエントリーの実行ファイルがもう無ければ、それとアイコンを消します（`app_icon::remove_gone`）。残すと、同じ名前のパッケージのエントリーより先に使われ、何も開かなくなるためです。AppImage のエントリーは、AppImage のファイルを指します。エントリーには `TryExec` があるので、実行ファイルを消すと、メニューに出なくなります。
 
+apt・dnf・pacman のエントリーは `/usr/share` にあり、アプリの置くものと同じ名前なので、メニューには利用者のフォルダーのほうだけが出ます。パッケージのエントリーがあるマシンでは、tar.gz や AppImage から動くアプリは、自分を指すエントリーとアイコンを消し、新しく置きません（`app_icon::make_way`）。別の場所のアプリを指すものは残します。パッケージを取り除いたあとは、次に開いたときに置き直します。
+
+Homebrew のエントリーとアイコンは、アプリの置くものと同じ `~/.local/share` にあるので、`gasho-gpui-canary-homebrew` という別の名前にしています（`scripts/app.ts` の `homebrewId`）。Homebrew は、置き先にファイルがあると入れるのをやめるためです。tar.gz や AppImage のアプリも残っているあいだは、メニューに 2 つ出て、それぞれのアプリを開きます。
+
 ## trial の機能の分け方
 
 trial の機能（gasho-hub の Beta の機能だったもの）は、Gasho Canary だけが持ちます。分け方は 2 つあります。

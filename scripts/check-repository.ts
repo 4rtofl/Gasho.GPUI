@@ -20,7 +20,7 @@ import http from "node:http";
 import os from "node:os";
 import path from "node:path";
 import { handle } from "../infra/install/src/install.ts";
-import { GASHO_CANARY, packageFiles } from "./app.ts";
+import { GASHO_CANARY, homebrewId, packageFiles } from "./app.ts";
 import { BASE, cask } from "./cask.ts";
 import { DAEMON_PROGRAMS } from "./daemon.ts";
 import { ROOT } from "./native.ts";
@@ -76,7 +76,7 @@ async function standIns(dir: string, version: string): Promise<void> {
     const brew = at("brew", app.package);
     layOut(brew, { program, daemon: at("daemon"), by: "brew" });
     fs.copyFileSync(icon, path.join(brew, `${app.id}.png`));
-    fs.writeFileSync(path.join(brew, `${app.id}.desktop`), desktopEntry(app, app.package));
+    fs.writeFileSync(path.join(brew, `${app.id}.desktop`), desktopEntry(app, app.package, ROOT, homebrewId(app)));
     execFileSync("tar", ["-czf", path.join(dir, files.brew), "-C", at("brew"), app.package]);
     fs.writeFileSync(path.join(dir, files.dmg), "no .dmg\n");
   } finally {

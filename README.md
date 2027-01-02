@@ -101,6 +101,8 @@ brew install --cask 4rtofl/tap/gasho-canary
 
 Mac では、アプリが自分で更新します。Linux では `brew update && brew upgrade --cask gasho-canary` で更新します。取り除くときは `brew uninstall --cask gasho-canary` を流します。Linux の Homebrew は、標準の場所（`/home/linuxbrew/.linuxbrew`）に入れたものを使います。
 
+Mac で dmg や zip から入れた Gasho Canary がすでに `/Applications` にあると、上のコマンドは止まります。`brew install --cask --adopt 4rtofl/tap/gasho-canary` を流すと、今のアプリを置き換えずに、そのまま Homebrew で扱えるようになります。
+
 #### Ubuntu・Debian（apt）
 
 ```sh
@@ -151,6 +153,17 @@ FUSE（`fusermount3`。Ubuntu では `fuse3` に入っています）で動き�
 rm gasho-canary-linux-x64.AppImage ~/.local/share/applications/gasho-gpui-canary.desktop
 rm ~/.local/share/icons/hicolor/256x256/apps/gasho-gpui-canary.png
 ```
+
+#### tar.gz・AppImage から乗り換える（Linux）
+
+apt・dnf・pacman・Homebrew で入れたあとに、前の実行ファイル（または AppImage）と、前のアプリが置いたメニューの項目を消します。設定と記録はそのまま使えます。項目を残すと、apt・dnf・pacman では、新しく入れたほうがメニューに出ないことがあります。
+
+```sh
+rm -f ~/.local/share/applications/gasho-gpui-canary.desktop
+rm -f ~/.local/share/icons/hicolor/256x256/apps/gasho-gpui-canary.png
+```
+
+前のアプリも使い続けるときは、消さなくてかまいません。Homebrew では、メニューに両方の項目が出ます。apt・dnf・pacman では、どちらも同じ名前の項目なので 1 つだけ出ます。前のアプリを次に開いたときから、パッケージのほうを開く項目になります。
 
 ### はじめてのセットアップ（Mac / Linux 1 台で始める場合）
 

@@ -30,7 +30,7 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { promisify } from "node:util";
-import { GASHO_CANARY, type MacApp, packageFiles, PACKAGES } from "./app.ts";
+import { GASHO_CANARY, homebrewId, type MacApp, packageFiles, PACKAGES } from "./app.ts";
 import { DAEMON_FOLDER, DAEMON_PROGRAMS, download, fetchDaemon } from "./daemon.ts";
 import { glibcProblems } from "./elf.ts";
 import { featuresOf, NATIVE, ROOT } from "./native.ts";
@@ -110,7 +110,7 @@ function desktopLocale(tag: string): string {
 }
 
 /** The desktop entry that starts `exec`, as crates/core/src/app_icon.rs writes the person's own, in every language. */
-export function desktopEntry(app: MacApp, exec: string, root = ROOT): string {
+export function desktopEntry(app: MacApp, exec: string, root = ROOT, icon = app.id): string {
   const { name } = app;
   const all = comments(root, "app-desktop-comment", name);
   const english = all.find(([tag]) => tag === "en")?.[1] ?? name;
@@ -121,7 +121,7 @@ export function desktopEntry(app: MacApp, exec: string, root = ROOT): string {
     `Comment=${english}`,
     ...all.filter(([tag]) => tag !== "en").map(([tag, text]) => `Comment[${desktopLocale(tag)}]=${text}`),
     `Exec=${exec}`,
-    `Icon=${app.id}`,
+    `Icon=${icon}`,
     `StartupWMClass=${app.id}`,
     "Terminal=false",
     "Categories=Development;",
@@ -285,13 +285,13 @@ export async function buildPackages(app: MacApp, root = ROOT): Promise<void> {
       return run(nfpm, ["package", "--config", config, "--packager", kind, "--target", path.join(out, files[kind])]);
     });
 
-    // The same files for both, but what each is installed by.
+    // The same files for both, but what each is installed by, and the name of Homebrew's icon.
     const [brew, image] = ["brew", "image"].map((into) => {
       const tree = at(into, app.package);
       layOut(tree, { program, daemon, by: "brew", root });
       bundleLibraries(tree);
       put(icon, path.join(tree, `${app.id}.png`), 0o644);
-      fs.writeFileSync(path.join(tree, `${app.id}.desktop`), desktopEntry(app, `${HOMEBREW_BIN}/${app.package}`, root));
+      fs.writeFileSync(path.join(tree, `${app.id}.desktop`), desktopEntry(app, `${HOMEBREW_BIN}/${app.package}`, root, into === "brew" ? homebrewId(app) : app.id));
       return tree;
     });
     const tar = run("tar", ["--sort=name", "--owner=0", "--group=0", "--numeric-owner", "--mtime=@0", "--use-compress-program=gzip -n", "-cf", path.join(out, files.brew), "-C", path.dirname(brew), app.package]);
