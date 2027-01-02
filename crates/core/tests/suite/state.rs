@@ -1343,12 +1343,18 @@ fn gasho_hub_is_told_the_conversations_shown_only_when_they_change_and_again_on_
 
 #[test]
 fn says_the_features_it_takes_and_asks_for_a_machine_again() {
+    // Gasho has no card that asks whether to trust a folder (4rtofl/Gasho.GPUI#1221), so that no subtask waits for it.
+    let features = if cfg!(feature = "canary") {
+        json!(["machine.sessions", "session.trustFolder"])
+    } else {
+        json!(["machine.sessions"])
+    };
     assert_eq!(
         serde_json::to_value(ClientToHub::Features {
             features: FEATURES.to_vec(),
         })
         .unwrap(),
-        json!({"type":"features","features":["machine.sessions"]})
+        json!({"type": "features", "features": features})
     );
     assert_eq!(
         serde_json::to_value(ClientToHub::MachineGet { machine: "m1".into() }).unwrap(),

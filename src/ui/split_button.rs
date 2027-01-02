@@ -22,6 +22,7 @@ use gpui::{App, Div, Entity, FontWeight, IntoElement, RenderOnce, SharedString, 
 
 use super::theme::{
     DESTRUCTIVE_ON_RED, EMERALD_400, FOREGROUND, HIGHLIGHT, SURFACE, TwShadow, alpha, border, border_hover, rgb,
+    selected_bg, selected_fg,
 };
 
 /// An action of the button or its menu.
@@ -293,8 +294,8 @@ fn colors(look: SplitLook, c: &mut SplitButtonColors) {
     c.menu_border = border().into();
     c.menu_shadow = TwShadow::Xl.layers();
     c.item_text = FOREGROUND().into();
-    c.item_text_active = FOREGROUND().into();
-    c.item_background_active = HIGHLIGHT().into();
+    c.item_text_active = selected_fg(FOREGROUND()).into();
+    c.item_background_active = selected_bg(HIGHLIGHT()).into();
     c.item_text_danger = DESTRUCTIVE_ON_RED().into();
 }
 

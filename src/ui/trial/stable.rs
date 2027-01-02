@@ -566,6 +566,21 @@ pub(in crate::ui) fn handoff_card(
     None
 }
 
+/// …nor whether to trust a folder.
+pub(in crate::ui) fn asks_trust(_: &Live, _: &MachineInfo, _: &SessionInfo) -> bool {
+    false
+}
+
+pub(in crate::ui) fn trust_cards(
+    _: &Live,
+    _: &MachineInfo,
+    _: &SessionInfo,
+    _: &Detail,
+    _: &Context<Root>,
+) -> Vec<Div> {
+    Vec::new()
+}
+
 pub(in crate::ui) fn rerouted(_: &MachineInfo, _: &SessionInfo, _narrow: bool, _tall: Pixels) -> Option<AnyElement> {
     None
 }

@@ -32,7 +32,7 @@ use super::super::tab_stops::{KeyedExt, Stop, act};
 use super::super::theme::{
     FOREGROUND, HIGHLIGHT, MUTED_FG, MUTED_ON_GRAY, NEUTRAL_100, NEUTRAL_400, RADIUS_2XL, RADIUS_MD, RADIUS_XL,
     SECONDARY, SIDEBAR_BG, SIDEBAR_BORDER, SKY_400, SUBTLE_FG, SUBTLE_ON_GRAY, SURFACE, Shade, TwShadow, TwText, alpha,
-    border, rgb, shadow,
+    border, rgb, row_hover_bg, selected_bg, selected_fg, selected_subtle_fg, shadow,
 };
 use super::super::{Live, Root, tooltip, touch};
 use super::view::SidebarView;
@@ -79,8 +79,8 @@ pub(in crate::ui) fn section(
                 .rounded(px(4.))
                 .tw_text_xs()
                 .cursor_pointer()
-                .text_color(if open { FOREGROUND() } else { SUBTLE_FG() })
-                .hover_now(|b| b.text_color(FOREGROUND()))
+                .text_color(if open { selected_fg(FOREGROUND()) } else { SUBTLE_FG() })
+                .hover_now(|b| if open { b } else { b.text_color(FOREGROUND()) })
                 .on_click(cx.listener(|this, _, _, cx| this.open_reactions(cx)))
                 .child("Reactions")
                 .keyed(&stop("reactions-title"), act(cx, |this, _, cx| this.open_reactions(cx))),
@@ -125,7 +125,7 @@ fn fold_button(folded: bool, stop: &Stop, cx: &Context<Root>) -> impl IntoElemen
         })))
         .on_click(cx.listener(|this, _, _, cx| this.toggle_fold_reactions(cx)))
         .hover_group(FOLD)
-        .hover_now(|b| b.bg(SECONDARY()))
+        .hover_now(|b| b.bg(row_hover_bg(SECONDARY())))
         .child(anim::chevron_lit(
             "reactions-chevron",
             Turn::Quarter,
@@ -156,9 +156,9 @@ pub(in crate::ui) fn folded_row(
         .child(
             item_row(look, "nav-reactions", Some("Reactions".into()))
                 // The page of the Reactions is the open one, as 「自動処理」 is, which has the ground that glides.
-                .when(open, |b| b.bg(SECONDARY()))
+                .when(open, |b| b.bg(selected_bg(SECONDARY())))
                 .content(move |color| {
-                    let color = if open { FOREGROUND().into() } else { color };
+                    let color = if open { selected_fg(FOREGROUND()).into() } else { color };
                     slot(div().relative().child(icon("smile", 18., color)).when(unread, |b| {
                         b.child(
                             unread_dot(10.)
@@ -309,6 +309,7 @@ fn menu(rest: &[Listed<'_>], reactions: &Reactions, offset: i64, cx: &Context<Ro
         let (text, emoji) = glyph(r.automation);
         let (machine, id) = (r.machine.id.clone(), r.automation.id.clone());
         let selector = format!("reactions-more-{key}");
+        let current = reactions.more_highlight == Some(at);
         let note = match r.automation.last_run_at.filter(|at| *at > 0.) {
             Some(at) => month_day_time(at, offset),
             None => i18n::text("sidebar-reactions-not-run").into(),
@@ -324,7 +325,7 @@ fn menu(rest: &[Listed<'_>], reactions: &Reactions, offset: i64, cx: &Context<Ro
             .py(px(6.))
             .rounded(px(RADIUS_XL))
             .cursor_pointer()
-            .when(reactions.more_highlight == Some(at), |b| b.bg(HIGHLIGHT()))
+            .when(current, |b| b.bg(selected_bg(HIGHLIGHT())))
             .on_mouse_move(cx.listener(move |this, _: &gpui::MouseMoveEvent, _, cx| {
                 if this.reactions.more_highlight != Some(at) {
                     this.reactions.more_highlight = Some(at);
@@ -344,7 +345,11 @@ fn menu(rest: &[Listed<'_>], reactions: &Reactions, offset: i64, cx: &Context<Ro
                             .truncate()
                             .text_size(px(13.5))
                             .font_weight(FontWeight::MEDIUM)
-                            .text_color(NEUTRAL_100())
+                            .text_color(if current {
+                                selected_fg(NEUTRAL_100())
+                            } else {
+                                NEUTRAL_100()
+                            })
                             .child(r.automation.name.clone()),
                     )
                     .child(
@@ -352,7 +357,11 @@ fn menu(rest: &[Listed<'_>], reactions: &Reactions, offset: i64, cx: &Context<Ro
                             .truncate()
                             .tw_text_xs()
                             .tabular_nums()
-                            .text_color(SUBTLE_ON_GRAY())
+                            .text_color(if current {
+                                selected_subtle_fg(SUBTLE_ON_GRAY())
+                            } else {
+                                SUBTLE_ON_GRAY()
+                            })
                             .child(note),
                     ),
             )

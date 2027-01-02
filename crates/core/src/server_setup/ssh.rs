@@ -496,7 +496,7 @@ fn addresses(host: &str) -> Vec<IpAddr> {
 struct GivenUp;
 
 /// A command for `program`. On Windows, it opens no console window of its own.
-fn command(program: impl AsRef<OsStr>) -> Command {
+pub(super) fn command(program: impl AsRef<OsStr>) -> Command {
     #[cfg_attr(not(windows), allow(unused_mut))]
     let mut command = Command::new(program);
     #[cfg(windows)]

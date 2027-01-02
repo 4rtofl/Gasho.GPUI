@@ -16,7 +16,7 @@ mod config;
 mod connection_controller;
 mod dashboard;
 mod devices_cards;
-#[cfg(all(feature = "canary", unix))]
+#[cfg(all(feature = "canary", any(unix, windows)))]
 mod direct;
 mod edition;
 mod emoji;
@@ -42,6 +42,7 @@ mod notice_queue;
 mod orchestration;
 mod orchestration_handoff;
 mod orchestration_settings;
+mod orchestration_trust;
 mod outside;
 mod palette;
 mod pending;
@@ -79,6 +80,8 @@ mod store_machines;
 mod terminal_controller;
 #[cfg(all(feature = "canary", unix))]
 mod this_machine;
+#[cfg(all(feature = "canary", windows))]
+mod this_machine_windows;
 mod transcript_group;
 mod unified_diff;
 mod usage;

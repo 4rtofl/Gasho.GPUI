@@ -28,7 +28,7 @@ use crate::ui::sidebar::devices_badge;
 use crate::ui::tab_stops::{BUTTON_KEYS, act, pressable, reveal, round_until};
 use crate::ui::theme::{
     AMBER_200, AMBER_400, FOREGROUND, MUTED_FG, RADIUS_2XL, RADIUS_LG, SURFACE, SURFACE_HOVER, SURFACE_RAISED,
-    TwShadow, TwText, alpha, border, rgb,
+    TwShadow, TwText, alpha, border, rgb, row_hover_bg, selected_bg, selected_fg,
 };
 use crate::ui::touch::ScrollsDown as _;
 use crate::ui::trial::open_setup_over;
@@ -510,7 +510,7 @@ fn update_badge(text: String) -> Div {
 
 fn category(row: &Row, on: bool, page: &Page, cx: &Context<Root>) -> AnyElement {
     let (id, name, selector) = (row.id, row.name.clone(), row.name.clone());
-    let color = if on { FOREGROUND() } else { MUTED_FG() };
+    let color = if on { selected_fg(FOREGROUND()) } else { MUTED_FG() };
     let two_lines = id == Category::Language && !row.value.is_empty();
     let label = if two_lines {
         let value_selector = row.value.clone();
@@ -548,10 +548,12 @@ fn category(row: &Row, on: bool, page: &Page, cx: &Context<Root>) -> AnyElement 
             .px(px(10.))
             .rounded(px(RADIUS_LG))
             .cursor_pointer()
-            .when(on, |b| b.bg(SURFACE_RAISED()).font_weight(FontWeight::MEDIUM))
-            .hover_now(|b| if on { b } else { b.bg(SURFACE_HOVER()) })
+            .when(on, |b| {
+                b.bg(selected_bg(SURFACE_RAISED())).font_weight(FontWeight::MEDIUM)
+            })
+            .hover_now(|b| if on { b } else { b.bg(row_hover_bg(SURFACE_HOVER())) })
             .child(icon(row.icon, 16., color))
-            .child(label)
+            .child(label.when(on, |b| b.text_color(color)))
             .children(
                 (id == Category::Devices)
                     .then(|| devices_badge(page.live))

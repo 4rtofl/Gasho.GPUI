@@ -634,6 +634,23 @@ pub(in crate::ui) fn handoff_card(
     composer::handoff::render(machine, session, detail, tall, cx)
 }
 
+/// Under that card, whether to trust the folders of the subtasks an orchestrator gave (orchestration,
+/// 4rtofl/Gasho.Epic#2185): whether a card of one is there…
+pub(in crate::ui) fn asks_trust(live: &Live, machine: &MachineInfo, session: &SessionInfo) -> bool {
+    composer::trust::shown(live, machine, session)
+}
+
+/// …and the cards.
+pub(in crate::ui) fn trust_cards(
+    live: &Live,
+    machine: &MachineInfo,
+    session: &SessionInfo,
+    detail: &Detail,
+    cx: &Context<Root>,
+) -> Vec<Div> {
+    composer::trust::render(live, machine, session, detail, cx)
+}
+
 /// Under the header of a worker's session: the models its work went on from as their limits were, and why.
 pub(in crate::ui) fn rerouted(
     machine: &MachineInfo,

@@ -42,6 +42,15 @@ orchestration-handoff-going = Μεταβίβαση…
 orchestration-handoff-failed = Κάτι πήγε στραβά. Δοκιμάστε ξανά.
 orchestration-handoff-notice = Μεταβίβαση της συνεδρίας «{ $session }»: { $says }
 orchestration-rerouted = Έγινε αλλαγή από { $from } σε { $to }
+orchestration-trust = Εμπιστοσύνη στον φάκελο
+orchestration-trust-asks = Να θεωρηθεί αξιόπιστος αυτός ο φάκελος και να ξεκινήσει το «{ $name }»;
+orchestration-trust-about = Αν τον εμπιστευτείτε, το Claude Code θα μπορεί να διαβάζει και να γράφει τα αρχεία του φακέλου και να εκτελεί εντολές. Οι ρυθμίσεις και τα hooks του φακέλου μπορεί να εκτελούνται χωρίς να ερωτηθείτε. Το Claude Code θυμάται την επιλογή σας και δεν θα ερωτηθείτε ξανά.
+orchestration-trust-changed = Οι προειδοποιήσεις του Claude Code άλλαξαν, οπότε ο φάκελος δεν θεωρείται ακόμη αξιόπιστος. Ελέγξτε τις νέες προειδοποιήσεις και απαντήστε ξανά.
+orchestration-trust-refusing = «Χωρίς εμπιστοσύνη»: η εργασία δεν ξεκινά και ο ενορχηστρωτής ενημερώνεται
+orchestration-trust-refuse = Χωρίς εμπιστοσύνη
+orchestration-trust-go = Εμπιστοσύνη και έναρξη
+orchestration-trust-going = Έναρξη…
+orchestration-trust-notice = Εμπιστοσύνη στον φάκελο του «{ $name }»: { $says }
 
 ## Why a model cannot be used (src/trial/orchestration/settings.rs)
 

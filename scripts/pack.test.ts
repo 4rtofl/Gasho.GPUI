@@ -10,7 +10,7 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { after, test } from "node:test";
-import { APPIMAGE_PLATFORM, packageFiles, PACKAGES, APP_ARCHIVE, APP_PLATFORM, APP_ZIP, appProblems, GASHO, GASHO_CANARY, macApp, type MacApp } from "./app.ts";
+import { APPIMAGE_PLATFORM, MSI_PLATFORM, packageFiles, PACKAGES, APP_ARCHIVE, APP_PLATFORM, APP_ZIP, appProblems, GASHO, GASHO_CANARY, macApp, type MacApp } from "./app.ts";
 import { check } from "./check-release.ts";
 import { fakeApp, type FakeEntry } from "./fake-app.ts";
 import { fakeElf } from "./fake-elf.ts";
@@ -67,8 +67,8 @@ function source(platforms = Object.keys(RELEASE_TARGETS), app?: FakeEntry[] | nu
 
 /** Puts a stand-in for each package of Gasho Canary beside the programs, as packages.ts and native.ts do. */
 function withPackages(root: string): string {
-  const { dmg, ...linux } = packageFiles(GASHO_CANARY, gpuiVersion(root));
-  for (const [platform, files] of [["darwin-arm64", [dmg]], ["linux-x64", Object.values(linux)]] as const) {
+  const { dmg, msi, ...linux } = packageFiles(GASHO_CANARY, gpuiVersion(root));
+  for (const [platform, files] of [["darwin-arm64", [dmg]], ["windows-x64", [msi]], ["linux-x64", Object.values(linux)]] as const) {
     const dir = path.join(root, "native", platform, PACKAGES);
     fs.mkdirSync(dir, { recursive: true });
     for (const f of files) fs.writeFileSync(path.join(dir, f), `the package ${f}\n`);
@@ -290,18 +290,22 @@ test("pack puts macOS's app in gasho-gpui-darwin-arm64.zip as it was zipped, and
   assert.equal(entries.find((e) => e.name.endsWith("/MacOS/gasho-gpui"))!.mode! & 0o777, 0o755);
 });
 
-// 4rtofl/Gasho.GPUI#1270, 1 and 2: the packages come beside what there was, which stays as the apps already out read it.
-test("the packages go on Gasho Canary's release, and of manifest.json only linux-x64-appimage is new", () => {
+// 4rtofl/Gasho.GPUI#1270, 1 and 2, and #1275, 1 and 7: the packages come beside what there was, which stays as the apps
+// already out read it, the zip of Windows among it.
+test("the packages go on Gasho Canary's release, and of manifest.json only linux-x64-appimage and windows-x64-msi are new", () => {
   const before = pack(source());
   const root = withPackages(source());
   const manifest = pack(root);
   const out = outDir(root);
-  const { [APPIMAGE_PLATFORM]: appimage, ...others } = manifest.platforms;
+  const { [APPIMAGE_PLATFORM]: appimage, [MSI_PLATFORM]: msi, ...others } = manifest.platforms;
   assert.deepEqual(others, before.platforms);
+  assert.equal(others["windows-x64"].file, "gasho-gpui-windows-x64.zip");
   assert.deepEqual(Object.keys(manifest), ["version", "platforms"]);
   const file = path.join(out, "gasho-canary-linux-x64.AppImage");
   assert.deepEqual(appimage, { file: path.basename(file), sha256: sha256(file), size: fs.statSync(file).size });
-  const packages = ["gasho-canary_1.8.0_amd64.deb", "gasho-canary-1.8.0-1.x86_64.rpm", "gasho-canary-1.8.0-1-x86_64.pkg.tar.zst", "gasho-canary-linux-x64.AppImage", "gasho-canary-linux-x64.tar.gz", "gasho-canary-darwin-arm64.dmg"];
+  const installer = path.join(out, "gasho-canary-windows-x64.msi");
+  assert.deepEqual(msi, { file: path.basename(installer), sha256: sha256(installer), size: fs.statSync(installer).size });
+  const packages = ["gasho-canary_1.8.0_amd64.deb", "gasho-canary-1.8.0-1.x86_64.rpm", "gasho-canary-1.8.0-1-x86_64.pkg.tar.zst", "gasho-canary-linux-x64.AppImage", "gasho-canary-linux-x64.tar.gz", "gasho-canary-darwin-arm64.dmg", "gasho-canary-windows-x64.msi"];
   const files = releaseFiles(manifest, out);
   assert.deepEqual([...files].sort(), [...releaseFiles(before, out).filter((f) => !packages.includes(f)), ...packages].sort());
   assert.equal(files.at(-1), MANIFEST);

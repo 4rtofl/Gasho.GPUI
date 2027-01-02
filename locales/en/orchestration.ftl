@@ -55,6 +55,22 @@ orchestration-handoff-notice = Handing over “{ $session }”: { $says }
 # Under the header of a session whose work went on with another model.
 orchestration-rerouted = Switched from { $from } to { $to }
 
+## The card that asks whether to trust the folder of a subtask (src/ui/composer/trust.rs)
+
+orchestration-trust = Folder trust
+# { $name }: the subtask's. Its folder and clone-trust-warnings, with what Claude Code points out of it, are under this.
+orchestration-trust-asks = Trust this folder and start “{ $name }”?
+orchestration-trust-about = If you trust it, Claude Code can read and write the files in this folder and run commands. The settings and hooks in the folder may run without asking you. Claude Code remembers your choice, and you won’t be asked again.
+# After 「信頼して始める」, asked again.
+orchestration-trust-changed = The warnings from Claude Code changed, so the folder isn’t trusted yet. Check the new warnings and answer again.
+# Beside its buttons, orchestration-trust-refuse and orchestration-trust-go.
+orchestration-trust-refusing = “Don’t trust”: the task doesn’t start, and the orchestrator is told
+orchestration-trust-refuse = Don’t trust
+orchestration-trust-go = Trust and start
+orchestration-trust-going = Starting…
+# At the top of the screen, once the card is gone. { $says }: what the Gasho server or gasho-daemon says.
+orchestration-trust-notice = Trusting the folder of “{ $name }”: { $says }
+
 ## Why a model cannot be used (src/trial/orchestration/settings.rs)
 
 orchestration-not-installed = { $agent } isn’t installed

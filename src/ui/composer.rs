@@ -73,6 +73,8 @@ pub(super) mod bubble;
 #[cfg(feature = "canary")]
 pub(super) mod handoff;
 mod motion;
+#[cfg(feature = "canary")]
+pub(super) mod trust;
 pub(super) mod view;
 
 /// Claude Code's effort levels, lowest first, with its own names, and the ids of the texts that say what each does.
@@ -176,7 +178,7 @@ pub fn render(
                 .children(super::trial::scheduled_messages(machine, session, detail, cx))
                 .child(bubble::render(said, detail, cx))
                 .map(|b| {
-                    let asking = asks(machine, session, detail);
+                    let asking = asks(live, machine, session, detail);
                     let (over, top) = if asking { (top, None) } else { (None, top) };
                     let toolbar = Toolbar { buttons, top, asking };
                     let prompt = render_prompt(&state, detail, input.clone(), view, toolbar, cx);
@@ -185,7 +187,7 @@ pub fn render(
                     }
                     let turn = pages.and_then(|p| p.prefix);
                     let queued = next_if_refused(session).filter(|_| pages.is_some());
-                    let requests = render_requests(machine, session, detail, turn, view.tall, screen_cards(live), cx);
+                    let requests = render_requests(live, machine, session, detail, turn, view.tall, cx);
                     let panel = div()
                         .min_h_0()
                         .flex()
@@ -216,7 +218,7 @@ pub fn render(
                 .when(chat, |b| b.children(note.map(render_note)))
                 .children(prompt::foot(
                     &message,
-                    asks(machine, session, detail).then_some(&detail.permission_scroll),
+                    asks(live, machine, session, detail).then_some(&detail.permission_scroll),
                     // `pb-2`, and the 12px under a chat's.
                     if chat { 8. + 12. } else { 8. },
                 ))
@@ -340,31 +342,39 @@ fn to_latest_risen(risen: f32) -> (f32, f32) {
     (0.8 + 0.2 * risen, 6. * (1. - risen))
 }
 
-/// What the agent asks, oldest first, with a line between two of them, under the card of who goes on for the session
-/// ([`super::trial::handoff_card`]): the frame round them and the message box is [`render_asking`]'s. `turn`: which
-/// turn asks, while the pages show another one: each heading says it first ([`headed`]). In a window `tall` high.
-/// `screens`: the working servers, while the trial feature senju is enabled, for the questions of screen tools to have
-/// cards of their own ([`screen_cards`]).
+/// How much of the window what is asked may take with cards of folders to trust in it: the rest of it scrolls. They are
+/// as high as what Claude Code points out of each.
+const TRUSTS: f32 = 0.5;
+
+/// What the agent asks, oldest first, with a line between two of them, under the cards of who goes on for the session
+/// ([`super::trial::handoff_card`]) and of the folders to trust ([`super::trial::trust_cards`]): the frame round them
+/// and the message box is [`render_asking`]'s. `turn`: which turn asks, while the pages show another one: each heading
+/// says it first ([`headed`]). In a window `tall` high.
 pub(super) fn render_requests(
+    live: &Live,
     machine: &MachineInfo,
     session: &SessionInfo,
     detail: &Detail,
     turn: Option<usize>,
     tall: Pixels,
-    screens: Option<&[MachineInfo]>,
     cx: &Context<Root>,
 ) -> Scrollbars {
+    let screens = screen_cards(live);
     let handoff = super::trial::handoff_card(machine, session, detail, tall, cx);
-    let under = handoff.is_some();
+    let trusts = super::trial::trust_cards(live, machine, session, detail, cx);
+    let (handed, trusting) = (handoff.is_some(), !trusts.is_empty());
+    let line = |card: Div| card.border_t_1().border_color(border());
     // Not all that is over the conversation's end: the effort menu's button keeps its ring after typing, as Radix's.
     watch_pointer(div())
         .id("permissions")
         .min_h_0()
+        .when(trusting, |b| b.max_h(tall * TRUSTS))
         .scroll_down()
         .track_scroll(&detail.permission_scroll)
         .flex()
         .flex_col()
         .children(handoff)
+        .children((trusts.into_iter().enumerate()).map(|(i, card)| card.when(handed || i > 0, line)))
         .children(session.permission_requests.iter().enumerate().map(|(i, request)| {
             let form = detail.forms.iter().find(|f| f.permission_id == request.id);
             // gasho-web's `disabled`: while its answer is sent and once it was taken, and while the working server is
@@ -410,7 +420,7 @@ pub(super) fn render_requests(
                 .flex_none()
                 .flex()
                 .flex_col()
-                .when(under || i > 0, |b| b.border_t_1().border_color(border()))
+                .when(handed || trusting || i > 0, line)
                 .child(asked)
         }))
         .on_mouse_down(MouseButton::Left, heard(cx, Root::press_card_text))
@@ -1445,7 +1455,7 @@ fn render_question(
             .px_2()
             .py(px(6.))
             .rounded(px(RADIUS_XL))
-            .when(on, |b| b.bg(overlay(CHOSEN)))
+            .when(on, |b| b.bg(selected_bg(overlay(CHOSEN))))
             .track_focus(&focus.handle.clone().tab_stop(stops_at(at)))
             .track_scroll(&focus.layout)
             .on_key_down(heard(cx, move |this, event, window, cx| {
@@ -1485,14 +1495,23 @@ fn render_question(
                         div()
                             .text_size(px(13.5))
                             .font_weight(FontWeight::MEDIUM)
-                            .text_color(NEUTRAL_100())
+                            .text_color(if on { selected_fg(NEUTRAL_100()) } else { NEUTRAL_100() })
                             .child(option.label.clone()),
                     )
                     .when_some(option.description.clone(), |b, description| {
-                        b.child(div().text_size(px(12.)).text_color(SUBTLE_ON_GRAY()).child(description))
+                        b.child(
+                            div()
+                                .text_size(px(12.))
+                                .text_color(if on {
+                                    selected_subtle_fg(SUBTLE_ON_GRAY())
+                                } else {
+                                    SUBTLE_ON_GRAY()
+                                })
+                                .child(description),
+                        )
                     }),
             )
-            .hover_now(move |b| if on { b } else { b.bg(overlay(0x0a)) })
+            .hover_now(move |b| if on { b } else { b.bg(row_hover_bg(overlay(0x0a))) })
             .focus_ring(Some(&focus))
             .ring_color(overlay(0x4d))
     });
@@ -1512,7 +1531,7 @@ fn render_question(
             .px_2()
             .py(px(6.))
             .rounded(px(RADIUS_XL))
-            .when(other, |b| b.bg(overlay(CHOSEN)))
+            .when(other, |b| b.bg(selected_bg(overlay(CHOSEN))))
             .child(
                 choice_tile(other, !multi)
                     .id(SharedString::from(format!("option-{index}-{q}-{at}")))
@@ -1635,7 +1654,7 @@ fn render_question(
 
 /// The working servers while the trial feature senju is enabled: the questions of screen tools then have cards of their
 /// own, which name the sessions by them.
-pub(super) fn screen_cards(live: &Live) -> Option<&[MachineInfo]> {
+fn screen_cards(live: &Live) -> Option<&[MachineInfo]> {
     gasho_gpui::trial::SENJU.then_some(live.machines.list.as_slice())
 }
 
@@ -2226,10 +2245,12 @@ fn task_line(task: &BackgroundTask, now: f64) -> Div {
         }))
 }
 
-/// The agent waits for an answer that Gasho can give, or the session for who goes on for it: what is asked is over the
-/// message box, in its frame.
-fn asks(machine: &MachineInfo, session: &SessionInfo, detail: &Detail) -> bool {
-    !session.permission_requests.is_empty() || super::trial::asks_handoff(machine, session, detail)
+/// The agent waits for an answer that Gasho can give, or the session for who goes on for it or whether to trust a
+/// folder: what is asked is over the message box, in its frame.
+fn asks(live: &Live, machine: &MachineInfo, session: &SessionInfo, detail: &Detail) -> bool {
+    !session.permission_requests.is_empty()
+        || super::trial::asks_handoff(machine, session, detail)
+        || super::trial::asks_trust(live, machine, session)
 }
 
 /// The list of the work in the background is open over the message box, where it `offers` it.
@@ -2389,7 +2410,7 @@ fn box_ring(shell: bool) -> (gpui::Rgba, gpui::Rgba) {
     if shell {
         (alpha(AMBER_400, 0x66), alpha(AMBER_400, 0x99))
     } else {
-        (overlay(0x17), overlay(0x40))
+        (overlay(0x17), input_focus_border(overlay(0x40)))
     }
 }
 
@@ -5306,5 +5327,7 @@ mod panel_tests;
 mod press_tests;
 #[cfg(all(test, target_os = "linux"))]
 mod reply_end_tests;
+#[cfg(all(test, target_os = "linux"))]
+mod trust_tests;
 #[cfg(all(test, target_os = "linux"))]
 mod view_tests;

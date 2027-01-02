@@ -2,8 +2,8 @@
 //
 // SPDX-License-Identifier: MPL-2.0
 
-//! No quick setup (4rtofl/Gasho.Epic#2167) where the app has no direct way to this machine's gasho-daemon: on Windows
-//! (4rtofl/Gasho.Epic#2169), Android and the web. 「セットアップの方法」 has the server setup alone.
+//! No quick setup (4rtofl/Gasho.Epic#2167) where the app has no direct way to this machine's gasho-daemon: on Android and
+//! the web. 「セットアップの方法」 has the server setup alone.
 
 use super::*;
 

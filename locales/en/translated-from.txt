@@ -1556,6 +1556,15 @@ orchestration-tags b5a34218 4f867041
 orchestration-tags-example 51041b93 208e40ba
 orchestration-tags-too-many 5dc97ea4 8171f491
 orchestration-title 82c05242 ed4fdd17
+orchestration-trust c9a93979 26958794
+orchestration-trust-about 9a95692d fed2db34
+orchestration-trust-asks 64ea43e2 bd2977e5
+orchestration-trust-changed 9b1688fc 44a0b414
+orchestration-trust-go cf393682 9cbdd6e1
+orchestration-trust-going 17dde3be bbe5fc3b
+orchestration-trust-notice e27bebb9 94ec4c01
+orchestration-trust-refuse b58d73de 46d34565
+orchestration-trust-refusing 69f5a880 fd3c34f7
 orchestration-unread e6f5defd baa9d2a8
 orchestration-unread-short 0eca0a69 390aeacc
 orchestration-untold 2f64df1e ba2e4f2a
@@ -2105,7 +2114,7 @@ setup-choose-machine e978b595 3c239c57
 setup-confirm-daemon 8782c6b4 6c67fe11
 setup-confirm-daemon-note b822863c adcd5fac
 setup-confirm-title d5b427fd 437d659c
-setup-confirm-windows ac028fd1 3fe5709a
+setup-confirm-windows f1f67089 9a35b6d5
 setup-connect d528fb88 1a2303ed
 setup-connect-title 66407151 1ff98f24
 setup-connecting 8d7881d2 d403c686
@@ -2188,7 +2197,8 @@ setup-relay-none 7d4261b4 0952a65d
 setup-relay-note bd6ff9fd 6d33dcd4
 setup-relay-shut-out 0c76bc80 5c1db171
 setup-relay-unreachable fa897546 46e03a68
-setup-relay-windows 9e93d32e e31a8344
+setup-relay-windows e6ef5143 3d381c67
+setup-relay-windows-off bf0a4229 2cbc905f
 setup-servers 2d55f5e7 69cac9ff
 setup-servers-note 37261a19 1d79b5ff
 setup-software-none 43e53e15 d8349b3e

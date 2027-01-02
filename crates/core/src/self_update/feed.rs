@@ -60,7 +60,7 @@ impl Archive {
         let plain = |b: u8| b.is_ascii_alphanumeric() || matches!(b, b'.' | b'-' | b'_');
         self.file.bytes().all(plain)
             && !self.file.starts_with('.')
-            && [".zip", ".tar.gz", ".AppImage"]
+            && [".zip", ".tar.gz", ".AppImage", ".msi"]
                 .iter()
                 .any(|kind| self.file.ends_with(kind))
             && self.sha256.len() == 64
@@ -105,6 +105,8 @@ impl Release {
         Archive::deserialize(told)
             .ok()
             .filter(Archive::well_formed)
+            // Windows Installer's are for what it installed, and nothing else is.
+            .filter(|archive| archive.file.ends_with(".msi") == platform.ends_with("-msi"))
             .map(Some)
             .ok_or(Malformed)
     }

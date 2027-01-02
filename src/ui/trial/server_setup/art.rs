@@ -12,7 +12,7 @@ use gasho_gpui::server_setup::machines::System;
 use gasho_gpui::server_setup::software::Product;
 use gasho_gpui::state::{ANTIGRAVITY, CLAUDE, CODEX};
 use gpui::{Animation, AnyElement, IntoElement, div, img, prelude::*, px};
-#[cfg(all(unix, not(target_os = "android")))]
+#[cfg(all(any(unix, windows), not(target_os = "android")))]
 use gpui::{PathBuilder, canvas, point};
 
 use crate::ui::anim::Motion;
@@ -149,7 +149,7 @@ pub(super) fn servers(is_laptop: bool) -> impl IntoElement {
 }
 
 /// The picture of the quick setup: this machine, Gasho in it, and the lines from Gasho to its agents.
-#[cfg(all(unix, not(target_os = "android")))]
+#[cfg(all(any(unix, windows), not(target_os = "android")))]
 mod here {
     use super::*;
 
@@ -329,5 +329,5 @@ mod here {
     }
 }
 
-#[cfg(all(unix, not(target_os = "android")))]
+#[cfg(all(any(unix, windows), not(target_os = "android")))]
 pub(super) use here::quick;

@@ -119,6 +119,27 @@ fn what_is_built_in_may_be_nothing_and_its_roles_have_candidates() {
     assert!(refused::<DefaultLimits>(json!({"worker": 80})));
 }
 
+// 4rtofl/Gasho.GPUI#1282: what a gasho-daemon or a gasho-hub before it leaves out is none.
+#[test]
+fn what_is_built_in_may_have_an_orchestrator_and_the_levels_of_its_candidates() {
+    let mut high = model();
+    high["effort"] = json!("high");
+    let built_in: Defaults = read(json!({
+        "commander": {"agent": "antigravity", "model": "gemini-4-neon"},
+        "roles": [{"name": "設計", "candidates": [high, model()]}]
+    }));
+    let commander = built_in.commander.expect("the orchestrator built in");
+    assert_eq!(
+        (commander.agent.as_str(), commander.model.as_deref()),
+        ("antigravity", Some("gemini-4-neon"))
+    );
+    let efforts: Vec<_> = (built_in.roles[0].candidates.iter())
+        .map(|c| c.effort.as_deref())
+        .collect();
+    assert_eq!(efforts, [Some("high"), None]);
+    assert!(read::<Defaults>(json!({"commander": null})).commander.is_none());
+}
+
 #[test]
 fn a_limit_needs_whose_it_is_its_window_and_its_kind() {
     let whole = json!({"agent": "codex", "window": {}, "kind": "near"});

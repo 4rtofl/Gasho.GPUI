@@ -35,7 +35,7 @@ import { execFileSync, spawnSync } from "node:child_process";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
-import { APP_PLATFORM, APPIMAGE_PLATFORM, appProblems, GASHO, GASHO_CANARY, macApp, type MacApp, packageFiles } from "./app.ts";
+import { APP_PLATFORM, APPIMAGE_PLATFORM, appProblems, GASHO, GASHO_CANARY, macApp, type MacApp, MSI_PLATFORM, packageFiles } from "./app.ts";
 import { DAEMON_FOLDER, DAEMON_PROGRAMS } from "./daemon.ts";
 import { dmgIdentifier, withDmg } from "./dmg.ts";
 import { glibcProblems } from "./elf.ts";
@@ -75,7 +75,10 @@ export function check(dir: string, root = ROOT, env: NodeJS.ProcessEnv = process
     const lacks = Object.values(packageFiles(app, version)).filter((f) => !packages.includes(f));
     if (lacks.length > 0) problems.push(`no package ${lacks.join(", ")}`);
   }
-  if (packages.includes(archiveName(APPIMAGE_PLATFORM)) !== platforms.includes(APPIMAGE_PLATFORM)) problems.push(`${MANIFEST} and the release do not both have ${APPIMAGE_PLATFORM}`);
+  const inManifest = [APPIMAGE_PLATFORM, MSI_PLATFORM];
+  for (const platform of inManifest) {
+    if (packages.includes(archiveName(platform)) !== platforms.includes(platform)) problems.push(`${MANIFEST} and the release do not both have ${platform}`);
+  }
 
   for (const platform of platforms) {
     const p = manifest.platforms[platform];
@@ -89,7 +92,7 @@ export function check(dir: string, root = ROOT, env: NodeJS.ProcessEnv = process
     const hash = sha256(file);
     if (size !== p.size) problems.push(`${platform}: ${p.file} is ${size} bytes, ${MANIFEST} says ${p.size}`);
     if (hash !== p.sha256) problems.push(`${platform}: ${p.file} has sha256 ${hash}, ${MANIFEST} says ${p.sha256}`);
-    if (platform === APPIMAGE_PLATFORM) {
+    if (inManifest.includes(platform)) {
       console.log(`${platform}: ${p.file} ${size} bytes, sha256 ${hash}`);
       continue;
     }

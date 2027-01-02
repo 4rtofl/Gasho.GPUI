@@ -341,6 +341,8 @@ pub(super) fn root_for_test(open_machine: &str, open_session: &str, cx: &mut Con
         launch_left: Vec::new(),
         #[cfg(feature = "canary")]
         handoffs_left: Vec::new(),
+        #[cfg(feature = "canary")]
+        trusts: Default::default(),
         removing: Vec::new(),
         remove_in_turn: dialogs::RemoveInTurn::default(),
         tab_launch: None,

@@ -701,6 +701,18 @@ pub enum ClientToHub {
         #[serde(skip_serializing_if = "Option::is_none")]
         to: Option<crate::orchestration::settings::ModelRef>,
     },
+    /// Answers one of [`SessionInfo::trust_requests`], the one of the id `trust_request`: with `trust`, its folder is
+    /// trusted in Claude Code and its subtask starts; without, neither. Answered once it has started, with its
+    /// `sessionId`.
+    #[cfg(feature = "canary")]
+    #[serde(rename = "session.trustFolder", rename_all = "camelCase")]
+    SessionTrustFolder {
+        request_id: String,
+        machine: String,
+        session_id: String,
+        trust_request: String,
+        trust: bool,
+    },
     #[serde(rename = "agentDefault.set", rename_all = "camelCase")]
     AgentDefaultSet {
         request_id: String,
@@ -2398,6 +2410,12 @@ pub struct SessionInfo {
     #[cfg(feature = "canary")]
     #[serde(default, deserialize_with = "readable_option")]
     pub handoff: Option<crate::orchestration::handoff::Handoff>,
+    /// An orchestrator asks whether to trust the folders of subtasks it gave, the oldest first
+    /// (4rtofl/Gasho.Daemon#611). Not sent by an older gasho-daemon, whose subtasks fail there. One this app cannot
+    /// read is left out.
+    #[cfg(feature = "canary")]
+    #[serde(default, deserialize_with = "readable_list")]
+    pub trust_requests: Vec<crate::orchestration::trust::TrustRequest>,
     /// An orchestrator handed it work (4rtofl/Gasho.Daemon#554). Not sent by an older gasho-daemon.
     #[cfg(feature = "canary")]
     #[serde(default, deserialize_with = "readable_option")]

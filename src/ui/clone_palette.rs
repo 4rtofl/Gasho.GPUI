@@ -14,7 +14,7 @@
 //! ([`palette::highlight`]), Enter running it; EasyUI's Skeleton while the repositories are read. The repositories are
 //! those each working server's `gh` can clone (`repo.cloneable`), kept a minute ([`gasho_gpui::cloneable`]).
 
-use crate::ui::theme::{HIGHLIGHT, rgb};
+use crate::ui::theme::{HIGHLIGHT, rgb, selected_fg};
 use crate::ui::theme::{NEUTRAL_600, NEUTRAL_700};
 use crate::ui::touch::ScrollsDown as _;
 use std::borrow::Cow;
@@ -1706,7 +1706,12 @@ fn render_row(
             let usable = action.is_some();
             let selector = format!("clone-palette-row-{key}");
             // A long path loses the folders it is in first: the folder's own name stays.
-            let title = text_13(div().flex().min_w_0().text_color(FOREGROUND()), *mono)
+            let color = if on && usable {
+                selected_fg(FOREGROUND())
+            } else {
+                FOREGROUND()
+            };
+            let title = text_13(div().flex().min_w_0().text_color(color), *mono)
                 .when_some(pre.clone(), |b, pre| {
                     b.child(div().min_w_0().truncate().text_color(MUTED_ON_GRAY()).child(pre))
                 })

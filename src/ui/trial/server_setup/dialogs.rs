@@ -19,7 +19,7 @@ use crate::ui::icons::icon;
 use crate::ui::stepper::{Step, StepState, stepper};
 use crate::ui::theme::{
     BACKGROUND, FOREGROUND, HIGHLIGHT, MONO, PRIMARY, PRIMARY_FG, RADIUS_LG, RADIUS_MD, RADIUS_XL, SURFACE_HOVER,
-    SURFACE_RAISED, TwShadow, alpha, border, border_hover,
+    SURFACE_RAISED, TwShadow, alpha, border, border_hover, input_focus_border,
 };
 use crate::ui::tooltip;
 use crate::ui::touch::ScrollsDown as _;
@@ -62,17 +62,9 @@ fn said(text: impl Into<SharedString>) -> Div {
         .child(text.into())
 }
 
-/// What is under the relay picked, where it is on Windows, and whether the installation may go on with it. The app does
-/// not install gasho-hub there: the person is to, with the exe of GitHub's releases (4rtofl/Gasho.Epic#2166). There is none
-/// yet, which is what it says. This alone changes once there is (4rtofl/Gasho.Epic#1565): it then shows the way to the
-/// exe, and the installation waits for that gasho-hub (`Work::run`).
-fn relay_on_windows() -> (Div, bool) {
-    let none_yet = said(i18n::text("setup-relay-windows"))
-        .debug_selector(|| "setup-relay-windows".into())
-        .mt(px(8.))
-        .text_size(px(13.));
-    (none_yet, false)
-}
+/// gasho-hub for Windows, of GitHub's releases.
+const RELAY_EXE: &str = "gasho-hub-windows-x64.exe";
+const RELAY_EXE_URL: &str = "https://github.com/4rtofl/Gasho.Hub/releases/latest/download/gasho-hub-windows-x64.exe";
 
 /// The buttons of a dialog, at its end.
 fn buttons() -> Div {
@@ -199,7 +191,11 @@ impl Setup {
             .items_center()
             .rounded(px(RADIUS_LG))
             .border_1()
-            .border_color(if focused { border_hover() } else { border() })
+            .border_color(if focused {
+                input_focus_border(border_hover())
+            } else {
+                border()
+            })
             .bg(SURFACE_RAISED())
             .child(div().flex_1().min_w_0().child(field.clone()))
     }
@@ -486,9 +482,7 @@ impl Setup {
                     .when(i + 1 < count, |b| b.border_b_1().border_color(border()))
             }));
         let relay = self.machines.relay();
-        let on_windows = relay.filter(|machine| machine.system() == System::Windows);
-        let on_windows = on_windows.map(|_| relay_on_windows());
-        let may_go = on_windows.as_ref().is_none_or(|(_, may_go)| *may_go);
+        let on_windows = relay.is_some_and(|machine| machine.system() == System::Windows);
         div()
             .child(self.closed_by_button("setup-confirm-title", cx))
             .child(part("setup-confirm-daemon", "setup-confirm-daemon-note").mt(px(20.)))
@@ -498,15 +492,34 @@ impl Setup {
             })
             .child(part("setup-relay", "setup-relay-note").mt(px(28.)))
             .child(self.relay_picker(picking, relay, window, cx).mt(px(12.)))
-            .children(on_windows.map(|(shown, _)| shown))
+            .when(on_windows, |b| b.child(self.relay_on_windows(cx)))
             .child(buttons().child(self.cancel(cx)).child(self.button(
                 "setup-install",
                 Look::Primary,
                 i18n::text("setup-install"),
-                count > 0 && relay.is_some() && may_go,
+                count > 0 && relay.is_some(),
                 cx,
                 Self::start_install,
             )))
+    }
+
+    /// What is under the relay picked, where it is on Windows: the app does not install gasho-hub there, and the person is
+    /// to, with the exe (4rtofl/Gasho.Epic#2169). The installation goes on once that gasho-hub runs (`Work::run`).
+    fn relay_on_windows(&self, cx: &Context<Self>) -> Div {
+        let exe = super::screens::link("setup-relay-exe", RELAY_EXE)
+            .debug_selector(|| "setup-relay-exe".into())
+            .flex()
+            .items_center()
+            .gap(px(3.))
+            .text_size(px(13.))
+            .line_height(px(28.))
+            .child(icon("arrow-up-right", 12., MUTED_FG()));
+        let exe = self.pressed("setup-relay-exe", exe, true, cx, |_, cx| cx.open_url(RELAY_EXE_URL));
+        div()
+            .debug_selector(|| "setup-relay-windows".into())
+            .mt(px(8.))
+            .child(said(i18n::text("setup-relay-windows")).text_size(px(13.)))
+            .child(div().flex().child(exe))
     }
 
     /// The machine picked for gasho-hub, which opens the list of them.

@@ -2,7 +2,7 @@
 //
 // SPDX-License-Identifier: MPL-2.0
 
-use crate::ui::theme::{HIGHLIGHT, Tint, overlay, rgb};
+use crate::ui::theme::{HIGHLIGHT, Tint, overlay, rgb, selected_bg, selected_fg};
 use crate::ui::touch::{ScrollsAcross as _, ScrollsDown as _};
 use std::{
     cell::{OnceCell, RefCell},
@@ -1851,12 +1851,12 @@ fn view_options_of(
             ))
         })
         .child({
-            let ink = if wrap { lit } else { muted };
+            let ink = if wrap { selected_fg(lit) } else { muted };
             let button = panel_button("file-wrap", true)
                 .debug_selector(|| "file-wrap".into())
                 .tooltip(tooltip::said(i18n::text("files-wrap-tip").into(), on_viewer))
                 .text_color(ink)
-                .when(wrap, |b| b.border_color(border_hover()).bg(ground))
+                .when(wrap, |b| b.border_color(border_hover()).bg(selected_bg(ground)))
                 .child(icon("wrap-text", 14., ink))
                 .child(i18n::text("files-wrap"));
             match viewer {
@@ -1883,7 +1883,7 @@ pub(super) fn view_toggle(
 ) -> Div {
     let halves = [(false, "files-view", "eye"), (true, "files-source", "code")].map(|(text, label, name)| {
         let on = source == text;
-        let color = if on { lit } else { muted };
+        let color = if on { selected_fg(lit) } else { muted };
         let id = SharedString::from(format!("{of}-source-{}", usize::from(text)));
         let half = div()
             .id(id.clone())
@@ -1895,11 +1895,11 @@ pub(super) fn view_toggle(
             .py_1()
             .when(text, |b| b.border_l_1().border_color(line))
             .text_color(color)
-            .when(on, |b| b.bg(ground))
+            .when(on, |b| b.bg(selected_bg(ground)))
             .cursor_pointer()
             .hover_group(id.clone())
-            .hover_now(move |b| b.text_color(lit))
-            .child(icon(name, 14., color).group_hover_now(id, move |icon| icon.text_color(lit)))
+            .hover_now(move |b| if on { b } else { b.text_color(lit) })
+            .child(icon(name, 14., color).group_hover_now(id, move |icon| if on { icon } else { icon.text_color(lit) }))
             .child(i18n::text(label));
         press(half, text)
     });

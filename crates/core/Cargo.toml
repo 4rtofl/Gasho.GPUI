@@ -113,12 +113,19 @@ objc = "0.2"
 
 # The notifications (src/notify/windows.rs) take `Data_Xml_Dom`, `UI_Notifications`, `Win32_System_Com` and
 # `Win32_UI_Notifications`, with `windows-core`, which what `windows::core::implement` writes names, and the registry's
-# `windows-registry`, at the versions already in Cargo.lock.
+# `windows-registry`, at the versions already in Cargo.lock. gasho-daemon's named pipe (src/daemon_socket/windows.rs) takes
+# `Win32_Security_Authorization`, `Win32_Storage_FileSystem`, `Win32_System_IO` and `Win32_System_Threading`, and the
+# machine's picture (src/server_setup/this_machine/windows.rs) `Win32_System_Power`.
 [target.'cfg(target_os = "windows")'.dependencies]
 windows = { version = "0.61", features = [
     "Data_Xml_Dom",
     "UI_Notifications",
+    "Win32_Security_Authorization",
+    "Win32_Storage_FileSystem",
     "Win32_System_Com",
+    "Win32_System_IO",
+    "Win32_System_Power",
+    "Win32_System_Threading",
     "Win32_System_Time",
     "Win32_UI_Notifications",
     "Win32_UI_WindowsAndMessaging",

@@ -37,7 +37,8 @@ use super::super::reading;
 use super::super::scrollbar::{ScrollbarsExt, THICKNESS};
 use super::super::tab_stops::{Stop, Stops, reveal};
 use super::super::theme::{
-    FOREGROUND, HIGHLIGHT, MUTED_FG, MUTED_ON_GRAY, PRIMARY, RADIUS_XL, SURFACE, TwText, alpha, border,
+    FOREGROUND, HIGHLIGHT, MUTED_FG, MUTED_ON_GRAY, PRIMARY, RADIUS_XL, SURFACE, TwText, alpha, border, selected_bg,
+    selected_fg,
 };
 use super::super::tooltip;
 use super::super::touch::ScrollsDown as _;
@@ -920,7 +921,7 @@ impl Grid {
             .px(px(PADDING))
             .font_weight(FontWeight::MEDIUM)
             .cursor_pointer()
-            .hover_now(|b| b.text_color(FOREGROUND()))
+            .hover_now(|b| if picked { b } else { b.text_color(FOREGROUND()) })
             .child(cell_text(&name, at.size.width).when(at_right, |b| b.text_right()))
             .children(kind.map(|kind| {
                 div()
@@ -949,8 +950,12 @@ fn heading(picked: bool) -> Div {
         .border_r_1()
         .border_b_1()
         .border_color(border())
-        .bg(HIGHLIGHT())
-        .text_color(if picked { FOREGROUND() } else { MUTED_ON_GRAY() })
+        .bg(if picked { selected_bg(HIGHLIGHT()) } else { HIGHLIGHT() })
+        .text_color(if picked {
+            selected_fg(FOREGROUND())
+        } else {
+            MUTED_ON_GRAY()
+        })
 }
 
 /// `element`, made to be drawn `at` its place in the window.

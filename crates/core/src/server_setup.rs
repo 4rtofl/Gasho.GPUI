@@ -20,7 +20,9 @@ pub mod hosts;
 pub mod install;
 pub mod kept;
 pub mod machines;
+#[cfg(windows)]
+pub mod msi;
 pub mod software;
 pub mod ssh;
-#[cfg(all(unix, not(target_os = "android")))]
+#[cfg(all(any(unix, windows), not(target_os = "android")))]
 pub mod this_machine;
