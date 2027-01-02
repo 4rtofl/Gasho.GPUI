@@ -9,7 +9,9 @@
 //! (`components/session-menu.tsx`), and renaming a registered device and revoking its registration
 //! (`views/devices.tsx`), which `devices` opens and answers.
 
-use crate::ui::theme::{DESTRUCTIVE_ON_RED, HIGHLIGHT, RED_400, Shade, rgb, soft};
+use crate::ui::theme::{
+    DESTRUCTIVE_ON_RED, HIGHLIGHT, RED_400, Shade, rgb, row_hover_bg, selected_bg, selected_fg, soft,
+};
 use crate::ui::touch::ScrollsDown as _;
 use std::borrow::Cow;
 use std::collections::{HashMap, HashSet};
@@ -671,9 +673,9 @@ fn offer_combobox(machine: String, window: &mut Window, cx: &mut Context<Root>) 
                 c.search_text = FOREGROUND().into();
                 c.placeholder = MUTED_FG().into();
                 c.field_outline = gpui::transparent_black();
-                c.highlight = HIGHLIGHT().into();
+                c.highlight = selected_bg(HIGHLIGHT()).into();
                 c.option_text = FOREGROUND().into();
-                c.option_text_active = FOREGROUND().into();
+                c.option_text_active = selected_fg(FOREGROUND()).into();
                 c.match_text = FOREGROUND().into();
                 c.match_underline = MUTED_FG().into();
                 c.description = MUTED_ON_GRAY().into();
@@ -2358,8 +2360,17 @@ fn text_item(
         .child(div().min_w_0().truncate().child(label))
         .when(!enabled, |b| b.opacity(0.4))
         .when(enabled, |b| b.cursor_pointer())
-        .when(highlighted, |b| b.bg(HIGHLIGHT()))
-        .hover_now(move |b| if enabled { b.bg(HIGHLIGHT()) } else { b })
+        .when(highlighted, |b| {
+            b.bg(if enabled { selected_bg(HIGHLIGHT()) } else { HIGHLIGHT() })
+        })
+        .when(enabled && highlighted, |b| b.text_color(selected_fg(FOREGROUND())))
+        .hover_now(move |b| {
+            if enabled && !highlighted {
+                b.bg(row_hover_bg(HIGHLIGHT()))
+            } else {
+                b
+            }
+        })
 }
 
 /// The top of a worktree's menu: its name, and what the name stands in for, as gasho-web's menu shows it where no
@@ -2394,13 +2405,19 @@ pub(super) fn menu_item(
 ) -> Hovered<gpui::Stateful<gpui::Div>> {
     let color = if destructive {
         DESTRUCTIVE_ON_RED()
+    } else if enabled && highlighted {
+        selected_fg(FOREGROUND())
     } else {
         FOREGROUND()
     };
     let lit = match (enabled, destructive) {
         (false, _) => None,
         (true, true) => Some(soft(RED_500)),
-        (true, false) => Some(HIGHLIGHT()),
+        (true, false) => Some(if highlighted {
+            selected_bg(HIGHLIGHT())
+        } else {
+            row_hover_bg(HIGHLIGHT())
+        }),
     };
     div()
         .id(id)
@@ -2783,8 +2800,16 @@ pub fn render_menu(live: &Live, open: &OpenMenu, cx: &Context<Root>) -> AnyEleme
                         )
                         .when(!can, |b| b.opacity(0.6))
                         .when(can, |b| b.cursor_pointer())
-                        .when(can && lit(i), |b| b.bg(HIGHLIGHT()))
-                        .hover_now(move |b| if can { b.bg(HIGHLIGHT()) } else { b });
+                        .when(can && lit(i), |b| {
+                            b.bg(selected_bg(HIGHLIGHT())).text_color(selected_fg(FOREGROUND()))
+                        })
+                        .hover_now(|b| {
+                            if can && !lit(i) {
+                                b.bg(row_hover_bg(HIGHLIGHT()))
+                            } else {
+                                b
+                            }
+                        });
                     entry(item, i)
                 }))
         }

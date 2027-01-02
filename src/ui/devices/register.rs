@@ -20,7 +20,7 @@ use super::super::{
     reading,
     theme::{
         FOREGROUND, HIGHLIGHT, MONO, MUTED_FG, MUTED_ON_GRAY, RADIUS_LG, RADIUS_XL, RED_400, SURFACE_HOVER,
-        SURFACE_RAISED, TwText, alpha, border, command_line, rgb,
+        SURFACE_RAISED, TwText, alpha, border, command_line, rgb, selected_bg, selected_fg,
     },
     tooltip, trial,
 };
@@ -401,8 +401,8 @@ fn tabs(at: RegisterTab, focus: &DialogFocus, cx: &Context<Root>) -> Div {
             .justify_center()
             .rounded(px(9.))
             .text_size(px(13.))
-            .text_color(if on { FOREGROUND() } else { MUTED_ON_GRAY() })
-            .when(on, |b| b.bg(SURFACE_HOVER()))
+            .text_color(if on { selected_fg(FOREGROUND()) } else { MUTED_ON_GRAY() })
+            .when(on, |b| b.bg(selected_bg(SURFACE_HOVER())))
             .cursor_pointer()
             .child(i18n::text(label))
             .on_click(cx.listener(move |this, _, _, cx| this.pick_register_tab(tab, cx)))

@@ -8,7 +8,7 @@
 //! shows the sections of the one picked. On a narrow one the page lists them first, with 「戻る」 over them, and a
 //! category's sections go back to the list with 「設定」. The sections are those of the page of them all, always open.
 
-use crate::ui::theme::{HIGHLIGHT, NEUTRAL_300, rgb};
+use crate::ui::theme::{HIGHLIGHT, NEUTRAL_300, rgb, row_hover_bg, selected_fg, selected_subtle_fg};
 use crate::ui::touch::ScrollsDown as _;
 use egpui::{SidebarLook, SidebarRow};
 use gasho_gpui::config;
@@ -710,7 +710,7 @@ fn list_row(row: &Row, page: &Page, cx: &Context<Root>) -> AnyElement {
         .py(px(6.))
         .rounded(px(RADIUS_XL))
         .cursor_pointer()
-        .hover_now(|b| b.bg(HIGHLIGHT()))
+        .hover_now(|b| b.bg(row_hover_bg(HIGHLIGHT())))
         .child(tile(row, 32., 18.))
         .child(
             div()
@@ -837,7 +837,7 @@ fn pressed_row(row: SidebarRow, focus: &FocusHandle, act: impl Fn(&mut Window, &
 
 /// The categories as searched for, in the list of the sidebar while the settings are open on a wide window; they move
 /// as the sidebar's rows do.
-pub(super) fn render_sidebar_list(page: &Page, look: &SidebarLook, cx: &Context<Root>) -> AnyElement {
+pub(super) fn render_sidebar_list(page: &Page, active: &str, look: &SidebarLook, cx: &Context<Root>) -> AnyElement {
     let (collapsed, labels) = (look.collapsed, look.labels);
     let rows = categories(
         page.live,
@@ -851,7 +851,9 @@ pub(super) fn render_sidebar_list(page: &Page, look: &SidebarLook, cx: &Context<
     let item = |row: &Row| {
         let id = row.id;
         // gasho-web's sidebar item with a description (`min-h-9 py-1`), its badge at its right end.
-        let row = item_row(look, category_stop(id), None)
+        let key = category_stop(id);
+        let current = active == key;
+        let row = item_row(look, key, None)
             .py_1()
             // Into the row's padding, as gasho-web's tile (`-mx-1`): folded, it stays where the row's icons are.
             .child(tile(row, 28., 16.).mx(px(-4.)))
@@ -861,13 +863,22 @@ pub(super) fn render_sidebar_list(page: &Page, look: &SidebarLook, cx: &Context<
                         .flex_1()
                         .min_w_0()
                         .opacity(labels)
-                        .child(div().truncate().child(row.name.clone()))
+                        .child(
+                            div()
+                                .truncate()
+                                .when(current, |b| b.text_color(selected_fg(FOREGROUND())))
+                                .child(row.name.clone()),
+                        )
                         .child(
                             div()
                                 .truncate()
                                 .text_size(px(11.))
                                 .line_height(px(16.))
-                                .text_color(SUBTLE_ON_GRAY())
+                                .text_color(if current {
+                                    selected_subtle_fg(SUBTLE_ON_GRAY())
+                                } else {
+                                    SUBTLE_ON_GRAY()
+                                })
                                 .child(row.value.clone()),
                         ),
                 )

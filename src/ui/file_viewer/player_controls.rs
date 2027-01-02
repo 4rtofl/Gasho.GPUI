@@ -19,7 +19,9 @@ use super::super::anim::HoverColorsExt;
 use super::super::icons::icon;
 use super::super::range::{THUMB, range};
 use super::super::tab_stops::{KeyedExt, Stops};
-use super::super::theme::{FOREGROUND, HIGHLIGHT, MUTED_FG, PRIMARY, PRIMARY_FG, RADIUS_LG, TwText, border};
+use super::super::theme::{
+    FOREGROUND, HIGHLIGHT, MUTED_FG, PRIMARY, PRIMARY_FG, RADIUS_LG, TwText, border, selected_bg, selected_fg,
+};
 use super::super::tooltip;
 
 const SPEEDS: [f64; 6] = [0.5, 0.75, 1., 1.25, 1.5, 2.];
@@ -216,10 +218,10 @@ fn speeds(speed: f64, stops: &Stops, press: &OnPress, cx: &App) -> impl IntoElem
                 // Within the row's border: gpui clips what is in it to a rectangle, not to its round corners.
                 .when(i == 0, |b| b.rounded_l(px(RADIUS_LG - 1.)))
                 .when(i + 1 == SPEEDS.len(), |b| b.rounded_r(px(RADIUS_LG - 1.)))
-                .text_color(if on { FOREGROUND() } else { MUTED_FG() })
-                .when(on, |b| b.bg(HIGHLIGHT()))
+                .text_color(if on { selected_fg(FOREGROUND()) } else { MUTED_FG() })
+                .when(on, |b| b.bg(selected_bg(HIGHLIGHT())))
                 .cursor_pointer()
-                .hover_now(|b| b.text_color(FOREGROUND()))
+                .hover_now(|b| if on { b } else { b.text_color(FOREGROUND()) })
                 .child(label)
                 .on_click(move |_, window, cx| press(Press::Speed(each), window, cx))
                 .keyed(&stop, move |window, cx| by_key(Press::Speed(each), window, cx))

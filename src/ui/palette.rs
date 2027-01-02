@@ -32,7 +32,7 @@ use super::input::TextInput;
 use super::scrollbar::{ListScroll, list_scrollbars};
 use super::theme::{
     FOREGROUND, HIGHLIGHT, MUTED_FG, MUTED_ON_GRAY, RADIUS_2XL, RADIUS_LG, SURFACE, TwShadow, TwText, border,
-    status_dot,
+    selected_bg, selected_fg, status_dot,
 };
 use super::{PALETTE, PaletteEntry, Root};
 
@@ -185,7 +185,7 @@ pub(super) fn highlight(id: &'static str, list: impl IntoElement, radius: f32, c
         .spring(Spring::new(520., 40., 0.6))
         .animated(!motion_reduced(cx))
         .colors(|c| {
-            c.background = HIGHLIGHT().into();
+            c.background = selected_bg(HIGHLIGHT()).into();
             c.border = None;
         })
         .metrics(move |m| m.radius = px(radius))
@@ -308,7 +308,7 @@ pub fn render(
                         .when(row == 0, |b| b.pt(px(PADDING)))
                         .pb(px(rows.after(row)))
                         .when(rows.heading(row), |b| b.child(heading(rows.group(row).to_owned())))
-                        .child(render_row(&entries[shown[row]], row, &over, cx))
+                        .child(render_row(&entries[shown[row]], row, row == active, &over, cx))
                         .into_any_element()
                 }
             }),
@@ -434,14 +434,20 @@ fn description(entry: &PaletteEntry) -> &str {
     entry.unavailable.as_deref().unwrap_or(&entry.item.description)
 }
 
-fn render_row(entry: &PaletteEntry, row: usize, over: &Slots, cx: &Context<Root>) -> AnyElement {
+fn render_row(entry: &PaletteEntry, row: usize, active: bool, over: &Slots, cx: &Context<Root>) -> AnyElement {
     let mark = match &entry.dot {
         Some((key, dot)) => status_dot(SharedString::from(format!("palette-ping-{key}")), *dot, 10., Some(over)),
         None => icon(entry.icon, 16., MUTED_FG()).into_any_element(),
     };
     let description = description(entry);
     let root = cx.entity().downgrade();
-    let mut line = SpotlightSearchRow::new(("palette-row", row), entry.item.label.clone())
+    let title = div()
+        .truncate()
+        .when(active && entry.unavailable.is_none(), |b| {
+            b.text_color(selected_fg(FOREGROUND()))
+        })
+        .child(entry.item.label.clone());
+    let mut line = SpotlightSearchRow::new(("palette-row", row), title)
         .leading(mark)
         // Its mark and its text are dimmed; the keys stay as they are.
         .disabled(entry.unavailable.is_some())

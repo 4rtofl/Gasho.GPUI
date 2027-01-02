@@ -1837,8 +1837,8 @@ pub(super) fn sidebar_top(page: &Page, look: &SidebarLook, cx: &Context<Root>) -
 }
 
 /// The categories, as searched for, in the sidebar's list while the settings are open in categories on a wide window.
-pub(super) fn sidebar_list(page: &Page, look: &SidebarLook, cx: &Context<Root>) -> AnyElement {
-    nav::render_sidebar_list(page, look, cx)
+pub(super) fn sidebar_list(page: &Page, active: &str, look: &SidebarLook, cx: &Context<Root>) -> AnyElement {
+    nav::render_sidebar_list(page, active, look, cx)
 }
 
 /// The id of the sidebar's row of the category shown, which the ground of the open row glides to.

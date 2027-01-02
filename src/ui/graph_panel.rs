@@ -2,7 +2,7 @@
 //
 // SPDX-License-Identifier: MPL-2.0
 
-use crate::ui::theme::{EMERALD_TEXT, HIGHLIGHT, Shade, Tint, rgb};
+use crate::ui::theme::{EMERALD_TEXT, HIGHLIGHT, Shade, Tint, rgb, selected_fg};
 use crate::ui::touch::{ScrollsAcross as _, ScrollsDown as _};
 use std::collections::{HashMap, HashSet};
 use std::ops::Range;
@@ -287,23 +287,19 @@ fn repo_tabs(session: &SessionInfo, selected: Option<&str>, cx: &Context<Root>) 
                 .children(session.repos.iter().enumerate().map(|(index, repo)| {
                     let path = repo.path.clone();
                     let active = selected == Some(path.as_str());
-                    let text = if active { FOREGROUND() } else { MUTED_FG() };
+                    let text = if active { selected_fg(FOREGROUND()) } else { MUTED_FG() };
                     div()
                         .id(("graph-repo", index))
                         .flex_none()
                         .px_3()
                         .py_2()
                         .border_b_2()
-                        .border_color(if active {
-                            rgb(FOREGROUND()).into()
-                        } else {
-                            gpui::transparent_black()
-                        })
+                        .border_color(if active { text.into() } else { gpui::transparent_black() })
                         .tw_text_sm()
                         .whitespace_nowrap()
                         .text_color(rgb(text))
                         .cursor_pointer()
-                        .hover_colors(HoverColors::default().text(rgb(text), rgb(FOREGROUND())))
+                        .hover_colors(HoverColors::default().text(text, if active { text } else { FOREGROUND() }))
                         .child(path.clone())
                         // As gasho-web's: another repository replaces the place.
                         .on_click(cx.listener(move |this, _, _, cx| {

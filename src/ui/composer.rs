@@ -1455,7 +1455,7 @@ fn render_question(
             .px_2()
             .py(px(6.))
             .rounded(px(RADIUS_XL))
-            .when(on, |b| b.bg(overlay(CHOSEN)))
+            .when(on, |b| b.bg(selected_bg(overlay(CHOSEN))))
             .track_focus(&focus.handle.clone().tab_stop(stops_at(at)))
             .track_scroll(&focus.layout)
             .on_key_down(heard(cx, move |this, event, window, cx| {
@@ -1495,14 +1495,23 @@ fn render_question(
                         div()
                             .text_size(px(13.5))
                             .font_weight(FontWeight::MEDIUM)
-                            .text_color(NEUTRAL_100())
+                            .text_color(if on { selected_fg(NEUTRAL_100()) } else { NEUTRAL_100() })
                             .child(option.label.clone()),
                     )
                     .when_some(option.description.clone(), |b, description| {
-                        b.child(div().text_size(px(12.)).text_color(SUBTLE_ON_GRAY()).child(description))
+                        b.child(
+                            div()
+                                .text_size(px(12.))
+                                .text_color(if on {
+                                    selected_subtle_fg(SUBTLE_ON_GRAY())
+                                } else {
+                                    SUBTLE_ON_GRAY()
+                                })
+                                .child(description),
+                        )
                     }),
             )
-            .hover_now(move |b| if on { b } else { b.bg(overlay(0x0a)) })
+            .hover_now(move |b| if on { b } else { b.bg(row_hover_bg(overlay(0x0a))) })
             .focus_ring(Some(&focus))
             .ring_color(overlay(0x4d))
     });
@@ -1522,7 +1531,7 @@ fn render_question(
             .px_2()
             .py(px(6.))
             .rounded(px(RADIUS_XL))
-            .when(other, |b| b.bg(overlay(CHOSEN)))
+            .when(other, |b| b.bg(selected_bg(overlay(CHOSEN))))
             .child(
                 choice_tile(other, !multi)
                     .id(SharedString::from(format!("option-{index}-{q}-{at}")))
@@ -2401,7 +2410,7 @@ fn box_ring(shell: bool) -> (gpui::Rgba, gpui::Rgba) {
     if shell {
         (alpha(AMBER_400, 0x66), alpha(AMBER_400, 0x99))
     } else {
-        (overlay(0x17), overlay(0x40))
+        (overlay(0x17), input_focus_border(overlay(0x40)))
     }
 }
 

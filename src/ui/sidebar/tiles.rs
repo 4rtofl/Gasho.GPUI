@@ -20,7 +20,10 @@ use super::super::anim::{GroupHoverExt, HoverColors, HoverColorsExt};
 use super::super::focus_ring::{FocusRingExt, focus_visible};
 use super::super::icons::icon;
 use super::super::tab_stops::{BUTTON_KEYS, Stops, act, pressable};
-use super::super::theme::{AMBER, FOREGROUND, RADIUS_LG, SIDEBAR_BG, SURFACE_RAISED, TwText, alpha, is_light, rgb};
+use super::super::theme::{
+    AMBER, FOREGROUND, RADIUS_LG, SIDEBAR_BG, SURFACE_RAISED, TwText, alpha, is_light, rgb, row_hover_bg, selected_bg,
+    selected_fg,
+};
 use super::super::{Command, Live, Root, Route, Screen, SidebarState, accounts, plugins, tooltip};
 use super::view::SidebarView;
 use super::{ROW_HEIGHT, items, more, route_page, row_text};
@@ -259,6 +262,11 @@ fn draw(tile: &Tile, state: &SidebarView, hidden: &[items::Item], named: bool, c
         (0x0b, 0x1a, row_text())
     };
     let (ground, edge) = (alpha(FOREGROUND(), ground), alpha(FOREGROUND(), edge));
+    let (ground, text) = if tile.current {
+        (selected_bg(ground), selected_fg(text))
+    } else {
+        (ground, text)
+    };
     // Under the pointer, a ground one step nearer the text's color than the sidebar's: in Light `--surface-raised` is
     // white, which is lighter than the ground at rest.
     let hover = if is_light() {
@@ -296,7 +304,7 @@ fn draw(tile: &Tile, state: &SidebarView, hidden: &[items::Item], named: bool, c
         }))
         .hover_colors(
             HoverColors::default()
-                .bg(ground, if still { ground } else { hover })
+                .bg(ground, if still { ground } else { row_hover_bg(hover) })
                 .border(edge, edge),
         )
         .hover_group(selector);

@@ -22,7 +22,9 @@ use super::super::files_panel::TEXT_SIZE;
 use super::super::focus_ring::FocusRingExt as _;
 use super::super::lazy_rows::lazy_rows;
 use super::super::scrollbar::ScrollbarsExt;
-use super::super::theme::{FOREGROUND, HIGHLIGHT, MUTED_FG, MUTED_ON_GRAY, RADIUS_XL, TwText, border};
+use super::super::theme::{
+    FOREGROUND, HIGHLIGHT, MUTED_FG, MUTED_ON_GRAY, RADIUS_XL, TwText, border, selected_bg, selected_fg,
+};
 use super::super::tooltip;
 use super::super::touch::ScrollsDown as _;
 use super::formats::Format;
@@ -293,7 +295,7 @@ fn ground(i: usize, list: &ScrollHandle, over: bool) -> Div {
         .bottom((-below).max(none))
         .rounded_tl(round(above))
         .rounded_bl(if over { none } else { round(below) })
-        .bg(HIGHLIGHT())
+        .bg(selected_bg(HIGHLIGHT()))
 }
 
 /// The table `table`, the `i`th of the list, on its `ground` while it is the one picked: pressed, its rows are shown.
@@ -323,8 +325,8 @@ fn table_row(table: &DatabaseTable, i: usize, ground: Option<Div>, root: &WeakEn
         .gap_3()
         .px_3()
         .cursor_pointer()
-        .text_color(if picked { FOREGROUND() } else { MUTED_FG() })
-        .hover_now(|b| b.text_color(FOREGROUND()))
+        .text_color(if picked { selected_fg(FOREGROUND()) } else { MUTED_FG() })
+        .hover_now(|b| if picked { b } else { b.text_color(FOREGROUND()) })
         .children(ground)
         .child(div().flex_1().min_w_0().truncate().child(name))
         .children(count.map(|count| {

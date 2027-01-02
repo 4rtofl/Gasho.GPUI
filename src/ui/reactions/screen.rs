@@ -32,7 +32,8 @@ use super::super::sidebar::reactions::row_glyph;
 use super::super::tab_stops::{KeyedExt, REACTION_ACTIONS, Stops, act};
 use super::super::theme::{
     AMBER_400, BACKGROUND, DESTRUCTIVE, DESTRUCTIVE_ON_RED, EMERALD, FOREGROUND, MUTED_FG, MUTED_ON_GRAY, RADIUS_LG,
-    RADIUS_MD, RED_500, SECONDARY, SKY_400, SURFACE, SURFACE_HOVER, TwText, alpha, border, rgb, switch,
+    RADIUS_MD, RED_500, SECONDARY, SKY_400, SURFACE, SURFACE_HOVER, TwText, alpha, border, rgb, row_hover_bg,
+    selected_bg, selected_fg, switch,
 };
 use super::super::window_controls;
 use super::super::{Detail, Link, Live, Root};
@@ -280,12 +281,18 @@ fn list_row(id: impl Into<SharedString>, current: bool) -> anim::Hovered<gpui::S
         .tw_text_sm()
         .cursor_pointer()
         .when(current, |b| {
-            b.bg(SURFACE_HOVER())
+            b.bg(selected_bg(SURFACE_HOVER()))
                 .font_weight(FontWeight::MEDIUM)
-                .text_color(FOREGROUND())
+                .text_color(selected_fg(FOREGROUND()))
         })
         .when(!current, |b| b.text_color(MUTED_FG()))
-        .hover_now(|b| b.bg(SURFACE_HOVER()).text_color(FOREGROUND()))
+        .hover_now(|b| {
+            if current {
+                b
+            } else {
+                b.bg(row_hover_bg(SURFACE_HOVER())).text_color(FOREGROUND())
+            }
+        })
 }
 
 /// 「新しい Reaction」: at the list's top (`newbtn`, with the pen), or in the middle of the screen with none (`start`,
