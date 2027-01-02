@@ -109,7 +109,7 @@ impl Notes {
     pub fn why(&self) -> String {
         match &*self.0.lock().unwrap_or_else(PoisonError::into_inner) {
             Noted::NothingAsked => "nothing could be asked".into(),
-            Noted::Answered => "no answer of gasho-hub's".into(),
+            Noted::Answered => "the answer could not be used".into(),
             Noted::Wrong(why) => why.clone(),
         }
     }

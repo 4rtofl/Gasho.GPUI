@@ -505,7 +505,7 @@ fn why_the_first_check_fails_is_told_once_without_where_it_asked_nor_what_was_an
         told[1..],
         [
             "disconnected: not opened: HTTP 503",
-            "disconnected: not opened: no answer of gasho-hub's",
+            "disconnected: not opened: the answer could not be used",
             "disconnected: not opened: HTTP 500",
             "disconnected: not opened: HTTP 401",
             "disconnected: not opened: nothing could be asked",
