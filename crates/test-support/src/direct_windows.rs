@@ -93,7 +93,8 @@ impl DirectWay {
                 let (back_from, back_to) = (there.try_clone().unwrap(), here.clone());
                 thread::spawn(move || {
                     pass(&*here, &there);
-                    there.shutdown(Shutdown::Write).ok();
+                    // The pipe is closed once the other thread has let go of it too, which waits for the server.
+                    there.shutdown(Shutdown::Both).ok();
                 });
                 thread::spawn(move || {
                     pass(back_from, &*back_to);
