@@ -88,7 +88,7 @@ setup-refused-pc = Register this PC’s public key on the machine, then connect 
 setup-confirm-title = Confirm installation
 setup-confirm-daemon = Machines to install Daemon on
 setup-confirm-daemon-note = Daemon is an app that keeps running so that Gasho can control agents.
-setup-confirm-windows = Daemon can’t be installed on Windows machines.
+setup-confirm-windows = Daemon can’t be installed on Windows machines over SSH.
 # The machine gasho-hub runs on, which every Daemon connects to.
 setup-relay = Relay server
 setup-relay-note = Gasho needs a relay server that brings the Daemons together.

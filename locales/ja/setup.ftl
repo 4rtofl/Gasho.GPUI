@@ -88,7 +88,7 @@ setup-refused-pc = この PC の公開鍵をマシンに登録してから、も
 setup-confirm-title = インストールの確認
 setup-confirm-daemon = Daemon をインストールするマシン
 setup-confirm-daemon-note = Daemonは、GashoがAgentを制御するための常駐アプリケーションです。
-setup-confirm-windows = Windows のマシンには Daemon をインストールできません。
+setup-confirm-windows = Windows のマシンには、SSH で Daemon をインストールできません。
 # The machine gasho-hub runs on, which every Daemon connects to.
 setup-relay = 中継サーバー
 setup-relay-note = Gasho では各Daemonをまとめる中継サーバーが必要です。

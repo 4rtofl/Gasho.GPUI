@@ -2099,7 +2099,7 @@ setup-choose-machine e978b595 56ca4caf
 setup-confirm-daemon 8782c6b4 5c01eabd
 setup-confirm-daemon-note b822863c 9c10eebd
 setup-confirm-title d5b427fd 3284095f
-setup-confirm-windows ac028fd1 119687c4
+setup-confirm-windows f1f67089 0c339163
 setup-connect d528fb88 3b0b0fdf
 setup-connect-title 66407151 3e74e709
 setup-connecting 8d7881d2 4f40875e
