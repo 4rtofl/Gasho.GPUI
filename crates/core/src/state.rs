@@ -742,7 +742,17 @@ impl Machines {
             | HubToClient::SetupTool { .. }
             | HubToClient::Unrecognized => return Some(message),
             #[cfg(feature = "canary")]
-            HubToClient::MachineMonitor { .. } => return Some(message),
+            HubToClient::BrowserOpened(_)
+            | HubToClient::BrowserState(_)
+            | HubToClient::BrowserFrame(_)
+            | HubToClient::BrowserFocus(_)
+            | HubToClient::BrowserSelect(_)
+            | HubToClient::BrowserClosed(_)
+            | HubToClient::BrowserRefused(_)
+            | HubToClient::BrowserSelection(_)
+            | HubToClient::BrowserPorts(_)
+            | HubToClient::BrowserDataCleared(_)
+            | HubToClient::MachineMonitor { .. } => return Some(message),
         }
         if self.list.version() != version {
             self.checks.follow(&self.list, self.list.kept(), &self.asked_again);

@@ -777,6 +777,7 @@ pub(in crate::ui) fn transcript(
         layer: None,
         cards: reply_card::cards_of(live),
         wide,
+        under_panel: false,
         ends: Default::default(),
         covered: 0.,
         in_part: None,

@@ -737,7 +737,7 @@ impl Root {
             (dock.files.picks).press(event.position, event.modifiers.shift, event.click_count);
             cx.notify();
         });
-        if self.terminal_focused(window, cx) {
+        if self.keys_go_out(window, cx) {
             window.focus(&self.focus, cx);
         }
     }

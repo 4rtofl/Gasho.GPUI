@@ -149,6 +149,7 @@ pub(in crate::ui) struct ConversationKey {
     reply_cards: u64,
     /// How much of its top is under the header.
     covered: f32,
+    under_panel: bool,
 }
 
 /// A value kept as it was: `Rc::make_mut` makes another to change it while this is kept.
@@ -182,7 +183,7 @@ fn follow_to_latest(cx: &Context<Root>) -> Canvas<()> {
 }
 
 impl Root {
-    fn conversation_key(&self) -> Option<ConversationKey> {
+    fn conversation_key(&self, cx: &App) -> Option<ConversationKey> {
         let Screen::Connected(live) = &self.screen else {
             return None;
         };
@@ -233,12 +234,13 @@ impl Root {
             cards: reply_card::cards_of(live),
             reply_cards: detail.reply_cards.version(),
             covered: trial::header_over_conversation(self),
+            under_panel: trial::panel_over_conversation(self, cx),
         })
     }
 
     /// Has the conversation drawn again if what it is drawn from changed, and not [`Root`].
     pub(in crate::ui) fn conversation_changed(&mut self, cx: &mut App) {
-        let key = self.conversation_key();
+        let key = self.conversation_key(cx);
         if key.is_none() {
             // No conversation is drawn: its images are not kept for the layer.
             self.parts.conversation_drawn();
@@ -336,6 +338,7 @@ impl Root {
             wide: self.laid_out_in(window).width >= px(reply_card::WIDE),
             ends: trial::conversation_ends(self),
             covered: trial::header_over_conversation(self),
+            under_panel: trial::panel_over_conversation(self, cx),
             in_part: None,
             // Its pages are drawn one at a time.
             by_rows: live.pages().is_none(),

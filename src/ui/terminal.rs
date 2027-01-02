@@ -512,7 +512,7 @@ impl Root {
     }
 
     /// Whether something open over the screen has the keys: the palette, a dialog, an image.
-    fn covered(&self, cx: &App) -> bool {
+    pub(super) fn covered(&self, cx: &App) -> bool {
         self.palette_open(cx) || self.modal_open(cx) || self.detail_ref().is_some_and(|detail| detail.viewing())
     }
 

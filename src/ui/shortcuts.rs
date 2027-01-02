@@ -82,7 +82,7 @@ pub(super) fn key_bindings() -> Vec<KeyBinding> {
 }
 
 /// `shell`, around the whole window, takes the keys of the feature before the field with the focus, whose Ctrl+Tab would
-/// move the focus; but not those without ⌘ in the terminal, which are the shell's.
+/// move the focus; but not those without ⌘ in the terminal or the browser's page, which are the shell's or the page's.
 pub(super) fn take_keys<E: InteractiveElement>(shell: E, root: &Entity<Root>, window: &Window) -> E {
     let to = root.clone();
     shell
@@ -91,7 +91,7 @@ pub(super) fn take_keys<E: InteractiveElement>(shell: E, root: &Entity<Root>, wi
             let Some(shortcut) = KeyBindings::of(cx).action(Stage::Tabs, &event.keystroke, APPLE, false) else {
                 return;
             };
-            if event.keystroke.modifiers.platform || !to.read(cx).terminal_focused(window, cx) {
+            if event.keystroke.modifiers.platform || !to.read(cx).keys_go_out(window, cx) {
                 key_actions::dispatch(&to, &*shortcut, window, cx);
             }
         })

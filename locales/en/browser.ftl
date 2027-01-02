@@ -1,0 +1,89 @@
+# SPDX-FileCopyrightText: 2026 4rtofl
+#
+# SPDX-License-Identifier: MPL-2.0
+
+### The IntegratedBrowser: the browser of a session, which runs on its working server, in the panel beside the
+### conversation.
+
+## The button of the session's header
+
+browser-open = Open IntegratedBrowser
+browser-close = Close IntegratedBrowser
+
+## The tabs and the bar (src/ui/browser_panel/look.rs)
+
+browser-new-tab = New tab
+browser-close-tab = Close tab
+# Makes the panel as wide as the conversation and itself together, over the conversation.
+browser-widen = Expand over the conversation
+browser-put-beside = Put back beside the conversation
+# To the page after this one, beside common-back.
+browser-go-forward = Forward
+# Stops reading the page.
+browser-stop-loading = Stop
+# The button of the menu with the page's width and what is done with the page.
+browser-more-actions = More
+browser-address-hint = URL or port number
+
+## The menu 「その他」
+
+browser-page-width = Page width
+# As wide as the panel is.
+browser-width-of-panel = Panel width
+browser-width-of-tablet = Tablet
+browser-width-of-phone = Phone
+browser-open-in-default = Open in default browser
+browser-clear-site-data = Clear cookies and saved data
+
+## The pages offered
+
+browser-ports = Ports in use
+# { $server }: a working server.
+browser-ports-of = Ports in use on { $server }
+browser-recent-pages = Recent pages
+
+## Why there is no page
+
+browser-starting = Opening the browser…
+browser-not-opened = Couldn’t open the browser
+browser-no-chromium = Chromium isn’t installed
+# { $server }: a working server.
+browser-needs-chromium = To use the browser, Chromium has to be downloaded to { $server }.
+browser-fetch-chromium = Download Chromium
+browser-fetching-chromium = Downloading Chromium
+# { $place }: a host, with its port where the address has one.
+browser-unreachable = Can’t connect to { $place }
+# { $server }: a working server.
+browser-port-unused = No program on { $server } is listening on this port.
+# { $place }: a host with its port.
+browser-open-place = Open { $place }
+browser-reconnecting = Reconnecting to the Gasho server…
+browser-server-unknown = Nothing is known about this working server.
+browser-old-daemon = This working server’s gasho-daemon is too old to open a browser. Update gasho-daemon.
+browser-session-gone = This session isn’t on the working server.
+
+## Errors
+
+browser-only-web = Only http and https addresses can be opened.
+browser-address-unreadable = Can’t read this address.
+browser-address-too-long = This address is too long.
+# { $error }: why, a sentence.
+browser-not-copied = Couldn’t copy. { $error }
+browser-copied-in-part = The selected text is long, so only the first 100,000 characters were copied.
+browser-paste-too-long = The text to paste is too long (64 KB at most).
+
+## The list of a page's <select> (src/ui/browser_panel/select.rs)
+
+browser-options-cut = { $count ->
+    [one] Showing only the first option
+   *[other] Showing only the first { $count } options
+}
+
+## Clearing the data (src/ui/dialogs/browser_data.rs)
+
+browser-data-title = Clear cookies and saved data?
+# { $session }: the name of a session.
+browser-data-note = You’ll be logged out of the sites opened in the browser of “{ $session }”.
+browser-data-clear-now = Clear
+browser-data-clearing = Clearing…
+browser-data-not-open = The browser isn’t open.

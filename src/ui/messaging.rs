@@ -1099,7 +1099,7 @@ impl Root {
         if let Some(conversation) = detail.text_picks.drawn_in_part() {
             App::notify(cx, conversation);
         }
-        if self.terminal_focused(window, cx) || trial::file_text_focused(self, window, cx) {
+        if self.keys_go_out(window, cx) || trial::file_text_focused(self, window, cx) {
             window.focus(&self.focus, cx);
         }
     }

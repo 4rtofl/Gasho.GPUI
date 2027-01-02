@@ -100,6 +100,7 @@ impl Root {
         _: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        self.browser_window_changed(visibility, cx);
         self.plugin_views_seen(visibility.is_visible(), cx);
         self.monitor_seen(visibility.is_visible(), cx);
         if visibility.is_visible() {

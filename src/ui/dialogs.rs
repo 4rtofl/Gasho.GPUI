@@ -63,6 +63,8 @@ use super::{
 };
 
 pub(super) mod account_add;
+#[cfg(feature = "canary")]
+mod browser_data;
 mod bulk_remove;
 #[cfg(all(test, target_os = "linux"))]
 mod confirm_tests;
@@ -94,6 +96,8 @@ use super::accounts::unified::{self, Provider};
 use super::info_tip::{InfoTip, info_tip_at};
 pub use account_add::AccountAdd;
 pub(super) use account_add::{AddField, AddFields};
+#[cfg(feature = "canary")]
+pub use browser_data::BrowserData;
 use bulk_remove::BulkRemove;
 #[cfg(all(test, target_os = "linux"))]
 pub(super) use confirming::told;
@@ -176,6 +180,9 @@ pub enum Dialog {
     /// 「アカウントを切り替え」 of a session's 「＋」 (the trial feature session-account-switch, 4rtofl/Gasho.Epic#994).
     #[cfg(feature = "canary")]
     SwitchAccount(SwitchAccount),
+    /// Clearing what the IntegratedBrowser of a session keeps (integrated-browser, 4rtofl/Gasho.Epic#1554).
+    #[cfg(feature = "canary")]
+    BrowserData(BrowserData),
     /// Asking the person before a button of a plugin's view with `confirm` does what it does (the trial feature
     /// wasm-plugins, 4rtofl/Gasho.Epic#1177).
     #[cfg(feature = "canary")]
@@ -430,6 +437,8 @@ impl Dialog {
             #[cfg(feature = "canary")]
             Self::SwitchAccount(d) => d.busy.is_some(),
             #[cfg(feature = "canary")]
+            Self::BrowserData(d) => d.busy.is_some(),
+            #[cfg(feature = "canary")]
             Self::PluginButton(_) => false,
             Self::Plugin(_) | Self::PluginDetail(_) => false,
         }
@@ -475,6 +484,8 @@ impl Dialog {
             Self::ScreenGrant(d) => d.connection_lost(),
             #[cfg(feature = "canary")]
             Self::SwitchAccount(d) => d.connection_lost(),
+            #[cfg(feature = "canary")]
+            Self::BrowserData(d) => d.connection_lost(),
             // Nothing is asked of gasho-hub until the person says yes.
             #[cfg(feature = "canary")]
             Self::PluginButton(_) => {}
@@ -1280,7 +1291,7 @@ fn body(
         | Dialog::SessionRemove(_)
         | Dialog::Plugin(_) => gpui::Empty.into_any_element(),
         #[cfg(feature = "canary")]
-        Dialog::PluginButton(_) => gpui::Empty.into_any_element(),
+        Dialog::BrowserData(_) | Dialog::PluginButton(_) => gpui::Empty.into_any_element(),
     }
 }
 
@@ -4148,7 +4159,7 @@ impl Root {
             #[cfg(feature = "canary")]
             Some(Dialog::Schedule(d)) => d.answered(request_id, result),
             // Answered in `devices` (a device's over HTTP), in `plugins`, which waits for every plugin's command, in
-            // `plugin_view`, as the view's other events, and by [`Root::account_add_result`] and
+            // `plugin_view`, as the view's other events, in `browser_panel`, and by [`Root::account_add_result`] and
             // [`Root::clone_palette_result`].
             _ => None,
         };

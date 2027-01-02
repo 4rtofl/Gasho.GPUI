@@ -29,6 +29,7 @@ use gpui::{
 use super::super::anim::Hovered;
 use super::super::detail::View;
 use super::super::dialogs::{Menu, MenuAction, Stop};
+use super::super::dock_panel::{self, DockView};
 use super::super::files_panel::{Files, encoding};
 use super::super::fonts::{MonoText, mono_text};
 use super::super::g2rusl;
@@ -544,6 +545,55 @@ pub(in crate::ui) const ITEM_LOOK: bool = true;
 
 pub(in crate::ui) fn item_look_card(sidebar: &SidebarView, settings: &Settings, cx: &Context<Root>) -> Option<Div> {
     Some(item_look::card(sidebar, settings, cx))
+}
+
+/// How wide the panel open is at the most (integrated-browser, 4rtofl/Gasho.Epic#1554): a page has more to show than the rest, and has what the conversation leaves.
+pub(in crate::ui) fn panel_max_width(root: &Root) -> f32 {
+    if root.browser_shown() {
+        f32::INFINITY
+    } else {
+        dock_panel::MAX_WIDTH
+    }
+}
+
+/// The panel's width as it was kept, which the browser may have had wider than the other panels are
+/// ([`panel_max_width`]).
+pub(in crate::ui) fn kept_panel_width(width: f32) -> f32 {
+    dock_panel::clamp_panel_width(width, f32::INFINITY, f32::INFINITY)
+}
+
+/// Whether the panel beside the conversation takes its place.
+pub(in crate::ui) fn panel_is_full(root: &Root, dock: &DockView, cx: &App) -> bool {
+    root.browser_shown() && dock.browser.read(cx).is_full()
+}
+
+/// Whether the panel lies over the conversation, and over what the conversation has over itself.
+pub(in crate::ui) fn panel_over_conversation(root: &Root, cx: &App) -> bool {
+    root.browser_shown() && root.dock_layout(root.room(), cx).is_some_and(|dock| dock.overlay)
+}
+
+/// Whether the panel alone in a narrow window has a bar of its own in place of the top bar.
+pub(in crate::ui) fn panel_has_bar(root: &Root) -> bool {
+    root.browser_shown() && root.panel_alone()
+}
+
+/// The field of the browser's address, while it is written.
+pub(in crate::ui) fn panel_field<'a>(root: &Root, cx: &'a App) -> Option<&'a Entity<TextInput>> {
+    root.browser_field(cx)
+}
+
+pub(in crate::ui) fn panel_keeps_focus(root: &Root, window: &Window, cx: &App) -> bool {
+    root.browser_keeps_focus(window, cx)
+}
+
+/// Whether the keys go to the browser's page.
+pub(in crate::ui) fn page_focused(root: &Root, window: &Window, cx: &App) -> bool {
+    root.page_focused(window, cx)
+}
+
+/// Esc in the browser's bars, before it closes the panel; whether it did anything.
+pub(in crate::ui) fn panel_escape(root: &mut Root, window: &mut Window, cx: &mut Context<Root>) -> bool {
+    root.browser_escape(window, cx)
 }
 
 /// A `paragraph` of a reply with the cards its tickets are the places of (g2rusl, 4rtofl/Gasho.Epic#1460); none where

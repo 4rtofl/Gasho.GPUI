@@ -144,6 +144,7 @@ fn conversation(
             ..cards_of_post(machine, session, detail)
         }),
         wide: false,
+        under_panel: false,
         ends: Default::default(),
         covered: 0.,
         in_part: None,

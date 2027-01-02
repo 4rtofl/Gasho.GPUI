@@ -76,6 +76,8 @@ fn tab_goes_through_the_tabs_their_x_and_the_buttons_of_their_row(app: &mut Test
         "tabs-header",
         // The header's own, in Gasho Canary alone.
         #[cfg(feature = "canary")]
+        "header-browser",
+        #[cfg(feature = "canary")]
         "meta-files",
     ];
     assert_eq!(row, expected, "{gone:?}");

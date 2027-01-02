@@ -2555,14 +2555,14 @@ fn the_files_and_the_graph_take_the_conversation_s_place_while_the_window_is_nar
                 assert!(root.panel == panel());
                 assert!(!root.panel_alone());
                 assert!(root.alone_panel(root.dock.read(cx), 400., cx).is_none());
-                assert!(root.dock_layout(1200.).is_some());
+                assert!(root.dock_layout(1200., cx).is_some());
                 assert_eq!(root.visible_fields(cx), &[INPUT]);
 
                 // Narrowed while open: in the conversation's place, which is hidden.
                 root.sidebar.narrow = true;
                 assert!(root.panel_alone());
                 assert!(root.alone_panel(root.dock.read(cx), 400., cx).is_some());
-                assert!(root.dock_layout(1200.).is_none());
+                assert!(root.dock_layout(1200., cx).is_none());
                 assert!(root.visible_fields(cx).is_empty());
 
                 // Closed: the same conversation again.
@@ -2580,7 +2580,7 @@ fn the_files_and_the_graph_take_the_conversation_s_place_while_the_window_is_nar
                 assert!(root.alone_panel(root.dock.read(cx), 400., cx).is_some());
                 root.sidebar.narrow = false;
                 assert!(root.alone_panel(root.dock.read(cx), 400., cx).is_none());
-                assert!(root.dock_layout(1200.).is_some());
+                assert!(root.dock_layout(1200., cx).is_some());
                 root.close_panel(cx);
             }
         });

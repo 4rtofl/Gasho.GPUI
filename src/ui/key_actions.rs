@@ -128,8 +128,8 @@ pub(super) fn take_keys<E: InteractiveElement>(shell: E, root: &Entity<Root>, wi
 // A handler that has nothing to do with the key leaves it to what comes after the window (`cx.propagate`): an action is
 // taken otherwise.
 impl Root {
-    /// What `event` asks of the window: nothing while the terminal or the IME has the keys, nor before the connection
-    /// but Tab.
+    /// What `event` asks of the window: nothing while the terminal, the browser's page or the IME has the keys, nor
+    /// before the connection but Tab.
     fn key_action(
         &mut self,
         event: &KeyDownEvent,
@@ -137,7 +137,7 @@ impl Root {
         cx: &mut Context<Self>,
     ) -> Option<Box<dyn Action>> {
         let keystroke = &event.keystroke;
-        if self.terminal_focused(window, cx) && !keystroke.modifiers.platform {
+        if self.keys_go_out(window, cx) && !keystroke.modifiers.platform {
             return None;
         }
         if self.composing_in_focus(window, cx) {
@@ -167,9 +167,10 @@ impl Root {
 
     /// Ctrl+C (⌘C) copies what is picked of the conversation, a card or a file's Markdown, before what has the keys
     /// takes them: the page's selection is the one copied, once its text was pressed. Over them lies the file open in the
-    /// Viewer, and what is picked of it alone is copied. The terminal keeps its Ctrl+C, an interrupt.
+    /// Viewer, and what is picked of it alone is copied. The terminal keeps its Ctrl+C, an interrupt, and the
+    /// browser's page its own.
     fn copy_picked(&mut self, _: &CopyPicked, window: &mut Window, cx: &mut Context<Self>) {
-        let picked = if self.keys_owned(cx) || self.terminal_focused(window, cx) {
+        let picked = if self.keys_owned(cx) || self.keys_go_out(window, cx) {
             None
         } else if self.viewing_file() {
             trial::picked_of_viewed_file(self, cx)
@@ -288,6 +289,11 @@ impl Root {
         }
     }
 
+    /// Whether the keys go out of the app, but those with ⌘: to the terminal, or to the browser's page.
+    pub(super) fn keys_go_out(&self, window: &Window, cx: &App) -> bool {
+        self.terminal_focused(window, cx) || trial::page_focused(self, window, cx)
+    }
+
     /// Whether an image or a file is open over the whole window.
     pub(super) fn viewing(&self) -> bool {
         self.detail_ref().is_some_and(|detail| detail.viewing())
@@ -396,6 +402,9 @@ impl Root {
         }
         // As on gasho-web's pages: Esc closes the list of the turns, then goes to the latest page.
         if self.paging_escape(window, cx) {
+            return true;
+        }
+        if trial::panel_escape(self, window, cx) {
             return true;
         }
         // gasho-web's `SidePanel` takes the Esc pressed in it, before the card's keys and the window's (`docked`).

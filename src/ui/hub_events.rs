@@ -148,6 +148,8 @@ impl Root {
             self.fetch_media(cx);
         }
         self.sync_terminal(cx);
+        #[cfg(feature = "canary")]
+        self.sync_browser(cx);
     }
 
     /// The open session's page goes with the session closed (removed).
@@ -267,6 +269,11 @@ impl Root {
                         | HubToClient::TerminalExit { .. }
                 ) {
                     self.terminal_message(message, cx);
+                    return;
+                }
+                #[cfg(feature = "canary")]
+                if message.is_browser() {
+                    self.browser_message(message, cx);
                     return;
                 }
                 after.media_was.get_or_insert_with(|| MediaState::of(live));

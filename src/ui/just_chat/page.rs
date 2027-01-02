@@ -796,6 +796,7 @@ fn conversation(root: &Root, live: &Live, detail: &Detail, wide: bool, cx: &Cont
         wide,
         ends: Default::default(),
         covered: 0.,
+        under_panel: false,
         in_part: None,
         by_rows: false,
     };

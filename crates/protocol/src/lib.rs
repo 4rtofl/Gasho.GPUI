@@ -11,6 +11,8 @@
 pub const CANARY: bool = cfg!(feature = "canary");
 
 pub mod automation;
+#[cfg(feature = "canary")]
+pub mod browser;
 pub mod messages;
 #[cfg(feature = "canary")]
 pub mod monitor;

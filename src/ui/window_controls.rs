@@ -1134,8 +1134,8 @@ mod window_tests {
 
     /// Whether the panel lies over the conversation, the window being too narrow for both.
     fn lies_over(root: &Entity<Root>, cx: &mut VisualTestContext) -> bool {
-        root.read_with(cx, |root, _| {
-            root.dock_layout(root.room())
+        root.read_with(cx, |root, cx| {
+            root.dock_layout(root.room(), cx)
                 .expect("a panel is open beside the session")
                 .overlay
         })

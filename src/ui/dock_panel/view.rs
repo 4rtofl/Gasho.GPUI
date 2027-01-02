@@ -3,7 +3,7 @@
 // SPDX-License-Identifier: MPL-2.0
 
 //! The panel of the session as a view of its own, as the 端末 screen is ([`super::super::devices::DevicesView`]): it
-//! keeps the files, the Git graph and the terminal, of which it shows one at a time, and is drawn from gpui's cache where
+//! keeps the files, the Git graph, the terminal and the browser, of which it shows one at a time, and is drawn from gpui's cache where
 //! [`Root`] lays it out, beside the conversation or in its place. Which one is open, and how wide, is [`Root`]'s: the
 //! place it is at is one of the window's, as the route, and the rest of the window is laid out by its width.
 
@@ -11,6 +11,8 @@ use gpui::{App, Context, Empty, Entity, FocusHandle, Render, WeakEntity, Window,
 
 use gasho_gpui::config::PanelFlags;
 
+#[cfg(feature = "canary")]
+use super::super::browser_panel::Browser;
 use super::super::files_panel::Files;
 use super::super::graph_panel::GraphPanel;
 use super::super::{Root, SidePanel, terminal};
@@ -21,6 +23,9 @@ pub(in crate::ui) struct DockView {
     pub(in crate::ui) graph: GraphPanel,
     pub(in crate::ui) terminal: Option<Entity<terminal::Panel>>,
     pub(in crate::ui) terminal_focus: FocusHandle,
+    /// The IntegratedBrowser of the session.
+    #[cfg(feature = "canary")]
+    pub(in crate::ui) browser: Entity<Browser>,
     /// What the panel beside the conversation holds, which takes the keys as it is clicked, as a page's element does:
     /// Esc pressed in it closes it ([`Root::in_docked_panel`]).
     pub(in crate::ui) focus: FocusHandle,
@@ -29,12 +34,19 @@ pub(in crate::ui) struct DockView {
 impl DockView {
     /// Nothing read yet, shown as it was left (`flags`).
     pub(in crate::ui) fn new(root: WeakEntity<Root>, flags: &PanelFlags, cx: &mut Context<Self>) -> Self {
+        #[cfg(feature = "canary")]
+        let browser = {
+            let root = root.clone();
+            cx.new(|cx| Browser::new(root, cx))
+        };
         Self {
             root,
             files: Files::new(flags),
             graph: GraphPanel::new(!flags.branches_folded),
             terminal: None,
             terminal_focus: cx.focus_handle(),
+            #[cfg(feature = "canary")]
+            browser,
             focus: cx.focus_handle(),
         }
     }
@@ -54,6 +66,8 @@ impl DockView {
         self.files.release_image(cx);
         self.graph = GraphPanel::new(self.graph.branches_open());
         self.files = std::mem::take(&mut self.files).signed_out();
+        #[cfg(feature = "canary")]
+        self.browser.update(cx, Browser::reset);
         cx.notify();
     }
 }

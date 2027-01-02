@@ -287,6 +287,8 @@ impl.Bind(ref.component("screen_state")) {
     owns = [
         impl.glob("crates/core/src/attachment.rs")
         impl.glob("crates/core/src/automation.rs")
+        impl.glob("crates/core/src/browser.rs")
+        impl.glob("crates/core/src/browser/**")
         impl.glob("crates/core/src/bulk_update.rs")
         impl.glob("crates/core/src/chat_availability.rs")
         impl.glob("crates/core/src/cloneable.rs")

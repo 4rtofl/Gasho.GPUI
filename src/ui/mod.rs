@@ -22,6 +22,8 @@ mod attached_image;
 mod auth;
 mod automations;
 mod badge;
+#[cfg(feature = "canary")]
+mod browser_panel;
 mod bubble;
 mod builtin_plugins;
 mod cleared;
@@ -1401,6 +1403,9 @@ enum SidePanel {
         path: String,
     },
     Terminal,
+    /// The IntegratedBrowser ([`browser_panel`]).
+    #[cfg(feature = "canary")]
+    Browser,
     /// A plugin's (the trial feature wasm-plugins).
     #[cfg_attr(not(feature = "canary"), allow(dead_code))]
     Plugin(PluginAt),
@@ -1643,7 +1648,7 @@ impl Root {
         let panel_width = saved
             .as_ref()
             .and_then(|c| c.panel_width)
-            .map(|w| dock_panel::clamp_panel_width(f32::from(w), f32::INFINITY));
+            .map(|w| trial::kept_panel_width(f32::from(w)));
         let header = SessionHeader {
             roomy: !saved.as_ref().is_some_and(|c| c.session_header_hidden),
             small: false,
@@ -1887,6 +1892,8 @@ impl Root {
             updates: app_update::Updates::of_this_build(back),
             parts: parts::Parts::new(cx),
         };
+        #[cfg(feature = "canary")]
+        root.read_recent_pages(cx);
         root.restore_sidebar(kept, cx);
         #[cfg(target_family = "wasm")]
         on_web::follow(cx);
@@ -2410,6 +2417,8 @@ impl Root {
             self.devices.update(cx, |devices, _| devices.page.leave());
             self.plugins_leave(cx);
             self.keep_draft(cx);
+            #[cfg(feature = "canary")]
+            self.browser_goes_with_session(cx);
             carried = trial::panel_carried_to(self, machine, session_id).filter(|_| ordinary);
             self.close_panel(cx);
             // gasho-web's `closeSmallSessionHeader`.
@@ -2489,6 +2498,8 @@ impl Root {
             self.keep_sidebar(cx);
         }
         self.mark_open_session_read(cx);
+        #[cfg(feature = "canary")]
+        self.browser_comes_back(cx);
         cx.notify();
     }
 
@@ -2698,6 +2709,7 @@ impl Render for Root {
             && !self.new_file_button_focused(window, cx)
             && !self.revise_focused(window)
             && !self.terminal_focused(window, cx)
+            && !trial::panel_keeps_focus(self, window, cx)
             && !self.dialog_control_focused(window, cx)
             && !self.confirming_focused(window, cx)
             && !self.clone_palette_focused(window, cx)
@@ -2819,7 +2831,7 @@ impl Render for Root {
         // While the window is narrow, the files or the Git graph take the conversation's place, as on gasho-web.
         let alone = self.panel_alone().then(|| self.parts.panel_alone(main_width));
         let mut dock = self
-            .dock_layout(main_width)
+            .dock_layout(main_width, cx)
             .map(|layout| self.parts.docked(layout, main_width));
         let main = match (&live.route, &live.detail, alone) {
             // In its place also while the session is not shown: gasho-web draws the panels apart from the session.
@@ -2853,7 +2865,7 @@ impl Render for Root {
                     island: self.island.spot(),
                 };
                 let conversation = self.parts.conversation_and_box();
-                let beside = self.dock_layout(main_width).filter(|dock| !dock.overlay);
+                let beside = self.dock_layout(main_width, cx).filter(|dock| !dock.overlay);
                 let footer_room = footer::Room {
                     width: main_width - beside.map_or(0., |dock| dock.width),
                     at_edge: beside.is_none(),
@@ -2887,12 +2899,12 @@ impl Render for Root {
         let chat_stopped = just_chat::stopped(live)
             .map(|text| pages::render_chat_stopped(text, self.sidebar.narrow, &self.banner_stops, cx));
         // The page of a session not shown has no row of tabs to have it under.
-        let dock = match (dock, self.dock_layout(main_width)) {
+        let dock = match (dock, self.dock_layout(main_width, cx)) {
             (Some(dock), Some(layout)) if window_controls::shown() => Some(dock_panel::lowered(dock, layout)),
             (dock, _) => dock,
         };
         // One over the page keeps the mouse for itself.
-        let beside = self.dock_layout(main_width).filter(|dock| !dock.overlay);
+        let beside = self.dock_layout(main_width, cx).filter(|dock| !dock.overlay);
         let main = div()
             .flex_1()
             .min_w_0()
@@ -2914,7 +2926,7 @@ impl Render for Root {
             .children(chat_stopped)
             // On macOS, beside the folded sidebar, a page with no row of tabs is under a row of the window's buttons.
             .children(traffic_lights::band())
-            .when(self.sidebar.narrow, |b| {
+            .when(self.sidebar.narrow && !trial::panel_has_bar(self), |b| {
                 b.child(sidebar::render_top_bar(
                     matches!(live.link, Link::Online),
                     self.top_bar(live, cx),

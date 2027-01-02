@@ -650,6 +650,8 @@ pub struct TranscriptLook<'a> {
     pub(super) cards: Option<reply_card::CardsOf>,
     /// The window is at least 640px wide (Tailwind's `sm:`).
     pub(super) wide: bool,
+    /// A panel lies over the transcript, which has nothing over the panel.
+    pub(super) under_panel: bool,
     /// What the plugins put at the end of the latest reply's card and of the conversation.
     pub(super) ends: super::trial::ConversationEnds,
     /// How much of its top is under the header, in px: what it holds starts under that.
@@ -1610,15 +1612,17 @@ fn render_transcript(
         .children(hold_under_videos(detail, None, &detail.scroll))
         .child(rows)
         .child((detail.row_heights).placed(detail.scroll.clone(), detail.text_picks.clone(), measured))
-        .child(render_sent_prompts(
-            grouped.sent.clone(),
-            clock,
-            detail,
-            view.popover == Some(Popover::SentPrompts),
-            view.covered,
-            scale,
-            cx,
-        ))
+        .when(!view.under_panel, |b| {
+            b.child(render_sent_prompts(
+                grouped.sent.clone(),
+                clock,
+                detail,
+                view.popover == Some(Popover::SentPrompts),
+                view.covered,
+                scale,
+                cx,
+            ))
+        })
 }
 
 /// The room between the end of the conversation shown whole and what is over it.

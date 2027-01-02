@@ -28,6 +28,7 @@ use gpui::{
 use super::super::anim::{Hovered, Slots};
 use super::super::detail::View;
 use super::super::dialogs::{Menu, MenuAction, Stop};
+use super::super::dock_panel::{self, DockView};
 use super::super::files_panel::Files;
 use super::super::fonts::{MonoText, mono_text};
 use super::super::input::TextInput;
@@ -494,6 +495,44 @@ pub(in crate::ui) const ITEM_LOOK: bool = false;
 
 pub(in crate::ui) fn item_look_card(_: &SidebarView, _: &Settings, _: &Context<Root>) -> Option<Div> {
     None
+}
+
+/// No panel has a browser (no integrated-browser).
+pub(in crate::ui) fn panel_max_width(_: &Root) -> f32 {
+    dock_panel::MAX_WIDTH
+}
+
+/// The panel's width as it was kept, brought within what a panel takes.
+pub(in crate::ui) fn kept_panel_width(width: f32) -> f32 {
+    dock_panel::clamp_panel_width(width, f32::INFINITY, dock_panel::MAX_WIDTH)
+}
+
+pub(in crate::ui) fn panel_is_full(_: &Root, _: &DockView, _: &App) -> bool {
+    false
+}
+
+pub(in crate::ui) fn panel_over_conversation(_: &Root, _: &App) -> bool {
+    false
+}
+
+pub(in crate::ui) fn panel_has_bar(_: &Root) -> bool {
+    false
+}
+
+pub(in crate::ui) fn panel_field<'a>(_: &Root, _: &'a App) -> Option<&'a Entity<TextInput>> {
+    None
+}
+
+pub(in crate::ui) fn panel_keeps_focus(_: &Root, _: &Window, _: &App) -> bool {
+    false
+}
+
+pub(in crate::ui) fn page_focused(_: &Root, _: &Window, _: &App) -> bool {
+    false
+}
+
+pub(in crate::ui) fn panel_escape(_: &mut Root, _: &mut Window, _: &mut Context<Root>) -> bool {
+    false
 }
 
 /// A reply's paragraphs are its words alone (no g2rusl): a ticket is the line it is written as…

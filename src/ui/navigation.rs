@@ -631,6 +631,8 @@ impl Root {
         }
         self.reactions.show_run = None;
         self.keep_draft(cx);
+        #[cfg(feature = "canary")]
+        self.browser_goes_with_session(cx);
         self.close_panel(cx);
         let Screen::Connected(live) = &mut self.screen else {
             return;
@@ -1184,6 +1186,7 @@ impl Root {
             .chain(trial::plugin_settings_fields(self, cx).filter(move |_| !self.palette_open(cx)))
             .chain(self.accounts_page(cx).inputs().filter(move |_| unobscured))
             .chain(unobscured.then(|| self.panel_file_input(cx)).flatten())
+            .chain(unobscured.then(|| trial::panel_field(self, cx)).flatten())
             .chain(
                 (!self.palette_open(cx) && !self.dialog_open(cx) && !settings_over)
                     .then(|| trial::file_field(self, cx))

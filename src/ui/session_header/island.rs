@@ -284,14 +284,17 @@ impl Holds {
 /// the open island would not hold them all. `added`: the plugins have something of their own in the header; `worded`: the
 /// state is told in words.
 fn holds(buttons: &[HeaderButton], added: bool, worded: bool, several: bool, room: f32) -> Holds {
-    let files = |button: &HeaderButton| matches!(button, HeaderButton::Files { .. });
     let state = if worded { WORDS } else { 0. };
     let branches = if several { SIZE + GAP } else { 0. };
+    let more_than_files = (buttons.iter())
+        .filter(|button| is_own(button) && !matches!(button, HeaderButton::Files { .. }))
+        .map(button_width)
+        .sum::<f32>();
     let beside_name = state + branches;
-    if room < BARE_UNDER + beside_name {
+    if room < BARE_UNDER + beside_name + more_than_files {
         return Holds::Bare;
     }
-    if !added && buttons.iter().all(files) {
+    if !added && buttons.iter().all(is_own) {
         return Holds::All;
     }
     let wide = name_width(room) + beside_name + buttons.iter().map(button_width).sum::<f32>() + END;
@@ -300,6 +303,11 @@ fn holds(buttons: &[HeaderButton], added: bool, worded: bool, several: bool, roo
     } else {
         Holds::All
     }
+}
+
+/// Whether the button is Gasho's own, and is not gathered with the plugins'.
+fn is_own(button: &HeaderButton) -> bool {
+    matches!(button, HeaderButton::Browser { .. } | HeaderButton::Files { .. })
 }
 
 fn button_width(button: &HeaderButton) -> f32 {
@@ -314,9 +322,9 @@ fn name_width(room: f32) -> f32 {
 
 impl Root {
     /// How wide the conversation is, less what a panel covers of it.
-    fn island_room(&self) -> f32 {
+    fn island_room(&self, cx: &App) -> f32 {
         let main = self.room();
-        main - self.dock_layout(main).map_or(0., |dock| dock.width)
+        main - self.dock_layout(main, cx).map_or(0., |dock| dock.width)
     }
 
     /// What the header holds as an island, over an open session.
@@ -331,7 +339,7 @@ impl Root {
             !plugin_view::header(live, cx).is_empty(),
             worded,
             session.repos.len() > 1,
-            self.island_room(),
+            self.island_room(cx),
         ))
     }
 
@@ -484,7 +492,11 @@ fn draw(root: &mut Root, _: &mut Window, cx: &mut Context<Root>) -> AnyElement {
     let Some((machine, session)) = live.open_session() else {
         return Empty.into_any_element();
     };
-    let room = root.island_room();
+    let room = root.island_room(cx);
+    // A panel made as wide as it goes covers the whole conversation: the island would lie over the panel.
+    if room <= 0. {
+        return Empty.into_any_element();
+    }
     let over = &root.island.moving;
     let holds = root.island_holds(cx).unwrap_or(Holds::All);
     let (kept, under_more): (Vec<_>, Vec<_>) =
@@ -492,7 +504,7 @@ fn draw(root: &mut Root, _: &mut Window, cx: &mut Context<Root>) -> AnyElement {
             .into_iter()
             .partition(|button| match holds {
                 Holds::All => true,
-                Holds::Gathered => matches!(button, HeaderButton::Files { .. }),
+                Holds::Gathered => is_own(button),
                 Holds::Bare => false,
             });
     let island = DynamicIsland::new("header-island")

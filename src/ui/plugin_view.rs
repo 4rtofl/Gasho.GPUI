@@ -1112,7 +1112,8 @@ impl Root {
 
 /// The keys.
 impl Root {
-    /// Whether the person is typing: in a text field, or in a terminal, of the app's own or of a view. The message box,
+    /// Whether the person is typing: in a text field, in a terminal, of the app's own or of a view, or in the browser's
+    /// page. The message box,
     /// which the app gives the keys when nothing else has them, is not typed in while it is empty.
     fn types(&self, window: &Window, cx: &App) -> bool {
         let waits = || {
@@ -1120,7 +1121,7 @@ impl Root {
             input.text().is_empty() && input.focus_handle(cx).is_focused(window)
         };
         let in_field = (window.context_stack().iter()).any(|context| context.contains("TextInput"));
-        (in_field && !waits()) || self.terminal_focused(window, cx)
+        (in_field && !waits()) || self.keys_go_out(window, cx)
     }
 
     fn plugin_views(&self) -> Option<&Views> {

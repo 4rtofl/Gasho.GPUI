@@ -30,7 +30,7 @@ impl Root {
             return;
         }
         self.let_go_of_text(cx);
-        if self.terminal_focused(window, cx) {
+        if self.keys_go_out(window, cx) {
             window.focus(&self.focus, cx);
         }
     }
@@ -84,7 +84,7 @@ impl Root {
             };
             (detail.card_picks).press(event.position, event.modifiers.shift, clicks);
         }
-        if self.terminal_focused(window, cx) || super::trial::file_text_focused(self, window, cx) {
+        if self.keys_go_out(window, cx) || super::trial::file_text_focused(self, window, cx) {
             window.focus(&self.focus, cx);
         }
         cx.notify();

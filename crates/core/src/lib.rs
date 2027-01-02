@@ -30,6 +30,9 @@ pub mod attachment;
 pub mod auth_session;
 pub mod automation;
 pub mod base64;
+// The IntegratedBrowser: Gasho Canary's alone (docs/canary.md).
+#[cfg(feature = "canary")]
+pub mod browser;
 pub mod bulk_update;
 pub mod calendar;
 pub mod chat_availability;

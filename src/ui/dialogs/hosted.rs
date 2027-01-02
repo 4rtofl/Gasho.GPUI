@@ -123,6 +123,8 @@ impl Dialog {
             Self::SessionRemove(_) => normal("session-remove"),
             Self::Plugin(_) => normal("plugin-confirm"),
             #[cfg(feature = "canary")]
+            Self::BrowserData(_) => normal("browser-data"),
+            #[cfg(feature = "canary")]
             Self::PluginButton(_) => normal("plugin-button"),
             Self::ClonePalette(_) | Self::PluginDetail(_) => None,
         }

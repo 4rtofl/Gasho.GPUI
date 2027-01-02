@@ -171,7 +171,7 @@ impl Dialog {
     /// Whether it asks to confirm what was picked (gasho-web's `AlertDialog`).
     pub(in crate::ui) fn confirms(&self) -> bool {
         #[cfg(feature = "canary")]
-        if matches!(self, Self::PluginButton(_)) {
+        if matches!(self, Self::BrowserData(_) | Self::PluginButton(_)) {
             return true;
         }
         matches!(
@@ -204,6 +204,12 @@ impl Dialog {
                 "common-deleting",
             ),
             Self::Plugin(d) => plugin_confirm::text(d),
+            #[cfg(feature = "canary")]
+            Self::BrowserData(_) => text(
+                i18n::text("browser-data-title"),
+                "browser-data-clear-now",
+                "browser-data-clearing",
+            ),
             #[cfg(feature = "canary")]
             Self::PluginButton(d) => plugin_button::text(d),
             _ => return None,
@@ -257,6 +263,8 @@ impl Dialog {
             Self::DeviceUpdate(d) => Some(&mut d.busy),
             Self::RepoUnregister(d) => Some(&mut d.busy),
             Self::SessionRemove(d) => Some(&mut d.busy),
+            #[cfg(feature = "canary")]
+            Self::BrowserData(d) => Some(&mut d.busy),
             _ => None,
         }
     }
@@ -365,6 +373,8 @@ impl Root {
             Dialog::SessionRemove(d) => session_remove::body(live, d).into_any_element(),
             Dialog::Plugin(d) => plugin_confirm::body(live, d).into_any_element(),
             #[cfg(feature = "canary")]
+            Dialog::BrowserData(d) => browser_data::body(d).into_any_element(),
+            #[cfg(feature = "canary")]
             Dialog::PluginButton(d) => plugin_button::body(d).into_any_element(),
             _ => return None,
         })
@@ -387,6 +397,8 @@ impl Root {
                 self.confirm_plugin_dialog(cx);
                 Confirmed::NotStarted
             }
+            #[cfg(feature = "canary")]
+            Dialog::BrowserData(_) => self.clear_browser_data(cx),
             #[cfg(feature = "canary")]
             Dialog::PluginButton(_) => {
                 self.plugin_button_yes(cx);

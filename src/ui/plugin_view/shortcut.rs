@@ -313,7 +313,7 @@ impl Root {
         if self.types_in_field(window, cx)
             || self.is_over_plugin_view(detail_shown(live, cx), cx)
             || (self.detail_ref().is_some_and(|detail| detail.viewing()) && !views.dialogs.is_open())
-            || self.terminal_focused(window, cx)
+            || self.keys_go_out(window, cx)
             || (views.all()).any(|view| view.read(cx).kept.open.borrow().is_some())
         {
             return false;

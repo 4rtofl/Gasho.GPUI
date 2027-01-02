@@ -13,6 +13,7 @@ use gasho_gpui::state::{MachineInfo, SessionInfo};
 use gpui::{AnyElement, Context, Div, IntoElement, Rgba, SharedString, Stateful, Window, div, prelude::*, px};
 
 use super::super::anim::{GroupHoverExt, HoverColorsExt, Listeners};
+use super::super::browser_panel;
 use super::super::builtin_plugins::TERMINAL_TEST;
 use super::super::detail::View;
 use super::super::focus_ring::FocusRingExt;
@@ -66,6 +67,10 @@ impl Look {
 
 /// A button over a session.
 pub(in crate::ui) enum HeaderButton {
+    /// The IntegratedBrowser (4rtofl/Gasho.Epic#1554); `lit` while it is open.
+    Browser {
+        lit: bool,
+    },
     /// The terminal of the session's folder, and what the button says: where gasho-daemon opens it on its direct way,
     /// or of the plugin the terminals are tried with, by that one's id.
     Terminal(String),
@@ -176,7 +181,11 @@ pub(in crate::ui) fn buttons(
     } else {
         terminal::added(TERMINAL_TEST, plugins).then(|| TERMINAL_TEST.id().to_owned())
     };
-    (terminal.map(HeaderButton::Terminal).into_iter())
+    let browser = browser_panel::offered().then_some(HeaderButton::Browser {
+        lit: *open == SidePanel::Browser,
+    });
+    (browser.into_iter())
+        .chain(terminal.map(HeaderButton::Terminal))
         .chain(before.into_iter().map(button))
         .chain(files)
         .chain(after.into_iter().map(button))
@@ -255,6 +264,13 @@ pub(super) fn draw(
         stop.button(control, Some(press)).into_any_element()
     };
     match button {
+        HeaderButton::Browser { lit } => single(
+            "header-browser".into(),
+            "globe",
+            i18n::text(if lit { "browser-close" } else { "browser-open" }).into(),
+            lit,
+            Box::new(|root, _, cx| root.toggle_browser(cx)),
+        ),
         HeaderButton::Terminal(says) => single(
             "header-terminal-test".into(),
             "terminal",
