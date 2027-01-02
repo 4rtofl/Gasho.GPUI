@@ -105,6 +105,8 @@ impl Release {
         Archive::deserialize(told)
             .ok()
             .filter(Archive::well_formed)
+            // Windows Installer's are for what it installed, and nothing else is.
+            .filter(|archive| archive.file.ends_with(".msi") == platform.ends_with("-msi"))
             .map(Some)
             .ok_or(Malformed)
     }
