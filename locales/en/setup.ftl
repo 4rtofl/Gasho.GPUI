@@ -9,9 +9,16 @@
 setup-start = Get started
 setup-method = How to set up
 setup-method-note = You can run the server setup at any time.
+# The quick setup: Gasho on the computer the app runs on, with no server. What it does, on a Mac and elsewhere.
+setup-quick = Quick setup
+setup-quick-note-mac = Sets up Gasho on this Mac.
+setup-quick-note-pc = Sets up Gasho on this PC.
 setup-servers = Server setup
 setup-servers-note = Connects to your servers over SSH and sets up Gasho on them.
 setup-have-server = Already have a Gasho server?
+# The app was used with the gasho-daemon of this computer, which does not run. A button under it starts it again.
+setup-daemon-stopped = Daemon isn’t running
+setup-daemon-not-ready = Couldn’t get Daemon ready.
 # A link from the screen to register at, back to the setup.
 setup-back = Back to setup
 
@@ -132,6 +139,18 @@ setup-relay-another = { $server } isn’t the relay server you chose. Check the 
 # Under the one before, where it was not.
 setup-daemon-left = Couldn’t unregister Daemon on { $machine }. Stop Daemon in a terminal there.
 setup-open = Open Gasho
+# The heading of its page, once there is an agent, and while something is installed there.
+setup-quick-title-mac = Gasho on this Mac
+setup-quick-title-pc = Gasho on this PC
+setup-quick-installing-mac = Installing on this Mac…
+setup-quick-installing-pc = Installing on this PC…
+# The heading before there is an agent.
+setup-quick-agent = Install an agent
+# { $count }: how many of the agents, Git and the GitHub CLI.
+setup-quick-failed = { $count ->
+    [one] Couldn’t install { $count } item
+   *[other] Couldn’t install { $count } items
+}
 
 ## The terms agreed to before a product is installed
 
@@ -148,6 +167,7 @@ setup-agree = Agree and install
 ## Logging in, and Git
 
 setup-login-title = Log in to { $product } on { $machine }
+setup-quick-login = Log in to { $product }
 setup-login-next = Next, you will log in on { $machines }.
 setup-git-title = Set up Git
 setup-git-note = This name and email address are recorded in your commits.

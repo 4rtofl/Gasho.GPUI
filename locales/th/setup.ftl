@@ -9,9 +9,14 @@
 setup-start = เริ่ม
 setup-method = วิธีเซ็ตอัป
 setup-method-note = เซ็ตอัปเซิร์ฟเวอร์ได้ทุกเมื่อ
+setup-quick = เซ็ตอัปด่วน
+setup-quick-note-mac = เซ็ตอัป Gasho บน Mac นี้
+setup-quick-note-pc = เซ็ตอัป Gasho บน PC นี้
 setup-servers = เซ็ตอัปเซิร์ฟเวอร์
 setup-servers-note = เชื่อมต่อกับเซิร์ฟเวอร์ผ่าน SSH แล้วเซ็ตอัป Gasho
 setup-have-server = มีเซิร์ฟเวอร์ Gasho อยู่แล้วใช่ไหม
+setup-daemon-stopped = Daemon ไม่ได้ทำงานอยู่
+setup-daemon-not-ready = เตรียม Daemon ไม่ได้
 setup-back = กลับไปเซ็ตอัป
 
 ## The machines
@@ -111,6 +116,12 @@ setup-relay-shut-out = เซิร์ฟเวอร์รีเลย์ที
 setup-relay-another = { $server } ไม่ใช่เซิร์ฟเวอร์รีเลย์ที่เลือกไว้ โปรดตรวจสอบที่อยู่
 setup-daemon-left = ยกเลิกการลงทะเบียน Daemon ใน { $machine } ไม่ได้ โปรดหยุด Daemon ในเทอร์มินัลของเครื่องนั้น
 setup-open = เปิด Gasho
+setup-quick-title-mac = Gasho บน Mac นี้
+setup-quick-title-pc = Gasho บน PC นี้
+setup-quick-installing-mac = กำลังติดตั้งบน Mac นี้
+setup-quick-installing-pc = กำลังติดตั้งบน PC นี้
+setup-quick-agent = ติดตั้งเอเจนต์
+setup-quick-failed = ติดตั้งไม่ได้ { $count } รายการ
 
 ## The terms agreed to before a product is installed
 
@@ -126,6 +137,7 @@ setup-agree = ยอมรับและติดตั้ง
 ## Logging in, and Git
 
 setup-login-title = เข้าสู่ระบบ { $product } ใน { $machine }
+setup-quick-login = เข้าสู่ระบบ { $product }
 setup-login-next = ถัดไปจะเข้าสู่ระบบใน { $machines }
 setup-git-title = ตั้งค่า Git
 setup-git-note = ชื่อและอีเมลนี้จะถูกบันทึกในคอมมิต

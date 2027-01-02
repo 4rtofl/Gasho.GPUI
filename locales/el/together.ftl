@@ -7,12 +7,7 @@
 
 ## What is updated, as the sentence at the top names it
 
-together-hub-name = Διακομιστής Gasho
 # In a list of what can be updated: 「Gasho サーバー・working server 2 台・Senju 1 台・GPUI」.
-together-names-daemons = { $count ->
-    [one] { $count } διακομιστής εργασίας
-   *[other] { $count } διακομιστές εργασίας
-}
 together-names-senju = { $count } Senju
 # Between the names of that list.
 together-names-separator = ,{ " " }
@@ -28,8 +23,8 @@ together-summary-can-close = Έτοιμα για ενημέρωση: { $names }
 together-ask-lock = Μέχρι να ολοκληρωθεί, δεν μπορείτε να χρησιμοποιήσετε το Gasho.
 # Under a working server in the list, where something waits on it.
 together-ask-inputs = { $count ->
-    [one] { $count } προτροπή περιμένει αποστολή. Η εναλλαγή γίνεται αφού σταλεί. Αν περιμένει ακόμη μετά από 5 λεπτά, ακυρώνεται η ενημέρωση αυτού του διακομιστή εργασίας.
-   *[other] { $count } προτροπές περιμένουν αποστολή. Η εναλλαγή γίνεται αφού σταλούν. Αν κάποιες περιμένουν ακόμη μετά από 5 λεπτά, ακυρώνεται η ενημέρωση αυτού του διακομιστή εργασίας.
+    [one] { $count } προτροπή περιμένει αποστολή. Η εναλλαγή γίνεται αφού σταλεί. Αν περιμένει ακόμη μετά από 5 λεπτά, ακυρώνεται η ενημέρωση αυτού του μηχανήματος.
+   *[other] { $count } προτροπές περιμένουν αποστολή. Η εναλλαγή γίνεται αφού σταλούν. Αν κάποιες περιμένουν ακόμη μετά από 5 λεπτά, ακυρώνεται η ενημέρωση αυτού του μηχανήματος.
 }
 together-ask-requests = { $count ->
     [one] { $count } αίτημα άδειας βρίσκεται σε αναμονή. Μετά την επανεκκίνηση δεν θα μπορείτε να απαντήσετε από το Gasho, οπότε απαντήστε στο τερματικό ή στην επίσημη εφαρμογή.

@@ -134,6 +134,25 @@ impl Machines {
         }
     }
 
+    /// Takes `places` as another list has them now. A machine that is at another address since is told by what gasho-hub
+    /// knows it as.
+    pub fn take_in(&mut self, places: impl IntoIterator<Item = Place>) {
+        for place in places {
+            let device = place.device.as_deref();
+            let known = (self.at(&place.host, place.port)).or_else(|| self.of_device(device?));
+            let Some(id) = known.map(|machine| machine.id) else {
+                self.push(place, false, false);
+                continue;
+            };
+            if let Some(device) = device {
+                self.registered(id, device);
+            }
+            if let Some(machine) = self.get_mut(id) {
+                machine.place = place;
+            }
+        }
+    }
+
     fn push(&mut self, place: Place, added: bool, relay_only: bool) -> u64 {
         self.last += 1;
         self.list.push(Machine {
@@ -352,5 +371,28 @@ impl Machines {
             .filter(|machine| !machine.place.os.is_empty())
             .map(|machine| machine.place.clone())
             .collect()
+    }
+
+    /// `kept` with what changed in this list since it was `before`, and nothing else of it.
+    pub fn kept_since(&self, before: &Self, kept: &[Place]) -> Vec<Place> {
+        let told = |machine: &Machine| (!machine.place.os.is_empty()).then(|| machine.place.clone());
+        let mut kept = kept.to_vec();
+        for machine in &self.list {
+            let (was, is) = (before.get(machine.id).and_then(told), told(machine));
+            if was == is {
+                continue;
+            }
+            let at = (was.iter().chain(&is))
+                .find_map(|place| (kept.iter()).position(|other| other.is_at(&place.host, place.port)));
+            match (at, is) {
+                (Some(at), Some(place)) => kept[at] = place,
+                (Some(at), None) => {
+                    kept.remove(at);
+                }
+                (None, Some(place)) => kept.push(place),
+                (None, None) => {}
+            }
+        }
+        kept
     }
 }

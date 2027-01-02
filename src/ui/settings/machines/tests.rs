@@ -496,3 +496,60 @@ fn the_menu_of_this_app_stays_at_the_right_of_its_name(app: &mut TestAppContext)
         assert!(named.bottom() <= at(cx, "machines-app-version").top(), "{all}");
     }
 }
+
+/// 4rtofl/Gasho.GPUI#1268: the Gasho server is 「中継サーバー」 here and a working server 「マシン」, while an update runs, once
+/// the connection is lost, and in the dialog that asks.
+#[test]
+fn the_screen_says_neither_gasho_server_nor_working_server() {
+    use crate::ui::detail::layer_tests::Written;
+
+    let written = std::sync::Arc::new(Written::default());
+    let mut app = TestAppContext::build_with_text_system(gpui::TestDispatcher::new(0), None, written.clone());
+    let (root, cx, _) = opened(&mut app, &two(), NEW);
+    // The rest of the window is not of this screen, and says 「Gasho サーバー」 as before.
+    let plain = |written: &Written| {
+        for earlier in [
+            "Gasho サーバー：",
+            "Gasho サーバーにつながると出します",
+            "Gasho サーバー・",
+            "working server はまだありません",
+            "working server 2 台",
+        ] {
+            assert!(!written.says(earlier), "{earlier}: {:?}", written.lines());
+        }
+    };
+    plain(&written);
+
+    // Its update at its restart, as the sentence at the top tells it.
+    root.update(cx, |root, _| {
+        let progress = json!({"version": NEW, "step": "restart", "at": now_ms()});
+        let server = json!({"version": "1.133.1", "update": {"canUpdate": true, "progress": progress}});
+        live(root).machines.server = serde_json::from_value(server).unwrap();
+    });
+    redraw(&root, cx);
+    assert!(written.says("中継サーバー：切り替えて"), "{:?}", written.lines());
+    plain(&written);
+
+    // The connection lost.
+    root.update(cx, |root, _| {
+        live(root).machines.server = None;
+        live(root).link = Link::Reconnecting;
+    });
+    redraw(&root, cx);
+    assert!(
+        written.says("中継サーバーにつながっていません"),
+        "{:?}",
+        written.lines()
+    );
+    plain(&written);
+
+    // No machine yet.
+    root.update(cx, |root, _| {
+        live(root).link = Link::Online;
+        live(root).machines.list = vec![].into();
+        live(root).machines.senju = serde_json::from_value(json!([])).unwrap();
+    });
+    redraw(&root, cx);
+    assert!(written.says("マシンはまだありません"), "{:?}", written.lines());
+    plain(&written);
+}

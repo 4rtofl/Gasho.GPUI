@@ -9,9 +9,14 @@
 setup-start = Începe
 setup-method = Metoda de configurare
 setup-method-note = Puteți face configurarea serverelor oricând.
+setup-quick = Configurare rapidă
+setup-quick-note-mac = Configurează Gasho pe acest Mac.
+setup-quick-note-pc = Configurează Gasho pe acest PC.
 setup-servers = Configurarea serverelor
 setup-servers-note = Se conectează la servere prin SSH și configurează Gasho pe ele.
 setup-have-server = Aveți deja un server Gasho?
+setup-daemon-stopped = Daemon nu rulează
+setup-daemon-not-ready = Daemon nu a putut fi pregătit.
 setup-back = Înapoi la configurare
 
 ## The machines
@@ -115,6 +120,16 @@ setup-relay-shut-out = Serverul de retransmisie de pe { $host } nu acceptă cone
 setup-relay-another = { $server } nu este serverul de retransmisie ales. Verificați adresa.
 setup-daemon-left = Înregistrarea Daemon pe { $machine } nu a putut fi anulată. Opriți Daemon acolo, într-un terminal.
 setup-open = Deschide Gasho
+setup-quick-title-mac = Gasho pe acest Mac
+setup-quick-title-pc = Gasho pe acest PC
+setup-quick-installing-mac = Se instalează pe acest Mac…
+setup-quick-installing-pc = Se instalează pe acest PC…
+setup-quick-agent = Instalează un agent
+setup-quick-failed = { $count ->
+    [one] Nu s-a putut instala { $count } element
+    [few] Nu s-au putut instala { $count } elemente
+   *[other] Nu s-au putut instala { $count } de elemente
+}
 
 ## The terms agreed to before a product is installed
 
@@ -130,6 +145,7 @@ setup-agree = Acceptă și instalează
 ## Logging in, and Git
 
 setup-login-title = Autentificare în { $product } pe { $machine }
+setup-quick-login = Autentificare în { $product }
 setup-login-next = Apoi vă veți autentifica pe { $machines }.
 setup-git-title = Configurează Git
 setup-git-note = Acest nume și această adresă de e-mail se înregistrează în commituri.

@@ -9,9 +9,14 @@
 setup-start = 開始
 setup-method = 架設方式
 setup-method-note = 隨時都可以進行伺服器架設。
+setup-quick = 快速架設
+setup-quick-note-mac = 在這台 Mac 上架設 Gasho。
+setup-quick-note-pc = 在這台 PC 上架設 Gasho。
 setup-servers = 伺服器架設
 setup-servers-note = 透過 SSH 連線到伺服器，並在上面架設 Gasho。
 setup-have-server = 已經有 Gasho 伺服器？
+setup-daemon-stopped = Daemon 未在執行
+setup-daemon-not-ready = 無法準備 Daemon。
 setup-back = 返回架設
 
 ## The machines
@@ -111,6 +116,12 @@ setup-relay-shut-out = { $host } 上的中繼伺服器不接受來自 Tailscale 
 setup-relay-another = { $server } 不是所選的中繼伺服器。請檢查位址。
 setup-daemon-left = 無法取消 { $machine } 上 Daemon 的註冊。請在該機器的終端機中停止 Daemon。
 setup-open = 開啟 Gasho
+setup-quick-title-mac = 這台 Mac 上的 Gasho
+setup-quick-title-pc = 這台 PC 上的 Gasho
+setup-quick-installing-mac = 正在這台 Mac 上安裝
+setup-quick-installing-pc = 正在這台 PC 上安裝
+setup-quick-agent = 安裝代理程式
+setup-quick-failed = { $count } 項安裝失敗
 
 ## The terms agreed to before a product is installed
 
@@ -126,6 +137,7 @@ setup-agree = 同意並安裝
 ## Logging in, and Git
 
 setup-login-title = 在 { $machine } 上登入 { $product }
+setup-quick-login = 登入 { $product }
 setup-login-next = 接下來會在 { $machines } 上登入。
 setup-git-title = 設定 Git
 setup-git-note = 這個名稱和電子郵件地址會記錄在 commit 中。

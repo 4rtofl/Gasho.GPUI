@@ -664,9 +664,9 @@ impl Drawn<'_, '_> {
             )
         } else {
             let none = match (self.online, received) {
-                (false, _) => "devices-shown-once-connected",
+                (false, _) => "machines-shown-once-connected",
                 (true, false) => "common-loading",
-                (true, true) => "devices-no-machines",
+                (true, true) => "machines-none",
             };
             card().p_4().child(said(i18n::text(none)))
         };
@@ -968,7 +968,8 @@ impl Drawn<'_, '_> {
             .collect()
     }
 
-    /// In place of the other devices on the direct way: that the app is on it, and the way to a Gasho server.
+    /// In place of the other devices on the direct way: that the app is on it, and the ways to a relay server: one the
+    /// person has, or one the server setup makes.
     fn register(&self) -> Div {
         div().child(
             card()
@@ -995,15 +996,30 @@ impl Drawn<'_, '_> {
                         )
                         .child(said(i18n::text("devices-direct-note")).line_height(relative(1.6))),
                 )
-                .child(self.button(
-                    "direct-register",
-                    Look::Primary,
-                    36.,
-                    None,
-                    i18n::text("devices-direct-register"),
-                    true,
-                    |this, _, cx| trial::register_from_direct(this, cx),
-                )),
+                .child(
+                    div()
+                        .flex()
+                        .flex_wrap()
+                        .gap(px(8.))
+                        .child(self.button(
+                            "direct-register",
+                            Look::Outline,
+                            36.,
+                            None,
+                            i18n::text("devices-direct-register"),
+                            true,
+                            |this, _, cx| trial::register_from_direct(this, cx),
+                        ))
+                        .child(self.button(
+                            "direct-servers",
+                            Look::Primary,
+                            36.,
+                            None,
+                            i18n::text("setup-servers"),
+                            true,
+                            |this, _, cx| trial::open_setup_from_app(this, cx),
+                        )),
+                ),
         )
     }
 
@@ -1021,7 +1037,7 @@ impl Drawn<'_, '_> {
         let rows: Option<Vec<&DeviceInfo>> = (self.devices.rows.as_ref())
             .map(|rows| rows.iter().filter(|d| d.kind == "browser" && !d.current).collect());
         let list = match rows {
-            _ if !self.online => card().p_4().child(said(i18n::text("devices-shown-once-connected"))),
+            _ if !self.online => card().p_4().child(said(i18n::text("machines-shown-once-connected"))),
             _ if self.devices.error.is_some() => card()
                 .p_4()
                 .text_size(px(13.))

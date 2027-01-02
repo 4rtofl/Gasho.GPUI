@@ -11,6 +11,9 @@
 //! machines and the relay picked among them are in [`machines`], what goes on them and in what order in [`install`], and
 //! the software beside Gasho, which each gasho-daemon installs, in [`software`]. What ssh connects to is kept on this
 //! device alone ([`kept`]); a password is kept nowhere.
+//!
+//! The quick setup (4rtofl/Gasho.Epic#2167) uses this machine alone: its own gasho-daemon is made ready in `this_machine`,
+//! with no ssh.
 
 pub mod askpass;
 pub mod hosts;
@@ -19,3 +22,5 @@ pub mod kept;
 pub mod machines;
 pub mod software;
 pub mod ssh;
+#[cfg(all(unix, not(target_os = "android")))]
+pub mod this_machine;

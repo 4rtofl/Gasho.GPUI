@@ -927,18 +927,27 @@ pub const ICONS: &[(&str, &str)] = &[
 pub const ANTIGRAVITY_COLOR: &str = "marks/antigravity-color.svg";
 
 /// The pictures of the server setup in their colors, drawn by `img()`, in Gasho Canary alone: Gasho's hands
-/// (Twemoji's 🙏, changed), the machines this one connects to, and the bubble an agent speaks in.
+/// (Twemoji's 🙏, changed), the machines this one connects to, the bubble an agent speaks in, and this machine itself with the lines in it to its
+/// agents.
 #[cfg(feature = "canary")]
 pub mod setup_pictures {
     pub const LOGO: &str = "setup/logo.svg";
     pub const SERVERS: &str = "setup/servers.svg";
+    pub const SERVERS_DESK: &str = "setup/servers-desk.svg";
     pub const BUBBLE: &str = "setup/bubble.svg";
+    pub const LAPTOP: &str = "setup/laptop.svg";
+    pub const DESKTOP: &str = "setup/desktop.svg";
+    pub const AGENTS: &str = "setup/agents.svg";
 
     pub(super) fn load(path: &str) -> Option<&'static [u8]> {
         match path {
             LOGO => Some(include_bytes!("../../../assets/readme/logo.svg")),
             SERVERS => Some(include_bytes!("../../../assets/setup/servers.svg")),
+            SERVERS_DESK => Some(include_bytes!("../../../assets/setup/servers-desk.svg")),
             BUBBLE => Some(include_bytes!("../../../assets/setup/bubble.svg")),
+            LAPTOP => Some(include_bytes!("../../../assets/setup/laptop.svg")),
+            DESKTOP => Some(include_bytes!("../../../assets/setup/desktop.svg")),
+            AGENTS => Some(include_bytes!("../../../assets/setup/agents.svg")),
             _ => None,
         }
     }
