@@ -69,18 +69,16 @@ SPDX-License-Identifier: MPL-2.0
 
 ## インストール
 
-### GUI インストーラーでまとめて入れる
+アプリ（Gasho Canary）を入れて開くと、セットアップが始まります。`gasho-daemon` はアプリが入れます。別のマシンで動かすときの Gasho サーバー（`gasho-hub`）も、アプリの中から入れられます。
 
-手元のパソコンと SSH 先のマシンにまとめて導入する場合は、**[Gasho Installer](https://gasho.app/download/)** を使います。アプリ（Gasho Canary）・Gasho サーバー・`gasho-daemon` を順に設定できます。
-
-### アプリ単体をダウンロードする
+### アプリを入れる
 
 最新のビルドは [ダウンロードページ](https://gasho.app/download/) または [GitHub Releases](https://github.com/4rtofl/Gasho.GPUI/releases/latest) から取得できます。
 
 | OS | ダウンロード | 備考 |
 | --- | --- | --- |
 | **macOS**（Apple シリコン） | [`gasho-canary-darwin-arm64.dmg`](https://gasho.4rtofl.org/gpui/latest/gasho-canary-darwin-arm64.dmg) | 署名・Apple 公証済み。開いて `Gasho Canary.app` をアプリケーションフォルダーへ入れます |
-| **Windows**（x64） | [`gasho-canary-windows-x64.msi`](https://github.com/4rtofl/Gasho.GPUI/releases/latest/download/gasho-canary-windows-x64.msi) | 開くと入り、スタートメニューから始められます。管理者の権限は要りません。署名はまだありません |
+| **Windows**（x64） | [`gasho-canary-windows-x64.msi`](https://github.com/4rtofl/Gasho.GPUI/releases/latest/download/gasho-canary-windows-x64.msi) | 開くと入り、スタートメニューから始められます。管理者の権限は要りません。署名がまだ無いので、SmartScreen の「Windows によって PC が保護されました」が出ることがあります。「詳細情報」→「実行」の順に押すと進みます |
 | **Linux**（x86_64） | [`gasho-canary-linux-x64.AppImage`](https://gasho.4rtofl.org/gpui/latest/gasho-canary-linux-x64.AppImage) | Ubuntu 22.04 / Debian 12 以降（X11・Wayland）。`chmod +x` で実行の許可を付けて開きます。Vulkan ドライバーが必要です |
 
 Windows の MSI は、アプリを自分のフォルダーに入れます。初めて開いたとき（または次のサインインのとき）に、同梱の gasho-daemon も入り、それからはサインインのたびに始まります。取り除くときは、Windows の設定の「アプリ」で Gasho Canary をアンインストールします。MSI が入れた gasho-daemon も一緒に消え、MSI より前に自分で入れた gasho-daemon と、設定と記録は残ります。セッションのターミナルが動いているあいだは取り除けないので、先にセッションを終えます。展開するだけの [`gasho-gpui-windows-x64.zip`](https://github.com/4rtofl/Gasho.GPUI/releases/latest/download/gasho-gpui-windows-x64.zip) もあります。
@@ -167,9 +165,18 @@ rm -f ~/.local/share/icons/hicolor/256x256/apps/gasho-gpui-canary.png
 
 前のアプリも使い続けるときは、消さなくてかまいません。Homebrew では、メニューに両方の項目が出ます。apt・dnf・pacman では、どちらも同じ名前の項目なので 1 つだけ出ます。前のアプリを次に開いたときから、パッケージのほうを開く項目になります。
 
-### はじめてのセットアップ（Mac / Linux 1 台で始める場合）
+### はじめてのセットアップ
 
-Gasho アプリは、同じマシンまたはリモートマシンで動く Gasho サーバー（`gasho-hub`）と `gasho-daemon` に接続して動作します。
+アプリを開いて「始める」を押し、「セットアップの方法」で使い方に合うほうを選びます。
+
+- **クイックセットアップ：このコンピューターだけで使う。** アプリが同じマシンの `gasho-daemon` に直接つながります。Gasho サーバーも登録コードも要りません。
+- **サーバーセットアップ：別のマシンでエージェントを動かす、複数の端末から使う。** エージェントを動かすマシンを SSH で追加し、そのうち 1 台を「中継サーバー」（`gasho-hub`）に選びます。アプリが、中継サーバーと各マシンの `gasho-daemon` を入れて、この端末も登録します。SSH で入れられるのは、macOS と Linux のマシンです。
+
+どちらでも、続けてエージェント・Git・GitHub CLI のインストールとログインができます。クイックセットアップで始めたあとでも、サーバーセットアップはいつでもできます。Gasho サーバーがすでにあるときは、「Gasho サーバーを構築済み？」を押して、アドレスと登録コードを入れます。
+
+### サーバーをコマンドで入れる（Mac / Linux）
+
+アプリの中のセットアップを使わずに、`gasho-hub` と `gasho-daemon` をコマンドで入れることもできます。
 
 ```sh
 # 1. Gasho サーバーをインストールして登録コードを発行

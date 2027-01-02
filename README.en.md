@@ -69,23 +69,30 @@ Install and sign in to any of the CLI agents below on the machine where you run 
 
 ## Install
 
-### Guided setup (GUI Installer)
+Install the app (Gasho Canary) and open it, and its setup starts. The app installs `gasho-daemon` for you, and it can also install the Gasho server (`gasho-hub`) you need to run agents on other machines.
 
-To install Gasho on your computer and optionally set up remote machines over SSH at once, use **[Gasho Installer](https://gasho.app/download/)**. It guides you through installing the desktop app (Gasho Canary), the Gasho server (`gasho-hub`), and `gasho-daemon`.
-
-### Download the desktop app directly
+### Install the app
 
 Grab the latest build from the [download page](https://gasho.app/download/) or [GitHub Releases](https://github.com/4rtofl/Gasho.GPUI/releases/latest):
 
 | Platform | Download | Notes |
 | --- | --- | --- |
-| **macOS** (Apple Silicon) | [`gasho-gpui-darwin-arm64.zip`](https://github.com/4rtofl/Gasho.GPUI/releases/latest/download/gasho-gpui-darwin-arm64.zip) | Signed & notarized. Unzip and move `Gasho Canary.app` to Applications. |
-| **Windows** (x64) | [`gasho-gpui-windows-x64.zip`](https://github.com/4rtofl/Gasho.GPUI/releases/latest/download/gasho-gpui-windows-x64.zip) | Unzip and run `gasho-gpui.exe`. Requires a Mac or Linux host to run agents. |
-| **Linux** (x86_64) | [`gasho-gpui-linux-x64.tar.gz`](https://github.com/4rtofl/Gasho.GPUI/releases/latest/download/gasho-gpui-linux-x64.tar.gz) | Ubuntu 22.04 / Debian 12 or newer (X11 & Wayland). Requires `libxkbcommon-x11-0` and Vulkan drivers. |
+| **macOS** (Apple Silicon) | [`gasho-canary-darwin-arm64.dmg`](https://gasho.4rtofl.org/gpui/latest/gasho-canary-darwin-arm64.dmg) | Signed & notarized. Open it and move `Gasho Canary.app` to Applications. |
+| **Windows** (x64) | [`gasho-canary-windows-x64.msi`](https://github.com/4rtofl/Gasho.GPUI/releases/latest/download/gasho-canary-windows-x64.msi) | Open it to install, then start Gasho Canary from the Start menu. No administrator rights needed. It isn't signed yet, so SmartScreen may say "Windows protected your PC". Click **More info**, then **Run anyway**. |
+| **Linux** (x86_64) | [`gasho-canary-linux-x64.AppImage`](https://gasho.4rtofl.org/gpui/latest/gasho-canary-linux-x64.AppImage) | Ubuntu 22.04 / Debian 12 or newer (X11 & Wayland). Make it executable with `chmod +x`, then open it. Requires FUSE and Vulkan drivers. |
 
-### Quick setup (single Mac or Linux machine)
+### First-time setup
 
-The desktop app connects to a Gasho server (`gasho-hub`) and `gasho-daemon` running on the same machine or on a remote host.
+Open the app, click **Get started**, and choose the option that fits under "How to set up".
+
+- **Quick setup: use Gasho on this computer only.** The app connects directly to `gasho-daemon` on the same machine. You don't need a Gasho server or a pairing code.
+- **Server setup: run agents on other machines, or use Gasho from several devices.** Add the machines that will run your agents over SSH, and choose one of them as the "relay server" (`gasho-hub`). The app installs the relay server, installs `gasho-daemon` on each machine, and registers this device. Machines you set up over SSH must run macOS or Linux.
+
+Either way, you can then install and log in to your agents, Git, and the GitHub CLI. If you start with Quick setup, you can still run Server setup at any time. If you already have a Gasho server, click **Already have a Gasho server?** and enter its address and a pairing code.
+
+### Install the server with commands (Mac / Linux)
+
+You can also install `gasho-hub` and `gasho-daemon` with commands instead of the setup in the app.
 
 ```sh
 # 1. Install the Gasho server and generate a pairing code
