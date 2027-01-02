@@ -34,7 +34,7 @@ use windows::Win32::System::Pipes::{
     PIPE_TYPE_BYTE, PIPE_UNLIMITED_INSTANCES, PIPE_WAIT,
 };
 use windows::Win32::System::Threading::{
-    CreateEventW, GetCurrentProcess, INFINITE, OpenProcessToken, SetEvent, WaitForMultipleObjects,
+    CreateEventW, GetCurrentProcess, INFINITE, OpenProcessToken, SetEvent, WaitForMultipleObjects, WaitForSingleObject,
 };
 use windows::core::{HSTRING, PCWSTR};
 
@@ -93,9 +93,7 @@ impl DirectWay {
                 let (back_from, back_to) = (there.try_clone().unwrap(), here.clone());
                 thread::spawn(move || {
                     pass(&*here, &there);
-                    // The other thread has the pipe open for as long as it waits for the server, and the app would not
-                    // see that the way is closed.
-                    here.disconnect();
+                    here.disconnect_once_over();
                     there.shutdown(Shutdown::Both).ok();
                 });
                 thread::spawn(move || {
@@ -254,10 +252,16 @@ impl Pipe {
         unsafe { SetEvent(raw(&self.cut)) }.unwrap();
     }
 
-    /// Lets go of the app, whoever still has this end: it reads that the pipe is broken.
-    fn disconnect(&self) {
-        // SAFETY: the handle is open. What is under way on it ends.
-        unsafe { DisconnectNamedPipe(raw(&self.handle)) }.ok();
+    /// Lets go of the app where the way is closed: the other thread has this end open for as long as it waits for the
+    /// server, and the app would not see it. Not where this connection alone has ended: what the app has not read yet
+    /// would be lost.
+    fn disconnect_once_over(&self) {
+        // SAFETY: the handles are open. What is under way on the pipe ends.
+        unsafe {
+            if WaitForSingleObject(raw(&self.over), 0) == WAIT_OBJECT_0 {
+                DisconnectNamedPipe(raw(&self.handle)).ok();
+            }
+        }
     }
 
     /// Runs what `start` starts to its end, or until the way is over. `start` gives its OVERLAPPED to one operation on the
