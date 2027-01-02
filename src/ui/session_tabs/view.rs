@@ -71,7 +71,19 @@ impl Root {
             (Route::Session { .. }, Some(detail)) => {
                 let open = (!narrow && !trial::header_stays(self)).then_some(self.header_open());
                 let room = self.controls_room();
-                render_tabs(live, Some(detail), tabs, open, self.popover, layers, room, narrow, cx)
+                let beside = open.and_then(|_| trial::hidden_browser_button(self, live, &tabs.stops, cx));
+                render_tabs(
+                    live,
+                    Some(detail),
+                    tabs,
+                    open,
+                    beside,
+                    self.popover,
+                    layers,
+                    room,
+                    narrow,
+                    cx,
+                )
             }
             (Route::Worktree { machine, .. } | Route::PluginTab { machine, .. }, _) => {
                 let Some(server) = live.machines.list.iter().find(|m| m.id == *machine) else {

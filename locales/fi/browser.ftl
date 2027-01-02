@@ -9,6 +9,8 @@
 
 browser-open = Avaa IntegratedBrowser
 browser-close = Sulje IntegratedBrowser
+# While the panel is closed. { $agent }: who works in the session, "Claude".
+browser-open-acting = Avaa IntegratedBrowser ({ $agent } ohjaa)
 
 ## The tabs and the bar (src/ui/browser_panel/look.rs)
 
@@ -103,6 +105,44 @@ browser-console-errors = { $count ->
    *[other] Konsoli ({ $count } virhettä)
 }
 browser-console-empty = Täällä ei ole vielä mitään.
+
+## The agent that operates the browser (src/ui/browser_panel/agent.rs). { $agent }: "Claude"
+
+browser-agent-acting = { $agent } ohjaa
+browser-agent-held = Ohjaus on sinulla. { $agent } odottaa
+# The button beside browser-agent-acting: the person operates the tab in the agent's place.
+browser-agent-take = Ota ohjaus
+# The button beside browser-agent-held.
+browser-agent-give = Palauta agentille { $agent }
+
+## What the agent's cursor says it does (crates/core/src/browser/cursor.rs). { $name }: what an element of the page is
+## called, or, where there is none, the text without -of.
+
+browser-cursor-move-of = Osoita ”{ $name }”
+browser-cursor-click-of = Napsauta ”{ $name }”
+browser-cursor-click = Napsauta
+browser-cursor-type-of = Kirjoita kenttään ”{ $name }”
+browser-cursor-type = Kirjoita
+browser-cursor-key-of = Paina näppäintä kohdassa ”{ $name }”
+browser-cursor-key = Paina näppäintä
+browser-cursor-scroll-of = Vieritä ”{ $name }”
+browser-cursor-scroll = Vieritä
+browser-cursor-navigate-of = Avaa ”{ $name }”
+browser-cursor-navigate = Avaa sivu
+browser-cursor-read-of = Lue ”{ $name }”
+browser-cursor-read = Lue sivu
+browser-cursor-console-of = Lue konsoli sivulta ”{ $name }”
+browser-cursor-console = Lue konsoli
+browser-cursor-screenshot-of = Ota näyttökuva kohteesta ”{ $name }”
+browser-cursor-screenshot = Ota näyttökuva
+
+## A question of a session that asks for a site (src/ui/composer.rs). { $site }: its address. The rest of the card is of
+## senju.ftl, which a question that asks for a screen has too
+
+browser-ask-heading = Selainlupa
+browser-ask = Sivuston { $site } ohjaus
+# What senju-answer-session says under the pointer.
+browser-ask-session-tip = Sivuston { $site } avaaminen ja ohjaus selaimessa tämän istunnon loppuun asti
 
 ## Clearing the data (src/ui/dialogs/browser_data.rs)
 

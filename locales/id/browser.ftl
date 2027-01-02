@@ -9,6 +9,8 @@
 
 browser-open = Buka IntegratedBrowser
 browser-close = Tutup IntegratedBrowser
+# While the panel is closed. { $agent }: who works in the session, "Claude".
+browser-open-acting = Buka IntegratedBrowser ({ $agent } memegang kendali)
 
 ## The tabs and the bar (src/ui/browser_panel/look.rs)
 
@@ -94,6 +96,44 @@ browser-attach-image = Lampirkan tangkapan layar ke percakapan
 browser-console-attach = Lampirkan ke percakapan
 browser-console-errors = Konsol ({ $count } error)
 browser-console-empty = Belum ada apa-apa.
+
+## The agent that operates the browser (src/ui/browser_panel/agent.rs). { $agent }: "Claude"
+
+browser-agent-acting = { $agent } memegang kendali
+browser-agent-held = Anda memegang kendali. { $agent } menunggu
+# The button beside browser-agent-acting: the person operates the tab in the agent's place.
+browser-agent-take = Ambil alih
+# The button beside browser-agent-held.
+browser-agent-give = Kembalikan ke { $agent }
+
+## What the agent's cursor says it does (crates/core/src/browser/cursor.rs). { $name }: what an element of the page is
+## called, or, where there is none, the text without -of.
+
+browser-cursor-move-of = Menunjuk “{ $name }”
+browser-cursor-click-of = Mengeklik “{ $name }”
+browser-cursor-click = Mengeklik
+browser-cursor-type-of = Mengetik di “{ $name }”
+browser-cursor-type = Mengetik
+browser-cursor-key-of = Menekan tombol di “{ $name }”
+browser-cursor-key = Menekan tombol
+browser-cursor-scroll-of = Menggulir “{ $name }”
+browser-cursor-scroll = Menggulir
+browser-cursor-navigate-of = Membuka “{ $name }”
+browser-cursor-navigate = Membuka halaman
+browser-cursor-read-of = Membaca “{ $name }”
+browser-cursor-read = Membaca halaman
+browser-cursor-console-of = Membaca konsol di “{ $name }”
+browser-cursor-console = Membaca konsol
+browser-cursor-screenshot-of = Mengambil gambar “{ $name }”
+browser-cursor-screenshot = Mengambil tangkapan layar
+
+## A question of a session that asks for a site (src/ui/composer.rs). { $site }: its address. The rest of the card is of
+## senju.ftl, which a question that asks for a screen has too
+
+browser-ask-heading = Izin browser
+browser-ask = Mengendalikan { $site }
+# What senju-answer-session says under the pointer.
+browser-ask-session-tip = Membuka dan mengendalikan { $site } di browser selama sesi ini berlangsung
 
 ## Clearing the data (src/ui/dialogs/browser_data.rs)
 

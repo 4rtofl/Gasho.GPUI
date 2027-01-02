@@ -9,6 +9,8 @@
 
 browser-open = Åpne IntegratedBrowser
 browser-close = Lukk IntegratedBrowser
+# While the panel is closed. { $agent }: who works in the session, "Claude".
+browser-open-acting = Åpne IntegratedBrowser ({ $agent } styrer)
 
 ## The tabs and the bar (src/ui/browser_panel/look.rs)
 
@@ -100,6 +102,44 @@ browser-attach-image = Legg ved et skjermbilde i samtalen
 browser-console-attach = Legg ved i samtalen
 browser-console-errors = Konsoll ({ $count } feil)
 browser-console-empty = Ingenting her ennå.
+
+## The agent that operates the browser (src/ui/browser_panel/agent.rs). { $agent }: "Claude"
+
+browser-agent-acting = { $agent } styrer
+browser-agent-held = Du styrer. { $agent } venter
+# The button beside browser-agent-acting: the person operates the tab in the agent's place.
+browser-agent-take = Ta over
+# The button beside browser-agent-held.
+browser-agent-give = Gi tilbake til { $agent }
+
+## What the agent's cursor says it does (crates/core/src/browser/cursor.rs). { $name }: what an element of the page is
+## called, or, where there is none, the text without -of.
+
+browser-cursor-move-of = Peke på «{ $name }»
+browser-cursor-click-of = Klikke på «{ $name }»
+browser-cursor-click = Klikke
+browser-cursor-type-of = Skrive i «{ $name }»
+browser-cursor-type = Skrive
+browser-cursor-key-of = Trykke på en tast i «{ $name }»
+browser-cursor-key = Trykke på en tast
+browser-cursor-scroll-of = Rulle i «{ $name }»
+browser-cursor-scroll = Rulle
+browser-cursor-navigate-of = Åpne «{ $name }»
+browser-cursor-navigate = Åpne en side
+browser-cursor-read-of = Lese «{ $name }»
+browser-cursor-read = Lese siden
+browser-cursor-console-of = Lese konsollen for «{ $name }»
+browser-cursor-console = Lese konsollen
+browser-cursor-screenshot-of = Ta skjermbilde av «{ $name }»
+browser-cursor-screenshot = Ta skjermbilde
+
+## A question of a session that asks for a site (src/ui/composer.rs). { $site }: its address. The rest of the card is of
+## senju.ftl, which a question that asks for a screen has too
+
+browser-ask-heading = Nettlesertilgang
+browser-ask = Styre { $site }
+# What senju-answer-session says under the pointer.
+browser-ask-session-tip = Åpne og styre { $site } i nettleseren i resten av denne økten
 
 ## Clearing the data (src/ui/dialogs/browser_data.rs)
 

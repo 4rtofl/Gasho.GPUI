@@ -12,7 +12,8 @@ use crate::dashboard::session_label;
 use crate::devices_cards::{CardNote, Tone};
 use crate::i18n;
 use crate::state::{
-    MachineInfo, PermissionDecision, ScreenAsk, ScreenGrant, ScreenLevel, ScreenSession, SenjuInfo, SenjuPolicy,
+    BrowserAsk, MachineInfo, PermissionDecision, ScreenAsk, ScreenGrant, ScreenLevel, ScreenSession, SenjuInfo,
+    SenjuPolicy,
 };
 
 /// A level, as a question, a grant and the grant dialog say it.
@@ -212,30 +213,57 @@ pub fn screen_answers(ask: &ScreenAsk, always: Option<&str>) -> Vec<ScreenAnswer
             label: i18n::text("senju-answer-move"),
             title: always_title("senju-answer-move-tip"),
         }],
-        None => vec![
-            ScreenAnswer {
-                decision: PermissionDecision::Allow,
-                label: i18n::text("senju-answer-once"),
-                title: i18n::text("senju-answer-once-tip").into(),
-            },
-            ScreenAnswer {
-                decision: PermissionDecision::Always,
-                label: i18n::text("senju-answer-session"),
-                title: always_title(match ask.level {
-                    ScreenLevel::View => "senju-answer-session-view-tip",
-                    ScreenLevel::Operate => "senju-answer-session-operate-tip",
-                    ScreenLevel::Unknown => "senju-answer-session-use-tip",
-                }),
-            },
-        ],
+        None => once_or_for_the_session(always_title(match ask.level {
+            ScreenLevel::View => "senju-answer-session-view-tip",
+            ScreenLevel::Operate => "senju-answer-session-operate-tip",
+            ScreenLevel::Unknown => "senju-answer-session-use-tip",
+        })),
     }
+}
+
+/// The site of `ask` as the question names it: an `https` one by its host alone.
+pub fn site_name(ask: &BrowserAsk) -> &str {
+    ask.site.strip_prefix("https://").unwrap_or(&ask.site)
+}
+
+/// As [`screen_answers`], of a question about a site, which offers the rest of the session only with an `always`.
+pub fn site_answers(ask: &BrowserAsk, always: Option<&str>) -> Vec<ScreenAnswer> {
+    let said = always.filter(|_| *i18n::in_use() == i18n::JAPANESE);
+    let title = said.map_or_else(
+        || i18n::text_with("browser-ask-session-tip", [("site", ask.site.as_str().into())]),
+        str::to_owned,
+    );
+    let mut answers = once_or_for_the_session(title);
+    answers.retain(|answer| answer.decision != PermissionDecision::Always || always.is_some());
+    answers
+}
+
+/// This once, or for the rest of the session, which `always` says in full.
+fn once_or_for_the_session(always: String) -> Vec<ScreenAnswer> {
+    vec![
+        ScreenAnswer {
+            decision: PermissionDecision::Allow,
+            label: i18n::text("senju-answer-once"),
+            title: i18n::text("senju-answer-once-tip").into(),
+        },
+        ScreenAnswer {
+            decision: PermissionDecision::Always,
+            label: i18n::text("senju-answer-session"),
+            title: always,
+        },
+    ]
 }
 
 /// The answer a key gives to a question with `screen` (gasho-web's `useCardKeys`): 1 this once (not while another
 /// session operates the Senju), 2 for the rest of the session (or moving it), 3 and Esc refuse it.
 pub fn screen_key(ask: &ScreenAsk, key: &str) -> Option<PermissionDecision> {
+    answer_key(ask.holder.is_none(), key)
+}
+
+/// As [`screen_key`]; `once`, this once is offered.
+pub fn answer_key(once: bool, key: &str) -> Option<PermissionDecision> {
     match key {
-        "1" if ask.holder.is_none() => Some(PermissionDecision::Allow),
+        "1" if once => Some(PermissionDecision::Allow),
         "2" => Some(PermissionDecision::Always),
         "3" | "escape" => Some(PermissionDecision::Deny),
         _ => None,
@@ -339,6 +367,30 @@ mod tests {
         assert_eq!(screen_key(&held, "1"), None);
         assert_eq!(screen_key(&held, "2"), Some(PermissionDecision::Always));
         assert_eq!(screen_key(&held, "escape"), Some(PermissionDecision::Deny));
+    }
+
+    // 4rtofl/Gasho.GPUI#818's condition 5: gasho-daemon says "always" in Japanese alone.
+    #[test]
+    fn a_question_about_a_site_offers_the_session_only_with_an_always_in_the_language_of_the_screen() {
+        let site: BrowserAsk = serde_json::from_value(json!({"site": "https://docs.example.com"})).unwrap();
+        let always = "このセッションのあいだ、https://docs.example.com をブラウザーで開いて操作する";
+        for (language, title) in [
+            (&i18n::JAPANESE, always),
+            (
+                &i18n::ENGLISH,
+                "Open and control https://docs.example.com in the browser for the rest of this session",
+            ),
+        ] {
+            i18n::use_language_on_this_thread(language);
+            let answers = site_answers(&site, Some(always));
+            let offered: Vec<_> = answers.iter().map(|a| a.decision).collect();
+            assert_eq!(offered, [PermissionDecision::Allow, PermissionDecision::Always]);
+            assert_eq!(answers[1].title, title);
+            let once = site_answers(&site, None);
+            assert_eq!(once.len(), 1);
+            assert_eq!(once[0].decision, PermissionDecision::Allow);
+        }
+        i18n::use_language_on_this_thread(&i18n::JAPANESE);
     }
 
     #[test]

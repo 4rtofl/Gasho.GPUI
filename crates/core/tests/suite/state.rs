@@ -1091,6 +1091,7 @@ fn reads_managed_and_permission_requests_of_a_session() {
                 answer_as_message: false,
                 unanswerable: None,
                 screen: None,
+                browser: None,
             },
             PermissionRequestInfo {
                 id: "p2".into(),
@@ -1104,6 +1105,7 @@ fn reads_managed_and_permission_requests_of_a_session() {
                 answer_as_message: false,
                 unanswerable: None,
                 screen: None,
+                browser: None,
             },
         ]
     );
@@ -1672,6 +1674,7 @@ fn a_launch_carries_its_profile_only_when_it_has_one() {
         effort: None,
         profile,
         tables: false,
+        browser: false,
         g2rusl: false,
         orchestration: false,
         gassho_mode: None,
@@ -1860,6 +1863,7 @@ fn session_commands_are_written_as_the_protocol_has_them() {
         effort: None,
         profile: None,
         tables: false,
+        browser: false,
         g2rusl: false,
         orchestration: false,
         gassho_mode: None,
@@ -3688,6 +3692,7 @@ fn launch_fork_and_resume_carry_the_account_only_when_one_is_picked() {
             profile: None,
             account: account.clone(),
             tables: false,
+            browser: false,
             g2rusl: false,
             orchestration: false,
             gassho_mode: None,

@@ -1117,6 +1117,7 @@ fn sends_the_session_commands_and_reads_their_results() {
             effort: None,
             profile: None,
             tables: false,
+            browser: false,
             g2rusl: false,
             orchestration: false,
             gassho_mode: None,

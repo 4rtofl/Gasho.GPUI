@@ -1094,8 +1094,15 @@ impl Root {
                         &self.parts.root_motion,
                     ),
                     toggle: (!trial::header_stays(self)).then(|| {
-                        session_tabs::header_toggle("top-bar-header", self.header_open(), &self.tabs(cx).stops, cx)
-                            .into_any_element()
+                        let (open, stops) = (self.header_open(), &self.tabs(cx).stops);
+                        let toggle = session_tabs::header_toggle("top-bar-header", open, stops, cx);
+                        match trial::hidden_browser_button(self, live, stops, cx) {
+                            None => toggle.into_any_element(),
+                            Some(button) => (div().flex_none().flex().items_center())
+                                .child(button)
+                                .child(toggle)
+                                .into_any_element(),
+                        }
                     }),
                 }
             }

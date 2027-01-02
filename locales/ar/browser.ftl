@@ -9,6 +9,8 @@
 
 browser-open = فتح IntegratedBrowser
 browser-close = إغلاق IntegratedBrowser
+# While the panel is closed. { $agent }: who works in the session, "Claude".
+browser-open-acting = فتح IntegratedBrowser (يتحكّم به { $agent } الآن)
 
 ## The tabs and the bar (src/ui/browser_panel/look.rs)
 
@@ -112,6 +114,44 @@ browser-console-errors = { $count ->
    *[other] وحدة التحكم ({ $count } خطأ)
 }
 browser-console-empty = لا يوجد شيء هنا بعد.
+
+## The agent that operates the browser (src/ui/browser_panel/agent.rs). { $agent }: "Claude"
+
+browser-agent-acting = التحكّم لدى { $agent } الآن
+browser-agent-held = التحكّم لديك الآن. { $agent } في الانتظار
+# The button beside browser-agent-acting: the person operates the tab in the agent's place.
+browser-agent-take = تولّي التحكّم
+# The button beside browser-agent-held.
+browser-agent-give = إعادة التحكّم إلى { $agent }
+
+## What the agent's cursor says it does (crates/core/src/browser/cursor.rs). { $name }: what an element of the page is
+## called, or, where there is none, the text without -of.
+
+browser-cursor-move-of = الإشارة إلى «{ $name }»
+browser-cursor-click-of = النقر على «{ $name }»
+browser-cursor-click = النقر
+browser-cursor-type-of = الكتابة في «{ $name }»
+browser-cursor-type = الكتابة
+browser-cursor-key-of = الضغط على مفتاح في «{ $name }»
+browser-cursor-key = الضغط على مفتاح
+browser-cursor-scroll-of = تمرير «{ $name }»
+browser-cursor-scroll = التمرير
+browser-cursor-navigate-of = فتح «{ $name }»
+browser-cursor-navigate = فتح صفحة
+browser-cursor-read-of = قراءة «{ $name }»
+browser-cursor-read = قراءة الصفحة
+browser-cursor-console-of = قراءة وحدة التحكم في «{ $name }»
+browser-cursor-console = قراءة وحدة التحكم
+browser-cursor-screenshot-of = التقاط صورة لـ «{ $name }»
+browser-cursor-screenshot = التقاط صورة للشاشة
+
+## A question of a session that asks for a site (src/ui/composer.rs). { $site }: its address. The rest of the card is of
+## senju.ftl, which a question that asks for a screen has too
+
+browser-ask-heading = إذن استخدام المتصفح
+browser-ask = التحكّم في { $site }
+# What senju-answer-session says under the pointer.
+browser-ask-session-tip = فتح { $site } في المتصفح والتحكّم فيه حتى نهاية هذه الجلسة
 
 ## Clearing the data (src/ui/dialogs/browser_data.rs)
 

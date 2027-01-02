@@ -9,6 +9,8 @@
 
 browser-open = 開啟 IntegratedBrowser
 browser-close = 關閉 IntegratedBrowser
+# While the panel is closed. { $agent }: who works in the session, "Claude".
+browser-open-acting = 開啟 IntegratedBrowser（{ $agent } 正在控制）
 
 ## The tabs and the bar (src/ui/browser_panel/look.rs)
 
@@ -94,6 +96,44 @@ browser-attach-image = 擷取畫面並附加到對話
 browser-console-attach = 附加到對話
 browser-console-errors = 主控台（{ $count } 個錯誤）
 browser-console-empty = 目前沒有內容。
+
+## The agent that operates the browser (src/ui/browser_panel/agent.rs). { $agent }: "Claude"
+
+browser-agent-acting = { $agent } 正在控制
+browser-agent-held = 你正在控制。{ $agent } 正在等待
+# The button beside browser-agent-acting: the person operates the tab in the agent's place.
+browser-agent-take = 接手控制
+# The button beside browser-agent-held.
+browser-agent-give = 交還給 { $agent }
+
+## What the agent's cursor says it does (crates/core/src/browser/cursor.rs). { $name }: what an element of the page is
+## called, or, where there is none, the text without -of.
+
+browser-cursor-move-of = 指向「{ $name }」
+browser-cursor-click-of = 點按「{ $name }」
+browser-cursor-click = 點按
+browser-cursor-type-of = 在「{ $name }」中輸入
+browser-cursor-type = 輸入
+browser-cursor-key-of = 在「{ $name }」中按下按鍵
+browser-cursor-key = 按下按鍵
+browser-cursor-scroll-of = 捲動「{ $name }」
+browser-cursor-scroll = 捲動
+browser-cursor-navigate-of = 開啟「{ $name }」
+browser-cursor-navigate = 開啟頁面
+browser-cursor-read-of = 讀取「{ $name }」
+browser-cursor-read = 讀取頁面
+browser-cursor-console-of = 讀取「{ $name }」的主控台
+browser-cursor-console = 讀取主控台
+browser-cursor-screenshot-of = 擷取「{ $name }」
+browser-cursor-screenshot = 擷取螢幕畫面
+
+## A question of a session that asks for a site (src/ui/composer.rs). { $site }: its address. The rest of the card is of
+## senju.ftl, which a question that asks for a screen has too
+
+browser-ask-heading = 瀏覽器使用權限
+browser-ask = 控制 { $site }
+# What senju-answer-session says under the pointer.
+browser-ask-session-tip = 在這個工作階段期間，在瀏覽器中開啟並控制 { $site }
 
 ## Clearing the data (src/ui/dialogs/browser_data.rs)
 

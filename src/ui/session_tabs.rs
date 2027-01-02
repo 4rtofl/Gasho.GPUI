@@ -766,6 +766,8 @@ pub fn render_tabs(
     sort: &TabSort,
     // The header's toggle, with whether the header is open; none while the window is narrow, whose top bar has it.
     toggle: Option<bool>,
+    // What goes before the toggle.
+    beside: Option<AnyElement>,
     popover: Option<Popover>,
     layers: TabsLayers,
     // The row lies at the window's top right, where the window's buttons are ([`super::window_controls`]).
@@ -882,7 +884,8 @@ pub fn render_tabs(
         narrow,
         cx,
     )
-    // Outside the tabs, so it stays in view however far they scroll.
+    // Outside the tabs, so they stay in view however far those scroll.
+    .children(beside.map(|button| div().flex_none().child(button)))
     .children(toggle.map(|open| div().mr_2().child(header_toggle("tabs-header", open, &sort.stops, cx))))
 }
 
@@ -973,7 +976,7 @@ pub(super) fn render_worktree_tabs(
     let room = super::window_controls::shown();
     let worktree = match &live.route {
         Route::PluginTab { .. } if tabbed(live).is_some() => {
-            return render_tabs(live, None, sort, None, popover, layers, room, narrow, cx);
+            return render_tabs(live, None, sort, None, None, popover, layers, room, narrow, cx);
         }
         Route::Worktree { machine, path } | Route::PluginTab { machine, path, .. } => {
             Some(worktree::key(machine, path))

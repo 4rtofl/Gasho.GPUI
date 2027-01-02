@@ -9,6 +9,8 @@
 
 browser-open = IntegratedBrowser খুলুন
 browser-close = IntegratedBrowser বন্ধ করুন
+# While the panel is closed. { $agent }: who works in the session, "Claude".
+browser-open-acting = IntegratedBrowser খুলুন ({ $agent } নিয়ন্ত্রণ করছে)
 
 ## The tabs and the bar (src/ui/browser_panel/look.rs)
 
@@ -94,6 +96,44 @@ browser-attach-image = স্ক্রিনশট নিয়ে কথোপ�
 browser-console-attach = কথোপকথনে অ্যাটাচ করুন
 browser-console-errors = কনসোল ({ $count }টি ত্রুটি)
 browser-console-empty = এখনও কিছু নেই।
+
+## The agent that operates the browser (src/ui/browser_panel/agent.rs). { $agent }: "Claude"
+
+browser-agent-acting = { $agent } নিয়ন্ত্রণ করছে
+browser-agent-held = আপনি নিয়ন্ত্রণ করছেন। { $agent } অপেক্ষা করছে
+# The button beside browser-agent-acting: the person operates the tab in the agent's place.
+browser-agent-take = নিয়ন্ত্রণ নিন
+# The button beside browser-agent-held.
+browser-agent-give = { $agent }-কে ফিরিয়ে দিন
+
+## What the agent's cursor says it does (crates/core/src/browser/cursor.rs). { $name }: what an element of the page is
+## called, or, where there is none, the text without -of.
+
+browser-cursor-move-of = “{ $name }” দেখানো
+browser-cursor-click-of = “{ $name }”-এ ক্লিক করা
+browser-cursor-click = ক্লিক করা
+browser-cursor-type-of = “{ $name }”-এ টাইপ করা
+browser-cursor-type = টাইপ করা
+browser-cursor-key-of = “{ $name }”-এ কী চাপা
+browser-cursor-key = কী চাপা
+browser-cursor-scroll-of = “{ $name }” স্ক্রল করা
+browser-cursor-scroll = স্ক্রল করা
+browser-cursor-navigate-of = “{ $name }” খোলা
+browser-cursor-navigate = পেজ খোলা
+browser-cursor-read-of = “{ $name }” পড়া
+browser-cursor-read = পেজ পড়া
+browser-cursor-console-of = “{ $name }”-এর কনসোল পড়া
+browser-cursor-console = কনসোল পড়া
+browser-cursor-screenshot-of = “{ $name }”-এর স্ক্রিনশট নেওয়া
+browser-cursor-screenshot = স্ক্রিনশট নেওয়া
+
+## A question of a session that asks for a site (src/ui/composer.rs). { $site }: its address. The rest of the card is of
+## senju.ftl, which a question that asks for a screen has too
+
+browser-ask-heading = ব্রাউজারের অনুমতি
+browser-ask = { $site } নিয়ন্ত্রণ করা
+# What senju-answer-session says under the pointer.
+browser-ask-session-tip = এই সেশনের বাকি সময় ব্রাউজারে { $site } খোলা ও নিয়ন্ত্রণ করা
 
 ## Clearing the data (src/ui/dialogs/browser_data.rs)
 

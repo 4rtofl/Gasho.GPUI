@@ -9,6 +9,8 @@
 
 browser-open = IntegratedBrowser öffnen
 browser-close = IntegratedBrowser schließen
+# While the panel is closed. { $agent }: who works in the session, "Claude".
+browser-open-acting = IntegratedBrowser öffnen ({ $agent } steuert)
 
 ## The tabs and the bar (src/ui/browser_panel/look.rs)
 
@@ -100,6 +102,44 @@ browser-attach-image = Screenshot an die Unterhaltung anhängen
 browser-console-attach = An die Unterhaltung anhängen
 browser-console-errors = Konsole ({ $count } Fehler)
 browser-console-empty = Noch nichts vorhanden.
+
+## The agent that operates the browser (src/ui/browser_panel/agent.rs). { $agent }: "Claude"
+
+browser-agent-acting = { $agent } steuert
+browser-agent-held = Sie steuern. { $agent } wartet
+# The button beside browser-agent-acting: the person operates the tab in the agent's place.
+browser-agent-take = Übernehmen
+# The button beside browser-agent-held.
+browser-agent-give = An { $agent } zurückgeben
+
+## What the agent's cursor says it does (crates/core/src/browser/cursor.rs). { $name }: what an element of the page is
+## called, or, where there is none, the text without -of.
+
+browser-cursor-move-of = Auf „{ $name }“ zeigen
+browser-cursor-click-of = Auf „{ $name }“ klicken
+browser-cursor-click = Klicken
+browser-cursor-type-of = In „{ $name }“ tippen
+browser-cursor-type = Tippen
+browser-cursor-key-of = Taste in „{ $name }“ drücken
+browser-cursor-key = Taste drücken
+browser-cursor-scroll-of = „{ $name }“ scrollen
+browser-cursor-scroll = Scrollen
+browser-cursor-navigate-of = „{ $name }“ öffnen
+browser-cursor-navigate = Seite öffnen
+browser-cursor-read-of = „{ $name }“ lesen
+browser-cursor-read = Seite lesen
+browser-cursor-console-of = Konsole von „{ $name }“ lesen
+browser-cursor-console = Konsole lesen
+browser-cursor-screenshot-of = Screenshot von „{ $name }“ machen
+browser-cursor-screenshot = Screenshot machen
+
+## A question of a session that asks for a site (src/ui/composer.rs). { $site }: its address. The rest of the card is of
+## senju.ftl, which a question that asks for a screen has too
+
+browser-ask-heading = Browserzugriff
+browser-ask = { $site } steuern
+# What senju-answer-session says under the pointer.
+browser-ask-session-tip = { $site } bis zum Ende dieser Sitzung im Browser öffnen und steuern
 
 ## Clearing the data (src/ui/dialogs/browser_data.rs)
 

@@ -349,7 +349,10 @@ impl Root {
                 .filter(|r| {
                     matches!(
                         permission_card(r, screens),
-                        PermissionCard::Questions(_) | PermissionCard::Plan(_) | PermissionCard::Screen(_)
+                        PermissionCard::Questions(_)
+                            | PermissionCard::Plan(_)
+                            | PermissionCard::Screen(_)
+                            | PermissionCard::Browser(_)
                     )
                 })
                 .cloned()
@@ -437,7 +440,7 @@ impl Root {
                         revise: Some(detail.revise_stop(&request.id, cx).focus),
                     }
                 }
-                PermissionCard::Screen(_) => {
+                PermissionCard::Screen(_) | PermissionCard::Browser(_) => {
                     // 断る opens it; Ctrl+Enter (⌘+Enter) refuses with what was written, as 断る does.
                     let placeholder = i18n::text_with("app-screen-feedback", [("agent", speaker.as_str().into())]);
                     let field = cx.new(|cx| {
@@ -614,7 +617,7 @@ impl Root {
     }
 
     /// Sends the plan back with what was written, or declines it when nothing was; refuses a question of a screen tool
-    /// with what was written for the agent, or without it.
+    /// or about a site with what was written for the agent, or without it.
     pub(super) fn send_back_plan(&mut self, permission_id: &str, cx: &mut Context<Self>) {
         if self.form_composing(permission_id, cx) {
             return;

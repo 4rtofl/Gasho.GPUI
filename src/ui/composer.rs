@@ -32,8 +32,8 @@ use gasho_gpui::session_ui_state::{
 };
 pub(super) use gasho_gpui::session_ui_state::{PermissionCard, permission_card};
 use gasho_gpui::state::{
-    AskedQuestion, BackgroundTask, CatalogModel, MachineInfo, PermissionDecision, PermissionRequestInfo, PlanMode,
-    ScreenAsk, ScreenLevel, SessionInfo, SessionProfile, SkillInfo, WaitingInput, agent_speaker,
+    AskedQuestion, BackgroundTask, BrowserAsk, CatalogModel, MachineInfo, PermissionDecision, PermissionRequestInfo,
+    PlanMode, ScreenAsk, ScreenLevel, SessionInfo, SessionProfile, SkillInfo, WaitingInput, agent_speaker,
 };
 use gasho_gpui::usage::now_ms;
 use gpui::{
@@ -403,16 +403,12 @@ pub(super) fn render_requests(
                     render_plan(i, request, plan, form, detail, agent, turn, tall, held, cx).into_any_element()
                 }
                 (PermissionCard::Screen(ask), Some(form)) => {
-                    let asks = ScreenAsks {
-                        index: i,
-                        request,
-                        ask,
-                        machines: screens.unwrap_or_default(),
-                        agent,
-                        turn,
-                        held,
-                    };
-                    render_screen(&asks, form, detail, cx).into_any_element()
+                    let leave = screen_leave(request, ask, screens.unwrap_or_default());
+                    render_leave(i, request, leave, agent, turn, held, form, detail, cx).into_any_element()
+                }
+                (PermissionCard::Browser(ask), Some(form)) => {
+                    let leave = site_leave(request, ask);
+                    render_leave(i, request, leave, agent, turn, held, form, detail, cx).into_any_element()
                 }
                 _ => render_permission(i, request, detail, turn, agent, held, cx).into_any_element(),
             };
@@ -1658,43 +1654,32 @@ fn screen_cards(live: &Live) -> Option<&[MachineInfo]> {
     gasho_gpui::trial::SENJU.then_some(live.machines.list.as_slice())
 }
 
-/// What a question of a screen tool's card shows (gasho-web's `ScreenCard`): its place among the cards, the request and
-/// what it asks for, the working servers that name the session that operates the Senju, the agent that asks, the turn
-/// its heading says ([`headed`]), and whether it sends nothing now.
-struct ScreenAsks<'a> {
-    index: usize,
-    request: &'a PermissionRequestInfo,
-    ask: &'a ScreenAsk,
-    machines: &'a [MachineInfo],
-    agent: &'a str,
-    turn: Option<usize>,
-    held: bool,
+/// What asks for leave to use something for the session: a screen (gasho-web's `ScreenCard`), or a site.
+struct Leave {
+    icon: &'static str,
+    /// What kind of leave it is, over what is asked.
+    kind: Cow<'static, str>,
+    asks: AnyElement,
+    note: Option<String>,
+    /// What it can be answered with, besides 断る.
+    answers: Vec<senju::ScreenAnswer>,
+    names: LeaveNames,
 }
 
-/// A question of a session's screen tools (gasho-web's `ScreenCard`): the Senju and the level, answered this once
-/// (allow), for the rest of the session (always, which the question's `always` says in Gasho's words), or refused
-/// (deny), with words for the agent if any are written. While another session operates the Senju (`holder`), "allow"
-/// is not offered: "always" moves the grant to operate to this session.
-fn render_screen(
-    asks: &ScreenAsks<'_>,
-    form: &PermissionForm,
-    detail: &Detail,
-    cx: &Context<Root>,
-) -> impl IntoElement + use<> {
-    let ScreenAsks {
-        index,
-        request,
-        ask,
-        machines,
-        agent,
-        turn,
-        held,
-    } = *asks;
-    let idle = !held;
-    let field = form.fields.first().cloned();
-    let composing = field.as_ref().is_some_and(|f| f.read(cx).is_composing());
-    let ready = idle && !composing;
-    let refusing = detail.toggled.contains(&format!("revise-{}", request.id));
+/// The names of the card and of its controls.
+struct LeaveNames {
+    card: &'static str,
+    note: &'static str,
+    allow: &'static str,
+    always: &'static str,
+    deny: &'static str,
+    refuse: &'static str,
+    back: &'static str,
+}
+
+/// A question of a session's screen tools: the Senju and the level. While another session operates the Senju
+/// (`holder`), which `machines` name, "allow" is not offered: "always" moves the grant to operate to this session.
+fn screen_leave(request: &PermissionRequestInfo, ask: &ScreenAsk, machines: &[MachineInfo]) -> Leave {
     let note = match &ask.holder {
         Some(holder) => Some(i18n::text_with(
             "senju-ask-held",
@@ -1702,6 +1687,89 @@ fn render_screen(
         )),
         None => (ask.level == ScreenLevel::Operate).then(|| i18n::text("senju-ask-operate-note").into()),
     };
+    Leave {
+        icon: "monitor-smartphone",
+        kind: i18n::text("senju-ask-heading"),
+        asks: div()
+            .debug_selector(|| "screen-ask".into())
+            .min_w_0()
+            .child(senju::ask_text(ask))
+            .into_any_element(),
+        note,
+        answers: senju::screen_answers(ask, request.always.as_deref()),
+        names: LeaveNames {
+            card: "screen-card",
+            note: "screen-note",
+            allow: "screen-allow",
+            always: "screen-always",
+            deny: "screen-deny",
+            refuse: "screen-refuse",
+            back: "screen-back",
+        },
+    }
+}
+
+/// A question about the site a session's browser tool is to open or operate: the site alone, and nothing its page says.
+/// Of a long one the end is kept, where the name it is registered by is.
+fn site_leave(request: &PermissionRequestInfo, ask: &BrowserAsk) -> Leave {
+    let site = SharedString::from(senju::site_name(ask).to_owned());
+    // A space at the edge of a text of its own is drawn as one that does not end a line.
+    let (before, after) = i18n::around("browser-ask", "site", []);
+    let beside = |text: String| (!text.is_empty()).then(|| div().flex_none().child(text.replace(' ', "\u{a0}")));
+    Leave {
+        icon: "globe",
+        kind: i18n::text("browser-ask-heading"),
+        asks: div()
+            .debug_selector(|| "site-ask".into())
+            .min_w_0()
+            .flex()
+            .whitespace_nowrap()
+            .children(beside(before))
+            .child(
+                div()
+                    .id("site-name")
+                    .min_w_0()
+                    .overflow_hidden()
+                    .text_ellipsis_start()
+                    .tooltip(tooltip::text(ask.site.clone()))
+                    .child(site),
+            )
+            .children(beside(after))
+            .into_any_element(),
+        note: None,
+        answers: senju::site_answers(ask, request.always.as_deref()),
+        names: LeaveNames {
+            card: "site-card",
+            note: "site-note",
+            allow: "site-allow",
+            always: "site-always",
+            deny: "site-deny",
+            refuse: "site-refuse",
+            back: "site-back",
+        },
+    }
+}
+
+/// The card of `leave`, answered this once (allow), for the rest of the session (always, which the question's `always`
+/// says in Gasho's words), or refused (deny), with words for the agent if any are written.
+#[allow(clippy::too_many_arguments)]
+fn render_leave(
+    index: usize,
+    request: &PermissionRequestInfo,
+    leave: Leave,
+    agent: &str,
+    turn: Option<usize>,
+    held: bool,
+    form: &PermissionForm,
+    detail: &Detail,
+    cx: &Context<Root>,
+) -> impl IntoElement + use<> {
+    let names = leave.names;
+    let idle = !held;
+    let field = form.fields.first().cloned();
+    let composing = field.as_ref().is_some_and(|f| f.read(cx).is_composing());
+    let ready = idle && !composing;
+    let refusing = detail.toggled.contains(&format!("revise-{}", request.id));
     let head = div()
         .flex()
         .items_start()
@@ -1712,7 +1780,7 @@ fn render_screen(
             div()
                 .flex_none()
                 .mt(px(2.))
-                .child(icon("monitor-smartphone", 16., rgb(AMBER_400))),
+                .child(icon(leave.icon, 16., rgb(AMBER_400))),
         )
         .child(
             div()
@@ -1724,21 +1792,20 @@ fn render_screen(
                     div()
                         .tw_text_xs()
                         .text_color(rgb(AMBER_300))
-                        .child(headed(turn, i18n::text("senju-ask-heading"))),
+                        .child(headed(turn, leave.kind)),
                 )
                 .child(
                     div()
-                        .debug_selector(|| "screen-ask".into())
                         .mt(px(2.))
                         .min_w_0()
                         .font_weight(FontWeight::MEDIUM)
                         .text_color(FOREGROUND())
-                        .child(senju::ask_text(ask)),
+                        .child(leave.asks),
                 )
-                .when_some(note, |b, note| {
+                .when_some(leave.note, |b, note| {
                     b.child(
                         div()
-                            .debug_selector(|| "screen-note".into())
+                            .debug_selector(move || names.note.into())
                             .mt_1()
                             .tw_text_xs()
                             .text_color(MUTED_FG())
@@ -1771,15 +1838,15 @@ fn render_screen(
                     .items_center()
                     .gap_2()
                     .child(card_action(
-                        &card_stop("screen-refuse", request, detail, cx),
-                        ("screen-refuse", index),
+                        &card_stop(names.refuse, request, detail, cx),
+                        (names.refuse, index),
                         refused_label,
                         Look::Refuse,
                         ready.then(|| act(cx, move |this, _, cx| this.send_back_plan(&back, cx))),
                     ))
                     .child(card_action(
-                        &card_stop("screen-back", request, detail, cx),
-                        ("screen-back", index),
+                        &card_stop(names.back, request, detail, cx),
+                        (names.back, index),
                         i18n::text("common-back"),
                         Look::Quiet,
                         idle.then(|| act(cx, move |this, window, cx| this.close_revise(&close, window, cx))),
@@ -1787,7 +1854,6 @@ fn render_screen(
                     .children(answer_error_note(detail, request, index)),
             )
     } else {
-        let answers = senju::screen_answers(ask, request.always.as_deref());
         div()
             .flex()
             .flex_wrap()
@@ -1796,7 +1862,7 @@ fn render_screen(
             .px_3()
             .pt(px(10.))
             .pb(px(10.))
-            .children(answers.into_iter().enumerate().map(|(at, answer)| {
+            .children(leave.answers.into_iter().enumerate().map(|(at, answer)| {
                 let permission = request.id.clone();
                 let decision = answer.decision;
                 let pressed = match decision {
@@ -1805,8 +1871,8 @@ fn render_screen(
                     PermissionDecision::Deny => Pressed::Deny,
                 };
                 let id = match decision {
-                    PermissionDecision::Allow => "screen-allow",
-                    _ => "screen-always",
+                    PermissionDecision::Allow => names.allow,
+                    _ => names.always,
                 };
                 let look = if at == 0 { Look::Primary } else { Look::Secondary };
                 card_action(
@@ -1821,7 +1887,7 @@ fn render_screen(
             .child(
                 card_action(
                     &detail.revise_stop(&request.id, cx),
-                    ("screen-deny", index),
+                    (names.deny, index),
                     refused_label,
                     Look::Deny,
                     ready.then(|| act(cx, move |this, window, cx| this.open_revise(&open, window, cx))),
@@ -1833,7 +1899,7 @@ fn render_screen(
             )
             .children(answer_error_note(detail, request, index))
     };
-    card().debug_selector(|| "screen-card".into()).child(head).child(body)
+    card().debug_selector(move || names.card.into()).child(head).child(body)
 }
 
 /// An ExitPlanMode: the plan, to approve in one of two modes, to send back with what to change, or to stop at. In a

@@ -193,9 +193,9 @@ impl Browser {
         self.composing().is_none() && (self.root).read_with(cx, |root, cx| root.covered(cx)).unwrap_or(true)
     }
 
-    /// Does `input` in the page of the tab shown.
+    /// Does `input` in the page of the tab shown, unless an agent operates it.
     fn page_input(&mut self, input: Input, cx: &mut Context<Self>) {
-        let Some(open) = self.open_mut().filter(|open| open.page().is_some()) else {
+        let Some(open) = (self.open_mut()).filter(|open| open.page().is_some() && !open.acts()) else {
             return;
         };
         let now = open.pace.push(input);
@@ -283,6 +283,9 @@ impl Browser {
             return;
         }
         window.focus(&self.focus, cx);
+        if self.agent_acts() {
+            return;
+        }
         let Some(space) = self.space().filter(|space| space.holds(at(event.position))) else {
             return;
         };
@@ -332,7 +335,7 @@ impl Browser {
             self.pick_moved(at(event.position), over, cx);
             return;
         }
-        if self.select_open() {
+        if self.select_open() || self.agent_acts() {
             return;
         }
         let Some(space) = self.space() else { return };
@@ -364,7 +367,7 @@ impl Browser {
     }
 
     fn page_scrolled(&mut self, event: &ScrollEvent, cx: &mut Context<Self>) {
-        if self.select_open() {
+        if self.select_open() || self.agent_acts() {
             return;
         }
         let Some(space) = self.space().filter(|space| space.holds(at(event.position))) else {
@@ -399,6 +402,18 @@ impl Browser {
                 if event.keystroke.key == "escape" {
                     self.escape(window, cx);
                 }
+                cx.stop_propagation();
+            }
+            return;
+        }
+        // An agent operates the page: none is the page's, but what is selected there can be copied.
+        if self.agent_acts() {
+            let modifiers = event.keystroke.modifiers;
+            let copies = modifiers.secondary(cx) && !modifiers.alt && event.keystroke.key == "c";
+            if copies {
+                self.copy_selection(false, cx);
+            }
+            if copies || !modifiers.platform {
                 cx.stop_propagation();
             }
             return;
@@ -494,7 +509,7 @@ impl Browser {
 
     /// `text` is put in the page, in place of what an IME composes there; empty, that goes.
     fn page_text(&mut self, text: String, cx: &mut Context<Self>) {
-        if self.select_open() || self.page_is_held() {
+        if self.select_open() || self.page_is_held() || self.agent_acts() {
             return;
         }
         let Some(open) = self.open_mut() else { return };
@@ -512,7 +527,7 @@ impl Browser {
 
     /// What an IME composes in the page, and what it selects of it, in UTF-16 units.
     fn page_compose(&mut self, text: &str, selected: Option<Range<usize>>, cx: &mut Context<Self>) {
-        if self.select_open() || self.page_is_held() {
+        if self.select_open() || self.page_is_held() || self.agent_acts() {
             return;
         }
         let Some(open) = self.open_mut() else { return };
@@ -616,6 +631,7 @@ impl EntityInputHandler for Browser {
     /// Whether an IME is of use: only while the page has a field with the keys, once it told.
     fn accepts_text_input(&self, _: &mut Window, _: &mut Context<Self>) -> bool {
         !self.page_is_held()
+            && !self.agent_acts()
             && (self.open())
                 .and_then(|open| open.caret.as_ref())
                 .is_none_or(|caret| caret.editable)

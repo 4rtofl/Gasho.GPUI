@@ -156,8 +156,9 @@ impl Launch {
     }
 
     /// The launch, `trust` only when the person agreed to trust the folder, on its working server of `machines` (whether
-    /// it asks for tables and cards: [`crate::trial::asks_for_tables`], [`crate::trial::asks_for_g2rusl`]), which is told
-    /// whether 合掌モード is on, as `gassho_mode` says, where it takes that ([`crate::trial::gassho_mode`]).
+    /// it asks for tables, cards and the browser's tools: [`crate::trial::asks_for_tables`],
+    /// [`crate::trial::asks_for_g2rusl`], [`crate::trial::asks_for_browser`]), which is told whether 合掌モード is on, as
+    /// `gassho_mode` says, where it takes that ([`crate::trial::gassho_mode`]).
     pub fn message(&self, request_id: &str, trust: bool, machines: &Machines, gassho_mode: bool) -> ClientToHub {
         let machine = machines.list.iter().find(|m| m.id == self.machine);
         ClientToHub::SessionLaunch {
@@ -172,6 +173,7 @@ impl Launch {
             profile: None,
             account: self.account.clone(),
             tables: crate::trial::asks_for_tables(machine),
+            browser: crate::trial::asks_for_browser(machine),
             g2rusl: crate::trial::asks_for_g2rusl(machine),
             orchestration: self.orchestration.is_some(),
             gassho_mode: crate::trial::gassho_mode(machine, self.agent.as_deref().unwrap_or(CLAUDE), gassho_mode),

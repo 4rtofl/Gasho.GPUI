@@ -9,6 +9,8 @@
 
 browser-open = IntegratedBrowser openen
 browser-close = IntegratedBrowser sluiten
+# While the panel is closed. { $agent }: who works in the session, "Claude".
+browser-open-acting = IntegratedBrowser openen ({ $agent } heeft de bediening)
 
 ## The tabs and the bar (src/ui/browser_panel/look.rs)
 
@@ -103,6 +105,44 @@ browser-console-errors = { $count ->
    *[other] Console ({ $count } fouten)
 }
 browser-console-empty = Nog niets te zien.
+
+## The agent that operates the browser (src/ui/browser_panel/agent.rs). { $agent }: "Claude"
+
+browser-agent-acting = { $agent } heeft de bediening
+browser-agent-held = Jij hebt de bediening. { $agent } wacht
+# The button beside browser-agent-acting: the person operates the tab in the agent's place.
+browser-agent-take = Overnemen
+# The button beside browser-agent-held.
+browser-agent-give = Teruggeven aan { $agent }
+
+## What the agent's cursor says it does (crates/core/src/browser/cursor.rs). { $name }: what an element of the page is
+## called, or, where there is none, the text without -of.
+
+browser-cursor-move-of = “{ $name }” aanwijzen
+browser-cursor-click-of = Op “{ $name }” klikken
+browser-cursor-click = Klikken
+browser-cursor-type-of = In “{ $name }” typen
+browser-cursor-type = Typen
+browser-cursor-key-of = Op een toets drukken in “{ $name }”
+browser-cursor-key = Op een toets drukken
+browser-cursor-scroll-of = “{ $name }” scrollen
+browser-cursor-scroll = Scrollen
+browser-cursor-navigate-of = “{ $name }” openen
+browser-cursor-navigate = Pagina openen
+browser-cursor-read-of = “{ $name }” lezen
+browser-cursor-read = Pagina lezen
+browser-cursor-console-of = Console van “{ $name }” lezen
+browser-cursor-console = Console lezen
+browser-cursor-screenshot-of = Schermafbeelding maken van “{ $name }”
+browser-cursor-screenshot = Schermafbeelding maken
+
+## A question of a session that asks for a site (src/ui/composer.rs). { $site }: its address. The rest of the card is of
+## senju.ftl, which a question that asks for a screen has too
+
+browser-ask-heading = Toestemming voor browser
+browser-ask = { $site } bedienen
+# What senju-answer-session says under the pointer.
+browser-ask-session-tip = { $site } in de browser openen en bedienen voor de rest van deze sessie
 
 ## Clearing the data (src/ui/dialogs/browser_data.rs)
 

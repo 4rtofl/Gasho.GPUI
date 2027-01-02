@@ -9,6 +9,8 @@
 
 browser-open = Відкрити IntegratedBrowser
 browser-close = Закрити IntegratedBrowser
+# While the panel is closed. { $agent }: who works in the session, "Claude".
+browser-open-acting = Відкрити IntegratedBrowser (керує { $agent })
 
 ## The tabs and the bar (src/ui/browser_panel/look.rs)
 
@@ -109,6 +111,44 @@ browser-console-errors = { $count ->
    *[other] Консоль ({ $count } помилок)
 }
 browser-console-empty = Поки що нічого немає.
+
+## The agent that operates the browser (src/ui/browser_panel/agent.rs). { $agent }: "Claude"
+
+browser-agent-acting = Керує { $agent }
+browser-agent-held = Керуєте ви. { $agent } чекає
+# The button beside browser-agent-acting: the person operates the tab in the agent's place.
+browser-agent-take = Перебрати керування
+# The button beside browser-agent-held.
+browser-agent-give = Повернути керування: { $agent }
+
+## What the agent's cursor says it does (crates/core/src/browser/cursor.rs). { $name }: what an element of the page is
+## called, or, where there is none, the text without -of.
+
+browser-cursor-move-of = Вказати на «{ $name }»
+browser-cursor-click-of = Клацнути «{ $name }»
+browser-cursor-click = Клацнути
+browser-cursor-type-of = Ввести текст у «{ $name }»
+browser-cursor-type = Ввести текст
+browser-cursor-key-of = Натиснути клавішу в «{ $name }»
+browser-cursor-key = Натиснути клавішу
+browser-cursor-scroll-of = Прокрутити «{ $name }»
+browser-cursor-scroll = Прокрутити
+browser-cursor-navigate-of = Відкрити «{ $name }»
+browser-cursor-navigate = Відкрити сторінку
+browser-cursor-read-of = Прочитати «{ $name }»
+browser-cursor-read = Прочитати сторінку
+browser-cursor-console-of = Прочитати консоль: «{ $name }»
+browser-cursor-console = Прочитати консоль
+browser-cursor-screenshot-of = Зробити знімок: «{ $name }»
+browser-cursor-screenshot = Зробити знімок екрана
+
+## A question of a session that asks for a site (src/ui/composer.rs). { $site }: its address. The rest of the card is of
+## senju.ftl, which a question that asks for a screen has too
+
+browser-ask-heading = Дозвіл на доступ до браузера
+browser-ask = Керувати { $site }
+# What senju-answer-session says under the pointer.
+browser-ask-session-tip = Відкривати { $site } у браузері й керувати до кінця цього сеансу
 
 ## Clearing the data (src/ui/dialogs/browser_data.rs)
 

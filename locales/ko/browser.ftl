@@ -9,6 +9,8 @@
 
 browser-open = IntegratedBrowser 열기
 browser-close = IntegratedBrowser 닫기
+# While the panel is closed. { $agent }: who works in the session, "Claude".
+browser-open-acting = IntegratedBrowser 열기({ $agent }에서 제어 중)
 
 ## The tabs and the bar (src/ui/browser_panel/look.rs)
 
@@ -94,6 +96,44 @@ browser-attach-image = 화면을 캡처해 대화에 첨부
 browser-console-attach = 대화에 첨부
 browser-console-errors = 콘솔(오류 { $count }개)
 browser-console-empty = 아직 아무것도 없습니다.
+
+## The agent that operates the browser (src/ui/browser_panel/agent.rs). { $agent }: "Claude"
+
+browser-agent-acting = { $agent }에서 제어 중입니다
+browser-agent-held = 직접 제어하고 있습니다. { $agent } 대기 중
+# The button beside browser-agent-acting: the person operates the tab in the agent's place.
+browser-agent-take = 제어 넘겨받기
+# The button beside browser-agent-held.
+browser-agent-give = { $agent }에 돌려주기
+
+## What the agent's cursor says it does (crates/core/src/browser/cursor.rs). { $name }: what an element of the page is
+## called, or, where there is none, the text without -of.
+
+browser-cursor-move-of = ‘{ $name }’ 가리키기
+browser-cursor-click-of = ‘{ $name }’ 클릭
+browser-cursor-click = 클릭
+browser-cursor-type-of = ‘{ $name }’에 입력
+browser-cursor-type = 입력
+browser-cursor-key-of = ‘{ $name }’에서 키 누르기
+browser-cursor-key = 키 누르기
+browser-cursor-scroll-of = ‘{ $name }’ 스크롤
+browser-cursor-scroll = 스크롤
+browser-cursor-navigate-of = ‘{ $name }’ 열기
+browser-cursor-navigate = 페이지 열기
+browser-cursor-read-of = ‘{ $name }’ 읽기
+browser-cursor-read = 페이지 읽기
+browser-cursor-console-of = ‘{ $name }’의 콘솔 읽기
+browser-cursor-console = 콘솔 읽기
+browser-cursor-screenshot-of = ‘{ $name }’ 캡처
+browser-cursor-screenshot = 화면 캡처
+
+## A question of a session that asks for a site (src/ui/composer.rs). { $site }: its address. The rest of the card is of
+## senju.ftl, which a question that asks for a screen has too
+
+browser-ask-heading = 브라우저 권한
+browser-ask = { $site } 제어
+# What senju-answer-session says under the pointer.
+browser-ask-session-tip = 이 세션이 끝날 때까지 브라우저에서 { $site } 열기 및 제어 허용
 
 ## Clearing the data (src/ui/dialogs/browser_data.rs)
 

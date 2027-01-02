@@ -9,7 +9,7 @@ use gasho_gpui::folders::daemon_at_least;
 use gasho_gpui::i18n;
 use gasho_gpui::plugin::PluginAt;
 use gasho_gpui::plugin_views::{Contributed, HeaderItem, header_items};
-use gasho_gpui::state::{MachineInfo, SessionInfo};
+use gasho_gpui::state::{MachineInfo, SessionInfo, agent_speaker};
 use gpui::{AnyElement, Context, Div, IntoElement, Rgba, SharedString, Stateful, Window, div, prelude::*, px};
 
 use super::super::anim::{GroupHoverExt, HoverColorsExt, Listeners};
@@ -67,9 +67,11 @@ impl Look {
 
 /// A button over a session.
 pub(in crate::ui) enum HeaderButton {
-    /// The IntegratedBrowser (4rtofl/Gasho.Epic#1554); `lit` while it is open.
+    /// The IntegratedBrowser (4rtofl/Gasho.Epic#1554); `lit` while it is open. While it is closed and the session's agent
+    /// operates it, that agent.
     Browser {
         lit: bool,
+        acting: Option<String>,
     },
     /// The terminal of the session's folder, and what the button says: where gasho-daemon opens it on its direct way,
     /// or of the plugin the terminals are tried with, by that one's id.
@@ -181,8 +183,10 @@ pub(in crate::ui) fn buttons(
     } else {
         terminal::added(TERMINAL_TEST, plugins).then(|| TERMINAL_TEST.id().to_owned())
     };
-    let browser = browser_panel::offered().then_some(HeaderButton::Browser {
-        lit: *open == SidePanel::Browser,
+    let browser = browser_panel::offered().then(|| {
+        let lit = *open == SidePanel::Browser;
+        let acting = (!lit && browser_panel::at_work(session)).then(|| session.agent().to_owned());
+        HeaderButton::Browser { lit, acting }
     });
     (browser.into_iter())
         .chain(terminal.map(HeaderButton::Terminal))
@@ -239,6 +243,25 @@ pub(in crate::ui) fn row(
         .children(plugin_view::header(live, cx))
 }
 
+/// The button of the browser alone, where the header is hidden and `session`'s agent operates the browser unseen, the
+/// panel `open` being another or none: there is no other way to it.
+pub(in crate::ui) fn hidden_browser(
+    live: &Live,
+    session: &SessionInfo,
+    open: &SidePanel,
+    stops: &Stops,
+    cx: &Context<Root>,
+) -> Option<AnyElement> {
+    let acts = browser_panel::offered() && *open != SidePanel::Browser && browser_panel::at_work(session);
+    acts.then(|| {
+        let button = HeaderButton::Browser {
+            lit: false,
+            acting: Some(session.agent().to_owned()),
+        };
+        draw(button, false, Look::Row, stops, &live.plugin_views.header, cx)
+    })
+}
+
 /// A button, lit while its list is `open`.
 pub(super) fn draw(
     button: HeaderButton,
@@ -264,13 +287,29 @@ pub(super) fn draw(
         stop.button(control, Some(press)).into_any_element()
     };
     match button {
-        HeaderButton::Browser { lit } => single(
-            "header-browser".into(),
-            "globe",
-            i18n::text(if lit { "browser-close" } else { "browser-open" }).into(),
-            lit,
-            Box::new(|root, _, cx| root.toggle_browser(cx)),
-        ),
+        HeaderButton::Browser { lit, acting } => {
+            let says: String = match &acting {
+                _ if lit => i18n::text("browser-close").into(),
+                None => i18n::text("browser-open").into(),
+                Some(agent) => i18n::text_with("browser-open-acting", [("agent", agent_speaker(agent).into())]),
+            };
+            let button = single(
+                "header-browser".into(),
+                "globe",
+                says,
+                lit,
+                Box::new(|root, _, cx| root.toggle_browser(cx)),
+            );
+            match acting {
+                None => button,
+                Some(agent) => div()
+                    .relative()
+                    .flex_none()
+                    .child(button)
+                    .child(browser_panel::header_mark(&agent))
+                    .into_any_element(),
+            }
+        }
         HeaderButton::Terminal(says) => single(
             "header-terminal-test".into(),
             "terminal",

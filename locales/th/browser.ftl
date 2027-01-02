@@ -9,6 +9,8 @@
 
 browser-open = เปิด IntegratedBrowser
 browser-close = ปิด IntegratedBrowser
+# While the panel is closed. { $agent }: who works in the session, "Claude".
+browser-open-acting = เปิด IntegratedBrowser ({ $agent } ควบคุมอยู่)
 
 ## The tabs and the bar (src/ui/browser_panel/look.rs)
 
@@ -94,6 +96,44 @@ browser-attach-image = แนบภาพหน้าจอในบทสนท
 browser-console-attach = แนบในบทสนทนา
 browser-console-errors = คอนโซล (ข้อผิดพลาด { $count } รายการ)
 browser-console-empty = ยังไม่มีอะไร
+
+## The agent that operates the browser (src/ui/browser_panel/agent.rs). { $agent }: "Claude"
+
+browser-agent-acting = { $agent } ควบคุมอยู่
+browser-agent-held = คุณควบคุมอยู่ { $agent } กำลังรอ
+# The button beside browser-agent-acting: the person operates the tab in the agent's place.
+browser-agent-take = เข้าควบคุมแทน
+# The button beside browser-agent-held.
+browser-agent-give = คืนให้ { $agent }
+
+## What the agent's cursor says it does (crates/core/src/browser/cursor.rs). { $name }: what an element of the page is
+## called, or, where there is none, the text without -of.
+
+browser-cursor-move-of = ชี้ที่ “{ $name }”
+browser-cursor-click-of = คลิก “{ $name }”
+browser-cursor-click = คลิก
+browser-cursor-type-of = พิมพ์ใน “{ $name }”
+browser-cursor-type = พิมพ์
+browser-cursor-key-of = กดปุ่มใน “{ $name }”
+browser-cursor-key = กดปุ่ม
+browser-cursor-scroll-of = เลื่อน “{ $name }”
+browser-cursor-scroll = เลื่อน
+browser-cursor-navigate-of = เปิด “{ $name }”
+browser-cursor-navigate = เปิดหน้าเว็บ
+browser-cursor-read-of = อ่าน “{ $name }”
+browser-cursor-read = อ่านหน้าเว็บ
+browser-cursor-console-of = อ่านคอนโซลของ “{ $name }”
+browser-cursor-console = อ่านคอนโซล
+browser-cursor-screenshot-of = จับภาพ “{ $name }”
+browser-cursor-screenshot = จับภาพหน้าจอ
+
+## A question of a session that asks for a site (src/ui/composer.rs). { $site }: its address. The rest of the card is of
+## senju.ftl, which a question that asks for a screen has too
+
+browser-ask-heading = สิทธิ์ใช้เบราว์เซอร์
+browser-ask = ควบคุม { $site }
+# What senju-answer-session says under the pointer.
+browser-ask-session-tip = เปิดและควบคุม { $site } ในเบราว์เซอร์ได้จนกว่าเซสชันนี้จะสิ้นสุด
 
 ## Clearing the data (src/ui/dialogs/browser_data.rs)
 

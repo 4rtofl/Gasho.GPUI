@@ -1285,13 +1285,14 @@ fn each_message_is_sent_with_its_fields_and_without_those_not_given() {
             account: Some("account".into()),
             tables: true,
             g2rusl: true,
+            browser: true,
             orchestration: true,
             gassho_mode: Some(true),
         },
         concat!(
             r#"{"type":"session.launch","requestId":"requestId","machine":"machine","cwd":"cwd","name":"name","#,
             r#""agent":"agent","trust":true,"model":"model","effort":"effort","profile":"chat","#,
-            r#""account":"account","tables":true,"g2rusl":true,"orchestration":true,"gasshoMode":true}"#
+            r#""account":"account","tables":true,"g2rusl":true,"browser":true,"orchestration":true,"gasshoMode":true}"#
         ),
     );
     sends(
@@ -1308,6 +1309,7 @@ fn each_message_is_sent_with_its_fields_and_without_those_not_given() {
             account: None,
             tables: false,
             g2rusl: false,
+            browser: false,
             orchestration: false,
             gassho_mode: None,
         },

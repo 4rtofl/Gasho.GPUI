@@ -9,6 +9,8 @@
 
 browser-open = Άνοιγμα IntegratedBrowser
 browser-close = Κλείσιμο IntegratedBrowser
+# While the panel is closed. { $agent }: who works in the session, "Claude".
+browser-open-acting = Άνοιγμα IntegratedBrowser (τον έλεγχο έχει: { $agent })
 
 ## The tabs and the bar (src/ui/browser_panel/look.rs)
 
@@ -103,6 +105,44 @@ browser-console-errors = { $count ->
    *[other] Κονσόλα ({ $count } σφάλματα)
 }
 browser-console-empty = Δεν υπάρχει τίποτα ακόμη.
+
+## The agent that operates the browser (src/ui/browser_panel/agent.rs). { $agent }: "Claude"
+
+browser-agent-acting = Τον έλεγχο έχει: { $agent }
+browser-agent-held = Τον έλεγχο έχετε εσείς. Σε αναμονή: { $agent }
+# The button beside browser-agent-acting: the person operates the tab in the agent's place.
+browser-agent-take = Ανάληψη ελέγχου
+# The button beside browser-agent-held.
+browser-agent-give = Επιστροφή ελέγχου: { $agent }
+
+## What the agent's cursor says it does (crates/core/src/browser/cursor.rs). { $name }: what an element of the page is
+## called, or, where there is none, the text without -of.
+
+browser-cursor-move-of = Κατάδειξη «{ $name }»
+browser-cursor-click-of = Κλικ σε «{ $name }»
+browser-cursor-click = Κλικ
+browser-cursor-type-of = Πληκτρολόγηση σε «{ $name }»
+browser-cursor-type = Πληκτρολόγηση
+browser-cursor-key-of = Πάτημα πλήκτρου σε «{ $name }»
+browser-cursor-key = Πάτημα πλήκτρου
+browser-cursor-scroll-of = Κύλιση «{ $name }»
+browser-cursor-scroll = Κύλιση
+browser-cursor-navigate-of = Άνοιγμα «{ $name }»
+browser-cursor-navigate = Άνοιγμα σελίδας
+browser-cursor-read-of = Ανάγνωση «{ $name }»
+browser-cursor-read = Ανάγνωση σελίδας
+browser-cursor-console-of = Ανάγνωση κονσόλας: «{ $name }»
+browser-cursor-console = Ανάγνωση κονσόλας
+browser-cursor-screenshot-of = Στιγμιότυπο: «{ $name }»
+browser-cursor-screenshot = Λήψη στιγμιότυπου οθόνης
+
+## A question of a session that asks for a site (src/ui/composer.rs). { $site }: its address. The rest of the card is of
+## senju.ftl, which a question that asks for a screen has too
+
+browser-ask-heading = Άδεια προγράμματος περιήγησης
+browser-ask = Έλεγχος { $site }
+# What senju-answer-session says under the pointer.
+browser-ask-session-tip = Άνοιγμα και έλεγχος { $site } στο πρόγραμμα περιήγησης για το υπόλοιπο αυτής της συνεδρίας
 
 ## Clearing the data (src/ui/dialogs/browser_data.rs)
 

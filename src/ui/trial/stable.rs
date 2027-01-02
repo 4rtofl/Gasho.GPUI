@@ -42,7 +42,7 @@ use super::super::plus_menu::PlusItem;
 use super::super::reply_card::NotSent;
 use super::super::settings::{Page, Settings};
 use super::super::sidebar::view::SidebarView;
-use super::super::tab_stops::{self, KeyedExt, act};
+use super::super::tab_stops::{self, KeyedExt, Stops, act};
 use super::super::{Detail, Launcher, Live, Picks, Root, Route, Screen, SidebarState, session_tabs, sidebar, tooltip};
 
 /// The header over a session, as gasho-web's.
@@ -495,6 +495,11 @@ pub(in crate::ui) fn tab_item_tiles(_: &Root, _back: bool, _: &mut Window, _: &m
 pub(in crate::ui) const ITEM_LOOK: bool = false;
 
 pub(in crate::ui) fn item_look_card(_: &SidebarView, _: &Settings, _: &Context<Root>) -> Option<Div> {
+    None
+}
+
+/// The session's header opens no browser (no integrated-browser).
+pub(in crate::ui) fn hidden_browser_button(_: &Root, _: &Live, _: &Stops, _: &Context<Root>) -> Option<AnyElement> {
     None
 }
 

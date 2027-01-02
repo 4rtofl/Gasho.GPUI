@@ -9,6 +9,8 @@
 
 browser-open = IntegratedBrowser’ı aç
 browser-close = IntegratedBrowser’ı kapat
+# While the panel is closed. { $agent }: who works in the session, "Claude".
+browser-open-acting = IntegratedBrowser’ı aç (kontrol { $agent } ajanında)
 
 ## The tabs and the bar (src/ui/browser_panel/look.rs)
 
@@ -94,6 +96,44 @@ browser-attach-image = Ekran görüntüsünü konuşmaya ekle
 browser-console-attach = Konuşmaya ekle
 browser-console-errors = Konsol ({ $count } hata)
 browser-console-empty = Henüz bir şey yok.
+
+## The agent that operates the browser (src/ui/browser_panel/agent.rs). { $agent }: "Claude"
+
+browser-agent-acting = Kontrol { $agent } ajanında
+browser-agent-held = Kontrol sizde. { $agent } bekliyor
+# The button beside browser-agent-acting: the person operates the tab in the agent's place.
+browser-agent-take = Kontrolü al
+# The button beside browser-agent-held.
+browser-agent-give = { $agent } ajanına geri ver
+
+## What the agent's cursor says it does (crates/core/src/browser/cursor.rs). { $name }: what an element of the page is
+## called, or, where there is none, the text without -of.
+
+browser-cursor-move-of = “{ $name }” öğesini göster
+browser-cursor-click-of = “{ $name }” öğesine tıkla
+browser-cursor-click = Tıkla
+browser-cursor-type-of = “{ $name }” içine yaz
+browser-cursor-type = Yaz
+browser-cursor-key-of = “{ $name }” içinde tuşa bas
+browser-cursor-key = Tuşa bas
+browser-cursor-scroll-of = “{ $name }” içinde kaydır
+browser-cursor-scroll = Kaydır
+browser-cursor-navigate-of = “{ $name }” sayfasını aç
+browser-cursor-navigate = Sayfa aç
+browser-cursor-read-of = “{ $name }” öğesini oku
+browser-cursor-read = Sayfayı oku
+browser-cursor-console-of = “{ $name }” için konsolu oku
+browser-cursor-console = Konsolu oku
+browser-cursor-screenshot-of = “{ $name }” için ekran görüntüsü al
+browser-cursor-screenshot = Ekran görüntüsü al
+
+## A question of a session that asks for a site (src/ui/composer.rs). { $site }: its address. The rest of the card is of
+## senju.ftl, which a question that asks for a screen has too
+
+browser-ask-heading = Tarayıcı izni
+browser-ask = { $site } sitesini kontrol et
+# What senju-answer-session says under the pointer.
+browser-ask-session-tip = Bu oturum boyunca { $site } sitesini tarayıcıda aç ve kontrol et
 
 ## Clearing the data (src/ui/dialogs/browser_data.rs)
 

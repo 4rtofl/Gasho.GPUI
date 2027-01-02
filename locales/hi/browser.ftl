@@ -9,6 +9,8 @@
 
 browser-open = IntegratedBrowser खोलें
 browser-close = IntegratedBrowser बंद करें
+# While the panel is closed. { $agent }: who works in the session, "Claude".
+browser-open-acting = IntegratedBrowser खोलें (कंट्रोल { $agent } के पास है)
 
 ## The tabs and the bar (src/ui/browser_panel/look.rs)
 
@@ -97,6 +99,44 @@ browser-console-errors = { $count ->
    *[other] कंसोल ({ $count } गड़बड़ियाँ)
 }
 browser-console-empty = अभी यहाँ कुछ नहीं है।
+
+## The agent that operates the browser (src/ui/browser_panel/agent.rs). { $agent }: "Claude"
+
+browser-agent-acting = कंट्रोल { $agent } के पास है
+browser-agent-held = कंट्रोल आपके पास है। { $agent } को इंतज़ार है
+# The button beside browser-agent-acting: the person operates the tab in the agent's place.
+browser-agent-take = कंट्रोल लें
+# The button beside browser-agent-held.
+browser-agent-give = { $agent } को वापस दें
+
+## What the agent's cursor says it does (crates/core/src/browser/cursor.rs). { $name }: what an element of the page is
+## called, or, where there is none, the text without -of.
+
+browser-cursor-move-of = “{ $name }” पर इशारा करना
+browser-cursor-click-of = “{ $name }” पर क्लिक करना
+browser-cursor-click = क्लिक करना
+browser-cursor-type-of = “{ $name }” में टाइप करना
+browser-cursor-type = टाइप करना
+browser-cursor-key-of = “{ $name }” में कुंजी दबाना
+browser-cursor-key = कुंजी दबाना
+browser-cursor-scroll-of = “{ $name }” को स्क्रोल करना
+browser-cursor-scroll = स्क्रोल करना
+browser-cursor-navigate-of = “{ $name }” को खोलना
+browser-cursor-navigate = पेज खोलना
+browser-cursor-read-of = “{ $name }” को पढ़ना
+browser-cursor-read = पेज पढ़ना
+browser-cursor-console-of = “{ $name }” का कंसोल पढ़ना
+browser-cursor-console = कंसोल पढ़ना
+browser-cursor-screenshot-of = “{ $name }” का स्क्रीनशॉट लेना
+browser-cursor-screenshot = स्क्रीनशॉट लेना
+
+## A question of a session that asks for a site (src/ui/composer.rs). { $site }: its address. The rest of the card is of
+## senju.ftl, which a question that asks for a screen has too
+
+browser-ask-heading = ब्राउज़र की अनुमति
+browser-ask = { $site } को कंट्रोल करना
+# What senju-answer-session says under the pointer.
+browser-ask-session-tip = यह सेशन खत्म होने तक ब्राउज़र में { $site } को खोलने और कंट्रोल करने दें
 
 ## Clearing the data (src/ui/dialogs/browser_data.rs)
 

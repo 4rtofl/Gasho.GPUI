@@ -529,6 +529,7 @@ fn a_request_has_the_card_of_what_it_asks() {
         PermissionCard::Questions(questions) => format!("{} questions", questions.len()),
         PermissionCard::Plan(plan) => format!("plan {plan}"),
         PermissionCard::Screen(ask) => format!("screen {}", ask.device_name),
+        PermissionCard::Browser(ask) => format!("site {}", ask.site),
         PermissionCard::Permission => "permission".into(),
     };
     assert_eq!(kind(json!({}), true), "permission");
@@ -540,6 +541,13 @@ fn a_request_has_the_card_of_what_it_asks() {
     assert_eq!(kind(json!({"plan": "計画"}), true), "plan 計画");
     assert_eq!(kind(json!({"screen": screen}), true), "screen 画面");
     assert_eq!(kind(json!({"screen": screen}), false), "permission", "without senju");
+    let site = json!({"browser": {"site": "https://a.example"}});
+    let asked = if cfg!(feature = "canary") {
+        "site https://a.example"
+    } else {
+        "permission"
+    };
+    assert_eq!(kind(site, false), asked, "integrated-browser is Gasho Canary's");
     assert_eq!(
         kind(json!({"questions": question, "unanswerable": "expired"}), true),
         "terminal expired"

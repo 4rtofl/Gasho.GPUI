@@ -14,9 +14,9 @@ use crate::attachment;
 use crate::folders::daemon_at_least;
 use crate::i18n;
 use crate::state::{
-    AgentAccount, AskedQuestion, CLAUDE, GitHubRepo, MachineInfo, PermissionRequestInfo, ScreenAsk, SessionInfo,
-    SessionProfile, SessionRepo, SessionStatus, Transcript, WaitingInput, agent_name, agent_speaker, display_name,
-    result_lost,
+    AgentAccount, AskedQuestion, BrowserAsk, CLAUDE, GitHubRepo, MachineInfo, PermissionRequestInfo, ScreenAsk,
+    SessionInfo, SessionProfile, SessionRepo, SessionStatus, Transcript, WaitingInput, agent_name, agent_speaker,
+    display_name, result_lost,
 };
 use crate::transcript_group::is_shell_input;
 use crate::usage::relative_time_in;
@@ -418,6 +418,8 @@ pub enum PermissionCard<'a> {
     Plan(&'a str),
     /// A question of a session's screen tools, while the trial feature senju is enabled.
     Screen(&'a ScreenAsk),
+    /// A question about the site a session's browser tool is to open, with the trial feature integrated-browser.
+    Browser(&'a BrowserAsk),
     Permission,
 }
 
@@ -430,6 +432,8 @@ pub fn permission_card(request: &PermissionRequestInfo, screens: bool) -> Permis
         PermissionCard::Questions(questions)
     } else if let Some(ask) = request.screen.as_ref().filter(|_| screens) {
         PermissionCard::Screen(ask)
+    } else if let Some(ask) = (request.browser.as_ref()).filter(|_| crate::trial::INTEGRATED_BROWSER) {
+        PermissionCard::Browser(ask)
     } else if let Some(plan) = request.plan.as_deref() {
         PermissionCard::Plan(plan)
     } else {

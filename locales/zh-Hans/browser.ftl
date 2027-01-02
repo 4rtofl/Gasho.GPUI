@@ -9,6 +9,8 @@
 
 browser-open = 打开 IntegratedBrowser
 browser-close = 关闭 IntegratedBrowser
+# While the panel is closed. { $agent }: who works in the session, "Claude".
+browser-open-acting = 打开 IntegratedBrowser（{ $agent } 正在控制）
 
 ## The tabs and the bar (src/ui/browser_panel/look.rs)
 
@@ -94,6 +96,44 @@ browser-attach-image = 截图并添加到对话
 browser-console-attach = 添加到对话
 browser-console-errors = 控制台（{ $count } 个错误）
 browser-console-empty = 暂无内容。
+
+## The agent that operates the browser (src/ui/browser_panel/agent.rs). { $agent }: "Claude"
+
+browser-agent-acting = { $agent } 正在控制
+browser-agent-held = 你正在控制。{ $agent } 正在等待
+# The button beside browser-agent-acting: the person operates the tab in the agent's place.
+browser-agent-take = 接管控制
+# The button beside browser-agent-held.
+browser-agent-give = 交还给 { $agent }
+
+## What the agent's cursor says it does (crates/core/src/browser/cursor.rs). { $name }: what an element of the page is
+## called, or, where there is none, the text without -of.
+
+browser-cursor-move-of = 指向“{ $name }”
+browser-cursor-click-of = 点击“{ $name }”
+browser-cursor-click = 点击
+browser-cursor-type-of = 在“{ $name }”中输入
+browser-cursor-type = 输入
+browser-cursor-key-of = 在“{ $name }”中按键
+browser-cursor-key = 按键
+browser-cursor-scroll-of = 滚动“{ $name }”
+browser-cursor-scroll = 滚动
+browser-cursor-navigate-of = 打开“{ $name }”
+browser-cursor-navigate = 打开页面
+browser-cursor-read-of = 读取“{ $name }”
+browser-cursor-read = 读取页面
+browser-cursor-console-of = 读取“{ $name }”的控制台
+browser-cursor-console = 读取控制台
+browser-cursor-screenshot-of = 截取“{ $name }”
+browser-cursor-screenshot = 截取屏幕
+
+## A question of a session that asks for a site (src/ui/composer.rs). { $site }: its address. The rest of the card is of
+## senju.ftl, which a question that asks for a screen has too
+
+browser-ask-heading = 浏览器权限
+browser-ask = 控制 { $site }
+# What senju-answer-session says under the pointer.
+browser-ask-session-tip = 在此会话结束前，允许在浏览器中打开并控制 { $site }
 
 ## Clearing the data (src/ui/dialogs/browser_data.rs)
 

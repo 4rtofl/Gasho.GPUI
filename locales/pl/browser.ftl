@@ -9,6 +9,8 @@
 
 browser-open = Otwórz IntegratedBrowser
 browser-close = Zamknij IntegratedBrowser
+# While the panel is closed. { $agent }: who works in the session, "Claude".
+browser-open-acting = Otwórz IntegratedBrowser (steruje { $agent })
 
 ## The tabs and the bar (src/ui/browser_panel/look.rs)
 
@@ -109,6 +111,44 @@ browser-console-errors = { $count ->
    *[other] Konsola ({ $count } błędów)
 }
 browser-console-empty = Jeszcze nic tu nie ma.
+
+## The agent that operates the browser (src/ui/browser_panel/agent.rs). { $agent }: "Claude"
+
+browser-agent-acting = Steruje { $agent }
+browser-agent-held = Sterujesz Ty. { $agent } czeka
+# The button beside browser-agent-acting: the person operates the tab in the agent's place.
+browser-agent-take = Przejmij sterowanie
+# The button beside browser-agent-held.
+browser-agent-give = Oddaj sterowanie: { $agent }
+
+## What the agent's cursor says it does (crates/core/src/browser/cursor.rs). { $name }: what an element of the page is
+## called, or, where there is none, the text without -of.
+
+browser-cursor-move-of = Wskazanie „{ $name }”
+browser-cursor-click-of = Kliknięcie „{ $name }”
+browser-cursor-click = Kliknięcie
+browser-cursor-type-of = Pisanie w „{ $name }”
+browser-cursor-type = Pisanie
+browser-cursor-key-of = Naciśnięcie klawisza w „{ $name }”
+browser-cursor-key = Naciśnięcie klawisza
+browser-cursor-scroll-of = Przewijanie „{ $name }”
+browser-cursor-scroll = Przewijanie
+browser-cursor-navigate-of = Otwarcie „{ $name }”
+browser-cursor-navigate = Otwarcie strony
+browser-cursor-read-of = Odczyt „{ $name }”
+browser-cursor-read = Odczyt strony
+browser-cursor-console-of = Odczyt konsoli: „{ $name }”
+browser-cursor-console = Odczyt konsoli
+browser-cursor-screenshot-of = Zrzut ekranu: „{ $name }”
+browser-cursor-screenshot = Zrzut ekranu
+
+## A question of a session that asks for a site (src/ui/composer.rs). { $site }: its address. The rest of the card is of
+## senju.ftl, which a question that asks for a screen has too
+
+browser-ask-heading = Dostęp do przeglądarki
+browser-ask = Sterowanie { $site }
+# What senju-answer-session says under the pointer.
+browser-ask-session-tip = Otwieranie { $site } w przeglądarce i sterowanie do końca tej sesji
 
 ## Clearing the data (src/ui/dialogs/browser_data.rs)
 

@@ -9,6 +9,8 @@
 
 browser-open = Mở IntegratedBrowser
 browser-close = Đóng IntegratedBrowser
+# While the panel is closed. { $agent }: who works in the session, "Claude".
+browser-open-acting = Mở IntegratedBrowser ({ $agent } đang điều khiển)
 
 ## The tabs and the bar (src/ui/browser_panel/look.rs)
 
@@ -94,6 +96,44 @@ browser-attach-image = Đính kèm ảnh chụp màn hình vào cuộc trò chuy
 browser-console-attach = Đính kèm vào cuộc trò chuyện
 browser-console-errors = Console ({ $count } lỗi)
 browser-console-empty = Chưa có gì.
+
+## The agent that operates the browser (src/ui/browser_panel/agent.rs). { $agent }: "Claude"
+
+browser-agent-acting = { $agent } đang điều khiển
+browser-agent-held = Bạn đang điều khiển. { $agent } đang chờ
+# The button beside browser-agent-acting: the person operates the tab in the agent's place.
+browser-agent-take = Giành quyền điều khiển
+# The button beside browser-agent-held.
+browser-agent-give = Trả lại cho { $agent }
+
+## What the agent's cursor says it does (crates/core/src/browser/cursor.rs). { $name }: what an element of the page is
+## called, or, where there is none, the text without -of.
+
+browser-cursor-move-of = Trỏ vào “{ $name }”
+browser-cursor-click-of = Nhấp vào “{ $name }”
+browser-cursor-click = Nhấp
+browser-cursor-type-of = Gõ vào “{ $name }”
+browser-cursor-type = Gõ
+browser-cursor-key-of = Nhấn phím trong “{ $name }”
+browser-cursor-key = Nhấn phím
+browser-cursor-scroll-of = Cuộn “{ $name }”
+browser-cursor-scroll = Cuộn
+browser-cursor-navigate-of = Mở “{ $name }”
+browser-cursor-navigate = Mở trang
+browser-cursor-read-of = Đọc “{ $name }”
+browser-cursor-read = Đọc trang
+browser-cursor-console-of = Đọc console của “{ $name }”
+browser-cursor-console = Đọc console
+browser-cursor-screenshot-of = Chụp “{ $name }”
+browser-cursor-screenshot = Chụp màn hình
+
+## A question of a session that asks for a site (src/ui/composer.rs). { $site }: its address. The rest of the card is of
+## senju.ftl, which a question that asks for a screen has too
+
+browser-ask-heading = Quyền dùng trình duyệt
+browser-ask = Điều khiển { $site }
+# What senju-answer-session says under the pointer.
+browser-ask-session-tip = Mở và điều khiển { $site } trong trình duyệt cho đến khi phiên này kết thúc
 
 ## Clearing the data (src/ui/dialogs/browser_data.rs)
 

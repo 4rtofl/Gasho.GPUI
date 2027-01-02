@@ -9,6 +9,8 @@
 
 browser-open = o open e IntegratedBrowser
 browser-close = o len e IntegratedBrowser
+# While the panel is closed. { $agent }: who works in the session, "Claude".
+browser-open-acting = o open e IntegratedBrowser ({ $agent } li lawa)
 
 ## The tabs and the bar (src/ui/browser_panel/look.rs)
 
@@ -115,6 +117,44 @@ browser-attach-image = o sitelen e lipu, o jo e ona lon toki
 browser-console-attach = o jo e ni lon toki
 browser-console-errors = Console (pakala { $count })
 browser-console-empty = ijo ala li lon.
+
+## The agent that operates the browser (src/ui/browser_panel/agent.rs). { $agent }: "Claude"
+
+browser-agent-acting = { $agent } li lawa
+browser-agent-held = sina lawa. { $agent } li awen
+# The button beside browser-agent-acting: the person operates the tab in the agent's place.
+browser-agent-take = o lawa
+# The button beside browser-agent-held.
+browser-agent-give = o pana e lawa tawa { $agent }
+
+## What the agent's cursor says it does (crates/core/src/browser/cursor.rs). { $name }: what an element of the page is
+## called, or, where there is none, the text without -of.
+
+browser-cursor-move-of = lukin e “{ $name }”
+browser-cursor-click-of = luka e “{ $name }”
+browser-cursor-click = luka
+browser-cursor-type-of = sitelen lon “{ $name }”
+browser-cursor-type = sitelen
+browser-cursor-key-of = luka e nena lon “{ $name }”
+browser-cursor-key = luka e nena
+browser-cursor-scroll-of = tawa lon “{ $name }”
+browser-cursor-scroll = tawa lon lipu
+browser-cursor-navigate-of = open e “{ $name }”
+browser-cursor-navigate = open e lipu
+browser-cursor-read-of = kama sona e “{ $name }”
+browser-cursor-read = kama sona e lipu
+browser-cursor-console-of = kama sona e Console pi “{ $name }”
+browser-cursor-console = kama sona e Console
+browser-cursor-screenshot-of = sitelen e “{ $name }”
+browser-cursor-screenshot = sitelen e lipu
+
+## A question of a session that asks for a site (src/ui/composer.rs). { $site }: its address. The rest of the card is of
+## senju.ftl, which a question that asks for a screen has too
+
+browser-ask-heading = ken pi ilo lipu
+browser-ask = ona li wile lawa e { $site }
+# What senju-answer-session says under the pointer.
+browser-ask-session-tip = tenpo pali ni la ona li ken open e { $site } lon ilo lipu, li ken lawa e ona
 
 ## Clearing the data (src/ui/dialogs/browser_data.rs)
 

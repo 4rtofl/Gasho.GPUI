@@ -134,6 +134,7 @@ fn is_used(config: &Path) {
         effort: None,
         profile: None,
         tables: false,
+        browser: false,
         g2rusl: false,
         orchestration: false,
         gassho_mode: None,

@@ -9,6 +9,8 @@
 
 browser-open = IntegratedBrowser を開く
 browser-close = IntegratedBrowser を閉じる
+# While the panel is closed. { $agent }: who works in the session, "Claude".
+browser-open-acting = IntegratedBrowser を開く（{ $agent } が操作しています）
 
 ## The tabs and the bar (src/ui/browser_panel/look.rs)
 
@@ -115,6 +117,44 @@ browser-attach-image = 画面を撮って会話に添付
 browser-console-attach = 会話に添付
 browser-console-errors = Console（エラー { $count } 件）
 browser-console-empty = まだ何も出ていません。
+
+## The agent that operates the browser (src/ui/browser_panel/agent.rs). { $agent }: "Claude"
+
+browser-agent-acting = { $agent } が操作しています
+browser-agent-held = あなたが操作しています。{ $agent } は待っています
+# The button beside browser-agent-acting: the person operates the tab in the agent's place.
+browser-agent-take = 操作を代わる
+# The button beside browser-agent-held.
+browser-agent-give = { $agent } に返す
+
+## What the agent's cursor says it does (crates/core/src/browser/cursor.rs). { $name }: what an element of the page is
+## called, or, where there is none, the text without -of.
+
+browser-cursor-move-of = 「{ $name }」を指す
+browser-cursor-click-of = 「{ $name }」を押す
+browser-cursor-click = 押す
+browser-cursor-type-of = 「{ $name }」に入力する
+browser-cursor-type = 入力する
+browser-cursor-key-of = 「{ $name }」でキーを押す
+browser-cursor-key = キーを押す
+browser-cursor-scroll-of = 「{ $name }」をスクロールする
+browser-cursor-scroll = スクロールする
+browser-cursor-navigate-of = 「{ $name }」を開く
+browser-cursor-navigate = ページを開く
+browser-cursor-read-of = 「{ $name }」を読む
+browser-cursor-read = ページを読む
+browser-cursor-console-of = 「{ $name }」の Console を読む
+browser-cursor-console = Console を読む
+browser-cursor-screenshot-of = 「{ $name }」を撮る
+browser-cursor-screenshot = 画面を撮る
+
+## A question of a session that asks for a site (src/ui/composer.rs). { $site }: its address. The rest of the card is of
+## senju.ftl, which a question that asks for a screen has too
+
+browser-ask-heading = ブラウザーの許可
+browser-ask = { $site } を操作する
+# What senju-answer-session says under the pointer.
+browser-ask-session-tip = このセッションのあいだ、{ $site } をブラウザーで開いて操作する
 
 ## Clearing the data (src/ui/dialogs/browser_data.rs)
 

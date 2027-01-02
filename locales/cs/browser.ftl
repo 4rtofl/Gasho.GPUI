@@ -9,6 +9,8 @@
 
 browser-open = Otevřít IntegratedBrowser
 browser-close = Zavřít IntegratedBrowser
+# While the panel is closed. { $agent }: who works in the session, "Claude".
+browser-open-acting = Otevřít IntegratedBrowser (ovládá ho { $agent })
 
 ## The tabs and the bar (src/ui/browser_panel/look.rs)
 
@@ -106,6 +108,44 @@ browser-console-errors = { $count ->
    *[other] Konzole ({ $count } chyb)
 }
 browser-console-empty = Zatím tu nic není.
+
+## The agent that operates the browser (src/ui/browser_panel/agent.rs). { $agent }: "Claude"
+
+browser-agent-acting = Ovládá { $agent }
+browser-agent-held = Ovládáte vy. { $agent } čeká
+# The button beside browser-agent-acting: the person operates the tab in the agent's place.
+browser-agent-take = Převzít ovládání
+# The button beside browser-agent-held.
+browser-agent-give = Vrátit ovládání: { $agent }
+
+## What the agent's cursor says it does (crates/core/src/browser/cursor.rs). { $name }: what an element of the page is
+## called, or, where there is none, the text without -of.
+
+browser-cursor-move-of = Ukázat na „{ $name }“
+browser-cursor-click-of = Kliknout na „{ $name }“
+browser-cursor-click = Kliknout
+browser-cursor-type-of = Psát do „{ $name }“
+browser-cursor-type = Psát
+browser-cursor-key-of = Stisknout klávesu v „{ $name }“
+browser-cursor-key = Stisknout klávesu
+browser-cursor-scroll-of = Posunout „{ $name }“
+browser-cursor-scroll = Posunout
+browser-cursor-navigate-of = Otevřít „{ $name }“
+browser-cursor-navigate = Otevřít stránku
+browser-cursor-read-of = Přečíst „{ $name }“
+browser-cursor-read = Přečíst stránku
+browser-cursor-console-of = Přečíst konzoli: „{ $name }“
+browser-cursor-console = Přečíst konzoli
+browser-cursor-screenshot-of = Pořídit snímek: „{ $name }“
+browser-cursor-screenshot = Pořídit snímek obrazovky
+
+## A question of a session that asks for a site (src/ui/composer.rs). { $site }: its address. The rest of the card is of
+## senju.ftl, which a question that asks for a screen has too
+
+browser-ask-heading = Povolení k prohlížeči
+browser-ask = Ovládat { $site }
+# What senju-answer-session says under the pointer.
+browser-ask-session-tip = Otevřít a ovládat { $site } v prohlížeči po zbytek této relace
 
 ## Clearing the data (src/ui/dialogs/browser_data.rs)
 

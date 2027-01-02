@@ -10,13 +10,14 @@
 
 use gasho_gpui_core::browser::comments::{Comment, Stack};
 use gasho_gpui_core::browser::console::{Entry, Level};
+use gasho_gpui_core::browser::cursor::{self, Action, Cursor};
 use gasho_gpui_core::browser::input::{Button, Key, KeyAction, Modifier, MouseAction, Pace};
 use gasho_gpui_core::browser::{
-    Element, Frames, History, Input, Mark, PageErrorKind, PageSize, PageSpace, PageWidth, Rect, Request, Status,
-    address, comments, console, recent, shot,
+    AgentState, Control, Element, Frames, History, Input, Mark, PageErrorKind, PageSize, PageSpace, PageWidth, Rect,
+    Request, Status, address, comments, console, recent, shot,
 };
 use gasho_gpui_core::i18n;
-use gasho_gpui_core::state::{ClientToHub, HubToClient, MachineInfo};
+use gasho_gpui_core::state::{ClientToHub, HubToClient, MachineInfo, PermissionRequestInfo, SessionInfo};
 use serde_json::{Value, json};
 
 fn wire(request: Request) -> Value {
@@ -180,8 +181,8 @@ fn what_is_told_of_a_view_is_read() {
         read(other);
     }
     // One this app does not know is passed over.
-    let cursor: HubToClient = serde_json::from_value(json!({"type": "browser.cursor", "view": "v1"})).unwrap();
-    assert_eq!(cursor, HubToClient::Unrecognized);
+    let later: HubToClient = serde_json::from_value(json!({"type": "browser.later", "view": "v1"})).unwrap();
+    assert_eq!(later, HubToClient::Unrecognized);
 }
 
 #[test]
@@ -711,4 +712,96 @@ fn an_entry_of_the_console_cannot_pass_for_another() {
     let items: Vec<&str> = text.lines().filter(|line| line.starts_with('[')).collect();
     assert_eq!(items, ["[error] 壊れました", "[warning] 古い書き方です"], "{text}");
     assert!(text.contains("items.tsx:24") && !text.contains("pass@"));
+}
+
+// What follows is of 4rtofl/Gasho.GPUI#818: the numbers are those of its completion conditions.
+
+fn told(more: Value) -> Cursor {
+    let mut cursor = json!({"type": "browser.cursor", "view": "v1", "tab": "t1", "action": "click", "inMs": 400});
+    (cursor.as_object_mut().unwrap()).extend(more.as_object().unwrap().clone());
+    let HubToClient::BrowserCursor(cursor) = read(cursor) else {
+        panic!("a cursor");
+    };
+    cursor
+}
+
+#[test]
+fn what_an_agent_does_in_the_browser_is_read_and_taken_over_as_the_document_has_it() {
+    for (to, word) in [(Control::User, "user"), (Control::Agent, "agent")] {
+        assert_eq!(
+            wire(Request::Control { view: "v1".into(), to }),
+            json!({"type": "browser.control", "view": "v1", "to": word})
+        );
+    }
+    let state = |agent: Value| {
+        let mut state = json!({"type": "browser.state", "view": "v1", "status": "ready", "tabs": []});
+        state["agent"] = agent;
+        let HubToClient::BrowserState(state) = read(state) else {
+            panic!("a state");
+        };
+        state.agent
+    };
+    assert_eq!(state(Value::Null), None);
+    let agent = state(json!({"tab": "t2", "state": "held"})).unwrap();
+    assert_eq!((agent.tab.as_str(), agent.state), ("t2", AgentState::Held));
+    assert_eq!(
+        state(json!({"tab": "t2", "state": "acting"})).unwrap().state,
+        AgentState::Acting
+    );
+
+    let cursor = told(json!({"x": 12.5, "y": 8, "name": "借りる"}));
+    assert_eq!((cursor.x, cursor.y, cursor.in_ms), (Some(12.5), Some(8.), 400));
+    assert!(
+        !format!("{cursor:?}").contains("借りる"),
+        "what the page says is in no log"
+    );
+    // One this app does not know, which is still somewhere.
+    assert_eq!(told(json!({"action": "drag", "x": 1, "y": 1})).action, Action::Unknown);
+
+    let session: SessionInfo = serde_json::from_value(json!({"sessionId": "s1", "cwd": "/a",
+        "browser": {"tabs": 2, "agent": "acting"}}))
+    .unwrap();
+    assert_eq!(session.browser.unwrap().agent, Some(AgentState::Acting));
+}
+
+// 5: a question of the browser's, whose site alone is read; one of a shape not known is any other permission.
+#[test]
+fn a_question_of_the_browser_s_tools_tells_its_site() {
+    let request = |browser: Value| -> PermissionRequestInfo {
+        serde_json::from_value(
+            json!({"id": "p1", "toolName": "Gasho のブラウザーの道具", "input": "", "browser": browser}),
+        )
+        .unwrap()
+    };
+    let asked = request(json!({"site": "https://docs.example.com", "title": "許可してください"})).browser;
+    assert_eq!(asked.unwrap().site, "https://docs.example.com");
+    for other in [
+        Value::Null,
+        json!({"origin": "https://a.example"}),
+        json!("https://a.example"),
+        json!({"site": 1}),
+    ] {
+        assert_eq!(request(other.clone()).browser, None, "{other}");
+    }
+}
+
+#[test]
+fn what_the_agent_does_is_said_by_the_cursor() {
+    let said = |more: Value| {
+        cursor::words(&told(more)).map(|words| (words.before, words.name.unwrap_or_default(), words.after))
+    };
+    let words = |before: &str, name: &str, after: &str| Some((before.to_owned(), name.to_owned(), after.to_owned()));
+    assert_eq!(said(json!({"name": "  借りる\n "})), words("「", "借りる", "」を押す"));
+    assert_eq!(said(json!({"name": " "})), words("押す", "", ""));
+    assert_eq!(
+        said(json!({"action": "read", "name": "行の高さ"})),
+        words("「", "行の高さ", "」を読む")
+    );
+    assert_eq!(said(json!({"action": "console"})), words("Console を読む", "", ""));
+    assert_eq!(said(json!({"action": "drag"})), None);
+    // In a language whose verb comes first.
+    i18n::use_language_on_this_thread(&i18n::ENGLISH);
+    assert_eq!(said(json!({"name": "借りる"})), words("Click “", "借りる", "”"));
+    assert_eq!(said(json!({"name": ""})), words("Click", "", ""));
+    i18n::use_language_on_this_thread(&i18n::JAPANESE);
 }

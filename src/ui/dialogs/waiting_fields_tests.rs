@@ -478,3 +478,14 @@ fn why_a_screen_is_refused_takes_nothing_while_it_is_sent(app: &mut TestAppConte
     });
     card(app, request, |root, cx| root.send_back_plan("p1", cx));
 }
+
+// Gasho Canary's.
+#[cfg(feature = "canary")]
+#[gpui::test]
+fn why_a_site_is_refused_takes_nothing_while_it_is_sent(app: &mut TestAppContext) {
+    let request = json!({
+        "id": "p1", "toolName": "mcp__gasho__browser_open", "input": "{}", "summary": "https://docs.example.com",
+        "browser": {"site": "https://docs.example.com"}
+    });
+    card(app, request, |root, cx| root.send_back_plan("p1", cx));
+}

@@ -8,6 +8,7 @@
 pub mod address;
 pub mod comments;
 pub mod console;
+pub mod cursor;
 pub mod input;
 pub mod recent;
 pub mod shot;

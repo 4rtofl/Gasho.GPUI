@@ -9,6 +9,8 @@
 
 browser-open = Deschide IntegratedBrowser
 browser-close = Închide IntegratedBrowser
+# While the panel is closed. { $agent }: who works in the session, "Claude".
+browser-open-acting = Deschide IntegratedBrowser ({ $agent } are controlul)
 
 ## The tabs and the bar (src/ui/browser_panel/look.rs)
 
@@ -106,6 +108,44 @@ browser-console-errors = { $count ->
    *[other] Consolă ({ $count } de erori)
 }
 browser-console-empty = Încă nu este nimic aici.
+
+## The agent that operates the browser (src/ui/browser_panel/agent.rs). { $agent }: "Claude"
+
+browser-agent-acting = { $agent } are controlul
+browser-agent-held = Aveți controlul. { $agent } așteaptă
+# The button beside browser-agent-acting: the person operates the tab in the agent's place.
+browser-agent-take = Preia controlul
+# The button beside browser-agent-held.
+browser-agent-give = Înapoiază la { $agent }
+
+## What the agent's cursor says it does (crates/core/src/browser/cursor.rs). { $name }: what an element of the page is
+## called, or, where there is none, the text without -of.
+
+browser-cursor-move-of = Indicare „{ $name }”
+browser-cursor-click-of = Clic pe „{ $name }”
+browser-cursor-click = Clic
+browser-cursor-type-of = Tastare în „{ $name }”
+browser-cursor-type = Tastare
+browser-cursor-key-of = Apăsarea unei taste în „{ $name }”
+browser-cursor-key = Apăsarea unei taste
+browser-cursor-scroll-of = Derulare în „{ $name }”
+browser-cursor-scroll = Derulare
+browser-cursor-navigate-of = Deschidere „{ $name }”
+browser-cursor-navigate = Deschiderea unei pagini
+browser-cursor-read-of = Citire „{ $name }”
+browser-cursor-read = Citirea paginii
+browser-cursor-console-of = Citire consolă din „{ $name }”
+browser-cursor-console = Citire consolă
+browser-cursor-screenshot-of = Captură pentru „{ $name }”
+browser-cursor-screenshot = Captură de ecran
+
+## A question of a session that asks for a site (src/ui/composer.rs). { $site }: its address. The rest of the card is of
+## senju.ftl, which a question that asks for a screen has too
+
+browser-ask-heading = Permisiune pentru browser
+browser-ask = Controlează { $site }
+# What senju-answer-session says under the pointer.
+browser-ask-session-tip = Deschide și controlează { $site } în browser până la sfârșitul acestei sesiuni
 
 ## Clearing the data (src/ui/dialogs/browser_data.rs)
 

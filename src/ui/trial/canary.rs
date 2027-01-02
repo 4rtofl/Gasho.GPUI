@@ -46,6 +46,7 @@ use super::super::settings::{
 };
 use super::super::sidebar::view::SidebarView;
 use super::super::sidebar::{add_repo, tiles};
+use super::super::tab_stops::Stops;
 use super::super::{
     Detail, Launcher, Live, Picks, Root, Route, SidebarState, agent_tools, composer, dialogs, media::Came, more_images,
     question_bubble, rerouted as rerouted_note, scheduled, session_header as header, shortcuts, sidebar,
@@ -549,7 +550,19 @@ pub(in crate::ui) fn item_look_card(sidebar: &SidebarView, settings: &Settings, 
     Some(item_look::card(sidebar, settings, cx))
 }
 
-/// How wide the panel open is at the most (integrated-browser, 4rtofl/Gasho.Epic#1554): a page has more to show than the rest, and has what the conversation leaves.
+/// The button that opens the IntegratedBrowser (integrated-browser, 4rtofl/Gasho.Epic#1554), beside the one that shows the
+/// header, while the header is hidden and the agent of the session open operates the browser unseen.
+pub(in crate::ui) fn hidden_browser_button(
+    root: &Root,
+    live: &Live,
+    stops: &Stops,
+    cx: &Context<Root>,
+) -> Option<AnyElement> {
+    let (_, session) = live.open_session().filter(|_| !root.header_open())?;
+    header::hidden_browser(live, session, &root.panel, stops, cx)
+}
+
+/// How wide the panel open is at the most: a page has more to show than the rest, and has what the conversation leaves.
 pub(in crate::ui) fn panel_max_width(root: &Root) -> f32 {
     if root.browser_shown() {
         f32::INFINITY

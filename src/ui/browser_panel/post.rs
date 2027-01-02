@@ -71,7 +71,7 @@ impl Root {
     }
 
     /// What keeps `text`, of comments, from being sent, that the message box is not there to say.
-    fn comments_sendable(&self, text: &str) -> Result<(), NotSent> {
+    pub(super) fn comments_sendable(&self, text: &str) -> Result<(), NotSent> {
         // What Claude asks, over the message box, is to be answered first: the comments stay in the stack until then.
         if let Screen::Connected(live) = &self.screen
             && live.keyed_card().is_some()

@@ -10,7 +10,7 @@ use std::time::Duration;
 
 use gasho_gpui::browser::Request;
 use gasho_gpui::i18n;
-use gasho_gpui::state::{ClientToHub, HubToClient};
+use gasho_gpui::state::{CLAUDE, ClientToHub, HubToClient};
 use gasho_gpui_ui_kit::confirm::Confirmed;
 use gpui::{App, Context, Entity, Window, WindowVisibility};
 
@@ -33,6 +33,8 @@ pub(super) struct Around {
     pub(super) unavailable: Option<String>,
     /// The working server's name.
     pub(super) machine: String,
+    /// The agent of the session whose browser it is.
+    pub(super) agent: String,
     /// How wide the whole panel is, with what it has beside the page.
     pub(super) width: f32,
     /// Ctrl+Enter sends what is written in the message box, and Enter breaks the line.
@@ -50,6 +52,7 @@ impl Around {
             viewing: root.viewing(),
             unavailable: root.browser_unavailable(),
             machine: root.browser_machine(),
+            agent: root.browser_agent().to_owned(),
             width: dock.map_or(root.sidebar.window_width, |dock| dock.width),
             ctrl_enter_send: root.ctrl_enter_send && gasho_gpui::trial::CTRL_ENTER_SEND,
             layer: root.parts.dock_motion.clone(),
@@ -181,6 +184,14 @@ impl Root {
             return Some(i18n::text("browser-session-gone").into());
         }
         None
+    }
+
+    fn browser_agent(&self) -> &str {
+        let session = match &self.screen {
+            Screen::Connected(live) => (self.panel_session()).and_then(|(m, s)| live.machines.session(m, s)),
+            _ => None,
+        };
+        session.map_or(CLAUDE, |(_, session)| session.agent())
     }
 
     fn browser_machine(&self) -> String {

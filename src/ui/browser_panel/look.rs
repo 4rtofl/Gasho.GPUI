@@ -11,10 +11,12 @@ use gasho_gpui::browser::{History, PageErrorKind, PageWidth, Port, Status, Tab, 
 use gasho_gpui::file_text::format_bytes;
 use gasho_gpui::i18n;
 use gasho_gpui::motion::{Tween, ease};
-use gpui::{AnimationExt, AnyElement, Context, Div, FontWeight, SharedString, Stateful, div, prelude::*, px, relative};
+use gpui::{
+    AnimationExt, AnyElement, Context, Div, FontWeight, SharedString, Stateful, Window, div, prelude::*, px, relative,
+};
 
 use super::super::anchored_list::{AnchoredList, Side};
-use super::super::anim::{GroupHoverExt, HoverColors, HoverColorsExt, Hovered, Slots};
+use super::super::anim::{GroupHoverExt, HoverColors, HoverColorsExt, Hovered};
 use super::super::dock_panel::panel_button;
 use super::super::icons::icon;
 use super::super::scrollbar::ScrollbarsExt;
@@ -22,7 +24,7 @@ use super::super::theme::*;
 use super::super::touch::{ScrollsAcross as _, ScrollsDown as _};
 use super::super::{tooltip, traffic_lights, window_controls};
 use super::host::Around;
-use super::{BarMenu, Browser, Open, View, bubble, console, page, select, stack};
+use super::{BarMenu, Browser, Open, View, agent, bubble, console, page, select, stack};
 
 /// The width of 「その他」 and, at the least, of the pages offered under the address.
 const MENU: f32 = 264.;
@@ -143,7 +145,7 @@ fn is_local(url: &str) -> bool {
 }
 
 /// The panel.
-pub(super) fn render(browser: &Browser, around: &Around, cx: &Context<Browser>) -> AnyElement {
+pub(super) fn render(browser: &Browser, around: &Around, window: &Window, cx: &Context<Browser>) -> AnyElement {
     let body = body(browser, around);
     let shows_page = matches!(body, Body::Page);
     let over = match body {
@@ -172,8 +174,10 @@ pub(super) fn render(browser: &Browser, around: &Around, cx: &Context<Browser>) 
         .on_key_down(cx.listener(Browser::page_key_down))
         .on_key_up(cx.listener(|browser, event, _, cx| browser.page_key_up(event, cx)))
         .child(page::render(browser, shows_page, cx))
+        .children(agent::edge(browser, around))
         .children(shows_page.then(|| bubble::render(browser, cx)).flatten())
         .children(shows_page.then(|| select::render(browser, cx)).flatten())
+        .children(shows_page.then(|| agent::cursor(browser, around, window, cx)).flatten())
         .children(over.map(|over| {
             div().absolute().inset_0().flex().flex_col().child(
                 div()
@@ -196,6 +200,7 @@ pub(super) fn render(browser: &Browser, around: &Around, cx: &Context<Browser>) 
         .flex_col()
         .child(tabs(browser, around, cx))
         .child(bar(browser, around, cx))
+        .children(agent::band(browser, around, cx))
         .child(
             div()
                 .relative()
@@ -254,7 +259,7 @@ fn tabs(browser: &Browser, around: &Around, cx: &Context<Browser>) -> impl IntoE
     let ready = state.is_some_and(|state| state.status == Status::Ready);
     let shown = state.and_then(|state| state.tab.clone());
     let list: Vec<_> = (state.into_iter().flat_map(|state| &state.tabs))
-        .map(|tab| render_tab(tab, shown.as_deref() == Some(tab.id.as_str()), &around.layer, cx))
+        .map(|tab| render_tab(browser, around, tab, shown.as_deref() == Some(tab.id.as_str()), cx))
         .collect();
     // Beside the conversation, the panel is under the window's buttons on Windows, and right of those of macOS.
     let controls = alone && window_controls::shown();
@@ -339,7 +344,16 @@ fn tabs(browser: &Browser, around: &Around, cx: &Context<Browser>) -> impl IntoE
         })
 }
 
-fn render_tab(tab: &Tab, active: bool, layer: &Slots, cx: &Context<Browser>) -> impl IntoElement + use<> {
+fn render_tab(
+    browser: &Browser,
+    around: &Around,
+    tab: &Tab,
+    active: bool,
+    cx: &Context<Browser>,
+) -> impl IntoElement + use<> {
+    let operated = agent::tab_mark(browser, around, &tab.id);
+    // The agent's tab is not closed under it.
+    let closes = operated.is_none();
     let empty = tab.url.is_empty();
     let name: SharedString = if !tab.title.is_empty() {
         tab.title.clone().into()
@@ -361,10 +375,10 @@ fn render_tab(tab: &Tab, active: bool, layer: &Slots, cx: &Context<Browser>) -> 
             14.,
             color,
             1.,
-            layer,
+            &around.layer,
         )
     } else {
-        icon(if empty { "plus" } else { "globe" }, 14., MUTED_FG()).into_any_element()
+        operated.unwrap_or_else(|| icon(if empty { "plus" } else { "globe" }, 14., MUTED_FG()).into_any_element())
     };
     let (seen, close_seen) = (id.clone(), close_id.clone());
     div()
@@ -402,17 +416,23 @@ fn render_tab(tab: &Tab, active: bool, layer: &Slots, cx: &Context<Browser>) -> 
                 .items_center()
                 .justify_center()
                 .rounded_full()
-                .cursor_pointer()
-                .tooltip(tooltip::text(i18n::text("browser-close-tab")))
+                .when(closes, |b| {
+                    b.cursor_pointer()
+                        .tooltip(tooltip::text(i18n::text("browser-close-tab")))
+                })
                 .child(icon("x", 12., FOREGROUND()))
                 .on_click(cx.listener(move |browser, _, _, cx| {
                     cx.stop_propagation();
                     browser.close_tab(close.clone(), cx);
                 }))
                 // `opacity-60 transition hover:bg-white/15 hover:opacity-100`.
-                .hover_along(|b, along| {
-                    b.opacity(0.6 + 0.4 * along)
-                        .bg(gpui::Hsla::from(overlay(0xff)).opacity(0.15 * along))
+                .hover_along(move |b, along| {
+                    if closes {
+                        b.opacity(0.6 + 0.4 * along)
+                            .bg(gpui::Hsla::from(overlay(0xff)).opacity(0.15 * along))
+                    } else {
+                        b.opacity(0.3)
+                    }
                 }),
         )
         .when(active, |b| {
@@ -434,7 +454,11 @@ fn bar(browser: &Browser, around: &Around, cx: &Context<Browser>) -> impl IntoEl
     let open = browser.open();
     let ready = (open.and_then(|open| open.state.as_ref())).is_some_and(|state| state.status == Status::Ready);
     let tab = open.and_then(Open::tab).filter(|_| ready);
-    let can = tab.map_or((false, false), |tab| (tab.can_back, tab.can_forward));
+    // Where the tab goes is the agent's while it operates it.
+    let free = !browser.agent_acts();
+    let can = tab
+        .filter(|_| free)
+        .map_or((false, false), |tab| (tab.can_back, tab.can_forward));
     let loading = tab.is_some_and(|tab| tab.loading);
     let has_page = tab.is_some_and(|tab| !tab.url.is_empty());
     let button = (28., 16., RADIUS_MD);
@@ -490,7 +514,8 @@ fn bar(browser: &Browser, around: &Around, cx: &Context<Browser>) -> impl IntoEl
             .when(can.1, |b| b.on_click(history(History::Forward))),
         )
         .child(
-            tool("browser-reload", name, small, title, false, has_page).when(has_page, |b| b.on_click(history(action))),
+            tool("browser-reload", name, small, title, false, has_page && free)
+                .when(has_page && free, |b| b.on_click(history(action))),
         )
         .child(address_box(browser, ready, around, cx))
         .child(stack::split(browser, shows_page, wide, cx))
@@ -546,6 +571,8 @@ fn bar(browser: &Browser, around: &Around, cx: &Context<Browser>) -> impl IntoEl
 
 fn address_box(browser: &Browser, ready: bool, around: &Around, cx: &Context<Browser>) -> impl IntoElement + use<> {
     let editing = browser.editing && ready;
+    // The address of the tab an agent operates is not written over.
+    let free = !browser.agent_acts();
     let url = (browser.open().and_then(Open::tab)).map_or("", |tab| tab.url.as_str());
     let mark = if url.is_empty() {
         "search"
@@ -572,7 +599,14 @@ fn address_box(browser: &Browser, ready: bool, around: &Around, cx: &Context<Bro
         .border_1()
         .border_color(if editing { border_hover() } else { border() })
         .bg(if editing { SURFACE_RAISED() } else { SURFACE() })
-        .hover_now(|b| b.border_color(border_hover()))
+        .when(!free && !editing, |b| b.opacity(0.6))
+        .hover_now(move |b| {
+            if free || editing {
+                b.border_color(border_hover())
+            } else {
+                b
+            }
+        })
         .text_size(px(13.))
         .line_height(px(20.))
         .text_color(MUTED_FG())
@@ -598,7 +632,7 @@ fn address_box(browser: &Browser, ready: bool, around: &Around, cx: &Context<Bro
                             }
                         }),
                 )
-                .when(ready, |b| {
+                .when(ready && free, |b| {
                     b.cursor_text()
                         .on_click(cx.listener(move |browser, _, window, cx| browser.write_address(&whole, window, cx)))
                 })

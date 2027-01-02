@@ -9,6 +9,8 @@
 
 browser-open = Abrir IntegratedBrowser
 browser-close = Fechar IntegratedBrowser
+# While the panel is closed. { $agent }: who works in the session, "Claude".
+browser-open-acting = Abrir IntegratedBrowser (o { $agent } está no controle)
 
 ## The tabs and the bar (src/ui/browser_panel/look.rs)
 
@@ -103,6 +105,44 @@ browser-console-errors = { $count ->
    *[other] Console ({ $count } erros)
 }
 browser-console-empty = Ainda não há nada aqui.
+
+## The agent that operates the browser (src/ui/browser_panel/agent.rs). { $agent }: "Claude"
+
+browser-agent-acting = O { $agent } está no controle
+browser-agent-held = Você está no controle. O { $agent } está aguardando
+# The button beside browser-agent-acting: the person operates the tab in the agent's place.
+browser-agent-take = Assumir o controle
+# The button beside browser-agent-held.
+browser-agent-give = Devolver ao { $agent }
+
+## What the agent's cursor says it does (crates/core/src/browser/cursor.rs). { $name }: what an element of the page is
+## called, or, where there is none, the text without -of.
+
+browser-cursor-move-of = Apontar para “{ $name }”
+browser-cursor-click-of = Clicar em “{ $name }”
+browser-cursor-click = Clicar
+browser-cursor-type-of = Digitar em “{ $name }”
+browser-cursor-type = Digitar
+browser-cursor-key-of = Pressionar uma tecla em “{ $name }”
+browser-cursor-key = Pressionar uma tecla
+browser-cursor-scroll-of = Rolar “{ $name }”
+browser-cursor-scroll = Rolar
+browser-cursor-navigate-of = Abrir “{ $name }”
+browser-cursor-navigate = Abrir uma página
+browser-cursor-read-of = Ler “{ $name }”
+browser-cursor-read = Ler a página
+browser-cursor-console-of = Ler o console de “{ $name }”
+browser-cursor-console = Ler o console
+browser-cursor-screenshot-of = Capturar “{ $name }”
+browser-cursor-screenshot = Fazer uma captura de tela
+
+## A question of a session that asks for a site (src/ui/composer.rs). { $site }: its address. The rest of the card is of
+## senju.ftl, which a question that asks for a screen has too
+
+browser-ask-heading = Permissão de navegador
+browser-ask = Controlar { $site }
+# What senju-answer-session says under the pointer.
+browser-ask-session-tip = Abrir e controlar { $site } no navegador até o fim desta sessão
 
 ## Clearing the data (src/ui/dialogs/browser_data.rs)
 

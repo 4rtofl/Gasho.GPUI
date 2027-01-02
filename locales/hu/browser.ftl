@@ -9,6 +9,8 @@
 
 browser-open = IntegratedBrowser megnyitása
 browser-close = IntegratedBrowser bezárása
+# While the panel is closed. { $agent }: who works in the session, "Claude".
+browser-open-acting = IntegratedBrowser megnyitása ({ $agent } vezérel)
 
 ## The tabs and the bar (src/ui/browser_panel/look.rs)
 
@@ -94,6 +96,44 @@ browser-attach-image = Képernyőkép csatolása a beszélgetéshez
 browser-console-attach = Csatolás a beszélgetéshez
 browser-console-errors = Konzol ({ $count } hiba)
 browser-console-empty = Még nincs itt semmi.
+
+## The agent that operates the browser (src/ui/browser_panel/agent.rs). { $agent }: "Claude"
+
+browser-agent-acting = { $agent } vezérel
+browser-agent-held = Most Ön vezérel. { $agent } várakozik
+# The button beside browser-agent-acting: the person operates the tab in the agent's place.
+browser-agent-take = Vezérlés átvétele
+# The button beside browser-agent-held.
+browser-agent-give = Visszaadás neki: { $agent }
+
+## What the agent's cursor says it does (crates/core/src/browser/cursor.rs). { $name }: what an element of the page is
+## called, or, where there is none, the text without -of.
+
+browser-cursor-move-of = Rámutatás: „{ $name }”
+browser-cursor-click-of = Kattintás ide: „{ $name }”
+browser-cursor-click = Kattintás
+browser-cursor-type-of = Gépelés ide: „{ $name }”
+browser-cursor-type = Gépelés
+browser-cursor-key-of = Billentyű lenyomása itt: „{ $name }”
+browser-cursor-key = Billentyű lenyomása
+browser-cursor-scroll-of = Görgetés itt: „{ $name }”
+browser-cursor-scroll = Görgetés
+browser-cursor-navigate-of = Megnyitás: „{ $name }”
+browser-cursor-navigate = Oldal megnyitása
+browser-cursor-read-of = Olvasás: „{ $name }”
+browser-cursor-read = Oldal olvasása
+browser-cursor-console-of = Konzol olvasása itt: „{ $name }”
+browser-cursor-console = Konzol olvasása
+browser-cursor-screenshot-of = Képernyőkép erről: „{ $name }”
+browser-cursor-screenshot = Képernyőkép készítése
+
+## A question of a session that asks for a site (src/ui/composer.rs). { $site }: its address. The rest of the card is of
+## senju.ftl, which a question that asks for a screen has too
+
+browser-ask-heading = Böngészőengedély
+browser-ask = Vezérlés: { $site }
+# What senju-answer-session says under the pointer.
+browser-ask-session-tip = Megnyitás és vezérlés a böngészőben a munkamenet végéig: { $site }
 
 ## Clearing the data (src/ui/dialogs/browser_data.rs)
 

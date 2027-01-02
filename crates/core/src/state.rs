@@ -746,6 +746,7 @@ impl Machines {
             | HubToClient::BrowserState(_)
             | HubToClient::BrowserFrame(_)
             | HubToClient::BrowserFocus(_)
+            | HubToClient::BrowserCursor(_)
             | HubToClient::BrowserSelect(_)
             | HubToClient::BrowserClosed(_)
             | HubToClient::BrowserRefused(_)

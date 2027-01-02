@@ -647,6 +647,8 @@ fn launch_command(request_id: String, key: &Key, chat: &Chat, asks: Asks) -> Cli
         profile: Some(SessionProfile::Chat),
         account: None,
         tables,
+        // A chat has no browser beside it.
+        browser: false,
         g2rusl,
         orchestration: false,
         gassho_mode,

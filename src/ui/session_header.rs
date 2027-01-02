@@ -35,6 +35,7 @@ use super::icons::icon;
 use super::theme::*;
 use super::{Detail, Live, Popover, Root, SidePanel, tooltip};
 
+pub(super) use buttons::hidden_browser;
 #[cfg(all(test, target_os = "linux"))]
 pub(super) use buttons::{GroupButton, HeaderButton, buttons};
 pub(super) use group::State;

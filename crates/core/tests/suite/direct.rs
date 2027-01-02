@@ -198,6 +198,7 @@ fn a_session_is_started_written_to_and_answered_on_the_direct_way() {
         effort: None,
         profile: None,
         tables: false,
+        browser: false,
         g2rusl: false,
         orchestration: false,
         gassho_mode: None,
