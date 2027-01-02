@@ -18,7 +18,7 @@ use super::super::icons::icon;
 use super::super::tab_stops::{KeyedExt, Stop, act};
 use super::super::theme::{
     FOREGROUND, HIGHLIGHT, MUTED_FG, MUTED_ON_GRAY, RADIUS_2XL, RADIUS_LG, RADIUS_XL, SUBTLE_ON_GRAY, SURFACE,
-    TwShadow, TwText, alpha, border, rgb,
+    TwShadow, TwText, alpha, border, row_hover_bg, selected_bg, selected_fg, selected_subtle_fg,
 };
 use super::super::{Command, Root, Route, Screen, touch};
 use super::items::{Item, Items};
@@ -53,6 +53,7 @@ pub(in crate::ui) fn more_items(hidden: &[Item]) -> Vec<MoreItem> {
 pub(super) struct More<'a> {
     pub items: &'a Items,
     pub open: bool,
+    pub active: bool,
     /// In the drawer: the dropdown opens below it.
     pub below: bool,
     pub highlight: Option<usize>,
@@ -65,6 +66,7 @@ pub(super) struct More<'a> {
 pub(super) fn render(more: More, look: &SidebarLook, stop: &Stop, cx: &Context<Root>) -> AnyElement {
     let More {
         items,
+        active,
         open,
         below,
         highlight,
@@ -78,7 +80,7 @@ pub(super) fn render(more: More, look: &SidebarLook, stop: &Stop, cx: &Context<R
     let row = item_row(look, "nav-more", collapsed.then(|| i18n::text("sidebar-more").into()))
         .selector("sidebar-more")
         .held(open)
-        .content(lit_icon("ellipsis"))
+        .content(lit_icon("ellipsis", active))
         .when(labelled, |b| {
             b.child(
                 div()
@@ -86,6 +88,7 @@ pub(super) fn render(more: More, look: &SidebarLook, stop: &Stop, cx: &Context<R
                     .min_w_0()
                     .truncate()
                     .opacity(labels)
+                    .when(active, |b| b.text_color(selected_fg(FOREGROUND())))
                     .child(i18n::text("sidebar-more")),
             )
         })
@@ -144,6 +147,12 @@ pub(super) fn menu(
     };
     let rows = hidden.iter().enumerate().map(|(at, item)| {
         let what = MoreItem::Open(item.open.clone());
+        let current = highlight == Some(at);
+        let color = if current {
+            selected_fg(FOREGROUND())
+        } else {
+            FOREGROUND()
+        };
         let note = item
             .plugin
             .as_ref()
@@ -162,8 +171,8 @@ pub(super) fn menu(
             .py(px(6.))
             .rounded(px(RADIUS_XL))
             .cursor_pointer()
-            .when(highlight == Some(at), |b| b.bg(HIGHLIGHT()))
-            .hover_now(|b| b.bg(HIGHLIGHT()))
+            .when(current, |b| b.bg(selected_bg(HIGHLIGHT())))
+            .hover_now(|b| if current { b } else { b.bg(row_hover_bg(HIGHLIGHT())) })
             .on_mouse_move(hovered(at))
             .on_click(cx.listener(move |this, _, window, cx| this.run_more_item(what.clone(), window, cx)))
             .child(
@@ -177,7 +186,7 @@ pub(super) fn menu(
                     .bg(alpha(FOREGROUND(), 0x0a))
                     .border_1()
                     .border_color(alpha(FOREGROUND(), 0x1a))
-                    .child(icon(item.icon, 16., rgb(FOREGROUND()))),
+                    .child(icon(item.icon, 16., color)),
             )
             .child(
                 div()
@@ -190,16 +199,27 @@ pub(super) fn menu(
                             .truncate()
                             .text_size(px(13.5))
                             .font_weight(gpui::FontWeight::MEDIUM)
-                            .text_color(FOREGROUND())
+                            .text_color(color)
                             .child(item.label.clone()),
                     )
                     .when(!note.is_empty(), |b| {
-                        b.child(div().truncate().tw_text_xs().text_color(SUBTLE_ON_GRAY()).child(note))
+                        b.child(
+                            div()
+                                .truncate()
+                                .tw_text_xs()
+                                .text_color(if current {
+                                    selected_subtle_fg(SUBTLE_ON_GRAY())
+                                } else {
+                                    SUBTLE_ON_GRAY()
+                                })
+                                .child(note),
+                        )
                     }),
             )
             .children(item.badge.clone().map(count))
     });
     let settings_at = hidden.len();
+    let settings = highlight == Some(settings_at);
     let body = div()
         .id("sidebar-more-menu")
         .debug_selector(|| "sidebar-more-menu".into())
@@ -269,11 +289,20 @@ pub(super) fn menu(
                     .rounded(px(RADIUS_LG))
                     .cursor_pointer()
                     .text_size(px(12.5))
-                    .when(highlight == Some(settings_at), |b| b.bg(HIGHLIGHT()))
-                    .hover_colors(
-                        super::super::anim::HoverColors::default().text(rgb(MUTED_ON_GRAY()), rgb(FOREGROUND())),
-                    )
-                    .hover_now(|b| b.bg(HIGHLIGHT()))
+                    .when(settings, |b| b.bg(selected_bg(HIGHLIGHT())))
+                    .hover_colors(super::super::anim::HoverColors::default().text(
+                        if settings {
+                            selected_fg(MUTED_ON_GRAY())
+                        } else {
+                            MUTED_ON_GRAY()
+                        },
+                        if settings {
+                            selected_fg(FOREGROUND())
+                        } else {
+                            FOREGROUND()
+                        },
+                    ))
+                    .hover_now(|b| if settings { b } else { b.bg(row_hover_bg(HIGHLIGHT())) })
                     .on_mouse_move(hovered(settings_at))
                     .on_click(cx.listener(|this, _, window, cx| this.run_more_item(MoreItem::Settings, window, cx)))
                     .child(icon("settings", 14., MUTED_FG()))

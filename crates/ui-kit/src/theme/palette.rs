@@ -76,17 +76,33 @@ variables! {
 
 const COUNT: usize = NAMES.len();
 
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+struct Overrides {
+    selected_fg: Option<u32>,
+    selected_bg: Option<u32>,
+    row_hover: Option<u32>,
+    input_focus: Option<u32>,
+}
+
 /// The color of each of a theme's variables, and whether the theme is a light one.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct ThemeColors {
     colors: [u32; COUNT],
     light: bool,
+    overrides: Overrides,
 }
 
 impl ThemeColors {
     const GASHO: Self = Self {
         colors: DEFAULTS,
         light: false,
+        // Default::default is not const.
+        overrides: Overrides {
+            selected_fg: None,
+            selected_bg: None,
+            row_hover: None,
+            input_focus: None,
+        },
     };
 
     /// Those of the theme's `values` (by name, as a theme plugin's manifest has them) over Gasho's own colors, which
@@ -101,8 +117,20 @@ impl ThemeColors {
                 colors[i] = color;
             }
         }
+        let overrides = if cfg!(feature = "canary") {
+            let read = |name: &str| values.get(name).and_then(|value| parse(value));
+            Overrides {
+                selected_fg: read("selected-foreground"),
+                selected_bg: read("selected-background"),
+                row_hover: read("row-hover"),
+                input_focus: read("input-focus"),
+            }
+        } else {
+            Overrides::default()
+        };
         Self {
             colors,
+            overrides,
             // Gasho draws every theme as a dark one, a light theme plugin too.
             light: cfg!(feature = "canary") && values.get("color-scheme").is_some_and(|scheme| scheme == "light"),
         }
@@ -142,6 +170,42 @@ fn put(colors: ThemeColors) {
 /// The color of `var` now.
 pub fn color(var: Var) -> Rgba {
     in_use().get(var)
+}
+
+/// The text and icon color of a selected item, or the component's own color.
+pub fn selected_fg(fallback: Rgba) -> Rgba {
+    in_use().overrides.selected_fg.map_or(fallback, rgba)
+}
+
+/// The background of a selected item, or the component's own background.
+pub fn selected_bg(fallback: Rgba) -> Rgba {
+    in_use().overrides.selected_bg.map_or(fallback, rgba)
+}
+
+/// Whether the theme specifies a background for selected items.
+pub fn has_selected_bg() -> bool {
+    in_use().overrides.selected_bg.is_some()
+}
+
+/// Uses muted text on a custom selection background to keep secondary labels readable.
+pub fn selected_subtle_fg(fallback: Rgba) -> Rgba {
+    if has_selected_bg() { MUTED_ON_GRAY() } else { fallback }
+}
+
+/// Hover background for rows on [`BACKGROUND`], [`SURFACE`] or [`SIDEBAR_BG`].
+/// Do not use on [`CARD`] or [`SURFACE_RAISED`], where it may darken the row.
+pub fn row_hover_bg(fallback: Rgba) -> Rgba {
+    in_use().overrides.row_hover.map_or(fallback, rgba)
+}
+
+/// The border color of a focused input, or the component's own focus color.
+pub fn input_focus_border(fallback: Rgba) -> Rgba {
+    in_use().overrides.input_focus.map_or(fallback, rgba)
+}
+
+/// Whether a custom focus border can replace the input's outer ring.
+pub fn has_input_focus_border() -> bool {
+    in_use().overrides.input_focus.is_some()
 }
 
 /// Whether the theme drawn with is a light one.
@@ -468,6 +532,51 @@ pub fn input_border() -> Rgba {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn state_colors() -> BTreeMap<String, String> {
+        BTreeMap::from([
+            ("selected-foreground".into(), "#123".into()),
+            ("selected-background".into(), "#456".into()),
+            ("row-hover".into(), "#789".into()),
+            ("input-focus".into(), "#abc".into()),
+        ])
+    }
+
+    fn assert_no_overrides() {
+        let fallback = rgba(0x12345678);
+        assert_eq!(selected_fg(fallback), fallback);
+        assert_eq!(selected_bg(fallback), fallback);
+        assert_eq!(row_hover_bg(fallback), fallback);
+        assert_eq!(input_focus_border(fallback), fallback);
+        assert!(!has_input_focus_border());
+        assert!(!has_selected_bg());
+        assert_eq!(selected_subtle_fg(fallback), fallback);
+    }
+
+    #[cfg(feature = "canary")]
+    #[test]
+    fn state_colors_apply_only_while_their_theme_is_in_use() {
+        for next in [BTreeMap::new(), BTreeMap::from([("background".into(), "#fff".into())])] {
+            assert!(set(&state_colors()));
+            let fallback = rgba(0x12345678);
+            assert_eq!(selected_fg(fallback), rgb(0x112233));
+            assert_eq!(selected_bg(fallback), rgb(0x445566));
+            assert_eq!(row_hover_bg(fallback), rgb(0x778899));
+            assert_eq!(input_focus_border(fallback), rgb(0xaabbcc));
+            assert!(has_input_focus_border());
+            assert!(has_selected_bg());
+            assert_eq!(selected_subtle_fg(fallback), MUTED_ON_GRAY());
+            assert!(set(&next));
+            assert_no_overrides();
+        }
+    }
+
+    #[cfg(not(feature = "canary"))]
+    #[test]
+    fn plugin_state_colors_are_ignored() {
+        assert!(!set(&state_colors()));
+        assert_no_overrides();
+    }
 
     #[test]
     fn css_colors_read_as_browsers_read_them() {

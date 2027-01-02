@@ -396,9 +396,13 @@ impl Drawing {
                         .tw_text_xs()
                         .cursor_pointer()
                         .border_b_2()
-                        .border_color(if on { FOREGROUND() } else { alpha(FOREGROUND(), 0) })
-                        .text_color(if on { FOREGROUND() } else { MUTED_FG() })
-                        .hover_now(|s| s.text_color(FOREGROUND()))
+                        .border_color(if on {
+                            selected_fg(FOREGROUND())
+                        } else {
+                            alpha(FOREGROUND(), 0)
+                        })
+                        .text_color(if on { selected_fg(FOREGROUND()) } else { MUTED_FG() })
+                        .hover_now(|s| if on { s } else { s.text_color(FOREGROUND()) })
                         .children(
                             (tab.icon.as_ref())
                                 .and_then(|icon| plugin_icon(self.icon_name(&icon.name), 14., icon_color(icon.tone))),
@@ -595,6 +599,9 @@ impl Drawing {
                         b.child(icon("search", 14., MUTED_FG()))
                     })
                     .child(div().flex_1().min_w_0().child(input))
+                    .when(self.focused == Some(id), |b| {
+                        b.border_color(input_focus_border(border()))
+                    })
                     .when(wrong.is_some(), |b| b.border_color(alpha(rgb(RED_500), 0x99)))
                     .when(*disabled, |b| b.opacity(0.5))
                     .when(form.is_some(), |b| {

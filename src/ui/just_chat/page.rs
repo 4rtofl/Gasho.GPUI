@@ -281,12 +281,18 @@ fn chat_row(
         .rounded(px(RADIUS_MD))
         .tw_text_sm()
         .when(current, |b| {
-            b.bg(SURFACE_HOVER())
+            b.bg(selected_bg(SURFACE_HOVER()))
                 .font_weight(FontWeight::MEDIUM)
-                .text_color(FOREGROUND())
+                .text_color(selected_fg(FOREGROUND()))
         })
         .when(!current, |b| b.text_color(MUTED_FG()))
-        .hover_now(move |b| b.bg(SURFACE_HOVER()).text_color(FOREGROUND()))
+        .hover_now(|b| {
+            if current {
+                b
+            } else {
+                b.bg(row_hover_bg(SURFACE_HOVER())).text_color(FOREGROUND())
+            }
+        })
         .cursor_pointer()
         .on_click(cx.listener(move |root, _, _, cx| root.chat_select(key.clone(), cx)))
         .child(agent_mark(chat.options.agent, 16., true))

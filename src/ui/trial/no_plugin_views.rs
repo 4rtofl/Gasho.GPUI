@@ -290,7 +290,13 @@ pub(in crate::ui) fn plugin_list_title(_: &Root, _: &Live, _: &SidebarLook, _: &
     None
 }
 
-pub(in crate::ui) fn plugin_list_rows(_: &Root, _: &Live, _: &SidebarLook, _: &Context<Root>) -> Option<AnyElement> {
+pub(in crate::ui) fn plugin_list_rows(
+    _: &Root,
+    _: &Live,
+    _: &str,
+    _: &SidebarLook,
+    _: &Context<Root>,
+) -> Option<AnyElement> {
     None
 }
 

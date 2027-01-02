@@ -27,7 +27,7 @@ use crate::ui::sheet::sheet;
 use crate::ui::tab_stops::{BUTTON_KEYS, act, pressable};
 use crate::ui::theme::{
     BACKGROUND, FOREGROUND, MUTED_FG, RADIUS_LG, RADIUS_XL, SURFACE, SURFACE_RAISED, TwShadow, TwText, border,
-    border_hover,
+    border_hover, input_focus_border, selected_bg, selected_fg,
 };
 use crate::ui::touch::ScrollsDown as _;
 use crate::ui::{Live, Root, Screen, enter, focus_ring, touch};
@@ -261,11 +261,21 @@ pub(super) fn button(agent: &'static str, offers: &Offers, pending: bool, page: 
         .px_3()
         .rounded(px(RADIUS_LG))
         .border_1()
-        .border_color(if open.is_some() { border_hover() } else { border() })
+        .border_color(if open.is_some() {
+            input_focus_border(border_hover())
+        } else {
+            border()
+        })
         .bg(BACKGROUND())
         .text_color(if current.is_some() { FOREGROUND() } else { MUTED_FG() })
         .when_else(enabled, |b| b.cursor_pointer(), |b| b.opacity(0.6))
-        .hover_now(|b| if enabled { b.border_color(border_hover()) } else { b })
+        .hover_now(|b| {
+            if enabled && open.is_none() {
+                b.border_color(border_hover())
+            } else {
+                b
+            }
+        })
         .children(mark_of(agent, 16.).map(|mark| mark.when(current.is_none(), |mark| mark.opacity(0.4))))
         .child(
             div()
@@ -389,7 +399,8 @@ fn rows(offers: &Offers, current: Option<&str>, picker: &Picker, narrow: bool, c
                 .rounded(px(RADIUS_LG))
                 .cursor_pointer()
                 .when(picker.highlight.as_ref() == Some(&model.value), |b| {
-                    b.bg(SURFACE_RAISED())
+                    b.bg(selected_bg(SURFACE_RAISED()))
+                        .text_color(selected_fg(FOREGROUND()))
                 })
                 .on_mouse_move(cx.listener(move |this, _, _, cx| this.light_model(&lit, cx)))
                 .on_click(cx.listener(move |this, _, window, cx| this.pick_model(&picked, window, cx)))

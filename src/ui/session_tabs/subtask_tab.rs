@@ -25,7 +25,9 @@ use super::super::anim::{HoverColors, HoverColorsExt, Hovered};
 use super::super::dialogs::Menu;
 use super::super::scrollbar::ScrollbarsExt as _;
 use super::super::tab_stops::{KeyedExt, act};
-use super::super::theme::{FOREGROUND, HIGHLIGHT, MUTED_FG, RADIUS_LG, RADIUS_MD, TwText, rgb};
+use super::super::theme::{
+    FOREGROUND, HIGHLIGHT, MUTED_FG, RADIUS_LG, RADIUS_MD, TwText, rgb, row_hover_bg, selected_bg, selected_fg,
+};
 use super::super::touch::ScrollsDown as _;
 use super::super::trial::{subtask_state, subtask_tabs};
 use super::super::{Live, Root, Route, Screen, tooltip};
@@ -171,8 +173,16 @@ pub(in crate::ui) fn more_list(
             .py(px(6.))
             .rounded(px(RADIUS_LG))
             .cursor_pointer()
-            .when(highlight == Some(i), |row| row.bg(HIGHLIGHT()))
-            .hover_now(|row| row.bg(HIGHLIGHT()))
+            .when(highlight == Some(i), |row| {
+                row.bg(selected_bg(HIGHLIGHT())).text_color(selected_fg(FOREGROUND()))
+            })
+            .hover_now(|row| {
+                if highlight == Some(i) {
+                    row
+                } else {
+                    row.bg(row_hover_bg(HIGHLIGHT()))
+                }
+            })
             .children(agent_mark_sized("agent", subtask.agent(), 16.).map(|mark| mark.debug_selector(part("agent"))))
             .child(
                 div()

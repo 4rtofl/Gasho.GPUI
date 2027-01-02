@@ -25,7 +25,7 @@ use super::super::dialogs::Menu;
 use super::super::icons::icon;
 use super::super::select::{OnPick, Select, SelectOption};
 use super::super::tab_stops::{KeyedExt, act};
-use super::super::theme::{FOREGROUND, MUTED_FG, Ping, StatusDot, TwText, border, rgb, status_dot};
+use super::super::theme::{FOREGROUND, MUTED_FG, Ping, StatusDot, TwText, border, rgb, selected_fg, status_dot};
 use super::super::{Live, Root, Route, Screen, tooltip, touch};
 use super::{ROW, TabSort, Unread, mark_of, session_status_dot, tab_before, worktree_sessions};
 
@@ -102,7 +102,7 @@ pub(super) fn render(
 ) -> Hovered<Stateful<Div>> {
     let to = (machine.id.clone(), run.session_id.clone());
     let by_key = to.clone();
-    let color = if active { FOREGROUND() } else { MUTED_FG() };
+    let color = if active { selected_fg(FOREGROUND()) } else { MUTED_FG() };
     div()
         .id("tab-reaction")
         .debug_selector(|| "tab-reaction".into())
@@ -113,7 +113,7 @@ pub(super) fn render(
         .items_center()
         .tw_text_xs()
         .text_color(rgb(color))
-        .hover_colors(HoverColors::default().text(rgb(color), FOREGROUND()))
+        .hover_colors(HoverColors::default().text(color, if active { color } else { FOREGROUND() }))
         .child(
             div()
                 .id("tab-open-reaction")
@@ -156,7 +156,7 @@ pub(super) fn render(
                     .bottom_0()
                     .h(px(2.))
                     .rounded_full()
-                    .bg(FOREGROUND()),
+                    .bg(color),
             )
         })
 }

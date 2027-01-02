@@ -19,7 +19,7 @@ use crate::ui::icons::icon;
 use crate::ui::stepper::{Step, StepState, stepper};
 use crate::ui::theme::{
     BACKGROUND, FOREGROUND, HIGHLIGHT, MONO, PRIMARY, PRIMARY_FG, RADIUS_LG, RADIUS_MD, RADIUS_XL, SURFACE_HOVER,
-    SURFACE_RAISED, TwShadow, alpha, border, border_hover,
+    SURFACE_RAISED, TwShadow, alpha, border, border_hover, input_focus_border,
 };
 use crate::ui::tooltip;
 use crate::ui::touch::ScrollsDown as _;
@@ -191,7 +191,11 @@ impl Setup {
             .items_center()
             .rounded(px(RADIUS_LG))
             .border_1()
-            .border_color(if focused { border_hover() } else { border() })
+            .border_color(if focused {
+                input_focus_border(border_hover())
+            } else {
+                border()
+            })
             .bg(SURFACE_RAISED())
             .child(div().flex_1().min_w_0().child(field.clone()))
     }

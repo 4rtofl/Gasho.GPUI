@@ -15,7 +15,7 @@ use gpui::{App, Context, ElementId, Entity, Focusable, Window, div, prelude::*, 
 use super::input::TextInput;
 #[cfg(feature = "canary")]
 use super::theme::RADIUS_LG;
-use super::theme::{FOREGROUND, MUTED_FG, SURFACE, SURFACE_RAISED, border, border_hover};
+use super::theme::{FOREGROUND, MUTED_FG, SURFACE, SURFACE_RAISED, border, border_hover, input_focus_border};
 
 /// The box's shape: its height, its corners and the room inside its ends, which a screen may set (`className`).
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -139,7 +139,7 @@ fn colors(c: &mut IOSSearchBarColors) {
     c.background_focused = SURFACE_RAISED().into();
     c.border = border().into();
     c.border_hover = border_hover().into();
-    c.border_focused = border_hover().into();
+    c.border_focused = input_focus_border(border_hover()).into();
     c.icon = MUTED_FG().into();
     c.icon_focused = FOREGROUND().into();
     c.field_outline = transparent_black();

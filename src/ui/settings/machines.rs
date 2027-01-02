@@ -33,7 +33,8 @@ use crate::ui::radios::Radios;
 use crate::ui::tab_stops::{BUTTON_KEYS, act, pressable, pressable_itself};
 use crate::ui::theme::{
     AMBER_400, BACKGROUND, DESTRUCTIVE, EMERALD_400, FOREGROUND, HIGHLIGHT, MONO, MUTED_FG, NEUTRAL_300, NEUTRAL_500,
-    PRIMARY, PRIMARY_FG, RADIUS_LG, RADIUS_XL, RED_400, SURFACE_HOVER, alpha, border, border_hover, rgb,
+    PRIMARY, PRIMARY_FG, RADIUS_LG, RADIUS_XL, RED_400, SURFACE_HOVER, alpha, border, border_hover, rgb, row_hover_bg,
+    selected_bg, selected_fg,
 };
 use crate::ui::trial::{Setup, logo, product_mark, setup_over, system_mark};
 use crate::ui::{Link, Root, Screen, ScrollFocus, focus_ring::FocusRingExt, tooltip, touch, trial};
@@ -1483,7 +1484,7 @@ impl Drawn<'_, '_> {
         );
         let options = POLICIES.iter().enumerate().map(|(at, policy)| {
             let on = shown == policy.id;
-            let ring = if on { FOREGROUND() } else { NEUTRAL_500() };
+            let ring = if on { selected_fg(FOREGROUND()) } else { NEUTRAL_500() };
             let circle = div()
                 .flex_none()
                 .mt(px(1.))
@@ -1494,7 +1495,7 @@ impl Drawn<'_, '_> {
                 .flex()
                 .items_center()
                 .justify_center()
-                .when(on, |b| b.child(div().size(px(8.)).rounded_full().bg(FOREGROUND())));
+                .when(on, |b| b.child(div().size(px(8.)).rounded_full().bg(ring)));
             let option = div()
                 .id(("machine-policy", at))
                 .debug_selector(move || format!("machine-policy-{at}"))
@@ -1504,9 +1505,18 @@ impl Drawn<'_, '_> {
                 .px(px(12.))
                 .py(px(11.))
                 .rounded(px(RADIUS_XL))
-                .when(on, |b| b.bg(HIGHLIGHT()))
+                .when(on, |b| {
+                    b.bg(selected_bg(HIGHLIGHT())).text_color(selected_fg(FOREGROUND()))
+                })
                 .when(sending.is_none(), |b| b.cursor_pointer())
                 .when(sending.is_some(), |b| b.opacity(0.6))
+                .hover_now(|b| {
+                    if !on && sending.is_none() {
+                        b.bg(row_hover_bg(alpha(HIGHLIGHT(), 0)))
+                    } else {
+                        b
+                    }
+                })
                 .child(circle.focus_ring(radios.focus(at)).browser_outline())
                 .child(
                     div()

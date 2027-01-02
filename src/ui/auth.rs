@@ -6,7 +6,7 @@
 //! registering this device with a code. The server's URL, which a browser has from its address, is a line under the
 //! form here, opened to change it.
 
-use crate::ui::theme::{NEUTRAL_300, SURFACE, alpha, overlay};
+use crate::ui::theme::{NEUTRAL_300, SURFACE, alpha, input_focus_border, overlay};
 use egpui::OTPInput;
 use std::rc::Rc;
 
@@ -86,7 +86,7 @@ pub(super) fn code_input(window: &mut Window, cx: &mut Context<Root>) -> Entity<
                 c.text = FOREGROUND().into();
                 c.border = border().into();
                 // `focus:border-border-hover`.
-                c.border_focused = border_hover().into();
+                c.border_focused = input_focus_border(border_hover()).into();
                 c.separator = MUTED_FG().into();
                 c.selection = Some(Hsla::from(overlay(0x33)));
                 c.caret = Some(FOREGROUND().into());

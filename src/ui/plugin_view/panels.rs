@@ -575,8 +575,11 @@ pub(in crate::ui) fn tabs(live: &Live, sort: &TabSort, before: usize, cx: &Conte
         if lit {
             sort.opened((machine.to_owned(), id.to_string()), before + 1 + i);
         }
-        let color = if lit { FOREGROUND() } else { MUTED_FG() };
-        let mark = name.as_deref().and_then(|name| tab_icon(name, tone, color, id.clone()));
+        let color = if lit { selected_fg(FOREGROUND()) } else { MUTED_FG() };
+        let pointed = if lit { color } else { FOREGROUND() };
+        let mark = name
+            .as_deref()
+            .and_then(|name| tab_icon(name, tone, (color, pointed), id.clone()));
         let control = div()
             .id(id.clone())
             .debug_selector({
@@ -596,7 +599,7 @@ pub(in crate::ui) fn tabs(live: &Live, sort: &TabSort, before: usize, cx: &Conte
             .cursor_pointer()
             .tooltip(tooltip::text(title.unwrap_or_else(|| label.clone())))
             .hover_group(id.clone())
-            .hover_now(|b| b.text_color(FOREGROUND()))
+            .hover_now(|b| b.text_color(pointed))
             .children(mark)
             .child(div().min_w_0().truncate().child(label))
             .children(badge.map(|badge| {
@@ -606,6 +609,7 @@ pub(in crate::ui) fn tabs(live: &Live, sort: &TabSort, before: usize, cx: &Conte
                     .rounded(px(4.))
                     .px(px(4.))
                     .bg(SURFACE_RAISED())
+                    .when(lit, |b| b.text_color(FOREGROUND()))
                     .text_size(px(10.))
                     .child(badge)
             }))
@@ -618,7 +622,7 @@ pub(in crate::ui) fn tabs(live: &Live, sort: &TabSort, before: usize, cx: &Conte
                         .bottom_0()
                         .h(px(2.))
                         .rounded_full()
-                        .bg(FOREGROUND()),
+                        .bg(color),
                 )
             });
         let to = Route::PluginTab {
@@ -637,11 +641,15 @@ pub(in crate::ui) fn tabs(live: &Live, sort: &TabSort, before: usize, cx: &Conte
     std::iter::once(line.into_any_element()).chain(tabs).collect()
 }
 
-/// The icon `name` of a tab, in the color of its `tone`; of a neutral one in `color`, the tab's own, which lights with the
-/// tab `group` under the pointer.
-fn tab_icon(name: &str, tone: Tone, color: Rgba, group: SharedString) -> Option<impl IntoElement + Styled + use<>> {
+/// Neutral icons follow the tab's text colors at rest and under the pointer.
+fn tab_icon(
+    name: &str,
+    tone: Tone,
+    colors: (Rgba, Rgba),
+    group: SharedString,
+) -> Option<impl IntoElement + Styled + use<>> {
     let (color, pointed) = match tone {
-        Tone::Neutral => (color, FOREGROUND()),
+        Tone::Neutral => colors,
         tone => (icon_color(tone), icon_color(tone)),
     };
     Some(icon(named(name)?, 14., color).group_hover_now(group, |icon| icon.text_color(pointed)))
@@ -726,7 +734,8 @@ mod tests {
     #[test]
     fn the_icon_of_a_tab_has_the_color_of_its_tone_open_or_not() {
         let drawn = |tone, color| {
-            let mut icon = tab_icon("git-pull-request", tone, color, "tab".into()).expect("the app has the icon");
+            let mut icon =
+                tab_icon("git-pull-request", tone, (color, FOREGROUND()), "tab".into()).expect("the app has the icon");
             icon.style().text.color.expect("it has a color")
         };
         let (open, not_open) = (FOREGROUND(), MUTED_FG());

@@ -1938,8 +1938,16 @@ fn render_sent_prompts(
                             } else {
                                 gpui::transparent_black().into()
                             })
-                            .when(current, |b| b.bg(HIGHLIGHT()))
-                            .when(highlight == Some(shown), |b| b.bg(SURFACE_HOVER()))
+                            .when(current, |b| {
+                                b.bg(selected_bg(HIGHLIGHT())).text_color(selected_fg(FOREGROUND()))
+                            })
+                            .when(highlight == Some(shown), |b| {
+                                b.bg(if current {
+                                    selected_bg(SURFACE_HOVER())
+                                } else {
+                                    row_hover_bg(SURFACE_HOVER())
+                                })
+                            })
                             // Radix's item takes the highlight as the pointer moves on it, and gives it up as it leaves.
                             .on_mouse_move(move |_, _, cx| {
                                 let _ = hover_root.update(cx, |this, cx| this.highlight_sent(Some(shown), cx));

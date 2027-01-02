@@ -263,7 +263,7 @@ fn render_models(
             .px_2()
             .py_1()
             .rounded(px(RADIUS_XL))
-            .when(on, |b| b.bg(overlay(CHOSEN)))
+            .when(on, |b| b.bg(selected_bg(overlay(CHOSEN))))
             .when(idle, |b| b.cursor_pointer())
             .child(choice_tile(on, true).map(|tile| {
                 if on {
@@ -287,14 +287,14 @@ fn render_models(
                             .truncate()
                             .text_size(px(13.5))
                             .font_weight(FontWeight::MEDIUM)
-                            .text_color(NEUTRAL_100())
+                            .text_color(if on { selected_fg(NEUTRAL_100()) } else { NEUTRAL_100() })
                             .child(kept::name(&known, of)),
                     )
-                    .child(quiet(agent_label(of))),
+                    .child(quiet(agent_label(of), on)),
             )
-            .when(i == 0, |b| b.child(quiet(i18n::text("orchestration-handoff-best"))));
+            .when(i == 0, |b| b.child(quiet(i18n::text("orchestration-handoff-best"), on)));
         (radios.option(i, row))
-            .hover_now(move |b| if on { b } else { b.bg(overlay(0x0a)) })
+            .hover_now(move |b| if on { b } else { b.bg(row_hover_bg(overlay(0x0a))) })
             .focus_ring(radios.focus(i))
             .ring_color(overlay(0x4d))
     });
@@ -314,12 +314,16 @@ fn render_models(
 }
 
 /// What is said of a model beside its name.
-fn quiet(text: impl Into<SharedString>) -> Div {
+fn quiet(text: impl Into<SharedString>, on: bool) -> Div {
     div()
         .flex_none()
         .whitespace_nowrap()
         .text_size(px(12.))
-        .text_color(NEUTRAL_500())
+        .text_color(if on {
+            selected_subtle_fg(NEUTRAL_500())
+        } else {
+            NEUTRAL_500()
+        })
         .child(text.into())
 }
 

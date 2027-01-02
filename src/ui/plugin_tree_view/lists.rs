@@ -211,7 +211,14 @@ impl Drawing {
             .min_w_0()
             .flex()
             .flex_col()
-            .child(line(div().tw_text_sm_by(self.scale).text_color(FOREGROUND())).child(title.clone()))
+            .child(
+                line(div().tw_text_sm_by(self.scale).text_color(if on {
+                    selected_fg(FOREGROUND())
+                } else {
+                    FOREGROUND()
+                }))
+                .child(title.clone()),
+            )
             .children(
                 (subtitle.clone())
                     .map(|subtitle| line(div().tw_text_xs_by(self.scale).text_color(MUTED_ON_GRAY())).child(subtitle)),
@@ -256,12 +263,23 @@ impl Drawing {
             .flex()
             .flex_col()
             .rounded(px(RADIUS_LG))
-            .when(on, |row| row.bg(SURFACE_RAISED()))
+            .when(on, |row| row.bg(selected_bg(SURFACE_RAISED())))
             .child(head)
             .children(under(meta).map(|meta| meta.flex_wrap().items_center()))
             .children(under(children).map(|children| children.flex_col()))
             .when(pressed && !self.waits(id), |row| row.cursor_pointer())
-            .hover_now(move |s| if pressed { s.bg(SURFACE_HOVER()) } else { s });
+            .hover_now(move |s| {
+                if pressed {
+                    // Rows can also sit on a raised bubble or inside a selected row.
+                    s.bg(if on {
+                        selected_bg(SURFACE_HOVER())
+                    } else {
+                        SURFACE_HOVER()
+                    })
+                } else {
+                    s
+                }
+            });
         match (opens, does) {
             (Some(menu), _) => self.opened_by(row, ("row", id), menu, cx),
             (None, Some(press)) => self.pressing(row, ("row", id), press, cx),

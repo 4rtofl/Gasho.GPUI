@@ -524,6 +524,7 @@ fn render_form(
     if can_make {
         let tool_button = |id: &'static str, name: &'static str, label: &'static str, tool: Tool, control: Control| {
             let on = launcher.tool == Some(tool);
+            let color = if on { selected_fg(FOREGROUND()) } else { MUTED_FG() };
             let enabled = !cwd.is_empty() && !busy;
             pressable_button(
                 div()
@@ -536,19 +537,19 @@ fn render_form(
                     .rounded(px(RADIUS_LG))
                     .border_1()
                     .border_color(if on { border_hover() } else { border() })
-                    .when(on, |b| b.bg(HIGHLIGHT()))
+                    .when(on, |b| b.bg(selected_bg(HIGHLIGHT())))
                     .tw_text_xs()
-                    .text_color(rgb(if on { FOREGROUND() } else { MUTED_FG() }))
+                    .text_color(color)
                     .when(!enabled, |b| b.opacity(0.5))
                     .when(enabled, |b| b.cursor_pointer())
                     .hover_now(move |b| {
-                        if enabled {
-                            b.bg(HIGHLIGHT()).text_color(FOREGROUND())
+                        if enabled && !on {
+                            b.bg(row_hover_bg(HIGHLIGHT())).text_color(FOREGROUND())
                         } else {
                             b
                         }
                     })
-                    .child(icon(name, 14., rgb(if on { FOREGROUND() } else { MUTED_FG() })))
+                    .child(icon(name, 14., color))
                     .child(i18n::text(label)),
                 drawn.get(control),
                 enabled,
