@@ -19,6 +19,8 @@ on:
   pull_request:
     paths:
       - .github/workflows/windows-setup.yml
+      - crates/core/src/daemon_socket.rs
+      - crates/core/src/daemon_socket/**
       - crates/core/src/direct.rs
       - crates/core/src/direct/**
       - crates/core/src/server_setup/this_machine.rs

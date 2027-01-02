@@ -28,6 +28,7 @@ use ureq::unversioned::transport::{
 };
 
 use crate::config::{self, Config, Device};
+use crate::daemon_socket::{HOME_VAR, SOCKET, Stream, connect, is_ours};
 use crate::http::Times;
 use crate::hub::{self, Agent, Error, Me};
 use crate::i18n;
@@ -36,13 +37,8 @@ use crate::ws::polled::Polled;
 
 #[cfg_attr(unix, path = "direct/unix.rs")]
 #[cfg_attr(windows, path = "direct/windows.rs")]
-mod local;
+mod polled;
 
-pub(crate) use local::{HOME_VAR, connect};
-use local::{Stream, is_ours};
-
-/// gasho-daemon's socket, in its folder of state: on Windows, the file that names its pipe.
-const SOCKET: &str = "direct.sock";
 /// Names gasho-daemon's file of its registration, in the folder of its state.
 const DAEMON_CONFIG_VAR: &str = "GASHO_DAEMON_CONFIG";
 /// What the names of the ways end with: `.invalid` is no host's (RFC 6761).

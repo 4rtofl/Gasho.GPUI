@@ -19,7 +19,7 @@ use serde::Deserialize;
 use serde::de::DeserializeOwned;
 
 use super::ssh::command;
-use crate::{config, direct};
+use crate::{config, daemon_socket};
 
 /// What is of the system's own: where things are, and what installs and starts a program.
 #[cfg_attr(unix, path = "this_machine/unix.rs")]
@@ -71,7 +71,7 @@ impl ThisMachine {
         }
         let var = |name: &str| std::env::var_os(name).filter(|value| !value.is_empty());
         let folder = |name: &str| var(name).map(PathBuf::from);
-        let home = folder(direct::HOME_VAR).unwrap_or_default();
+        let home = folder(daemon_socket::HOME_VAR).unwrap_or_default();
         Self {
             registration: folder("GASHO_DAEMON_CONFIG")
                 .unwrap_or_else(|| home.join(".config").join("gasho").join("daemon.json")),
@@ -115,7 +115,7 @@ impl ThisMachine {
     }
 
     fn is_open(&self) -> bool {
-        direct::connect(&self.registration.with_file_name("direct.sock")).is_ok()
+        daemon_socket::connect(&self.registration.with_file_name(daemon_socket::SOCKET)).is_ok()
     }
 
     /// Whether gasho-daemon is to have its direct way open while it runs.
@@ -215,7 +215,7 @@ impl ThisMachine {
     fn said(&self, path: &str, command: &mut Command) -> Result<String, String> {
         let output = command
             .env("PATH", path)
-            .env(direct::HOME_VAR, &self.home)
+            .env(daemon_socket::HOME_VAR, &self.home)
             .env("GASHO_DAEMON_CONFIG", &self.registration)
             .env("GASHO_DAEMON_HOME", &self.root)
             // A code of someone's environment would register it.

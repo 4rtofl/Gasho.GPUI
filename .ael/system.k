@@ -192,6 +192,7 @@ ael.Component("hub_client") {
         ael.Use(ref.component("screen_state")) {purpose = "/ws/client の HubToClient・ClientToHub の型で読み書きする。"}
         ael.Use(ref.component("http_stack")) {purpose = "デスクトップで、HTTP・WebSocket・TLS で gasho-hub とやりとりする。"}
         ael.Use(ref.component("web_host")) {purpose = "wasm32 で、HTTP と WebSocket をページに頼む。"}
+        ael.Use(ref.component("daemon_socket")) {purpose = "gasho-daemon の直接の通り道につなぐ。"}
     ]
     forbids = [
         ael.Forbid(ref.component("gpui")) {per = [ref.decision("connection_on_its_own_thread")]}
@@ -203,7 +204,7 @@ impl.Bind(ref.component("hub_client")) {
         impl.glob("crates/core/src/auth_session.rs", purpose = "認証の寿命と世代。前の認証の応答を捨てる")
         impl.glob("crates/core/src/connection_controller.rs", purpose = "接続のライフサイクルの状態機械と、gasho-hub の場所を答える口（HubEndpointProvider）")
         impl.glob("crates/core/src/direct.rs", purpose = "gasho-daemon の直接の通り道（Unix ソケット。Windows は名前付きパイプ）を探し、HTTP と /ws/client をそこへ通す。Gasho Canary だけ")
-        impl.glob("crates/core/src/direct/**", purpose = "通り道そのもの。macOS と Linux の Unix ソケット（unix.rs）と、Windows の名前付きパイプ（windows.rs）。持ち主がこの利用者のものにだけつながる")
+        impl.glob("crates/core/src/direct/**", purpose = "直接の通り道を、TCP のソケットと同じように待つ")
         impl.glob("crates/core/src/no_direct.rs", purpose = "直接の通り道が無いとき（Gasho・Android・wasm32）の、同じ口")
         impl.glob("crates/core/src/http.rs")
         impl.glob("crates/core/src/http/**")
@@ -212,6 +213,17 @@ impl.Bind(ref.component("hub_client")) {
         impl.glob("crates/core/src/ws.rs")
         impl.glob("crates/core/src/ws/**")
     ]
+}
+
+ael.Component("daemon_socket") {
+    title = "gasho-daemon のソケット"
+    statement = "同じマシンの gasho-daemon の直接の通り道（macOS と Linux は Unix ソケット、Windows は名前付きパイプ）に、持ち主がこの利用者のときだけつなぐ。"
+    description = "Gasho Canary だけが持つ。つなぐだけで、その上で何をやりとりするかは知らない。やりとりする component.hub_client と、通り道が開いたかを見る component.server_setup の両方が使うので、分けて置き、2 つが互いに依存しないようにする。"
+    parent = ref.component("core")
+}
+
+impl.Bind(ref.component("daemon_socket")) {
+    owns = [impl.glob("crates/core/src/daemon_socket.rs"), impl.glob("crates/core/src/daemon_socket/**")]
 }
 
 ael.Component("local_config") {
@@ -502,6 +514,7 @@ ael.Component("server_setup") {
         ael.Use(ref.component("texts")) {purpose = "できなかったわけを、画面の文で返す。"}
         ael.Use(ref.component("screen_state")) {purpose = "gasho-daemon が言うソフトの状態の型（SetupTool）と、エージェントの ID を読む。"}
         ael.Use(ref.component("local_config")) {purpose = "つないだマシンの一覧を、利用者だけが読めるファイルに書く。"}
+        ael.Use(ref.component("daemon_socket")) {purpose = "このマシンの gasho-daemon の直接の通り道が開いたかを見る。"}
     ]
     forbids = [
         ael.Forbid(ref.component("gpui")) {per = [ref.decision("setup_by_the_machines_ssh")]}
