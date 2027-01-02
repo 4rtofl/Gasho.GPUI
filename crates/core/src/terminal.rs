@@ -392,6 +392,15 @@ impl Terminal {
         }
     }
 
+    /// Whether any text is selected.
+    pub fn has_selection(&self) -> bool {
+        self.selected().is_some()
+    }
+
+    pub fn clear_selection(&mut self) {
+        self.selection = None;
+    }
+
     /// The cells selected in `row` of the screen as it is drawn.
     pub fn selected_cols(&self, row: u16) -> Option<Range<u16>> {
         let (start, end) = self.selected()?;

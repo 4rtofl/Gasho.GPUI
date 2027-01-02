@@ -36,8 +36,8 @@ use gasho_gpui_ui_kit::tab_stops::next_stop;
 pub(super) use gasho_gpui_ui_kit::theme::{large_button as primary, outline_button as secondary};
 use gpui::{
     AnyElement, App, Context, Entity, FocusHandle, Focusable, FontWeight, HighlightStyle, KeyDownEvent, MouseMoveEvent,
-    Pixels, PlatformInput, Point, ScrollHandle, SharedString, StyledText, Task, Window, anchored, deferred, div,
-    prelude::*, px,
+    Pixels, PlatformInput, Point, ScrollHandle, SharedString, StyledText, Task, WeakEntity, Window, anchored, deferred,
+    div, prelude::*, px,
 };
 
 use super::anim::{self, HoverColorsExt, Hovered, Slots};
@@ -977,6 +977,13 @@ pub enum Menu {
     /// A machine's 「…」 in 「端末」 of the settings (4rtofl/Gasho.Epic#2165).
     #[cfg(feature = "canary")]
     Machine(super::settings::machines::MachineMenu),
+    /// A terminal, beside the conversation or in a plugin's view: whether anything was selected in it, and whether its
+    /// shell was open, as the menu opened.
+    Terminal {
+        panel: WeakEntity<super::terminal::Panel>,
+        can_copy: bool,
+        can_paste: bool,
+    },
 }
 
 pub struct OpenMenu {
@@ -1033,6 +1040,8 @@ impl Menu {
             Self::DeviceCard { .. } => true,
             #[cfg(feature = "canary")]
             Self::Machine(_) => true,
+            // Not the machines': its items do nothing once it is gone.
+            Self::Terminal { .. } => true,
         }
     }
 }
@@ -2180,6 +2189,10 @@ pub enum MenuAction {
     /// Writes how this app connects to a machine, by its id.
     #[cfg(feature = "canary")]
     MachineEdit(String),
+    /// Copies what is selected in the terminal.
+    TerminalCopy(WeakEntity<super::terminal::Panel>),
+    /// Pastes the clipboard in the terminal.
+    TerminalPaste(WeakEntity<super::terminal::Panel>),
 }
 
 /// What the items of `menu` do, in the order they show: `None` for one that cannot be used now. Empty once what it
@@ -2321,6 +2334,14 @@ pub fn menu_actions(live: &Live, menu: &Menu) -> Vec<Option<MenuAction>> {
         Menu::Machine(menu) => (super::settings::machines::menu_items(live, menu).into_iter())
             .map(|item| item.action)
             .collect(),
+        Menu::Terminal {
+            panel,
+            can_copy,
+            can_paste,
+        } => vec![
+            can_copy.then(|| MenuAction::TerminalCopy(panel.clone())),
+            can_paste.then(|| MenuAction::TerminalPaste(panel.clone())),
+        ],
     }
 }
 
@@ -2882,6 +2903,33 @@ pub fn render_menu(live: &Live, open: &OpenMenu, cx: &Context<Root>) -> AnyEleme
         Menu::DeviceCard { card, running } => card_menu(devices::cards::card_items(live, card.as_deref(), *running)),
         #[cfg(feature = "canary")]
         Menu::Machine(menu) => card_menu(super::settings::machines::menu_items(live, menu)),
+        Menu::Terminal {
+            can_copy, can_paste, ..
+        } => div()
+            .child(entry(
+                menu_item(
+                    "menu-terminal-copy",
+                    "copy",
+                    i18n::text("common-copy"),
+                    *can_copy,
+                    false,
+                    lit(0),
+                )
+                .debug_selector(|| "menu-terminal-copy".into()),
+                0,
+            ))
+            .child(entry(
+                menu_item(
+                    "menu-terminal-paste",
+                    "clipboard",
+                    i18n::text("common-paste"),
+                    *can_paste,
+                    false,
+                    lit(1),
+                )
+                .debug_selector(|| "menu-terminal-paste".into()),
+                1,
+            )),
     };
     deferred(
         anchored()
@@ -2922,6 +2970,33 @@ pub fn render_menu(live: &Live, open: &OpenMenu, cx: &Context<Root>) -> AnyEleme
     )
     .with_priority(MENU_PRIORITY)
     .into_any_element()
+}
+
+/// Pastes the clipboard in the terminal `panel`, if the shell open in it now still is as it does: once [`Root`], which
+/// the terminal sends what is typed by, is no longer being updated.
+fn paste_in_terminal(panel: WeakEntity<super::terminal::Panel>, cx: &mut Context<Root>) {
+    let id = (panel.upgrade()).and_then(|panel| panel.read(cx).id(cx).map(str::to_owned));
+    let Some(id) = id else { return };
+    #[cfg(not(target_family = "wasm"))]
+    if let Some(text) = cx.read_from_clipboard().and_then(|item| item.text()) {
+        cx.defer(move |cx| {
+            panel.update(cx, |panel, cx| panel.paste_if_id(&id, &text, cx)).ok();
+        });
+    }
+    // The browser lets the clipboard be read as the item is pressed, and gives it later.
+    #[cfg(target_family = "wasm")]
+    {
+        let read = cx.read_from_clipboard_async();
+        cx.spawn(async move |_, cx| {
+            // Refused, the browser has said so itself.
+            if let Ok(Some(item)) = read.await
+                && let Some(text) = item.text()
+            {
+                panel.update(cx, |panel, cx| panel.paste_if_id(&id, &text, cx)).ok();
+            }
+        })
+        .detach();
+    }
 }
 
 impl Root {
@@ -2981,6 +3056,14 @@ impl Root {
             }
             #[cfg(feature = "canary")]
             action @ MenuAction::MachineEdit(_) => self.run_card_action(action, window, cx),
+            MenuAction::TerminalCopy(panel) => {
+                if let Some(panel) = panel.upgrade() {
+                    panel.update(cx, |panel, cx| {
+                        panel.copy_selection(cx);
+                    });
+                }
+            }
+            MenuAction::TerminalPaste(panel) => paste_in_terminal(panel, cx),
         }
         cx.notify();
     }
@@ -3387,6 +3470,24 @@ impl Root {
             scroll: gpui::ScrollHandle::new(),
         });
         cx.notify();
+    }
+
+    /// A terminal's `menu`, which gives the keys back to the terminal (`focus`) as it closes, also when it opens in place
+    /// of one that has taken them already.
+    pub(super) fn open_terminal_menu(
+        &mut self,
+        menu: Menu,
+        focus: FocusHandle,
+        at: Point<Pixels>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if self.menu_keys {
+            self.menu_opener = Some(focus);
+        } else {
+            window.focus(&focus, cx);
+        }
+        self.open_menu(menu, at, cx);
     }
 
     /// A worktree's row's menu: the menu of the rows selected together when it is one of them, as in Web.
