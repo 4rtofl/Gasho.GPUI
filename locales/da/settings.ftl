@@ -207,6 +207,39 @@ settings-versions-update = Opdater til { $version }
 settings-versions-newer = { $version } er udkommet
 settings-versions-open-updates = Åbn opdateringerne under Enheder
 
+## ログ
+
+settings-logs = Logge
+settings-logs-words = log kørsel fejl advarsel eksport
+settings-logs-source = Log, der vises
+settings-logs-level = Niveau
+settings-logs-level-all = Alle niveauer
+settings-logs-level-info = Info og højere
+settings-logs-level-warn = Advarsler og højere
+settings-logs-level-error = Kun fejl
+settings-logs-since = Første dag
+settings-logs-since-all = Fra begyndelsen
+settings-logs-since-day = Fra: { $day }
+settings-logs-until = Sidste dag
+settings-logs-until-all = Til det nyeste
+settings-logs-until-day = Til: { $day }
+settings-logs-search = Filtrer efter ord
+settings-logs-refresh = Genindlæs
+settings-logs-export = Eksportér
+settings-logs-offline = Loggen kan ikke læses, fordi der ikke er forbindelse.
+settings-logs-outdated = Opdater for at læse loggen: { $programs }
+settings-logs-off = Loggen er slået fra i indstillingerne.
+settings-logs-unreadable = Loggen kunne ikke læses.
+settings-logs-no-answer = Der kom intet svar.
+settings-logs-none = Ingen linjer matcher.
+settings-logs-empty = Ingen logge endnu.
+settings-logs-end = Ingen ældre logge.
+settings-logs-searched = Ingen linjer matcher indtil videre.
+settings-logs-search-on = Søg videre
+settings-logs-skipped = Linjer, der ikke kunne læses: { $count }
+settings-logs-saved = Gemt: { $file }
+settings-logs-not-saved = Kunne ikke gemme: { $error }
+
 ## モニタ
 
 settings-monitor = Overvågning

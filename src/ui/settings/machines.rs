@@ -1238,6 +1238,8 @@ impl Drawn<'_, '_> {
         let standing = cards::standing(live, self.devices, &root.together, None, false, &self.clock);
         let failure = |id: Option<&str>| trial::update_together_failure(&root.together, id);
         let mut notes: Vec<CardNote> = vec![];
+        // What the notes say to look at the log of: that of gasho-hub alone, without which no other can be read.
+        let mut look_at = (machine.hub && standing.hub.lost).then_some(Part::Hub);
         if machine.hub {
             notes.extend(devices_cards::hub_notes(
                 machines.server.as_ref(),
@@ -1250,6 +1252,7 @@ impl Drawn<'_, '_> {
         if let Some(info) = self.info(machine) {
             let id = Some(info.id.as_str());
             let lost = (standing.machines.iter()).any(|part| part.machine.as_deref() == id && part.lost);
+            look_at = look_at.or_else(|| lost.then(|| Part::Daemon(info.id.clone())));
             notes.extend(devices_cards::machine_notes(
                 info,
                 machines.latest.as_ref(),
@@ -1262,7 +1265,19 @@ impl Drawn<'_, '_> {
             notes.extend(senju::notes(senju));
             notes.extend(trial::senju_update_notes(live, &root.together, senju));
         }
-        cards::notes("machine", notes, false).map(|notes| div().child(notes.px_0().pb_0()))
+        let see_log = look_at.map(|part| {
+            let button = self.button(
+                "machine-see-log",
+                Look::Outline,
+                36.,
+                None,
+                i18n::text("machines-see-log"),
+                true,
+                move |this, _, cx| this.open_logs(part.clone(), cx),
+            );
+            div().flex().mt(px(12.)).child(button)
+        });
+        cards::notes("machine", notes, false).map(|notes| div().child(notes.px_0().pb_0()).children(see_log))
     }
 
     /// The agents, Git and the GitHub CLI of a machine with a gasho-daemon.

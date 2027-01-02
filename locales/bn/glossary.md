@@ -102,6 +102,7 @@ SPDX-License-Identifier: MPL-2.0
 | footer | ফুটার | |
 | tab | ট্যাব | |
 | notification | বিজ্ঞপ্তি | |
+| log | লগ | |
 | plugin | প্লাগইন | |
 | automation | অটোমেশন | |
 | draft | খসড়া | |

@@ -217,6 +217,39 @@ settings-versions-update = Оновити до { $version }
 settings-versions-newer = Вийшла версія { $version }
 settings-versions-open-updates = Відкрити оновлення на екрані «Пристрої»
 
+## ログ
+
+settings-logs = Журнали
+settings-logs-words = лог журнал запис помилка попередження експорт
+settings-logs-source = Чий журнал показати
+settings-logs-level = Рівень
+settings-logs-level-all = Усі рівні
+settings-logs-level-info = Відомості й вище
+settings-logs-level-warn = Попередження й вище
+settings-logs-level-error = Лише помилки
+settings-logs-since = Перший день
+settings-logs-since-all = Від самого початку
+settings-logs-since-day = Від: { $day }
+settings-logs-until = Останній день
+settings-logs-until-all = До найновіших
+settings-logs-until-day = До: { $day }
+settings-logs-search = Фільтр за словами
+settings-logs-refresh = Оновити
+settings-logs-export = Експортувати
+settings-logs-offline = Не вдається прочитати журнал: немає зв’язку.
+settings-logs-outdated = Щоб прочитати журнал, оновіть: { $programs }
+settings-logs-off = Ведення журналу вимкнено в налаштуваннях.
+settings-logs-unreadable = Не вдалося прочитати журнал.
+settings-logs-no-answer = Відповідь не надійшла.
+settings-logs-none = Немає відповідних рядків.
+settings-logs-empty = Журналів поки немає.
+settings-logs-end = Старіших записів немає.
+settings-logs-searched = Відповідних рядків поки не знайдено.
+settings-logs-search-on = Шукати далі
+settings-logs-skipped = Рядки, які не вдалося прочитати: { $count }
+settings-logs-saved = Збережено: { $file }
+settings-logs-not-saved = Не вдалося зберегти: { $error }
+
 ## モニタ
 
 settings-monitor = Монітор

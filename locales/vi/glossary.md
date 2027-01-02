@@ -103,6 +103,7 @@ SPDX-License-Identifier: MPL-2.0
 | footer | chân trang | |
 | tab | tab | |
 | notification | thông báo | |
+| log | nhật ký | |
 | plugin | plugin | |
 | automation | tác vụ tự động | tác vụ だけなら、バックグラウンドのタスク |
 | draft | bản nháp | |

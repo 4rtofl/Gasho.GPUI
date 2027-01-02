@@ -207,6 +207,39 @@ settings-versions-update = Update auf { $version }
 settings-versions-newer = { $version } ist erschienen
 settings-versions-open-updates = Updates auf der Seite „Geräte“ öffnen
 
+## ログ
+
+settings-logs = Protokolle
+settings-logs-words = Log Protokoll Aufzeichnung Fehler Warnung Export
+settings-logs-source = Angezeigtes Protokoll
+settings-logs-level = Stufe
+settings-logs-level-all = Alle Stufen
+settings-logs-level-info = Info und höher
+settings-logs-level-warn = Warnungen und höher
+settings-logs-level-error = Nur Fehler
+settings-logs-since = Erster Tag
+settings-logs-since-all = Von Anfang an
+settings-logs-since-day = Ab: { $day }
+settings-logs-until = Letzter Tag
+settings-logs-until-all = Bis zum neuesten Eintrag
+settings-logs-until-day = Bis: { $day }
+settings-logs-search = Nach Wörtern filtern
+settings-logs-refresh = Neu laden
+settings-logs-export = Exportieren
+settings-logs-offline = Das Protokoll kann ohne Verbindung nicht gelesen werden.
+settings-logs-outdated = Zum Lesen bitte aktualisieren: { $programs }
+settings-logs-off = Das Protokoll ist in den Einstellungen ausgeschaltet.
+settings-logs-unreadable = Das Protokoll konnte nicht gelesen werden.
+settings-logs-no-answer = Es kam keine Antwort.
+settings-logs-none = Keine passenden Zeilen.
+settings-logs-empty = Noch keine Protokolle.
+settings-logs-end = Keine älteren Einträge.
+settings-logs-searched = Bis hierher keine passenden Zeilen.
+settings-logs-search-on = Weitersuchen
+settings-logs-skipped = Nicht lesbare Zeilen: { $count }
+settings-logs-saved = Gespeichert: { $file }
+settings-logs-not-saved = Speichern fehlgeschlagen: { $error }
+
 ## モニタ
 
 settings-monitor = Monitor

@@ -74,6 +74,7 @@ machines-db-failing = Serwer pośredniczący nie może zapisywać w bazie danych
 machines-does-not-check = Ten serwer pośredniczący nie sprawdza najnowszych wersji
 machines-lost-note = Ponowne uruchomienie było ponad 2 minuty temu, a nadal nie można się połączyć. Sprawdź dziennik maszyny.
 machines-lost-relay-note = Ponowne uruchomienie było ponad 2 minuty temu, a nadal nie można się połączyć. Sprawdź dziennik na maszynie serwera pośredniczącego.
+machines-see-log = Zobacz dziennik
 machines-db-failed = Nie można zapisywać w bazie danych (hub.db). Trwa to { $elapsed } (ostatni błąd: { $ago }). Ekrany nadal się odświeżają i działają, ale zdarzenia, powiadomienia i działania nie są w tym czasie rejestrowane. Na maszynie serwera pośredniczącego sprawdź wolne miejsce na dysku oraz to, czy można zapisywać w hub.db.
 machines-agy-needs-relay = Aby z niego korzystać, zaktualizuj serwer pośredniczący do wersji { $version } lub nowszej
 machines-update-relay-title = Zaktualizować serwer pośredniczący do { $version }?

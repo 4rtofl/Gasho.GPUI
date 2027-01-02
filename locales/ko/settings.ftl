@@ -192,6 +192,39 @@ settings-versions-update = { $version } 버전으로 업데이트
 settings-versions-newer = { $version } 버전이 나왔습니다
 settings-versions-open-updates = ‘기기’ 화면의 업데이트 항목 열기
 
+## ログ
+
+settings-logs = 로그
+settings-logs-words = 실행 로그 기록 오류 경고 내보내기
+settings-logs-source = 로그를 읽을 대상
+settings-logs-level = 레벨
+settings-logs-level-all = 모든 레벨
+settings-logs-level-info = 정보 이상
+settings-logs-level-warn = 경고 이상
+settings-logs-level-error = 오류만
+settings-logs-since = 시작일
+settings-logs-since-all = 처음부터
+settings-logs-since-day = 시작: { $day }
+settings-logs-until = 종료일
+settings-logs-until-all = 최신까지
+settings-logs-until-day = 끝: { $day }
+settings-logs-search = 단어로 필터링
+settings-logs-refresh = 새로 고침
+settings-logs-export = 내보내기
+settings-logs-offline = 연결되어 있지 않아 로그를 읽을 수 없습니다.
+settings-logs-outdated = 다음을 업데이트하면 읽을 수 있습니다: { $programs }
+settings-logs-off = 로그를 남기지 않도록 설정되어 있습니다.
+settings-logs-unreadable = 로그를 읽지 못했습니다.
+settings-logs-no-answer = 응답이 오지 않았습니다.
+settings-logs-none = 일치하는 줄이 없습니다.
+settings-logs-empty = 아직 로그가 없습니다.
+settings-logs-end = 더 오래된 로그가 없습니다.
+settings-logs-searched = 여기까지는 일치하는 줄이 없습니다.
+settings-logs-search-on = 계속 찾기
+settings-logs-skipped = 읽지 못한 줄: { $count }
+settings-logs-saved = 저장했습니다: { $file }
+settings-logs-not-saved = 저장하지 못했습니다: { $error }
+
 ## モニタ
 
 settings-monitor = 모니터

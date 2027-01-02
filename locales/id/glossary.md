@@ -105,6 +105,7 @@ SPDX-License-Identifier: MPL-2.0
 | footer | footer | |
 | tab | tab | |
 | notification | notifikasi | |
+| log | log | |
 | plugin | plugin | |
 | automation | otomatisasi | |
 | draft | draf | |

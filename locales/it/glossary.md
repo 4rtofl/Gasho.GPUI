@@ -106,6 +106,7 @@ SPDX-License-Identifier: MPL-2.0
 | footer | piè di pagina | |
 | tab | scheda | カードとタイルは riquadro にして区別する |
 | notification | notifica | |
+| log | log | |
 | plugin | plugin | 男性。複数も同じ形 |
 | automation | automazione | |
 | draft | bozza | |

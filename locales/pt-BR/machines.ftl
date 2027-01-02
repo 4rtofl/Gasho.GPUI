@@ -68,6 +68,7 @@ machines-db-failing = O servidor de retransmissão não consegue gravar no banco
 machines-does-not-check = Este servidor de retransmissão não verifica as versões mais recentes
 machines-lost-note = Ela reiniciou há mais de 2 minutos e ainda não é possível acessá-la. Confira o log da máquina.
 machines-lost-relay-note = Ele reiniciou há mais de 2 minutos e ainda não é possível acessá-lo. Confira o log na máquina do servidor de retransmissão.
+machines-see-log = Ver log
 machines-db-failed = Não é possível gravar no banco de dados (hub.db) há { $elapsed } (última falha: { $ago }). As telas continuam sendo atualizadas e funcionando, mas, enquanto isso, eventos, notificações e ações não são registrados. Na máquina do servidor de retransmissão, confira o espaço livre em disco e se é possível gravar no hub.db.
 machines-agy-needs-relay = Para usá-lo, atualize o servidor de retransmissão para { $version } ou posterior
 machines-update-relay-title = Atualizar o servidor de retransmissão para { $version }?

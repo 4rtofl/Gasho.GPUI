@@ -65,6 +65,7 @@ machines-db-failing = Der Relay-Server kann nicht in seine Datenbank schreiben
 machines-does-not-check = Dieser Relay-Server sucht nicht nach den neuesten Versionen
 machines-lost-note = Der Neustart war vor über 2 Minuten, und die Verbindung steht noch nicht wieder. Bitte das Protokoll des Rechners prüfen.
 machines-lost-relay-note = Der Neustart war vor über 2 Minuten, und die Verbindung steht noch nicht wieder. Bitte das Protokoll auf dem Rechner des Relay-Servers prüfen.
+machines-see-log = Protokoll ansehen
 machines-db-failed = In die Datenbank (hub.db) kann schon { $elapsed } lang nicht geschrieben werden (letzter Fehler: { $ago }). Die Seiten werden weiter aktualisiert und bleiben bedienbar, aber Ereignisse, Benachrichtigungen und Aktionen werden währenddessen nicht aufgezeichnet. Bitte auf dem Rechner des Relay-Servers prüfen, ob genug Speicherplatz frei ist und hub.db beschreibbar ist.
 machines-agy-needs-relay = Zur Nutzung den Relay-Server auf { $version } oder neuer aktualisieren
 machines-update-relay-title = Relay-Server auf { $version } aktualisieren?

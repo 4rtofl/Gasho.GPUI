@@ -192,6 +192,39 @@ settings-versions-update = อัปเดตเป็น { $version }
 settings-versions-newer = มี { $version } แล้ว
 settings-versions-open-updates = เปิดส่วนการอัปเดตในหน้าอุปกรณ์
 
+## ログ
+
+settings-logs = log
+settings-logs-words = log บันทึกการทำงาน ข้อผิดพลาด คำเตือน ส่งออก
+settings-logs-source = log ที่จะอ่าน
+settings-logs-level = ระดับ
+settings-logs-level-all = ทุกระดับ
+settings-logs-level-info = ข้อมูลขึ้นไป
+settings-logs-level-warn = คำเตือนขึ้นไป
+settings-logs-level-error = ข้อผิดพลาดเท่านั้น
+settings-logs-since = วันแรก
+settings-logs-since-all = ตั้งแต่ต้น
+settings-logs-since-day = ตั้งแต่: { $day }
+settings-logs-until = วันสุดท้าย
+settings-logs-until-all = จนถึงล่าสุด
+settings-logs-until-day = จนถึง: { $day }
+settings-logs-search = กรองด้วยคำ
+settings-logs-refresh = รีเฟรช
+settings-logs-export = ส่งออก
+settings-logs-offline = อ่าน log ไม่ได้เพราะไม่ได้เชื่อมต่อ
+settings-logs-outdated = อัปเดตรายการนี้แล้วจะอ่านได้: { $programs }
+settings-logs-off = ตั้งค่าไว้ไม่ให้เก็บ log
+settings-logs-unreadable = อ่าน log ไม่ได้
+settings-logs-no-answer = ไม่มีคำตอบกลับมา
+settings-logs-none = ไม่มีบรรทัดที่ตรงกัน
+settings-logs-empty = ยังไม่มี log
+settings-logs-end = ไม่มี log ที่เก่ากว่านี้
+settings-logs-searched = ยังไม่พบบรรทัดที่ตรงกัน
+settings-logs-search-on = ค้นหาต่อ
+settings-logs-skipped = บรรทัดที่อ่านไม่ได้: { $count }
+settings-logs-saved = บันทึกแล้ว: { $file }
+settings-logs-not-saved = บันทึกไม่ได้: { $error }
+
 ## モニタ
 
 settings-monitor = มอนิเตอร์

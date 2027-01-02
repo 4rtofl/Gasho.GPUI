@@ -207,6 +207,39 @@ settings-versions-update = Mettre à jour vers { $version }
 settings-versions-newer = { $version } est disponible
 settings-versions-open-updates = Ouvrir les mises à jour sur l’écran Appareils
 
+## ログ
+
+settings-logs = Journaux
+settings-logs-words = log journal erreur avertissement exporter
+settings-logs-source = Journal affiché
+settings-logs-level = Niveau
+settings-logs-level-all = Tous les niveaux
+settings-logs-level-info = Infos et plus
+settings-logs-level-warn = Avertissements et plus
+settings-logs-level-error = Erreurs seulement
+settings-logs-since = Premier jour
+settings-logs-since-all = Depuis le début
+settings-logs-since-day = Depuis : { $day }
+settings-logs-until = Dernier jour
+settings-logs-until-all = Jusqu’au plus récent
+settings-logs-until-day = Jusqu’à : { $day }
+settings-logs-search = Filtrer par mots
+settings-logs-refresh = Actualiser
+settings-logs-export = Exporter
+settings-logs-offline = Impossible de lire le journal sans connexion.
+settings-logs-outdated = Pour lire le journal, mettez à jour : { $programs }
+settings-logs-off = Le journal est désactivé dans les réglages.
+settings-logs-unreadable = Impossible de lire le journal.
+settings-logs-no-answer = Aucune réponse n’est arrivée.
+settings-logs-none = Aucune ligne ne correspond.
+settings-logs-empty = Pas encore de journal.
+settings-logs-end = Aucune entrée plus ancienne.
+settings-logs-searched = Aucune ligne ne correspond jusqu’ici.
+settings-logs-search-on = Continuer la recherche
+settings-logs-skipped = Lignes illisibles : { $count }
+settings-logs-saved = Enregistré : { $file }
+settings-logs-not-saved = Échec de l’enregistrement : { $error }
+
 ## モニタ
 
 settings-monitor = Moniteur

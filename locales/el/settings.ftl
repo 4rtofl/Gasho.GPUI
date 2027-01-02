@@ -207,6 +207,39 @@ settings-versions-update = Ενημέρωση στην { $version }
 settings-versions-newer = Κυκλοφόρησε η { $version }
 settings-versions-open-updates = Άνοιγμα των ενημερώσεων στην οθόνη «Συσκευές»
 
+## ログ
+
+settings-logs = Αρχεία καταγραφής
+settings-logs-words = log καταγραφή σφάλμα προειδοποίηση εξαγωγή
+settings-logs-source = Αρχείο καταγραφής προς ανάγνωση
+settings-logs-level = Επίπεδο
+settings-logs-level-all = Όλα τα επίπεδα
+settings-logs-level-info = Πληροφορίες και πάνω
+settings-logs-level-warn = Προειδοποιήσεις και πάνω
+settings-logs-level-error = Μόνο σφάλματα
+settings-logs-since = Πρώτη ημέρα
+settings-logs-since-all = Από την αρχή
+settings-logs-since-day = Από: { $day }
+settings-logs-until = Τελευταία ημέρα
+settings-logs-until-all = Έως τα πιο πρόσφατα
+settings-logs-until-day = Έως: { $day }
+settings-logs-search = Φιλτράρισμα με λέξεις
+settings-logs-refresh = Ανανέωση
+settings-logs-export = Εξαγωγή
+settings-logs-offline = Δεν είναι δυνατή η ανάγνωση του αρχείου καταγραφής χωρίς σύνδεση.
+settings-logs-outdated = Για να διαβαστεί, ενημερώστε: { $programs }
+settings-logs-off = Η καταγραφή είναι απενεργοποιημένη στις ρυθμίσεις.
+settings-logs-unreadable = Η ανάγνωση του αρχείου καταγραφής απέτυχε.
+settings-logs-no-answer = Δεν ήρθε απάντηση.
+settings-logs-none = Καμία γραμμή δεν ταιριάζει.
+settings-logs-empty = Δεν υπάρχουν ακόμη καταγραφές.
+settings-logs-end = Δεν υπάρχουν παλαιότερες καταγραφές.
+settings-logs-searched = Καμία γραμμή δεν ταιριάζει έως εδώ.
+settings-logs-search-on = Συνέχεια αναζήτησης
+settings-logs-skipped = Γραμμές που δεν διαβάστηκαν: { $count }
+settings-logs-saved = Αποθηκεύτηκε: { $file }
+settings-logs-not-saved = Η αποθήκευση απέτυχε: { $error }
+
 ## モニタ
 
 settings-monitor = Παρακολούθηση

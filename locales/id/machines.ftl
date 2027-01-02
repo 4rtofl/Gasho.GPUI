@@ -57,6 +57,7 @@ machines-db-failing = Server relai tidak dapat menulis ke databasenya
 machines-does-not-check = Server relai ini tidak memeriksa versi terbaru
 machines-lost-note = Sudah lebih dari 2 menit sejak dimulai ulang, tetapi mesin masih tidak dapat dijangkau. Periksa log mesin.
 machines-lost-relay-note = Sudah lebih dari 2 menit sejak dimulai ulang, tetapi server relai masih tidak dapat dijangkau. Periksa log di mesin server relai.
+machines-see-log = Lihat log
 machines-db-failed = Database (hub.db) tidak dapat ditulisi selama { $elapsed } (kegagalan terakhir: { $ago }). Tampilan tetap diperbarui dan tetap berfungsi, tetapi peristiwa, notifikasi, dan tindakan selama itu tidak dicatat. Di mesin server relai, periksa sisa ruang disk dan apakah hub.db dapat ditulisi.
 machines-agy-needs-relay = Perbarui server relai ke { $version } atau yang lebih baru untuk menggunakannya
 machines-update-relay-title = Perbarui server relai ke { $version }?

@@ -192,6 +192,39 @@ settings-versions-update = Frissítés erre: { $version }
 settings-versions-newer = Megjelent: { $version }
 settings-versions-open-updates = A frissítések megnyitása az Eszközök képernyőn
 
+## ログ
+
+settings-logs = Naplók
+settings-logs-words = log napló bejegyzés hiba figyelmeztetés exportálás
+settings-logs-source = Megjelenített napló
+settings-logs-level = Szint
+settings-logs-level-all = Minden szint
+settings-logs-level-info = Információ és afölött
+settings-logs-level-warn = Figyelmeztetés és afölött
+settings-logs-level-error = Csak hibák
+settings-logs-since = Első nap
+settings-logs-since-all = A kezdetektől
+settings-logs-since-day = Kezdete: { $day }
+settings-logs-until = Utolsó nap
+settings-logs-until-all = A legújabbig
+settings-logs-until-day = Vége: { $day }
+settings-logs-search = Szűrés szavakra
+settings-logs-refresh = Újratöltés
+settings-logs-export = Exportálás
+settings-logs-offline = A napló nem olvasható, mert nincs kapcsolat.
+settings-logs-outdated = A napló olvasásához frissítendő: { $programs }
+settings-logs-off = A naplózás ki van kapcsolva a beállításokban.
+settings-logs-unreadable = Nem sikerült beolvasni a naplót.
+settings-logs-no-answer = Nem érkezett válasz.
+settings-logs-none = Nincs egyező sor.
+settings-logs-empty = Még nincs napló.
+settings-logs-end = Nincs régebbi napló.
+settings-logs-searched = Eddig nincs egyező sor.
+settings-logs-search-on = Keresés folytatása
+settings-logs-skipped = Nem olvasható sorok: { $count }
+settings-logs-saved = Mentve: { $file }
+settings-logs-not-saved = Nem sikerült menteni: { $error }
+
 ## モニタ
 
 settings-monitor = Figyelő

@@ -105,6 +105,7 @@ SPDX-License-Identifier: MPL-2.0
 | footer | แถบล่าง | |
 | tab | แท็บ | |
 | notification | การแจ้งเตือน | |
+| log | log | |
 | plugin | ปลั๊กอิน | |
 | automation | งานอัตโนมัติ | |
 | draft | แบบร่าง | |

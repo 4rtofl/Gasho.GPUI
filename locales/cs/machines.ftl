@@ -71,6 +71,7 @@ machines-db-failing = Předávací server nemůže zapisovat do databáze
 machines-does-not-check = Tento předávací server nezjišťuje nejnovější verze
 machines-lost-note = Od restartu uplynuly více než 2 minuty a počítač stále neodpovídá. Podívejte se do logu počítače.
 machines-lost-relay-note = Od restartu uplynuly více než 2 minuty a server stále neodpovídá. Podívejte se do logu na počítači s předávacím serverem.
+machines-see-log = Zobrazit log
 machines-db-failed = Do databáze (hub.db) nelze zapisovat už { $elapsed } (poslední neúspěšný pokus: { $ago }). Obrazovky se dál aktualizují a fungují, ale události, oznámení a akce se mezitím nezaznamenávají. Na počítači s předávacím serverem zkontrolujte volné místo na disku a to, zda lze do hub.db zapisovat.
 machines-agy-needs-relay = Chcete-li ho používat, aktualizujte předávací server na verzi { $version } nebo novější
 machines-update-relay-title = Aktualizovat předávací server na verzi { $version }?

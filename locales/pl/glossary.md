@@ -103,6 +103,7 @@ SPDX-License-Identifier: MPL-2.0
 | footer | stopka | |
 | tab | karta | カードは kafelek にして、karta と分ける |
 | notification | powiadomienie | |
+| log | dziennik | |
 | plugin | wtyczka | |
 | automation | automatyzacja | |
 | draft | szkic | |

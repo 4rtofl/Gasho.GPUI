@@ -57,6 +57,7 @@ machines-db-failing = 中繼伺服器無法寫入資料庫
 machines-does-not-check = 這台中繼伺服器不會檢查最新版本
 machines-lost-note = 重新啟動至今已超過 2 分鐘，仍然無法連線。請查看機器的記錄檔。
 machines-lost-relay-note = 重新啟動至今已超過 2 分鐘，仍然無法連線。請在中繼伺服器所在的機器上查看記錄檔。
+machines-see-log = 查看記錄檔
 machines-db-failed = 已有 { $elapsed }無法寫入資料庫（hub.db），上次失敗：{ $ago }。畫面仍會更新，你也可以繼續操作，但這段期間的事件、通知和操作都不會留下記錄。請檢查中繼伺服器所在機器的可用磁碟空間，以及 hub.db 是否可以寫入。
 machines-agy-needs-relay = 將中繼伺服器更新到 { $version } 以上的版本即可使用
 machines-update-relay-title = 要將中繼伺服器更新到 { $version } 嗎？

@@ -37,6 +37,11 @@ pub enum ClientToHub {
         #[serde(skip_serializing_if = "Option::is_none")]
         machine: Option<String>,
     },
+    /// A page of a log, of one that says it can be read ([`MachineInfo::can_read_logs`]). Answered by
+    /// [`HubToClient::LogPage`].
+    #[cfg(feature = "canary")]
+    #[serde(rename = "log.get")]
+    LogGet(crate::logs::LogGet),
     #[serde(rename = "transcript.get", rename_all = "camelCase")]
     TranscriptGet {
         machine: String,
@@ -1165,6 +1170,10 @@ pub enum HubToClient {
         #[serde(default, deserialize_with = "readable_option")]
         sample: Option<Box<crate::monitor::MonitorSample>>,
     },
+    /// The page of a log asked for ([`ClientToHub::LogGet`]), or why there is none.
+    #[cfg(feature = "canary")]
+    #[serde(rename = "log.page")]
+    LogPage(Box<crate::logs::LogPage>),
     /// A tool of a working server as it is now, as it is installed or logged in to (4rtofl/Gasho.Epic#2163).
     #[serde(rename = "setup.tool")]
     SetupTool { machine: String, tool: Box<SetupTool> },
@@ -1364,6 +1373,11 @@ pub struct MachineInfo {
     #[cfg(feature = "canary")]
     #[serde(default, deserialize_with = "null_as_default")]
     pub can_monitor: bool,
+    /// Whether its gasho-daemon's log can be read ([`ClientToHub::LogGet`]; 4rtofl/Gasho.Daemon#638). Absent as
+    /// [`Self::can_monitor`] is.
+    #[cfg(feature = "canary")]
+    #[serde(default, deserialize_with = "null_as_default")]
+    pub can_read_logs: bool,
     /// The messages to be sent at a time and those that could not be sent, the earliest made first.
     #[serde(default, deserialize_with = "null_as_default")]
     pub scheduled_messages: Vec<ScheduledMessage>,
@@ -2115,6 +2129,11 @@ pub struct ServerInfo {
     #[cfg(feature = "canary")]
     #[serde(default)]
     pub orchestration: Option<Box<crate::orchestration::settings::Settings>>,
+    /// Whether its own log can be read ([`ClientToHub::LogGet`]; 4rtofl/Gasho.Hub#467). Absent from an older gasho-hub, and
+    /// where a gasho-daemon is connected to directly.
+    #[cfg(feature = "canary")]
+    #[serde(default, deserialize_with = "null_as_default")]
+    pub can_read_logs: bool,
 }
 
 /// How the sidebar's items are set (`sidebar_items`), by their ids (`home`, `devices`, `plugins`,
@@ -2591,6 +2610,11 @@ pub struct SenjuInfo {
     /// cannot be told to update, and from an older gasho-hub.
     #[serde(default, deserialize_with = "readable_option")]
     pub update: Option<SenjuUpdateInfo>,
+    /// Whether its log can be read ([`ClientToHub::LogGet`]; 4rtofl/Gasho.Senju). Absent from an older gasho-senju or
+    /// gasho-hub, and while it is not connected.
+    #[cfg(feature = "canary")]
+    #[serde(default, deserialize_with = "null_as_default")]
+    pub can_read_logs: bool,
 }
 
 /// Updating a gasho-senju from Gasho ([`SenjuInfo::update`]), as [`UpdateInfo`] tells of gasho-daemon. Its steps are
@@ -2640,7 +2664,7 @@ pub struct ScreenAsk {
 
 /// A list of which the items this app can read are kept, the rest left out: one from a newer gasho-hub or gasho-daemon
 /// that this app cannot read would otherwise lose the whole message with it.
-fn readable_list<'de, D, T>(deserializer: D) -> Result<Vec<T>, D::Error>
+pub(crate) fn readable_list<'de, D, T>(deserializer: D) -> Result<Vec<T>, D::Error>
 where
     D: Deserializer<'de>,
     T: DeserializeOwned,

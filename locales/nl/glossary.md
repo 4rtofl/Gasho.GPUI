@@ -104,6 +104,7 @@ SPDX-License-Identifier: MPL-2.0
 | footer | voettekst | |
 | tab | tabblad | 複数は tabbladen |
 | notification | melding | 複数は meldingen |
+| log | logboek | |
 | plugin | plug-in | 複数は plug-ins |
 | automation | automatisering | 複数は automatiseringen |
 | draft | concept | |

@@ -192,6 +192,39 @@ settings-versions-update = 可更新到 { $version }
 settings-versions-newer = 已推出 { $version }
 settings-versions-open-updates = 開啟「裝置」畫面中的更新
 
+## ログ
+
+settings-logs = 記錄檔
+settings-logs-words = 執行記錄 日誌 錯誤 警告 匯出
+settings-logs-source = 要讀取的記錄檔
+settings-logs-level = 層級
+settings-logs-level-all = 所有層級
+settings-logs-level-info = 資訊以上
+settings-logs-level-warn = 警告以上
+settings-logs-level-error = 僅錯誤
+settings-logs-since = 開始日期
+settings-logs-since-all = 從最早開始
+settings-logs-since-day = 開始：{ $day }
+settings-logs-until = 結束日期
+settings-logs-until-all = 到最新為止
+settings-logs-until-day = 截至：{ $day }
+settings-logs-search = 以字詞篩選
+settings-logs-refresh = 重新整理
+settings-logs-export = 匯出
+settings-logs-offline = 未連線，無法讀取記錄檔。
+settings-logs-outdated = 更新下列程式後即可讀取：{ $programs }
+settings-logs-off = 目前設定為不保留記錄檔。
+settings-logs-unreadable = 無法讀取記錄檔。
+settings-logs-no-answer = 沒有收到回應。
+settings-logs-none = 沒有符合的行。
+settings-logs-empty = 還沒有記錄檔。
+settings-logs-end = 沒有更早的記錄了。
+settings-logs-searched = 到這裡為止沒有符合的行。
+settings-logs-search-on = 繼續尋找
+settings-logs-skipped = 無法讀取的行：{ $count }
+settings-logs-saved = 已儲存：{ $file }
+settings-logs-not-saved = 無法儲存：{ $error }
+
 ## モニタ
 
 settings-monitor = 監視器

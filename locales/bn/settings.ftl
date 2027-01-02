@@ -192,6 +192,39 @@ settings-versions-update = { $version }-এ আপডেট করুন
 settings-versions-newer = { $version } প্রকাশিত হয়েছে
 settings-versions-open-updates = “ডিভাইস” স্ক্রিনে আপডেটগুলো খুলুন
 
+## ログ
+
+settings-logs = লগ
+settings-logs-words = রান লগ রেকর্ড ত্রুটি সতর্কতা এক্সপোর্ট
+settings-logs-source = যার লগ দেখা হবে
+settings-logs-level = লেভেল
+settings-logs-level-all = সব লেভেল
+settings-logs-level-info = তথ্য ও তার উপরে
+settings-logs-level-warn = সতর্কতা ও তার উপরে
+settings-logs-level-error = শুধু ত্রুটি
+settings-logs-since = প্রথম দিন
+settings-logs-since-all = শুরু থেকে
+settings-logs-since-day = শুরু: { $day }
+settings-logs-until = শেষ দিন
+settings-logs-until-all = সর্বশেষ পর্যন্ত
+settings-logs-until-day = শেষ: { $day }
+settings-logs-search = শব্দ দিয়ে ফিল্টার করুন
+settings-logs-refresh = রিফ্রেশ করুন
+settings-logs-export = এক্সপোর্ট করুন
+settings-logs-offline = সংযোগ নেই বলে লগ পড়া যাচ্ছে না।
+settings-logs-outdated = লগ পড়তে আপডেট করুন: { $programs }
+settings-logs-off = লগ না রাখার সেটিং চালু আছে।
+settings-logs-unreadable = লগ পড়া যায়নি।
+settings-logs-no-answer = কোনো উত্তর আসেনি।
+settings-logs-none = মিলে যাওয়া কোনো লাইন নেই।
+settings-logs-empty = এখনও কোনো লগ নেই।
+settings-logs-end = এর চেয়ে পুরোনো লগ নেই।
+settings-logs-searched = এ পর্যন্ত মিলে যাওয়া কোনো লাইন নেই।
+settings-logs-search-on = আরও খুঁজুন
+settings-logs-skipped = যত লাইন পড়া যায়নি: { $count }
+settings-logs-saved = সেভ হয়েছে: { $file }
+settings-logs-not-saved = সেভ করা যায়নি: { $error }
+
 ## モニタ
 
 settings-monitor = মনিটর

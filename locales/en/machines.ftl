@@ -82,6 +82,8 @@ machines-does-not-check = This relay server doesn’t check for the latest versi
 # Of a machine.
 machines-lost-note = It restarted over 2 minutes ago and still can’t be reached. Check the machine’s log.
 machines-lost-relay-note = It restarted over 2 minutes ago and still can’t be reached. Check the log on the relay server’s machine.
+# The button under the two above, which opens the log.
+machines-see-log = View log
 machines-db-failed = The database (hub.db) hasn’t been writable for { $elapsed } (last failure: { $ago }). The screens keep updating and still work, but events, notifications, and actions aren’t recorded meanwhile. On the relay server’s machine, check the free disk space and whether hub.db can be written to.
 machines-agy-needs-relay = Update the relay server to { $version } or later to use it
 machines-update-relay-title = Update the relay server to { $version }?

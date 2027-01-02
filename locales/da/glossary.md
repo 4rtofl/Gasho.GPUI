@@ -103,6 +103,7 @@ SPDX-License-Identifier: MPL-2.0
 | footer | footer | en |
 | tab | fane | en |
 | notification | notifikation | en。message の besked と使い分ける |
+| log | log | |
 | plugin | plugin | et。pluginet・複数は plugins |
 | automation | automatisering | en |
 | draft | kladde | en |

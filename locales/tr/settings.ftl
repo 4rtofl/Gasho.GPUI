@@ -192,6 +192,39 @@ settings-versions-update = { $version } sürümüne güncelle
 settings-versions-newer = { $version } yayımlandı
 settings-versions-open-updates = Cihazlar ekranındaki güncellemeleri aç
 
+## ログ
+
+settings-logs = Günlükler
+settings-logs-words = log günlük kayıt hata uyarı dışa aktarma
+settings-logs-source = Gösterilen günlük
+settings-logs-level = Düzey
+settings-logs-level-all = Tüm düzeyler
+settings-logs-level-info = Bilgi ve üstü
+settings-logs-level-warn = Uyarı ve üstü
+settings-logs-level-error = Yalnızca hatalar
+settings-logs-since = İlk gün
+settings-logs-since-all = Baştan
+settings-logs-since-day = Başlangıç: { $day }
+settings-logs-until = Son gün
+settings-logs-until-all = En yeniye kadar
+settings-logs-until-day = Bitiş: { $day }
+settings-logs-search = Sözcüklere göre filtrele
+settings-logs-refresh = Yeniden yükle
+settings-logs-export = Dışa aktar
+settings-logs-offline = Bağlantı olmadığı için günlük okunamıyor.
+settings-logs-outdated = Günlüğü okumak için şunları güncelleyin: { $programs }
+settings-logs-off = Günlük tutma ayarlarda kapalı.
+settings-logs-unreadable = Günlük okunamadı.
+settings-logs-no-answer = Yanıt gelmedi.
+settings-logs-none = Eşleşen satır yok.
+settings-logs-empty = Henüz günlük yok.
+settings-logs-end = Daha eski günlük yok.
+settings-logs-searched = Buraya kadar eşleşen satır yok.
+settings-logs-search-on = Aramaya devam et
+settings-logs-skipped = Okunamayan satırlar: { $count }
+settings-logs-saved = Kaydedildi: { $file }
+settings-logs-not-saved = Kaydedilemedi: { $error }
+
 ## モニタ
 
 settings-monitor = İzleme

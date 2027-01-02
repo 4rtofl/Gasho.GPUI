@@ -57,6 +57,7 @@ machines-db-failing = Aktarma sunucusu veritabanına yazamıyor
 machines-does-not-check = Bu aktarma sunucusu en son sürümleri denetlemiyor
 machines-lost-note = Yeniden başlatılalı 2 dakikadan fazla oldu ama hâlâ bağlantı kurulamıyor. Makinenin günlüğüne bakın.
 machines-lost-relay-note = Yeniden başlatılalı 2 dakikadan fazla oldu ama hâlâ bağlantı kurulamıyor. Aktarma sunucusunun makinesindeki günlüğe bakın.
+machines-see-log = Günlüğü gör
 machines-db-failed = Veritabanına (hub.db) yazılamıyor ({ $elapsed } önce başladı, son hata: { $ago }). Ekranlar güncellenmeye ve çalışmaya devam eder ama bu sırada olaylar, bildirimler ve işlemler kaydedilmez. Aktarma sunucusunun makinesinde boş disk alanını ve hub.db dosyasına yazılıp yazılamadığını denetleyin.
 machines-agy-needs-relay = Kullanmak için aktarma sunucusunu { $version } veya sonraki bir sürüme güncelleyin
 machines-update-relay-title = Aktarma sunucusu { $version } sürümüne güncellensin mi?

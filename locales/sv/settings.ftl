@@ -204,6 +204,39 @@ settings-versions-update = Uppdatera till { $version }
 settings-versions-newer = { $version } har släppts
 settings-versions-open-updates = Öppna uppdateringarna på sidan Enheter
 
+## ログ
+
+settings-logs = Loggar
+settings-logs-words = logg körning fel varning export
+settings-logs-source = Logg som visas
+settings-logs-level = Nivå
+settings-logs-level-all = Alla nivåer
+settings-logs-level-info = Info och högre
+settings-logs-level-warn = Varningar och högre
+settings-logs-level-error = Bara fel
+settings-logs-since = Första dagen
+settings-logs-since-all = Från början
+settings-logs-since-day = Från: { $day }
+settings-logs-until = Sista dagen
+settings-logs-until-all = Till det senaste
+settings-logs-until-day = Till: { $day }
+settings-logs-search = Filtrera på ord
+settings-logs-refresh = Läs in igen
+settings-logs-export = Exportera
+settings-logs-offline = Loggen går inte att läsa eftersom anslutning saknas.
+settings-logs-outdated = Uppdatera för att läsa loggen: { $programs }
+settings-logs-off = Loggen är avstängd i inställningarna.
+settings-logs-unreadable = Kunde inte läsa loggen.
+settings-logs-no-answer = Inget svar kom.
+settings-logs-none = Inga rader matchar.
+settings-logs-empty = Inga loggar ännu.
+settings-logs-end = Inga äldre loggar.
+settings-logs-searched = Inga rader matchar hittills.
+settings-logs-search-on = Sök vidare
+settings-logs-skipped = Rader som inte kunde läsas: { $count }
+settings-logs-saved = Sparad: { $file }
+settings-logs-not-saved = Kunde inte spara filen: { $error }
+
 ## モニタ
 
 settings-monitor = Övervakning

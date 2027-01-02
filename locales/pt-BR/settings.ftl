@@ -210,6 +210,39 @@ settings-versions-update = Atualizar para { $version }
 settings-versions-newer = { $version } já foi lançada
 settings-versions-open-updates = Abrir as atualizações na tela Dispositivos
 
+## ログ
+
+settings-logs = Logs
+settings-logs-words = log registro erro aviso exportar
+settings-logs-source = Log exibido
+settings-logs-level = Nível
+settings-logs-level-all = Todos os níveis
+settings-logs-level-info = Informações e acima
+settings-logs-level-warn = Avisos e acima
+settings-logs-level-error = Somente erros
+settings-logs-since = Primeiro dia
+settings-logs-since-all = Desde o início
+settings-logs-since-day = De: { $day }
+settings-logs-until = Último dia
+settings-logs-until-all = Até o mais recente
+settings-logs-until-day = Até: { $day }
+settings-logs-search = Filtrar por palavras
+settings-logs-refresh = Recarregar
+settings-logs-export = Exportar
+settings-logs-offline = Não é possível ler o log sem conexão.
+settings-logs-outdated = Para ler o log, atualize: { $programs }
+settings-logs-off = O log está desativado nas configurações.
+settings-logs-unreadable = Não foi possível ler o log.
+settings-logs-no-answer = Nenhuma resposta chegou.
+settings-logs-none = Nenhuma linha corresponde.
+settings-logs-empty = Ainda não há logs.
+settings-logs-end = Não há logs mais antigos.
+settings-logs-searched = Nenhuma linha corresponde até aqui.
+settings-logs-search-on = Continuar buscando
+settings-logs-skipped = Linhas que não puderam ser lidas: { $count }
+settings-logs-saved = Arquivo salvo: { $file }
+settings-logs-not-saved = Não foi possível salvar: { $error }
+
 ## モニタ
 
 settings-monitor = Monitor

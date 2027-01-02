@@ -68,6 +68,7 @@ machines-db-failing = O servidor de retransmissão não consegue escrever na bas
 machines-does-not-check = Este servidor de retransmissão não procura as versões mais recentes
 machines-lost-note = Foi reiniciada há mais de 2 minutos e continua sem ligação. Consulte o log da máquina.
 machines-lost-relay-note = Foi reiniciado há mais de 2 minutos e continua sem ligação. Consulte o log na máquina do servidor de retransmissão.
+machines-see-log = Ver log
 machines-db-failed = Não é possível escrever na base de dados (hub.db) há { $elapsed } (última falha: { $ago }). Os ecrãs continuam a atualizar-se e a funcionar, mas, entretanto, os eventos, as notificações e as ações não são registados. Na máquina do servidor de retransmissão, verifique o espaço livre no disco e se é possível escrever em hub.db.
 machines-agy-needs-relay = Para o usar, atualize o servidor de retransmissão para a versão { $version } ou posterior
 machines-update-relay-title = Atualizar o servidor de retransmissão para { $version }?

@@ -243,6 +243,39 @@ settings-versions-newer = { $version } li lon
 # Their tooltip.
 settings-versions-open-updates = o open e lipu ilo, e wan ona pi nanpa sin
 
+## ログ
+
+settings-logs = lipu pali
+settings-logs-words = lipu pali pakala ike awen
+settings-logs-source = lipu pali pi ilo seme
+settings-logs-level = suli
+settings-logs-level-all = suli ale
+settings-logs-level-info = sona en ike en pakala
+settings-logs-level-warn = ike en pakala
+settings-logs-level-error = pakala taso
+settings-logs-since = suno open
+settings-logs-since-all = tan open
+settings-logs-since-day = tan: { $day }
+settings-logs-until = suno pini
+settings-logs-until-all = tawa tenpo ni
+settings-logs-until-day = tawa: { $day }
+settings-logs-search = o alasa kepeken nimi
+settings-logs-refresh = o lukin sin
+settings-logs-export = o awen lon lipu
+settings-logs-offline = linja li lon ala la mi ken ala lukin e lipu pali.
+settings-logs-outdated = sina sin e ni la sina ken lukin: { $programs }
+settings-logs-off = nasin ilo la lipu pali li awen ala.
+settings-logs-unreadable = mi ken ala lukin e lipu pali.
+settings-logs-no-answer = toki li kama ala.
+settings-logs-none = linja sitelen ni li lon ala.
+settings-logs-empty = lipu pali li lon ala.
+settings-logs-end = lipu pali pi tenpo pini mute li lon ala.
+settings-logs-searched = mi alasa, taso linja sitelen ni li lon ala.
+settings-logs-search-on = o awen alasa
+settings-logs-skipped = linja sitelen la mi ken ala lukin: { $count }
+settings-logs-saved = mi awen: { $file }
+settings-logs-not-saved = mi ken ala awen: { $error }
+
 ## モニタ
 
 settings-monitor = lukin ilo

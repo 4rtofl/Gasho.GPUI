@@ -212,6 +212,39 @@ settings-versions-update = Actualizează la { $version }
 settings-versions-newer = A apărut { $version }
 settings-versions-open-updates = Deschide actualizările din ecranul Dispozitive
 
+## ログ
+
+settings-logs = Jurnale
+settings-logs-words = log jurnal eroare avertisment export
+settings-logs-source = Jurnalul afișat
+settings-logs-level = Nivel
+settings-logs-level-all = Toate nivelurile
+settings-logs-level-info = Informații și mai grave
+settings-logs-level-warn = Avertismente și mai grave
+settings-logs-level-error = Doar erori
+settings-logs-since = Prima zi
+settings-logs-since-all = De la început
+settings-logs-since-day = De la: { $day }
+settings-logs-until = Ultima zi
+settings-logs-until-all = Până la cele mai noi
+settings-logs-until-day = Până la: { $day }
+settings-logs-search = Filtrează după cuvinte
+settings-logs-refresh = Reîncarcă
+settings-logs-export = Exportă
+settings-logs-offline = Jurnalul nu poate fi citit, pentru că nu există conexiune.
+settings-logs-outdated = Pentru a citi jurnalul, actualizați: { $programs }
+settings-logs-off = Jurnalul este dezactivat în setări.
+settings-logs-unreadable = Nu s-a putut citi jurnalul.
+settings-logs-no-answer = Nu a venit niciun răspuns.
+settings-logs-none = Nicio linie nu se potrivește.
+settings-logs-empty = Nu există încă jurnale.
+settings-logs-end = Nu există jurnale mai vechi.
+settings-logs-searched = Nicio linie nu se potrivește până aici.
+settings-logs-search-on = Caută mai departe
+settings-logs-skipped = Linii care nu au putut fi citite: { $count }
+settings-logs-saved = Salvat: { $file }
+settings-logs-not-saved = Nu s-a putut salva: { $error }
+
 ## モニタ
 
 settings-monitor = Monitor

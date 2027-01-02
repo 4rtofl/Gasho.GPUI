@@ -111,6 +111,7 @@ SPDX-License-Identifier: MPL-2.0
 | footer | нижня панель | |
 | tab | вкладка | |
 | notification | сповіщення | |
+| log | журнал | |
 | plugin | плагін | |
 | automation | автоматизація | |
 | draft | чернетка | |

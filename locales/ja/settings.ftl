@@ -245,6 +245,49 @@ settings-versions-newer = { $version } が公開されています
 # Their tooltip.
 settings-versions-open-updates = 端末の画面の、更新の欄を開きます
 
+## ログ (src/ui/settings/logs.rs)
+
+settings-logs = ログ
+# What 「設定を探す」 finds 「ログ」 by, never shown.
+settings-logs-words = 実行ログ 記録 エラー 警告 書き出し
+# The names of the fields, read aloud: whose log it is, and what is picked out of it.
+settings-logs-source = ログを読む相手
+settings-logs-level = レベル
+settings-logs-level-all = すべてのレベル
+# The lines of this level and of those graver.
+settings-logs-level-info = 情報以上
+settings-logs-level-warn = 警告以上
+settings-logs-level-error = エラーだけ
+settings-logs-since = はじめの日
+settings-logs-since-all = 最初から
+# { $day } is a date, 今日 or 昨日.
+settings-logs-since-day = { $day }から
+settings-logs-until = 終わりの日
+settings-logs-until-all = 最新まで
+settings-logs-until-day = { $day }まで
+settings-logs-search = 語で絞り込む
+settings-logs-refresh = 新しくする
+settings-logs-export = 書き出す
+# In place of the lines, or under them: why no more are read.
+settings-logs-offline = つながっていないため、ログを読めません。
+# { $programs } is such as gasho-daemon、中継サーバー.
+settings-logs-outdated = 次を更新すると読めます：{ $programs }
+settings-logs-off = ログを残さない設定になっています。
+settings-logs-unreadable = ログを読めませんでした。
+settings-logs-no-answer = 答えが返ってきませんでした。
+settings-logs-none = 当てはまる行はありません。
+settings-logs-empty = ログはまだありません。
+# Under the last line.
+settings-logs-end = これより古いログはありません。
+# Where many older lines were looked through and none was found, over the button that goes on.
+settings-logs-searched = ここまでには、当てはまる行がありません。
+settings-logs-search-on = 続きを探す
+# Lines of the files that are not of a log.
+settings-logs-skipped = 読めなかった行：{ $count }
+# { $file } is a path, and { $error } what the system says.
+settings-logs-saved = 保存しました: { $file }
+settings-logs-not-saved = 保存できませんでした: { $error }
+
 ## モニタ (src/ui/settings/monitor.rs)
 
 settings-monitor = モニタ

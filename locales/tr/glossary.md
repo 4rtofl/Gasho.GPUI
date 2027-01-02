@@ -104,6 +104,7 @@ SPDX-License-Identifier: MPL-2.0
 | footer | alt çubuk | |
 | tab | sekme | |
 | notification | bildirim | |
+| log | günlük | |
 | plugin | eklenti | |
 | automation | otomasyon | |
 | draft | taslak | |

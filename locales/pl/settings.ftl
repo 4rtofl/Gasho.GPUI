@@ -217,6 +217,39 @@ settings-versions-update = Zaktualizuj do { $version }
 settings-versions-newer = Wydano { $version }
 settings-versions-open-updates = Otwiera aktualizacje na ekranie „Urządzenia”
 
+## ログ
+
+settings-logs = Dzienniki
+settings-logs-words = log dziennik zapis błąd ostrzeżenie eksport
+settings-logs-source = Wyświetlany dziennik
+settings-logs-level = Poziom
+settings-logs-level-all = Wszystkie poziomy
+settings-logs-level-info = Informacje i wyższe
+settings-logs-level-warn = Ostrzeżenia i wyższe
+settings-logs-level-error = Tylko błędy
+settings-logs-since = Pierwszy dzień
+settings-logs-since-all = Od początku
+settings-logs-since-day = Od: { $day }
+settings-logs-until = Ostatni dzień
+settings-logs-until-all = Do najnowszych
+settings-logs-until-day = Do: { $day }
+settings-logs-search = Filtruj według słów
+settings-logs-refresh = Wczytaj ponownie
+settings-logs-export = Eksportuj
+settings-logs-offline = Nie można odczytać dziennika, bo nie ma połączenia.
+settings-logs-outdated = Aby odczytać dziennik, zaktualizuj: { $programs }
+settings-logs-off = Zapisywanie dziennika jest wyłączone w ustawieniach.
+settings-logs-unreadable = Nie udało się odczytać dziennika.
+settings-logs-no-answer = Nie nadeszła odpowiedź.
+settings-logs-none = Brak pasujących wierszy.
+settings-logs-empty = Nie ma jeszcze dzienników.
+settings-logs-end = Nie ma starszych wpisów.
+settings-logs-searched = Jak dotąd brak pasujących wierszy.
+settings-logs-search-on = Szukaj dalej
+settings-logs-skipped = Wiersze, których nie udało się odczytać: { $count }
+settings-logs-saved = Zapisano: { $file }
+settings-logs-not-saved = Nie udało się zapisać: { $error }
+
 ## モニタ
 
 settings-monitor = Monitor

@@ -68,6 +68,7 @@ machines-db-failing = Reläservern kan inte skriva till sin databas
 machines-does-not-check = Den här reläservern söker inte efter de senaste versionerna
 machines-lost-note = Omstarten gjordes för över 2 minuter sedan, men maskinen går fortfarande inte att nå. Kontrollera maskinens logg.
 machines-lost-relay-note = Omstarten gjordes för över 2 minuter sedan, men servern går fortfarande inte att nå. Kontrollera loggen på reläserverns maskin.
+machines-see-log = Visa logg
 machines-db-failed = Det har inte gått att skriva till databasen (hub.db) på { $elapsed } (senaste felet: { $ago }). Sidorna uppdateras och fungerar fortfarande, men under tiden sparas inga händelser, notiser eller åtgärder. Kontrollera ledigt diskutrymme på reläserverns maskin och om det går att skriva till hub.db.
 machines-agy-needs-relay = Uppdatera reläservern till { $version } eller senare för att använda agenten
 machines-update-relay-title = Vill du uppdatera reläservern till { $version }?

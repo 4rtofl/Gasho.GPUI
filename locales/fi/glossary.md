@@ -103,6 +103,7 @@ SPDX-License-Identifier: MPL-2.0
 | footer | alapalkki | |
 | tab | välilehti | |
 | notification | ilmoitus | |
+| log | loki | |
 | plugin | lisäosa | |
 | automation | automaatio | |
 | draft | luonnos | |

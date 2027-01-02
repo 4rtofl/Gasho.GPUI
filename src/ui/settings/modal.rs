@@ -18,7 +18,7 @@ use gpui::{
 
 pub(super) use self::model_picker::Picker;
 use super::nav::{self, Row};
-use super::{Category, PRIORITY, Page, SettingsField, language, machines, scrolled_page, sections};
+use super::{Category, PRIORITY, Page, SettingsField, language, logs, machines, scrolled_page, sections};
 use crate::ui::anim::HoverColorsExt;
 use crate::ui::dialogs::BACKDROP;
 use crate::ui::icons::icon;
@@ -131,6 +131,7 @@ impl Root {
             .chain(self.plugins_page(cx).setting_inputs(&settings.page))
             .chain(settings.page.orchestration.fields())
             .chain(language::field(self, cx))
+            .chain(logs::field(self, cx))
     }
 
     /// Whether a control or a field of the settings has the focus.
@@ -143,6 +144,7 @@ impl Root {
     /// they closed, but where what they closed for took it.
     pub(in crate::ui) fn sync_settings_modal(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.sync_monitor(cx);
+        self.sync_logs(cx);
         let category = self.settings_page(cx).category();
         let left = self.focus.is_focused(window) || self.settings_focused(window, cx);
         let covered = self.dialog_open(cx) || self.palette_open(cx);
@@ -195,7 +197,10 @@ impl Root {
                 // The heading has its name back: the next Esc closes them.
                 self.cancel_heading_rename(cx);
             }
-        } else if !language::leave_field(self, window, cx) && !self.escape_orchestration(window, cx) {
+        } else if !language::leave_field(self, window, cx)
+            && !logs::leave_field(self, window, cx)
+            && !self.escape_orchestration(window, cx)
+        {
             self.close_settings(cx);
         }
         true
@@ -577,8 +582,10 @@ pub(super) fn section_width(page: &Page) -> f32 {
 
 /// What the category `id` holds, a line between its sections.
 fn holds(page: &Page, id: Category, cx: &Context<Root>) -> AnyElement {
-    if id == Category::Monitor {
-        return page.root.monitor.read(cx).place();
+    match id {
+        Category::Monitor => return page.root.monitor.read(cx).place(),
+        Category::Logs => return page.root.logs.read(cx).place(),
+        _ => {}
     }
     let items = sections(page, id, cx)
         .into_iter()

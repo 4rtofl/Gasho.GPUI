@@ -68,6 +68,7 @@ machines-db-failing = Relepalvelin ei voi kirjoittaa tietokantaansa
 machines-does-not-check = Tämä relepalvelin ei tarkista uusimpia versioita
 machines-lost-note = Se käynnistyi uudelleen yli 2 minuuttia sitten, eikä siihen saada vieläkään yhteyttä. Katso koneen lokia.
 machines-lost-relay-note = Se käynnistyi uudelleen yli 2 minuuttia sitten, eikä siihen saada vieläkään yhteyttä. Katso lokia relepalvelimen koneelta.
+machines-see-log = Näytä loki
 machines-db-failed = Tietokantaan (hub.db) ei ole voitu kirjoittaa (kesto { $elapsed }, viimeisin virhe { $ago }). Sivut päivittyvät ja toimivat edelleen, mutta tänä aikana tapahtumat, ilmoitukset ja toiminnot eivät tallennu. Tarkista relepalvelimen koneelta vapaa levytila ja se, voiko tiedostoon hub.db kirjoittaa.
 machines-agy-needs-relay = Käyttö edellyttää relepalvelimen päivitystä vähintään versioon { $version }
 machines-update-relay-title = Päivitetäänkö relepalvelin versioon { $version }?
