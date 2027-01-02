@@ -221,6 +221,7 @@ async fn notify(connection: &Connection, notice: &Notice, replaces: u32) -> zbus
     // What a click on the notification takes, where the service asks for one.
     let open = i18n::text("app-notification-open");
     let actions: &[&str] = &["default", &open];
+    let (entry, icon) = shown_as();
     let reply = connection
         .call_method(
             Some(SERVICE),
@@ -230,11 +231,11 @@ async fn notify(connection: &Connection, notice: &Notice, replaces: u32) -> zbus
             &(
                 edition::NAME,
                 replaces,
-                icon(),
+                icon,
                 &notice.title,
                 &notice.body,
                 actions,
-                HashMap::from([("desktop-entry", Variant::from(app_icon::APP_ID))]),
+                HashMap::from([("desktop-entry", Variant::from(entry))]),
                 // For as long as the service has it.
                 -1i32,
             ),
@@ -243,13 +244,17 @@ async fn notify(connection: &Connection, notice: &Notice, replaces: u32) -> zbus
     Ok((reply.body().deserialize()?, reply.recv_position()))
 }
 
-/// The icon [`app_icon::show`] wrote, by its file: by a name, mako looks for one under `/usr/share` alone. Empty, which
-/// is none, where the user has no data folder.
-fn icon() -> String {
-    app_icon::data_dir(|name| std::env::var_os(name))
-        .and_then(|data| Url::from_file_path(app_icon::icon_path(&data)).ok())
-        .map(String::from)
-        .unwrap_or_default()
+/// The app's desktop entry, and the icon that [`app_icon::show`] or a package put, by its file: by a name, mako looks for
+/// one under `/usr/share` alone. Empty, which is none, where there is no icon.
+fn shown_as() -> (String, String) {
+    let var = |name: &str| std::env::var_os(name);
+    let dirs: Vec<_> = app_icon::data_dir(var)
+        .into_iter()
+        .chain(app_icon::system_data_dirs(var))
+        .collect();
+    let (entry, icon) = app_icon::notified_as(&dirs);
+    let icon = icon.and_then(|icon| Url::from_file_path(icon).ok());
+    (entry, icon.map(String::from).unwrap_or_default())
 }
 
 #[cfg(test)]

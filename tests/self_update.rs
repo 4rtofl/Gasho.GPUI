@@ -942,10 +942,22 @@ fn an_app_a_package_manager_keeps_is_updated_by_its_command_and_not_by_itself() 
         assert_eq!(place.by_hand(), Some(ByHand::Package(package)), "{by}");
         assert_eq!(package.command(), Some(command), "{by}");
         let (file, bytes) = packed(&app(APP_ID, NEW, "good"));
+        // The release is out, and the package manager's repository has not got it yet: its command would get nothing.
         let (server, _) = releasing(&installed.place, file, bytes);
-        let offer = self_update::look(&server.feed(), Some(&place), OLD).unwrap().unwrap();
-        assert_eq!(offer.how, How::ByHand(ByHand::Package(package)), "{by}");
-        assert_eq!(server.asked().len(), 1, "nothing is downloaded");
+        assert!(self_update::look(&server.feed(), Some(&place), OLD).is_err(), "{by}");
+        let told = format!("packages/{name}.json");
+        for (version, newer) in [(OLD, false), (NEW, true)] {
+            let said = format!(r#"{{"version":"{version}","platforms":{{}}}}"#);
+            let server = Server::start(vec![(told.clone(), 200, said.into_bytes(), None)]);
+            let offer = self_update::look(&server.feed(), Some(&place), OLD).unwrap();
+            let how = offer.map(|offer| offer.how);
+            assert_eq!(
+                how,
+                newer.then_some(How::ByHand(ByHand::Package(package))),
+                "{by} {version}"
+            );
+            assert_eq!(server.asked().len(), 1, "nothing is downloaded");
+        }
         installed.is_untouched();
     }
     // What a later version's package says is not known here: nothing of it is replaced.
@@ -1056,6 +1068,40 @@ fn the_version_before_updates_itself_and_the_new_one_opens_as_it_was_opened() {
     );
     installed.settled();
     assert_eq!(installed.says(), identity(APP_ID, NEW), "{}", installed.log());
+}
+
+// 4rtofl/Gasho.GPUI#1257: the log goes on in the same folder, and has nothing of the processes in between, which say which
+// app they are and replace it (its completion condition 10).
+#[cfg(feature = "canary")]
+#[test]
+fn the_version_before_and_the_new_one_write_the_same_log_and_what_replaces_them_none() {
+    let installed = Installed::program("updates");
+    let (file, bytes) = packed(&app(APP_ID, NEW, "good"));
+    let (server, _) = releasing(&installed.place, file, bytes);
+    let logs = temp_dir("run-log");
+    let mut old = Command::new(installed.place.program());
+    old.env("GASHO_FAKE_FEED", &server.url)
+        .env("GASHO_GPUI_CONFIG", "/kept/gpui.json")
+        .env(gasho_gpui::runlog::DIR_VAR, &logs);
+    assert!(run::patiently(|| old.status()).unwrap().success());
+    installed.opened(2);
+    installed.settled();
+    let mut files: Vec<_> = names(&logs)
+        .into_iter()
+        .filter(|name| name.ends_with(".jsonl"))
+        .collect();
+    files.sort();
+    let held: String = (files.iter().map(|name| fs::read_to_string(logs.join(name)).unwrap())).collect();
+    let from: Vec<String> = held
+        .lines()
+        .map(|line| {
+            serde_json::from_str::<serde_json::Value>(line).unwrap()["from"]
+                .as_str()
+                .unwrap()
+                .into()
+        })
+        .collect();
+    assert_eq!(from, ["start", "start"], "{held}");
 }
 
 #[test]

@@ -1,0 +1,85 @@
+# SPDX-FileCopyrightText: 2027 4rtofl
+#
+# SPDX-License-Identifier: MPL-2.0
+
+# Runs README.md's commands for apt, dnf, pacman and Homebrew, each on its system, against repositories made for the run
+# and signed with a key made for it (scripts/check-repository.ts, 4rtofl/Gasho.Epic#2168). A stand-in is in the packages,
+# so that nothing is built: packages.yml has the app's own. For a pull request that changes what it runs, and by hand:
+#
+#   gh workflow run check-repositories.yml -R 4rtofl/Gasho.GPUI --ref <branch>
+#
+# Not a required check. It is given no secret: the key of the repositories is repositories.yml's alone.
+name: Check repositories
+
+on:
+  workflow_dispatch:
+  pull_request:
+    paths:
+      - .github/workflows/check-repositories.yml
+      - .github/workflows/repositories.yml
+      - README.md
+      - infra/install/src/**
+      - scripts/app.ts
+      - scripts/cask.ts
+      - scripts/check-repository.ts
+      - scripts/packages.ts
+      - scripts/repository.ts
+
+permissions:
+  contents: read
+
+concurrency:
+  group: check-repositories-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  make:
+    name: make
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+      - run: sudo apt-get update -qq && sudo apt-get install -y -qq --no-install-recommends createrepo-c rpm zstd
+      - run: node scripts/check-repository.ts make dist/repositories
+      - uses: actions/upload-artifact@v4
+        with:
+          name: repositories
+          path: dist/repositories/
+          if-no-files-found: error
+          retention-days: 3
+
+  use:
+    name: ${{ matrix.kind }} (${{ matrix.image }})
+    needs: make
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { kind: apt, image: "ubuntu:22.04" }
+          - { kind: apt, image: "ubuntu:24.04" }
+          - { kind: dnf, image: "fedora:latest" }
+          - { kind: pacman, image: "archlinux:latest" }
+          - { kind: brew, image: "ghcr.io/homebrew/brew:latest" }
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+      - uses: actions/download-artifact@v4
+        with:
+          name: repositories
+          path: dist/repositories
+      # node is the runner's, which the systems need not have. An Ubuntu of a container has no curl, and a person's has.
+      - run: |
+          node=$(dirname "$(dirname "$(readlink -f "$(command -v node)")")")
+          docker run --rm -v "$PWD:/src:ro" -v "$node:/node:ro" -w /src -e KIND "$IMAGE" bash -euc '
+            if [ "$KIND" = apt ]; then apt-get update -qq; DEBIAN_FRONTEND=noninteractive apt-get install -y -qq --no-install-recommends ca-certificates curl; fi
+            PATH=$PATH:/node/bin node scripts/check-repository.ts use dist/repositories "$KIND"'
+        env:
+          IMAGE: ${{ matrix.image }}
+          KIND: ${{ matrix.kind }}

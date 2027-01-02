@@ -47,6 +47,10 @@ Gasho Canary は、`gasho-gpui-canary.desktop` とそのアイコンを置きま
 
 apt・dnf・pacman・Homebrew のパッケージは、自分のエントリーを持つので、そこから動くアプリは置きません。前に置いたエントリーの実行ファイルがもう無ければ、それとアイコンを消します（`app_icon::remove_gone`）。残すと、同じ名前のパッケージのエントリーより先に使われ、何も開かなくなるためです。AppImage のエントリーは、AppImage のファイルを指します。エントリーには `TryExec` があるので、実行ファイルを消すと、メニューに出なくなります。
 
+apt・dnf・pacman のエントリーは `/usr/share` にあり、アプリの置くものと同じ名前なので、メニューには利用者のフォルダーのほうだけが出ます。パッケージのエントリーがあるマシンでは、tar.gz や AppImage から動くアプリは、自分を指すエントリーとアイコンを消し、新しく置きません（`app_icon::make_way`）。別の場所のアプリを指すものは残します。パッケージを取り除いたあとは、次に開いたときに置き直します。
+
+Homebrew のエントリーとアイコンは、アプリの置くものと同じ `~/.local/share` にあるので、`gasho-gpui-canary-homebrew` という別の名前にしています（`scripts/app.ts` の `homebrewId`）。Homebrew は、置き先にファイルがあると入れるのをやめるためです。tar.gz や AppImage のアプリも残っているあいだは、メニューに 2 つ出て、それぞれのアプリを開きます。
+
 ## trial の機能の分け方
 
 trial の機能（gasho-hub の Beta の機能だったもの）は、Gasho Canary だけが持ちます。分け方は 2 つあります。
@@ -96,6 +100,7 @@ trial の機能（gasho-hub の Beta の機能だったもの）は、Gasho Cana
 | touch | 定数 `TOUCH` | 指で使う端末（iPhone・Android）で、画面を見えている範囲に収め、長押しでメニューを開き、入力欄に触れたときだけキーボードを出す。改行キーはいつも改行するので、「Ctrl+Enter で送信する」は出さない。指で使う端末でなければ、Canary でも今と同じ |
 | github-ref-cards | 定数 `GITHUB_REF_CARDS` | 返答の Issue・PR の番号のリンクと、ポインターを置くと出るカード |
 | session-stopped-reaction | `stopped_trigger`・`stopped_conditions`・`stopped_event`・定数 `STOPPED_FOLDER` | セッションが質問で止まったとき・ターンを終えたときに動く Reaction の、きっかけ・条件・フォルダー・起動の記録の文。Gasho では「この版の Gasho では読めないきっかけ」になる |
+| run-log | Canary だけのモジュール（`runlog.rs` と `runlog/`。Gasho では、何もしない `runlog/none.rs` を組む）と crate `gasho-log` | 起動・切断の理由・panic・依存の crate の警告を残す実行ログ（[run-log.md](run-log.md)） |
 | slash-commands | Canary だけのモジュール（`ui/slash_commands.rs`） | 入力欄に打った `/model`・`/effort`・`/ultracode`・`/fast`・`/usage`（`/cost`・`/stats`）を、gasho-daemon に送らずに、入力欄のボタンや使用量の詳細を押したのと同じに動かす。Gasho では今までどおり送り、gasho-daemon が断る |
 | cvp-model-label | 定数 `CVP_MODEL_LABEL` | Cyber Verification Program のセッションのモデル名の後ろの「CVP」と、アカウントの一覧の行の「CVP」 |
 | wasm-plugins | Canary だけのモジュール（`plugin_tree` と `plugin_tree/`・`unified_diff`・`plugin_views`・`plugin_host`・`plugin_drafts`・`session_list`・`ui/plugin_view.rs` と `ui/plugin_view/`・`ui/sidebar/plugin_list.rs`・`ui/plugin_tree_view.rs` と `ui/plugin_tree_view/`・`ui/dialogs/plugin_button.rs`、app の部分の `app_part`・`ui/plugin_view/app.rs`。依存の gasho-wasm-host（wasmtime）も feature `canary` だけで入る）・定数 `BOUNDED`（`crates/core/src/markdown.rs`。計算だけのファイルは `trial` を読まない） | plugin API 2 のプラグインの view（回答の文字を選んだときの吹き出し、セッションの右のパネルとそれを開く上のボタン、worktree のタブ、API 2.2 のプラグインがセッションの上に足すものと、worktree ごとに並べるタブ、サイドバーから開くページとその右のパネル、プラグインの詳細の中の設定、ホームのタイル、いちばん新しい返答のカードの終わり、会話の終わり）と、サイドバーの worktree の一覧に代わる、プラグインの分け方のセッションの一覧と、アプリで動かす app の部分（wasmtime）。ページで動く Gasho Canary（[web-host.md](web-host.md)）には wasmtime が無いので、app の部分だけを入れず、view は daemon の部分か hub の部分の木で描く。設定の「会話の文字の大きさ」は、view の読む文字にも効く。プラグインが出す文と画像のための上限（Markdown の 1 行の印は 100、入れ子は 32 段、画像はデコードして 256 MB）は、同じ読み方をする返答にもかかる |
@@ -119,4 +124,4 @@ CI は、`ci.yml` の `clippy (linux-x64)`・`test (linux-x64)`・`windows-x64` 
 - Gasho Canary：`release.yml` が 15 分ごとに出します（タグ `gpui-v<版>`、`GASHO_NATIVE_FEATURES=canary`）。2 つのアプリに分ける前のリリースでは Beta の機能をみなが使えたので、同じ名前のファイルを Gasho に替えると、使っていた機能が消えます。そのため、これまでのタグとファイルの名前は Gasho Canary が使います
 - Gasho：人が Gasho Canary の版を選び、`stable.yml` で切り出します（タグ `gpui-stable-v<版>`）
 
-macOS では、裸の `gasho-gpui` の tar.gz のほかに、`Gasho Canary.app` か `Gasho.app` の zip も出します（`scripts/app.ts`）。Gasho Canary のリリースには、dmg と Linux のパッケージも入ります（[release.md](release.md)）。`scripts/check-release.ts` は、もう片方のアプリのものが混じったリリースを通しません。
+macOS では、裸の `gasho-gpui` の tar.gz のほかに、`Gasho Canary.app` か `Gasho.app` の zip も出します（`scripts/app.ts`）。Gasho Canary のリリースには、dmg と Linux のパッケージも入り、1 日 1 回、apt・dnf・pacman のリポジトリと Homebrew の tap に反映します（[release.md](release.md)）。`scripts/check-release.ts` は、もう片方のアプリのものが混じったリリースを通しません。
