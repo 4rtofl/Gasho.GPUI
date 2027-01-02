@@ -7,7 +7,7 @@
 
 use std::time::Duration;
 
-use gasho_gpui_primitives::motion::{CubicBezier, Spring, SpringMove, ease};
+use gasho_gpui::motion::{CubicBezier, Spring, SpringMove, ease};
 use web_time::Instant;
 
 #[cfg(test)]
