@@ -954,6 +954,38 @@ fn an_app_a_package_manager_keeps_is_updated_by_its_command_and_not_by_itself() 
     assert_eq!(Place::of(&installed.place.target).by_hand(), Some(ByHand::Elsewhere));
 }
 
+// 4rtofl/Gasho.GPUI#1275, 4 and 7: Windows Installer replaces what it put there, and the app none of its own files.
+#[test]
+fn an_app_of_an_msi_is_replaced_by_the_next_msi_alone() {
+    let mut installed = Installed::program("good");
+    fs::write(installed.folder().join(INSTALLED_BY), "msi\n").unwrap();
+    installed.place = Place::of(&installed.place.target);
+    let place = &installed.place;
+    assert_eq!((place.package, place.by_hand()), (Some(Package::Msi), None));
+    let unpacked = Place {
+        package: None,
+        ..place.clone()
+    };
+    assert_eq!(place.platform(), unpacked.platform().map(|zip| format!("{zip}-msi")));
+    // What an update needs is not left in the folder that is to go once the app is taken away.
+    assert!(!place.work().starts_with(place.folder()), "{:?}", place.work());
+    assert_eq!(place.installer_lock(), None);
+
+    // A release from before there was an MSI: the archive of the others is not for it.
+    let (file, bytes) = packed(&app(APP_ID, NEW, "good"));
+    let (server, _) = releasing(&unpacked, file, bytes);
+    let offer = look(&server, &installed, OLD).unwrap().unwrap();
+    assert_eq!(offer.how, How::ByHand(ByHand::Elsewhere));
+
+    // What is none is refused before this version ends.
+    let (server, archive) = releasing(place, "gasho-canary-windows-x64.msi", b"no installer".to_vec());
+    let offer = look(&server, &installed, OLD).unwrap().unwrap();
+    assert_eq!(offer.how, How::Replace(archive.clone()));
+    let refused = prepare_with(&server, &archive, &installed, limits());
+    assert!(matches!(refused, Err(Error::Refused(_))), "{refused:?}");
+    installed.is_untouched();
+}
+
 // 4rtofl/Gasho.GPUI#1270, 5: what is replaced is the AppImage's file, and only when the app runs from that one.
 #[cfg(target_os = "linux")]
 #[test]

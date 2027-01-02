@@ -63,11 +63,17 @@ static class Program {
             Directory.CreateDirectory(current);
             foreach (string file in Directory.GetFiles(here)) File.Copy(file, Path.Combine(current, Path.GetFileName(file)));
             File.WriteAllText(service, "{}");
+            Log("installed.log", version);
             return 0;
         }
         if (words == "service install") {
             File.WriteAllText(service, "{}");
             File.WriteAllText(started, "");
+            return 0;
+        }
+        if (words == "uninstall") {
+            if (Is("terminals")) { Console.Error.WriteLine("1 terminal(s) still run"); return 1; }
+            File.Delete(service);
             return 0;
         }
         return 2;
@@ -311,4 +317,100 @@ fn gasho_daemon_is_given_the_path_of_the_app() {
     assert_eq!(made.this.ready(), Ok(Ready::Open));
     let path = made.log("path.log");
     assert_eq!(path[0], std::env::var("PATH").unwrap());
+}
+
+/// A machine the app's MSI is installed on, with the gasho-daemon `version` in it.
+fn with_msi(name: &str, version: &str) -> MadeUp {
+    let mut made = MadeUp::new(name);
+    release(&made.dir.join("bundled"), version, true);
+    made.this.bundled = Some(made.dir.join("bundled"));
+    made.this.brought = Some(made.dir.join("brought"));
+    made
+}
+
+/// What was asked of gasho-daemon beside its version, once it was installed `times`: that may go on by itself.
+fn asked(made: &MadeUp, times: usize) -> Vec<String> {
+    for _ in 0..1000 {
+        if made.log("installed.log").len() >= times {
+            break;
+        }
+        std::thread::sleep(Duration::from_millis(10));
+    }
+    let said = made.log("said.log");
+    said.into_iter().filter(|said| !said.ends_with(" version")).collect()
+}
+
+// 4rtofl/Gasho.GPUI#1275, 3 and 6
+#[test]
+fn the_msi_puts_gasho_daemon_on_a_machine_without_one_and_takes_that_one_away() {
+    let made = with_msi("msi-nothing", "1.190.0");
+    made.this.put().unwrap();
+    assert_eq!(asked(&made, 1), ["1.190.0 install", "1.190.0 service install"]);
+    assert!(made.this.service_file().exists(), "it starts as the person signs in");
+    assert_eq!(made.log("curl.log"), Vec::<String>::new());
+
+    // While a session's terminal runs, it stays, and so does what says whose it is.
+    made.write("terminals", "");
+    let why = made.this.take_away().unwrap_err();
+    assert!(why.contains("1 terminal(s) still run"), "{why}");
+    fs::remove_file(made.dir.join("terminals")).unwrap();
+    made.this.take_away().unwrap();
+    assert!(!made.this.service_file().exists());
+    assert!(!made.dir.join("brought").exists());
+}
+
+// 4rtofl/Gasho.GPUI#1275, 4
+#[test]
+fn the_next_msi_brings_a_newer_gasho_daemon_and_has_it_run() {
+    let mut made = with_msi("msi-newer", "1.190.0");
+    made.this.put().unwrap();
+    release(&made.dir.join("next"), "1.191.0", true);
+    made.this.bundled = Some(made.dir.join("next"));
+    made.this.put().unwrap();
+    assert_eq!(
+        asked(&made, 2)[2..],
+        ["1.191.0 install", "1.191.0 service install"],
+        "used by nothing, it is not started by its install"
+    );
+
+    // One that is used starts itself again, and is waited for by nothing.
+    release(&made.dir.join("last"), "1.192.0", true);
+    made.this.bundled = Some(made.dir.join("last"));
+    made.write("direct.json", r#"{"enabled": true}"#);
+    made.this.put().unwrap();
+    assert_eq!(asked(&made, 3)[4..], ["1.192.0 install"]);
+    // It is the MSI's still.
+    made.this.take_away().unwrap();
+    assert!(!made.this.service_file().exists());
+}
+
+// 4rtofl/Gasho.GPUI#1275, 5 and 6: the person's own is theirs, whichever version the MSI brings.
+#[test]
+fn a_gasho_daemon_from_before_the_msi_is_not_taken_back_and_not_taken_away() {
+    for (there, bundled, installs) in [
+        ("1.191.0", "1.190.0", false),
+        ("1.190.0", "1.190.0", false),
+        ("1.189.0", "1.190.0", true),
+    ] {
+        let made = with_msi("msi-own", bundled);
+        made.install(there, true);
+        made.this.put().unwrap();
+        let want = if installs { vec!["1.190.0 install"] } else { Vec::new() };
+        assert_eq!(asked(&made, want.len()), want, "{there}");
+        made.this.take_away().unwrap();
+        assert!(made.this.service_file().exists(), "{there}");
+        assert_eq!(asked(&made, want.len()), want, "{there}");
+    }
+}
+
+// 4rtofl/Gasho.GPUI#1275, 6: what the quick setup installs where the MSI could not is the MSI's too.
+#[test]
+fn what_the_setup_of_an_app_of_the_msi_installs_is_taken_away_with_it() {
+    let mut made = with_msi("msi-setup", "1.190.0");
+    made.runs_once_started();
+    assert_eq!(made.this.ready(), Ok(Ready::Open));
+    made.this.take_away().unwrap();
+    assert!(!made.this.service_file().exists());
+    // Taken away already, by the person's own hand.
+    made.this.take_away().unwrap();
 }

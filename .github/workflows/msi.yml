@@ -1,0 +1,66 @@
+# SPDX-FileCopyrightText: 2027 4rtofl
+#
+# SPDX-License-Identifier: MPL-2.0
+
+# Gasho Canary's installer for Windows (scripts/msi.ts, 4rtofl/Gasho.Epic#2169), made with the program built for dev and
+# the gasho-daemon of the newest release, and then installed, used, updated and taken away again by a user who is no
+# administrator (scripts/check-msi.ts). The agent is gasho-daemon's own mock: no agent, and no account, has a part in it.
+#
+# For a pull request that changes the installer or what the app does in it, and for any branch when asked:
+#
+#   gh workflow run msi.yml -R 4rtofl/Gasho.GPUI --ref <branch>
+#
+# Not a required check: it depends on another repository's release. The installer stays a few days in the Artifact msi. It is
+# not signed. No Swatinem/rust-cache, as in build.yml.
+name: MSI
+
+on:
+  workflow_dispatch:
+  pull_request:
+    paths:
+      - .github/workflows/msi.yml
+      - scripts/check-msi-as.ps1
+      - scripts/check-msi.ts
+      - scripts/daemon.ts
+      - scripts/msi.ts
+      - crates/core/src/self_update.rs
+      - crates/core/src/self_update/**
+      - crates/core/src/server_setup/msi.rs
+      - crates/core/src/server_setup/this_machine.rs
+      - crates/core/src/server_setup/this_machine/windows.rs
+      - crates/core/tests/windows_daemon.rs
+      - tests/self_update/app.rs
+
+permissions:
+  contents: read
+
+concurrency:
+  group: msi-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  msi:
+    name: MSI (windows-x64)
+    runs-on: windows-latest
+    timeout-minutes: 75
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+      - name: build
+        run: |
+          cargo build --locked --features canary --bin gasho-gpui --example self_update_app
+          cargo test -p gasho-gpui-core --locked --features canary --test windows_daemon --no-run
+      - name: make the MSI
+        run: node scripts/check-msi.ts make "$env:RUNNER_TEMP\msi"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: msi
+          path: ${{ runner.temp }}\msi\app.msi
+          if-no-files-found: error
+          retention-days: 3
+          # It is compressed already.
+          compression-level: 0
+      - name: install, use, update and take away
+        run: .\scripts\check-msi-as.ps1 -From "$env:RUNNER_TEMP\msi"

@@ -102,6 +102,14 @@ test("routes the paths of the table in the issue", () => {
 	});
 });
 
+// 4rtofl/Gasho.GPUI#1275: an app installed by the MSI gets the next one here.
+test("the MSI of Gasho Canary is routed, and of Gasho there is none", () => {
+	const msi = "gasho-canary-windows-x64.msi";
+	assert.deepEqual(route(`/gpui/1.107.0/${msi}`, RELEASES), { kind: "redirect", url: `${RELEASES}/download/gpui-v1.107.0/${msi}` });
+	assert.equal(route(`/gpui/1.107.100/${msi}`, RELEASES), null);
+	assert.equal(route("/gpui/1.107.0/gasho-windows-x64.msi", RELEASES), null);
+});
+
 test("anything else is not routed", () => {
 	for (const path of [
 		"/",

@@ -15,6 +15,7 @@ import { GASHO, GASHO_CANARY, packageFiles } from "./app.ts";
 import { strays } from "./check-install.ts";
 import { daemonProblem, daemonRelease } from "./daemon.ts";
 import { fakeDaemon } from "./fake-app.ts";
+import { MSI_INSTALLED_BY } from "./msi.ts";
 import { ROOT } from "./native.ts";
 import { LICENSES } from "./pack.ts";
 import { desktopEntry, INSTALLED_BY, layOut, NFPM_KINDS, nfpmConfig, type NfpmKind, places, runtimeWithId, section } from "./packages.ts";
@@ -77,7 +78,7 @@ test("what is installed has the program, the gasho-daemon that came with it, the
 test("what each package says it is installed by is known to the app", () => {
   const place = fs.readFileSync(path.join(ROOT, "crates/core/src/self_update/place.rs"), "utf8");
   assert.ok(place.includes(`pub const INSTALLED_BY: &str = "${INSTALLED_BY}";`));
-  for (const by of [...Object.values(NFPM_KINDS), "brew", "appimage "]) assert.ok(place.includes(`"${by}"`), by);
+  for (const by of [...Object.values(NFPM_KINDS), "brew", "appimage ", MSI_INSTALLED_BY]) assert.ok(place.includes(`"${by}"`), by);
 });
 
 // 1: what a release is made with, by its SHA-256.
