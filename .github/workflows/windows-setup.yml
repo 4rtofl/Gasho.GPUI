@@ -62,7 +62,8 @@ jobs:
           GASHO_TEST_DAEMON: ${{ runner.temp }}\gasho-daemon
       # Those of ci.yml's windows-x64 on the same way, which come here long before.
       - name: the direct way
-        run: cargo test -p gasho-gpui-core --locked --features canary --test suite direct::
+        run: |
+          cargo test -p gasho-gpui-core --locked --features canary --test suite direct::
       - name: gasho-daemon's log
         if: failure()
         run: cat "$LOCALAPPDATA/gasho/daemon/gasho-daemon.log"
