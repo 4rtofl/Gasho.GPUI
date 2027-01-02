@@ -12,7 +12,7 @@ use std::os::unix::net::UnixListener;
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
-use gasho_gpui_core::server_setup::this_machine::{Ready, ThisMachine};
+use gasho_gpui_core::server_setup::this_machine::{Ready, ThisMachine, came_with};
 use gasho_gpui_test_support::temp_dir;
 
 /// A gasho-daemon that writes down what it is told. What it is, is beside it: `version`, and `old` where it has no direct
@@ -193,6 +193,49 @@ fn the_one_beside_the_app_is_installed_in_place_of_a_download() {
     assert_eq!(made.this.ready(), Ok(Ready::Open));
     assert_eq!(made.log("curl.log"), Vec::<String>::new());
     assert!(made.log("said.log").contains(&"1.186.0 install".into()));
+}
+
+// 4rtofl/Gasho.GPUI#1270, 9: where scripts/packages.ts and scripts/app.ts put it.
+#[test]
+fn the_one_that_came_with_the_app_is_found_beside_it_and_in_a_mac_app_among_its_resources() {
+    let dir = temp_dir("this-came-with");
+    let linux = dir.join("usr/lib/gasho-canary");
+    release(&linux.join("gasho-daemon"), "1.190.0", true);
+    assert_eq!(came_with(&linux.join("gasho-gpui")), Some(linux.join("gasho-daemon")));
+
+    let contents = dir.join("Gasho Canary.app/Contents");
+    release(&contents.join("Resources/gasho-daemon"), "1.190.0", true);
+    let program = contents.join("MacOS/gasho-gpui");
+    assert_eq!(came_with(&program), Some(contents.join("Resources/gasho-daemon")));
+
+    // Gasho, and one that was built by hand: nothing came with them, and another's is not taken for theirs.
+    let stable = dir.join("Gasho.app/Contents");
+    fs::create_dir_all(stable.join("Resources")).unwrap();
+    assert_eq!(came_with(&stable.join("MacOS/gasho-gpui")), None);
+    release(&dir.join("target/Resources/gasho-daemon"), "1.190.0", true);
+    assert_eq!(came_with(&dir.join("target/release/gasho-gpui")), None);
+}
+
+// 4rtofl/Gasho.GPUI#1270, 9 and 10.
+#[test]
+fn a_mac_app_installs_its_own_gasho_daemon_and_never_in_place_of_a_newer_one() {
+    for (name, there, installs) in [
+        ("this-mac-app", None, true),
+        ("this-mac-app-newer", Some("1.191.0"), false),
+    ] {
+        let mut made = MadeUp::new(name);
+        let contents = made.dir.join("Gasho Canary.app/Contents");
+        release(&contents.join("Resources/gasho-daemon"), "1.190.0", true);
+        made.this.bundled = came_with(&contents.join("MacOS/gasho-gpui"));
+        if let Some(version) = there {
+            made.install(version, true);
+        }
+        made.runs_once_started();
+        assert_eq!(made.this.ready(), Ok(Ready::Open));
+        assert_eq!(made.log("curl.log"), Vec::<String>::new());
+        let said = made.log("said.log");
+        assert_eq!(said.contains(&"1.190.0 install".into()), installs, "{said:?}");
+    }
 }
 
 #[test]

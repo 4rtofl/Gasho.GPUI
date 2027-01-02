@@ -84,8 +84,8 @@ jobs:
           ditto -x -k dist/release/gasho-gpui-darwin-arm64.zip dist/launch
           node scripts/check-launch.ts "dist/launch/Gasho Canary.app/Contents/MacOS/gasho-gpui"
       # The same app from the .dmg, as a person opens it there before they drag it out (4rtofl/Gasho.Epic#2168). The
-      # gasho-daemon that comes in it says its version: a program signed by another release runs from it. A commit from
-      # before the .dmg has none.
+      # gasho-daemon that comes in it, signed by its own release, installs itself from there, and its copy runs. A commit
+      # from before the .dmg has none.
       - name: dmg
         run: |
           if [ ! -f scripts/dmg.ts ]; then
@@ -94,7 +94,14 @@ jobs:
           fi
           hdiutil attach dist/release/gasho-canary-darwin-arm64.dmg -readonly -nobrowse -mountpoint dist/volume
           node scripts/check-launch.ts "dist/volume/Gasho Canary.app/Contents/MacOS/gasho-gpui"
-          "dist/volume/Gasho Canary.app/Contents/Resources/gasho-daemon/gasho-daemon" version
+          # As the app has it installed for a person who has none: from the .app into their folder, to run there.
+          daemon="dist/volume/Gasho Canary.app/Contents/Resources/gasho-daemon/gasho-daemon"
+          person=$(mktemp -d)
+          HOME=$person "$daemon" install || echo "::notice::gasho-daemon install: its service was not started"
+          installed=$person/.local/share/gasho/daemon/current/gasho-daemon
+          test "$("$installed" version)" = "$("$daemon" version)"
+          codesign --verify --strict "$installed"
+          launchctl bootout "gui/$(id -u)/local.gasho.daemon" || true
           hdiutil detach dist/volume -force
       # The signed gasho-gpui (Gasho Canary) runs an app part, with the code wasmtime compiles, under the hardened
       # runtime: its entitlements let it (scripts/gasho-gpui.entitlements). It draws the tests' component's view and
