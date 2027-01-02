@@ -416,12 +416,12 @@ fn a_gasho_daemon_the_person_took_away_is_not_put_there_again() {
     made.this.put().unwrap();
     made.this.put().unwrap();
     let once = ["1.190.0 install", "1.190.0 service install"];
-    assert_eq!(asked(&made, 2), once);
+    assert_eq!(asked(&made, 1), once);
     fs::remove_dir_all(made.this.root.join("current")).unwrap();
     made.this.put().unwrap();
     next_msi(&mut made, "1.191.0");
     made.this.put().unwrap();
-    assert_eq!(asked(&made, 2), once);
+    assert_eq!(asked(&made, 1), once);
 }
 
 // 4rtofl/Gasho.GPUI#1275, 6: what the quick setup installs where the MSI could not is the MSI's too.
