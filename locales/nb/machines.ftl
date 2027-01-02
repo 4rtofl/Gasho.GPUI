@@ -56,3 +56,20 @@ machines-update-app-last = Til slutt åpnes Gasho App på nytt.
 ## The category of the settings (src/ui/settings/nav.rs)
 
 machines-words = maskiner oppdater oppdatering Gasho App Daemon Senju agenter logg inn registreringskode
+machines-shown-once-connected = Vises når du er tilkoblet reléserveren.
+machines-none = Ingen maskiner ennå
+machines-count = { $count ->
+    [one] { $count } maskin
+   *[other] { $count } maskiner
+}
+machines-lost-relay = Får ikke kontakt med reléserveren
+machines-offline = Ikke tilkoblet reléserveren
+machines-db-failing = Reléserveren kan ikke skrive til databasen sin
+machines-does-not-check = Denne reléserveren ser ikke etter de nyeste versjonene
+machines-lost-note = Den startet på nytt for over 2 minutter siden, og det er fortsatt ikke mulig å få kontakt. Sjekk loggen på maskinen.
+machines-lost-relay-note = Den startet på nytt for over 2 minutter siden, og det er fortsatt ikke mulig å få kontakt. Sjekk loggen på maskinen til reléserveren.
+machines-db-failed = Det har ikke vært mulig å skrive til databasen (hub.db) på { $elapsed } (siste feil: { $ago }). Sidene oppdateres og fungerer fortsatt, men hendelser, varsler og handlinger registreres ikke i mellomtiden. Sjekk den ledige diskplassen på maskinen til reléserveren, og om det går an å skrive til hub.db.
+machines-agy-needs-relay = Oppdater reléserveren til { $version } eller nyere for å bruke den
+machines-update-relay-title = Vil du oppdatere reléserveren til { $version }?
+machines-revert-relay-title = Vil du gå tilbake til versjon { $version } av reléserveren?
+machines-restart-note = Øktene fortsetter å kjøre. Under omstarten (omtrent 10 sekunder) hører ikke Gasho noe fra denne maskinen.

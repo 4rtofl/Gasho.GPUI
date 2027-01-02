@@ -193,11 +193,27 @@ async fn answers(agent: &Agent, server: &str) -> bool {
 /// [`session::pair`], with this machine registered as well where its gasho-daemon is on its direct way: both are, and
 /// what was set is at the Gasho server, or neither is and the way stays open.
 pub async fn pair(agent: &Agent, config: &Path, url: &str, name: &str, code: &str) -> Result<Connected, Error> {
+    pair_if(agent, config, url, name, code, |_| Ok(())).await
+}
+
+/// [`pair`], where `allows` is asked as [`session::pair_if`] asks it: before this machine is registered as well.
+pub async fn pair_if(
+    agent: &Agent,
+    config: &Path,
+    url: &str,
+    name: &str,
+    code: &str,
+    allows: impl FnOnce(&str) -> Result<(), Error>,
+) -> Result<Connected, Error> {
     let Some(way) = find(agent, config).await else {
-        return session::pair(agent, config, url, name, code).await;
+        return session::pair_if(agent, config, url, name, code, allows).await;
     };
     let server = hub::resolve_to_pair(agent, url).await?;
     let device = hub::pair(agent, &server, name, code).await?;
+    if let Err(why) = allows(&device.device_id) {
+        hub::logout(agent, &server, &device).await.ok();
+        return Err(why);
+    }
     match hand_over(agent, &way, &server, &device).await {
         Ok(registered) => {
             registered.rename_in(config).await?;

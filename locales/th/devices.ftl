@@ -166,6 +166,6 @@ devices-register-copy = คัดลอกรหัสลงทะเบีย�
 ## Claude Codes started outside Gasho (src/outside.rs)
 
 devices-outside-ended = ปิด Claude Code ใน { $count } บทสนทนาแล้ว เปิดใน Gasho อีกครั้งได้ จากบทสนทนาที่ผ่านมาทางซ้ายของแท็บ
-devices-direct-state = เชื่อมต่อกับ gasho-daemon โดยตรง
-devices-direct-note = หากต้องการใช้ปลั๊กอินและ Senju หรือใช้ Gasho จากอุปกรณ์อื่นด้วย ให้ลงทะเบียนกับเซิร์ฟเวอร์ Gasho
-devices-direct-register = ลงทะเบียนกับเซิร์ฟเวอร์ Gasho
+devices-direct-state = เชื่อมต่อกับเครื่องนี้โดยตรง
+devices-direct-note = หากต้องการใช้ปลั๊กอินและ Senju หรือใช้ Gasho จากอุปกรณ์อื่นด้วย ต้องมีเซิร์ฟเวอร์รีเลย์
+devices-direct-register = ลงทะเบียนกับเซิร์ฟเวอร์รีเลย์

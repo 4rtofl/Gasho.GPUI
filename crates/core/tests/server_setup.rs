@@ -11,11 +11,13 @@ use std::fs;
 use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
 use std::sync::mpsc;
+use std::thread;
+use std::time::Duration;
 
 use gasho_gpui_core::i18n;
 use gasho_gpui_core::server_setup::hosts::{self, Place};
 use gasho_gpui_core::server_setup::install::{self, Install, Outcome, Part, State, TakenIn};
-use gasho_gpui_core::server_setup::kept;
+use gasho_gpui_core::server_setup::kept::{self, KeptMachines};
 use gasho_gpui_core::server_setup::machines::{Edited, Fault, Machines, System};
 use gasho_gpui_core::server_setup::software::{At, Card, Product, Software};
 use gasho_gpui_core::server_setup::ssh::{Answer, Ask, Password, Prompt, Ssh, Target, Trouble, same_fingerprint};
@@ -143,7 +145,8 @@ echo "registration code: CODE-$(wc -l <"$SETUP_DIR/codes.log" | tr -d ' ')"
 "#;
 
 /// One of `elsewhere-<machine>` is registered with another gasho-hub than the relay's, and one of `breaks-<machine>` fails
-/// once it is registered, before there is a service.
+/// once it is registered, before there is a service. One of `on-trial-<machine>` waits for its new version's trial to end
+/// after that.
 const DAEMON_INSTALL: &str = r#"[ "$1" = --server ] && [ "$3" = --name ] && [ -n "$GASHO_CODE" ] || exit 2
 echo "$MACHINE $2 $GASHO_CODE" >>"$SETUP_DIR/daemons.log"
 [ -e "$SETUP_DIR/elsewhere-$MACHINE" ] || echo "m-$MACHINE" >>"$SETUP_DIR/devices.log"
@@ -151,6 +154,7 @@ mkdir -p "$HOME/.config/gasho"
 echo "{\"machineId\": \"m-$MACHINE\"}" >"$HOME/.config/gasho/daemon.json"
 echo "registered \"$4\" (m-$MACHINE) with $2"
 if [ -e "$SETUP_DIR/breaks-$MACHINE" ]; then echo "could not write the service" >&2; exit 1; fi
+while [ -e "$SETUP_DIR/on-trial-$MACHINE" ]; do sleep 0.05; done
 "#;
 
 /// `loginctl`, which leaves lingering of `no-linger-<machine>` to an administrator.
@@ -885,7 +889,7 @@ fn a_relay_that_runs_is_not_installed_again() {
 fn one_more_machine_is_told_that_the_relay_takes_nothing_from_tailscale() {
     let lan = Lan::new(&[(WORKER, "")]);
     let server = format!("http://{RELAY}:7742");
-    let take = || install::take_in(&lan.ssh, &place(WORKER, "Ubuntu 22.04"), &server, "ABCD-EF23");
+    let take = || install::take_in(&lan.ssh, &place(WORKER, "Ubuntu 22.04"), &server, "ABCD-EF23", |_| {});
     assert_eq!(take(), Err(install::shut_out(RELAY)));
     assert!(lan.lines("daemons.log").is_empty());
     lan.write_hub_env(RELAY, "GASHO_ALLOW_NETS=lan,tailscale\n");
@@ -1083,7 +1087,7 @@ fn one_more_machine_is_registered_with_the_relay_this_app_is_on() {
         ("studio", "os=Darwin"),
     ]);
     let linux = place("gpu-01", "Ubuntu 22.04");
-    let take = |place: &Place, server: &str| install::take_in(&lan.ssh, place, server, "ABCD-EF23");
+    let take = |place: &Place, server: &str| install::take_in(&lan.ssh, place, server, "ABCD-EF23", |_| {});
     // This device, which another machine reaches at the address it sees ssh come from, at the same port.
     let here = take(&linux, "http://127.0.0.1:8742");
     let taken = |id: &str, server: &str, came: Result<(), String>| {
@@ -1118,6 +1122,33 @@ fn one_more_machine_is_registered_with_the_relay_this_app_is_on() {
         take(&linux, "http://192.168.1.20:7742"),
         Err(install::unreachable_relay("192.168.1.20"))
     );
+}
+
+// gasho-daemon は登録したあと、新しい版の試用の終わりを待つ。画面は、待たずに同じマシンの行と突き合わせる。
+#[test]
+fn what_a_machine_is_registered_as_is_told_before_its_install_ends() {
+    let lan = Lan::new(&[("gpu-01", "")]);
+    let on_trial = lan.dir.join("on-trial-gpu-01");
+    fs::write(&on_trial, "").unwrap();
+    let (tells, told) = mpsc::channel();
+    let ssh = lan.ssh.clone();
+    let installs = thread::spawn(move || {
+        let tell = |id: &str| tells.send(id.to_owned()).unwrap();
+        install::take_in(
+            &ssh,
+            &place("gpu-01", "Ubuntu 22.04"),
+            "http://192.168.1.20:7742",
+            "ABCD-EF23",
+            tell,
+        )
+    });
+    let id = told.recv_timeout(Duration::from_secs(10));
+    let went_on = !installs.is_finished();
+    fs::remove_file(on_trial).unwrap();
+    assert_eq!(id.as_deref(), Ok("m-gpu-01"));
+    assert!(went_on, "it was told while the install went on");
+    assert_eq!(installs.join().unwrap().unwrap().id, "m-gpu-01");
+    assert!(told.recv().is_err(), "it is told once");
 }
 
 #[test]
@@ -1163,6 +1194,67 @@ fn how_a_machine_of_gasho_is_connected_to_is_kept_with_the_id_it_is_known_by() {
     // Registered anew elsewhere, the id is that machine's alone.
     list.registered(ids[1], "m-gpu-01");
     assert_eq!(list.of_device("m-gpu-01").map(|m| m.id), Some(ids[1]));
+}
+
+/// The names of the machines kept beside the settings at `config`, each with the id it is known by.
+fn known_as(config: &Path) -> Vec<(String, Option<String>)> {
+    let kept = kept::load(config).into_iter();
+    kept.map(|place| (place.host, place.device)).collect()
+}
+
+#[test]
+fn two_lists_open_at_a_time_lose_nothing_of_each_other() {
+    let dir = temp_dir("machines-two-lists");
+    let config = dir.join("gpui-canary.json");
+    let add = |list: &mut KeptMachines, name: &str| {
+        list.change(|list| list.joined(place(name, ""), "Ubuntu 24.04".to_owned(), false))
+    };
+    let known = |name: &str, device: Option<&str>| (name.to_owned(), device.map(str::to_owned));
+    let (mut one, mut other) = (KeptMachines::open(&config), KeptMachines::open(&config));
+    let desk = add(&mut one, "desk");
+    let nas = add(&mut other, "nas");
+    one.change(|list| list.registered(desk, "m-desk"));
+    assert_eq!(known_as(&config), [known("desk", Some("m-desk")), known("nas", None)]);
+
+    // The same machine in the other list does not take the id it is known by away.
+    let same = add(&mut other, "desk");
+    assert_eq!(other.of_device("m-desk").map(|m| m.id), Some(same));
+    assert_eq!(known_as(&config), [known("desk", Some("m-desk")), known("nas", None)]);
+
+    // Moved in one of them, it does not come back from the other at the address of before, and is the one it was there.
+    let moved = other.change(|list| list.rewrite(same, "desk", "dev@desk-2", ""));
+    assert_eq!(moved, Ok(()));
+    one.read();
+    assert_eq!(
+        one.of_device("m-desk").map(|m| (m.id, m.place.host.as_str())),
+        Some((desk, "desk-2"))
+    );
+    add(&mut one, "gpu-01");
+    let all = [
+        known("desk-2", Some("m-desk")),
+        known("nas", None),
+        known("gpu-01", None),
+    ];
+    assert_eq!(known_as(&config), all);
+
+    // What is only picked, or is known from the config of ssh alone, is not kept.
+    other.change(|list| list.pick_relay(nas));
+    other.change(|list| list.know(vec![place("met-before", "")]));
+    assert_eq!(known_as(&config), all);
+    fs::remove_dir_all(dir).ok();
+}
+
+#[test]
+fn a_list_whose_file_cannot_be_read_any_more_is_kept_whole() {
+    let dir = temp_dir("machines-file-gone");
+    let config = dir.join("gpui-canary.json");
+    let mut list = KeptMachines::open(&config);
+    for name in ["desk", "nas"] {
+        fs::remove_file(kept::path(&config)).ok();
+        list.change(|list| list.joined(place(name, ""), "Ubuntu 24.04".to_owned(), false));
+    }
+    assert_eq!(known_as(&config).len(), 2);
+    fs::remove_dir_all(dir).ok();
 }
 
 #[test]

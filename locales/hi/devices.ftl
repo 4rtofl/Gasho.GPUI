@@ -181,6 +181,6 @@ devices-outside-ended = { $count ->
     [one] { $count } बातचीत में Claude Code बंद किया गया। इसे टैब के बाईं ओर, पिछली बातचीत से Gasho में फिर से खोला जा सकता है।
    *[other] { $count } बातचीत में Claude Code बंद किया गया। इन्हें टैब के बाईं ओर, पिछली बातचीत से Gasho में फिर से खोला जा सकता है।
 }
-devices-direct-state = gasho-daemon से सीधे कनेक्टेड
-devices-direct-note = प्लगइन और Senju इस्तेमाल करने के लिए, या दूसरे डिवाइस से भी Gasho इस्तेमाल करने के लिए, Gasho सर्वर पर रजिस्टर करें।
-devices-direct-register = Gasho सर्वर पर रजिस्टर करें
+devices-direct-state = इस मशीन से सीधे कनेक्टेड
+devices-direct-note = प्लगइन और Senju इस्तेमाल करने के लिए, या दूसरे डिवाइस से भी Gasho इस्तेमाल करने के लिए, रिले सर्वर चाहिए।
+devices-direct-register = रिले सर्वर पर रजिस्टर करें

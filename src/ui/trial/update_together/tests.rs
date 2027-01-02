@@ -144,7 +144,7 @@ fn update_all_sends_every_command_at_once_and_follows_each_to_its_end() {
             assert_eq!(phase, "running");
             assert_eq!(
                 rows.iter().map(|(name, _)| name.as_str()).collect::<Vec<_>>(),
-                ["Gasho サーバー", "build", "mac-studio", "机の Windows"]
+                ["中継サーバー", "build", "mac-studio", "机の Windows"]
             );
 
             // All four are sent before any is answered.
@@ -236,7 +236,7 @@ fn a_card_s_own_update_goes_under_the_panel_with_one_line() {
             assert_eq!(update_lock_line(true), None);
 
             // The Gasho server alone: one line, and the panel closes by itself once it is updated.
-            run(root, one(None, "Gasho サーバー", NEW, false), cx);
+            run(root, one(None, "中継サーバー", NEW, false), cx);
             let sent = next();
             assert_eq!(
                 (sent["type"].as_str(), sent["version"].as_str()),
@@ -247,7 +247,7 @@ fn a_card_s_own_update_goes_under_the_panel_with_one_line() {
             machines(root).server =
                 serde_json::from_value(json!({"version": NEW, "update": {"canUpdate": true}})).unwrap();
             root.update_all_step(cx);
-            assert_eq!(lock(root), ("done", vec![("Gasho サーバー".to_owned(), Stand::Done)]));
+            assert_eq!(lock(root), ("done", vec![("中継サーバー".to_owned(), Stand::Done)]));
             std::thread::sleep(DONE_SHOWN + Duration::from_millis(100));
             root.update_all_step(cx);
             assert!(root.update_lock_for_test().is_none(), "closed by itself");
@@ -276,7 +276,7 @@ fn a_card_s_own_update_goes_under_the_panel_with_one_line() {
             assert_eq!(update_together_failure(&root.together, None), None);
 
             // Going back to a version is asked and answered in the dialog, as before.
-            run(root, one(None, "Gasho サーバー", "1.133.0", true), cx);
+            run(root, one(None, "中継サーバー", "1.133.0", true), cx);
             assert!(root.update_lock_for_test().is_none());
             assert!(dialog_open(root, cx));
             assert_eq!(next()["version"], "1.133.0");
@@ -315,6 +315,10 @@ fn a_senju_is_offered_its_update_where_it_and_the_gasho_server_take_one() {
 
             // All four are counted.
             assert_eq!(said(root).3, 3 + 1);
+            assert_eq!(
+                said(root).1.as_deref(),
+                Some("中継サーバー・マシン 2 台・Senju 1 台を更新できます")
+            );
             // Only the Senju has a newer version: the sidebar marks 「設定」, and the sentence offers it.
             machines(root).latest =
                 serde_json::from_value(json!({"daemon": "1.133.2", "hub": "1.133.1", "senju": NEW})).unwrap();

@@ -7,9 +7,7 @@
 
 ## What is updated, as the sentence at the top names it
 
-together-hub-name = Máy chủ Gasho
 # In a list of what can be updated: 「Gasho サーバー・working server 2 台・Senju 1 台・GPUI」.
-together-names-daemons = { $count } máy chủ làm việc
 together-names-senju = { $count } Senju
 # Between the names of that list.
 together-names-separator = ,{ " " }
@@ -24,7 +22,7 @@ together-summary-can-close = Có thể cập nhật: { $names }
 # The last line of the dialog of one card's update.
 together-ask-lock = Bạn không thể dùng Gasho cho đến khi xong.
 # Under a working server in the list, where something waits on it.
-together-ask-inputs = Có { $count } prompt đang chờ gửi. Việc chuyển sẽ diễn ra sau khi gửi hết. Nếu sau 5 phút vẫn còn, việc cập nhật máy chủ làm việc này sẽ bị hủy.
+together-ask-inputs = Có { $count } prompt đang chờ gửi. Việc chuyển sẽ diễn ra sau khi gửi hết. Nếu sau 5 phút vẫn còn, việc cập nhật máy này sẽ bị hủy.
 together-ask-requests = Có { $count } yêu cầu cấp quyền đang chờ. Sau khi khởi động lại, bạn không thể trả lời từ Gasho, nên hãy trả lời trong terminal hoặc ứng dụng chính thức.
 together-ask-run = Cập nhật
 

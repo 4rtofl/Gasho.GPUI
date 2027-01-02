@@ -716,7 +716,9 @@ impl Setup {
             .items_center()
             .gap(px(10.))
             .child(art::product_mark(product, 22.))
-            .child(heading(i18n::text_with("setup-login-title", args)))
+            .child(heading(
+                (self.own_login_title(product)).unwrap_or_else(|| i18n::text_with("setup-login-title", args)),
+            ))
     }
 
     /// The person logs in to Qwen Code in the product itself: `/auth` there.

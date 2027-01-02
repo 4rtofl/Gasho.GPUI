@@ -7,12 +7,7 @@
 
 ## What is updated, as the sentence at the top names it
 
-together-hub-name = Servidor Gasho
 # In a list of what can be updated: 「Gasho サーバー・working server 2 台・Senju 1 台・GPUI」.
-together-names-daemons = { $count ->
-    [one] { $count } servidor de trabalho
-   *[other] { $count } servidores de trabalho
-}
 together-names-senju = { $count } Senju
 # Between the names of that list.
 together-names-separator = ,{ " " }
@@ -28,8 +23,8 @@ together-summary-can-close = Atualização disponível: { $names }
 together-ask-lock = Até terminar, não é possível usar o Gasho.
 # Under a working server in the list, where something waits on it.
 together-ask-inputs = { $count ->
-    [one] { $count } prompt está na fila para envio. A troca acontece depois que ele for enviado. Se ele ainda estiver na fila após 5 minutos, a atualização deste servidor de trabalho será cancelada.
-   *[other] { $count } prompts estão na fila para envio. A troca acontece depois que eles forem enviados. Se ainda houver algum na fila após 5 minutos, a atualização deste servidor de trabalho será cancelada.
+    [one] { $count } prompt está na fila para envio. A troca acontece depois que ele for enviado. Se ele ainda estiver na fila após 5 minutos, a atualização desta máquina será cancelada.
+   *[other] { $count } prompts estão na fila para envio. A troca acontece depois que eles forem enviados. Se ainda houver algum na fila após 5 minutos, a atualização desta máquina será cancelada.
 }
 together-ask-requests = { $count ->
     [one] { $count } solicitação de permissão está aguardando você. Depois da reinicialização, não será possível respondê-la pelo Gasho, então responda no terminal ou no app oficial.

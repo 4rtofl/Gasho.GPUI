@@ -56,3 +56,20 @@ machines-update-app-last = Per ultima viene riaperta Gasho App.
 ## The category of the settings (src/ui/settings/nav.rs)
 
 machines-words = macchine aggiorna aggiornamento Gasho App Daemon Senju agenti accesso codice di registrazione
+machines-shown-once-connected = Compariranno quando ci sarà la connessione al server relay.
+machines-none = Ancora nessuna macchina
+machines-count = { $count ->
+    [one] { $count } macchina
+   *[other] { $count } macchine
+}
+machines-lost-relay = Il server relay non è raggiungibile
+machines-offline = Nessuna connessione al server relay
+machines-db-failing = Il server relay non riesce a scrivere nel database
+machines-does-not-check = Questo server relay non cerca le versioni più recenti
+machines-lost-note = Il riavvio risale a più di 2 minuti fa e la macchina non è ancora raggiungibile. Consulta il suo log.
+machines-lost-relay-note = Il riavvio risale a più di 2 minuti fa e il server relay non è ancora raggiungibile. Consulta il log sulla sua macchina.
+machines-db-failed = Non è possibile scrivere nel database (hub.db) da { $elapsed } (ultimo errore: { $ago }). Le schermate continuano ad aggiornarsi e a funzionare, ma nel frattempo eventi, notifiche e azioni non vengono registrati. Sulla macchina del server relay, verifica lo spazio libero su disco e se si può scrivere in hub.db.
+machines-agy-needs-relay = Per usarlo, aggiorna il server relay alla versione { $version } o successiva
+machines-update-relay-title = Aggiornare il server relay a { $version }?
+machines-revert-relay-title = Ripristinare la versione { $version } del server relay?
+machines-restart-note = Le sessioni restano in esecuzione. Durante il riavvio (circa 10 secondi) Gasho non riceve notizie da questa macchina.

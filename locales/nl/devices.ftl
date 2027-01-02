@@ -196,6 +196,6 @@ devices-outside-ended = { $count ->
     [one] Claude Code is beëindigd in { $count } gesprek. Je kunt het in Gasho heropenen via de eerdere gesprekken, links van de tabbladen.
    *[other] Claude Code is beëindigd in { $count } gesprekken. Je kunt ze in Gasho heropenen via de eerdere gesprekken, links van de tabbladen.
 }
-devices-direct-state = Rechtstreeks verbonden met gasho-daemon
-devices-direct-note = Registreer je bij een Gasho-server om plug-ins en Senju te gebruiken, of om Gasho vanaf andere apparaten te gebruiken.
-devices-direct-register = Registreren bij een Gasho-server
+devices-direct-state = Rechtstreeks verbonden met deze machine
+devices-direct-note = Om plug-ins en Senju te gebruiken, of om Gasho vanaf andere apparaten te gebruiken, heb je een relayserver nodig.
+devices-direct-register = Registreren bij een relayserver

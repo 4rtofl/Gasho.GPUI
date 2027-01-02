@@ -7,9 +7,7 @@
 
 ## What is updated, as the sentence at the top names it
 
-together-hub-name = Gasho 서버
 # In a list of what can be updated: 「Gasho サーバー・working server 2 台・Senju 1 台・GPUI」.
-together-names-daemons = 작업 서버 { $count }대
 together-names-senju = Senju { $count }대
 # Between the names of that list.
 together-names-separator = ,{ " " }
@@ -24,7 +22,7 @@ together-summary-can-close = 업데이트 가능: { $names }
 # The last line of the dialog of one card's update.
 together-ask-lock = 끝날 때까지 Gasho를 사용할 수 없습니다.
 # Under a working server in the list, where something waits on it.
-together-ask-inputs = 전송을 기다리는 프롬프트가 { $count }개 있습니다. 모두 보낸 뒤에 전환합니다. 5분이 지나도 남아 있으면 이 작업 서버의 업데이트를 취소합니다.
+together-ask-inputs = 전송을 기다리는 프롬프트가 { $count }개 있습니다. 모두 보낸 뒤에 전환합니다. 5분이 지나도 남아 있으면 이 머신의 업데이트를 취소합니다.
 together-ask-requests = 답변을 기다리는 권한 요청이 { $count }개 있습니다. 다시 시작한 뒤에는 Gasho에서 답변할 수 없으므로 터미널이나 공식 앱에서 답변하세요.
 together-ask-run = 업데이트
 
