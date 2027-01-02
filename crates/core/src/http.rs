@@ -143,10 +143,8 @@ impl Agent {
     /// The same agent, and what comes of the requests it sends from now on.
     pub(crate) fn noted(&self) -> (Self, Notes) {
         let notes = Notes::default();
-        let agent = Self {
-            notes: Some(notes.clone()),
-            ..self.clone()
-        };
+        let mut agent = self.clone();
+        agent.notes = Some(notes.clone());
         (agent, notes)
     }
 
