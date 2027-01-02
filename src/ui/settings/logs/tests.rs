@@ -200,8 +200,9 @@ fn asks_daemon(id: &str) -> Value {
 
 /// The lines scrolled `by`, as by the wheel.
 fn scroll(root: &Entity<Root>, cx: &mut VisualTestContext, by: f32) {
+    let position = at(cx, "logs-lines").center();
     cx.simulate_event(ScrollEvent {
-        position: at(cx, "logs-lines").center(),
+        position,
         delta: ScrollDelta::Pixels(point(px(0.), px(-by))),
         ..Default::default()
     });
