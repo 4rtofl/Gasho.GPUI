@@ -42,6 +42,15 @@ orchestration-handoff-going = 正在交接…
 orchestration-handoff-failed = 操作失败。请重试。
 orchestration-handoff-notice = “{ $session }”的交接：{ $says }
 orchestration-rerouted = 已从 { $from } 切换到 { $to }
+orchestration-trust = 文件夹信任确认
+orchestration-trust-asks = 要信任此文件夹并启动“{ $name }”吗？
+orchestration-trust-about = 信任后，Claude Code 可以读写此文件夹中的文件并运行命令。文件夹中的设置和 hooks 可能会在不询问你的情况下运行。Claude Code 会记住你的选择，以后不再询问。
+orchestration-trust-changed = Claude Code 的警告有变化，因此尚未信任此文件夹。请查看新的警告，然后重新回答。
+orchestration-trust-refusing = “不信任”：不启动此任务，并告知编排者
+orchestration-trust-refuse = 不信任
+orchestration-trust-go = 信任并启动
+orchestration-trust-going = 正在启动…
+orchestration-trust-notice = “{ $name }”的文件夹信任：{ $says }
 
 ## Why a model cannot be used (src/trial/orchestration/settings.rs)
 

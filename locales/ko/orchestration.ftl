@@ -42,6 +42,15 @@ orchestration-handoff-going = 인계하는 중…
 orchestration-handoff-failed = 처리하지 못했습니다. 다시 시도하세요.
 orchestration-handoff-notice = ‘{ $session }’ 인계: { $says }
 orchestration-rerouted = { $from }에서 { $to }(으)로 전환했습니다
+orchestration-trust = 폴더 신뢰 확인
+orchestration-trust-asks = 이 폴더를 신뢰하고 ‘{ $name }’ 작업을 시작할까요?
+orchestration-trust-about = 신뢰하면 Claude Code가 이 폴더의 파일을 읽고 쓰고 명령을 실행할 수 있습니다. 폴더 안의 설정과 hooks가 확인 없이 실행될 수 있습니다. 선택한 내용은 Claude Code에 저장되며, 다음부터는 묻지 않습니다.
+orchestration-trust-changed = Claude Code의 경고가 바뀌어 아직 폴더를 신뢰하지 않았습니다. 새 경고를 확인하고 다시 답하세요.
+orchestration-trust-refusing = ‘신뢰 안 함’: 이 작업을 시작하지 않고 오케스트레이터에 알립니다
+orchestration-trust-refuse = 신뢰 안 함
+orchestration-trust-go = 신뢰하고 시작
+orchestration-trust-going = 시작하는 중…
+orchestration-trust-notice = ‘{ $name }’ 폴더 신뢰: { $says }
 
 ## Why a model cannot be used (src/trial/orchestration/settings.rs)
 

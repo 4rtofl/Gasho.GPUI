@@ -2045,8 +2045,10 @@ fn what_is_told_of_orchestration_is_read_where_it_is_and_none_where_it_cannot_be
     };
     let none = session(json!({})).unwrap();
     assert!(none.rerouted.is_empty() && none.handoff.is_none() && none.subtask.is_none());
+    assert!(none.trust_requests.is_empty());
     for unread in [json!(null), json!("later"), json!({"a": 1})] {
-        let read = session(json!({"rerouted": unread, "handoff": unread, "subtask": unread})).unwrap();
+        let fields = json!({"rerouted": unread, "handoff": unread, "subtask": unread, "trustRequests": unread});
+        let read = session(fields).unwrap();
         assert_eq!(read, none, "{unread}");
     }
     let server: ServerInfo = read(json!({"orchestration": {}}));

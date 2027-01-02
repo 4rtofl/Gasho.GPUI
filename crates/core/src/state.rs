@@ -33,8 +33,9 @@ pub fn result_lost() -> Cow<'static, str> {
     i18n::text("common-result-lost")
 }
 
-/// The `features` this app says: only the sessions that changed, rather than the whole machine.
-pub const FEATURES: &[&str] = &["machine.sessions"];
+/// The `features` this app says: only the sessions that changed, rather than the whole machine, and, in Gasho Canary
+/// only, what its trial features take.
+pub use crate::trial::FEATURES;
 
 /// The agents besides Claude Code, which every gasho-daemon starts, in the order the screen offers them: Qwen Code
 /// among them in Gasho Canary only ([`crate::trial::OTHER_AGENTS`]).

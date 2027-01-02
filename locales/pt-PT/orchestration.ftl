@@ -42,6 +42,15 @@ orchestration-handoff-going = A transferir…
 orchestration-handoff-failed = Algo correu mal. Tente novamente.
 orchestration-handoff-notice = Transferência de “{ $session }”: { $says }
 orchestration-rerouted = Modelo alterado de { $from } para { $to }
+orchestration-trust = Confiança na pasta
+orchestration-trust-asks = Confiar nesta pasta e iniciar “{ $name }”?
+orchestration-trust-about = Se confiar nela, o Claude Code pode ler e escrever os ficheiros desta pasta e executar comandos. As definições e os hooks da pasta podem ser executados sem lhe perguntar. O Claude Code memoriza a escolha e não volta a perguntar.
+orchestration-trust-changed = Os avisos do Claude Code mudaram, por isso a pasta ainda não é de confiança. Veja os novos avisos e responda novamente.
+orchestration-trust-refusing = “Não confiar”: a tarefa não é iniciada e o orquestrador é informado
+orchestration-trust-refuse = Não confiar
+orchestration-trust-go = Confiar e iniciar
+orchestration-trust-going = A iniciar…
+orchestration-trust-notice = Confiança na pasta de “{ $name }”: { $says }
 
 ## Why a model cannot be used (src/trial/orchestration/settings.rs)
 
