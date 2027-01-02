@@ -53,10 +53,10 @@ pub trait StepCall: Clone {
     fn refused(&self) -> bool;
 }
 
-/// Whether a tool of `name` is set_steps: Claude Code's and Codex's `mcp__gasho__set_steps`; Antigravity's is not known
-/// yet, so any name that ends in set_steps after a mark (or is set_steps itself), as `gasho/set_steps` would
-/// (`/(^|[^A-Za-z0-9])set_steps$/`). The activity neither shows nor counts its calls, whether their input could be read
-/// or not.
+/// Whether a tool of `name` is set_steps: `mcp__gasho__set_steps`, as Claude Code and Codex name it and as gasho-daemon
+/// names Antigravity's calls of it too; also any other name that ends in set_steps after a mark (or is set_steps
+/// itself), as `gasho/set_steps` does (`/(^|[^A-Za-z0-9])set_steps$/`). The activity neither shows nor counts its calls,
+/// whether their input could be read or not.
 pub fn is_set_steps(name: &str) -> bool {
     name.strip_suffix("set_steps")
         .is_some_and(|before| before.chars().next_back().is_none_or(|c| !c.is_ascii_alphanumeric()))
@@ -287,6 +287,16 @@ mod tests {
         }
     }
 
+    /// A command as Antigravity's `run_command` takes it.
+    fn run_command(id: &'static str, command: &str) -> Use {
+        Use {
+            id,
+            name: "run_command".into(),
+            input: json!({ "CommandLine": command }).to_string(),
+            refused: false,
+        }
+    }
+
     fn plan(call: &Use) -> Option<Vec<PlanStep>> {
         plan_of(&call.name, &call.input)
     }
@@ -505,6 +515,60 @@ mod tests {
             titles(waiting_steps(&[bash("b", "gh run view"), wait], carried.as_deref())).map(|s| s[1].clone()),
             Some(step("CI を待つ", InProgress, &["b"]))
         );
+    }
+
+    // Antigravity's calls (4rtofl/Gasho.GPUI#1289).
+    #[test]
+    fn a_turn_of_antigravity_that_waits_shows_its_steps_and_carries_them_into_the_next() {
+        let turn = [
+            set_steps(
+                "s",
+                &[
+                    ("PR を出す", "completed"),
+                    ("CI を待つ", "in_progress"),
+                    ("報告する", "pending"),
+                ],
+            ),
+            run_command("a", "gh pr create"),
+            run_command("w", "gasho-daemon session wait --for CI --then 報告"),
+        ];
+        // Its call of wait is in no step.
+        let steps = Some(vec![
+            step("PR を出す", Completed, &[]),
+            step("CI を待つ", InProgress, &["a"]),
+            step("報告する", Pending, &[]),
+        ]);
+        assert_eq!(titles(waiting_steps(&turn, None)), steps);
+        let carried = carried_into([&turn[..]]);
+        assert_eq!(titles(carried.clone()), steps);
+        // The next turn's calls go to the step in progress of the carried ones.
+        assert_eq!(
+            titles(work_steps(&[run_command("b", "gh run view")], carried.as_deref())).map(|s| s[1].clone()),
+            Some(step("CI を待つ", InProgress, &["a", "b"]))
+        );
+        // Not when it did not wait.
+        assert_eq!(carried_into([&turn[..2]]), None);
+    }
+
+    #[test]
+    fn a_refused_list_of_antigravity_leaves_the_steps_before_it_to_show_and_to_carry() {
+        let refused = Use {
+            refused: true,
+            ..set_steps("s2", &[("CI を待つ", "completed"), ("報告する", "completed")])
+        };
+        let turn = [
+            set_steps("s1", &[("CI を待つ", "in_progress"), ("報告する", "pending")]),
+            run_command("a", "gh pr create"),
+            refused,
+            run_command("b", "gh run view"),
+            run_command("w", "gasho-daemon session wait --for CI --then 報告"),
+        ];
+        let steps = Some(vec![
+            step("CI を待つ", InProgress, &["a", "b"]),
+            step("報告する", Pending, &[]),
+        ]);
+        assert_eq!(titles(waiting_steps(&turn, None)), steps);
+        assert_eq!(titles(carried_into([&turn[..]])), steps);
     }
 
     // gasho-web's `stepsProgress`.
