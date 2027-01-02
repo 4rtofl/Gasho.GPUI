@@ -536,6 +536,51 @@ fn monitor_of_an_older_gasho_daemon_alone_says_to_update_it_by_itself() {
     end(&root, cx, machine.dir.clone());
 }
 
+/// [`snapshot`] of a gasho-daemon whose log can be read.
+fn read(id: &str) -> Value {
+    let mut snapshot = snapshot(id);
+    snapshot["machines"][0]["canReadLogs"] = json!(true);
+    snapshot
+}
+
+#[test]
+fn the_log_of_gasho_daemon_alone_is_read_from_it() {
+    let written = Arc::new(Written::default());
+    let mut app = TestAppContext::build_with_text_system(TestDispatcher::new(0), None, written.clone());
+    let machine = Machine::new();
+    let (root, cx) = open(&mut app, &machine.dir);
+    let mut socket = machine.accept_as(&read("old-id"), &root, cx);
+    cx.update(|_, cx| set_motion_reduced(cx, true));
+    go(&root, Route::Settings, cx);
+    settle(&root, cx);
+    click(&root, "settings-category:ログ", cx);
+    settle(&root, cx);
+    let asked = socket.sent("log.get");
+    assert_eq!(
+        (&asked["target"], &asked["machine"]),
+        (&json!("daemon"), &json!("old-id"))
+    );
+    let line = json!({"at": 0, "level": "info", "text": "first"});
+    socket.tell(&json!({"type": "log.page", "requestId": asked["requestId"], "lines": [line]}));
+    run_until(cx, |cx| drawn(cx, "logs-line-0"));
+    click(&root, "logs-source-field", cx);
+    settle(&root, cx);
+    assert!(drawn(cx, "logs-source-option-0"));
+    assert!(
+        !drawn(cx, "logs-source-option-1"),
+        "neither gasho-hub nor a gasho-senju"
+    );
+
+    // An older one: there is no Gasho server to be updated.
+    drop(socket);
+    run_until(cx, |cx| !online(&root, cx));
+    let _socket = machine.accept(&root, cx);
+    settle(&root, cx);
+    assert!(written.drew("次を更新すると読めます：gasho-daemon"));
+    assert!(!written.says("中継サーバー"));
+    end(&root, cx, machine.dir.clone());
+}
+
 // #1261, 1 and 2
 #[gpui::test]
 fn a_terminal_takes_keys_and_its_size_and_is_opened_again_once_gasho_daemon_is_back(app: &mut TestAppContext) {
