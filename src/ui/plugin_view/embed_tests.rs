@@ -11,8 +11,8 @@ use std::rc::Rc;
 use gasho_gpui::state::ServerInfo;
 use gasho_gpui::ws;
 use gpui::{
-    Bounds, Entity, EntityInputHandler, Focusable, Modifiers, MouseButton, Pixels, Point, TestAppContext,
-    VisualTestContext, point, px,
+    Bounds, ClipboardItem, Entity, EntityInputHandler, Focusable, Modifiers, MouseButton, Pixels, Point,
+    TestAppContext, VisualTestContext, point, px,
 };
 use serde_json::{Value, json};
 
@@ -164,6 +164,54 @@ fn a_view_s_terminal_shows_its_shell_and_takes_what_is_typed(app: &mut TestAppCo
     assert_eq!(terminal_of(&root, cx), panel);
     shows(&root, &view, &sent, of(&[text("x", "なし")]), cx);
     assert_eq!(next(&sent, "terminal.close")["terminal"], "t1");
+}
+
+/// 4rtofl/Gasho.GPUI#1290's 完了の条件 4: as the terminal beside the conversation; the bubble its view is in stays.
+#[gpui::test]
+fn a_view_s_terminal_has_the_menu_too(app: &mut TestAppContext) {
+    let (root, cx, sent) = embedding(app);
+    with_terminal(&root, &sent, cx);
+    let wrote = json!({"type": "terminal.output", "terminal": "t1", "data": "hello world"});
+    says(&root, wrote, cx);
+    let panel = terminal_of(&root, cx);
+    let host = cx.debug_bounds("terminal-host").expect("it is drawn");
+    // Near the right edge, for the menu to go out of the bubble.
+    let at = point(host.right() - px(40.), host.top() + px(40.));
+    let opens = |cx: &mut VisualTestContext| {
+        cx.simulate_mouse_down(at, MouseButton::Right, Modifiers::none());
+        cx.simulate_mouse_up(at, MouseButton::Right, Modifiers::none());
+        redraw(&root, cx);
+        assert!(cx.debug_bounds("context-menu").is_some());
+        assert!(!root.update_in(cx, |root, window, cx| root.terminal_focused(window, cx)));
+    };
+    let closed = |cx: &mut VisualTestContext| {
+        redraw(&root, cx);
+        assert!(root.read_with(cx, |root, _| root.menu.is_none()));
+        assert!(bubble_open(&root, cx));
+        assert!(root.update_in(cx, |root, window, cx| root.terminal_focused(window, cx)));
+    };
+    panel.update(cx, |panel, cx| {
+        panel.own.change(cx, |terminal| terminal.select(0, 0, 2));
+    });
+
+    opens(cx);
+    let copy = cx.debug_bounds("menu-terminal-copy").expect("it is drawn").center();
+    cx.simulate_click(copy, Modifiers::none());
+    closed(cx);
+    let copied = cx.read_from_clipboard().and_then(|item| item.text());
+    assert_eq!(copied.as_deref(), Some("hello"));
+    assert!(panel.read_with(cx, |panel, cx| panel.has_selection(cx)));
+
+    opens(cx);
+    cx.simulate_keystrokes("escape");
+    closed(cx);
+
+    cx.write_to_clipboard(ClipboardItem::new_string("x\ny".into()));
+    opens(cx);
+    cx.simulate_keystrokes("down down enter");
+    closed(cx);
+    let pasted = next(&sent, "terminal.input");
+    assert_eq!((&pasted["terminal"], &pasted["data"]), (&json!("t1"), &json!("x\ry")));
 }
 
 /// 4rtofl/Gasho.GPUI#841 (2): the end of its shell is said.

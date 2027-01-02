@@ -791,6 +791,22 @@ mod tests {
         assert_eq!(selected(&mut terminal), None, "a reset clears it");
     }
 
+    // 4rtofl/Gasho.GPUI#1290's 完了の条件 1.
+    #[test]
+    fn a_selection_is_told_of_and_cleared() {
+        let mut terminal = wrote(20, 2, "hello world");
+        assert!(!terminal.has_selection());
+        terminal.select(0, 0, 1);
+        assert!(!terminal.has_selection(), "a click selects nothing");
+        terminal.select(0, 0, 2);
+        assert!(terminal.has_selection());
+        assert_eq!(selected(&mut terminal), Some("hello".into()));
+        assert!(terminal.has_selection(), "it stays as it is copied");
+        terminal.clear_selection();
+        assert!(!terminal.has_selection());
+        assert_eq!(selected(&mut terminal), None);
+    }
+
     #[test]
     fn keys_typed_while_opening_follow_the_size_once_it_opens() {
         let mut terminal = Terminal::default();
