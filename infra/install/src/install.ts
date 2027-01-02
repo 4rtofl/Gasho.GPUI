@@ -11,6 +11,7 @@
 //   /gpui/stable/latest.json                  manifest.json of the release stable.json names (Gasho)
 //   /gpui/<version>/manifest.json             manifest.json of the release of the version (pre-releases too)
 //   /gpui/<version>/gasho-gpui-<platform>.*   302 to the file on GitHub (the archives do not pass through here)
+//   /gpui/<version>/gasho-canary-windows-x64.msi  the same, of Gasho Canary's MSI (scripts/msi.ts)
 //
 // The JSON is fetched from GitHub and answered with 200, kept for a few minutes in Cloudflare's cache. Anything else is
 // 404, and so is what GitHub has not got: the latest release while there are only pre-releases (GitHub's
@@ -35,6 +36,9 @@ export const VERSION_RE = /^\d{1,9}\.\d{1,9}\.\d{1,9}$/;
 const STABLE_Z = 100;
 /** The archives of a release (scripts/pack.ts): a tarball for macOS and Linux, a zip for macOS's app and for Windows. */
 export const ARCHIVES = ["gasho-gpui-darwin-arm64.tar.gz", "gasho-gpui-darwin-arm64.zip", "gasho-gpui-linux-x64.tar.gz", "gasho-gpui-windows-x64.zip"];
+
+/** The packages of a release of Gasho Canary whose name is the same in every version (scripts/app.ts, packageFiles). */
+export const PACKAGES = ["gasho-canary-windows-x64.msi"];
 
 /** How long an answer from GitHub is kept, in seconds: a file, and the 404 of one that is not there (yet). */
 export const FOUND_TTL = 300;
@@ -74,7 +78,7 @@ export function route(pathname: string, releases: string): Route | null {
 	const [, version, file] = m as unknown as [string, string, string];
 	const at = releaseFiles(version, releases);
 	if (file === "manifest.json") return { kind: "fetch", url: `${at}/manifest.json`, type: JSON_TYPE };
-	if (ARCHIVES.includes(file)) return { kind: "redirect", url: `${at}/${file}` };
+	if (ARCHIVES.includes(file) || (PACKAGES.includes(file) && !isStable(version))) return { kind: "redirect", url: `${at}/${file}` };
 	return null;
 }
 

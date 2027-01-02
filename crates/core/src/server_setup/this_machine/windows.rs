@@ -5,7 +5,8 @@
 //! What is of Windows in [`ThisMachine`] (4rtofl/Gasho.Epic#2169). All of it is this user's own: no administrator has a
 //! part in it.
 
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
+use std::process::Stdio;
 use std::sync::atomic::{AtomicU32, Ordering};
 
 use windows::Win32::System::Power::{
@@ -73,6 +74,49 @@ pub(super) fn start_again(this: &ThisMachine, path: &str) -> Result<String, Stri
 
 /// It starts as the person signs in, and there is no more to ask for.
 pub(super) fn keep(_this: &ThisMachine, _path: &str) {}
+
+impl ThisMachine {
+    /// Has the gasho-daemon that came with the app be this machine's, as its MSI is installed: where there is none, it is
+    /// put there, and starts as the person signs in; an older one is updated; a newer one stays. Nothing is downloaded.
+    pub fn put(&self) -> Result<(), String> {
+        let path = self.path();
+        let Some(program) = self.newer(&path) else {
+            return Ok(());
+        };
+        let is_used = self.is_enabled() || !matches!(self.registered(), Ok(None));
+        if is_used && self.program().exists() {
+            // It takes over from the one that runs, whose sessions go on, and is on trial for a while: that is not waited
+            // for, and the one before is there again if it does not start well.
+            let mut install = command(&program);
+            let install = self.about_this(&path, install.arg("install"));
+            install.stdout(Stdio::null()).stderr(Stdio::null());
+            return install
+                .spawn()
+                .map(drop)
+                .map_err(|e| format!("{}: {e}", program.display()));
+        }
+        self.install(&path)?;
+        if self.brought().is_some() {
+            // Used by nothing yet, it is started by no install.
+            self.daemon(&path, &["service", "install"])?;
+        }
+        Ok(())
+    }
+
+    /// Takes away the gasho-daemon that the app's MSI brought, and what starts it, as the app is taken away: the person's
+    /// own stays. Err: it is there as it was, as a session's terminal runs.
+    pub fn take_away(&self) -> Result<(), String> {
+        let Some(brought) = self.brought() else { return Ok(()) };
+        if self.program().exists() {
+            self.daemon(&self.path(), &["uninstall"])?;
+        }
+        std::fs::remove_file(brought).map_err(|e| format!("{}: {e}", brought.display()))
+    }
+
+    fn brought(&self) -> Option<&Path> {
+        self.brought.as_deref().filter(|brought| brought.exists())
+    }
+}
 
 /// Every program of the desktop has the person's PATH.
 pub(super) fn path(_this: &ThisMachine) -> String {

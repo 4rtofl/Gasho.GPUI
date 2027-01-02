@@ -19,7 +19,7 @@
 // native.ts puts it together, has it signed and zips it on a Mac; pack.ts puts that zip into the release as it is, and
 // check-release.ts reads it with appProblems. Gasho Canary's goes into a .dmg too (dmg.ts).
 //
-// What the packages of each app are called, on macOS and Linux, is here too (packageFiles).
+// What the packages of each app are called is here too (packageFiles).
 import { execFileSync } from "node:child_process";
 import fs from "node:fs";
 import path from "node:path";
@@ -58,6 +58,8 @@ export const APP_ZIP = "app.zip";
 export const PACKAGES = "packages";
 /** The AppImage in manifest.json's platforms: an app that is one updates itself by it. */
 export const APPIMAGE_PLATFORM = "linux-x64-appimage";
+/** The MSI there: an app that Windows Installer put in place has it replaced by this one. */
+export const MSI_PLATFORM = "windows-x64-msi";
 
 export interface PackageFiles {
   deb: string;
@@ -67,9 +69,10 @@ export interface PackageFiles {
   /** What Homebrew unpacks on Linux. */
   brew: string;
   dmg: string;
+  msi: string;
 }
 
-/** The file of each package of `app` in `version`. The last three are named without it, for a link that stays. */
+/** The file of each package of `app` in `version`. The last four are named without it, for a link that stays. */
 export function packageFiles({ package: name }: MacApp, version: string): PackageFiles {
   return {
     deb: `${name}_${version}_amd64.deb`,
@@ -78,6 +81,7 @@ export function packageFiles({ package: name }: MacApp, version: string): Packag
     appimage: `${name}-linux-x64.AppImage`,
     brew: `${name}-linux-x64.tar.gz`,
     dmg: `${name}-darwin-arm64.dmg`,
+    msi: `${name}-windows-x64.msi`,
   };
 }
 
