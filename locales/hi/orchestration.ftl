@@ -42,6 +42,15 @@ orchestration-handoff-going = हैंडओवर हो रहा है…
 orchestration-handoff-failed = यह नहीं हो सका। फिर से कोशिश करें।
 orchestration-handoff-notice = “{ $session }” का हैंडओवर: { $says }
 orchestration-rerouted = { $from } से { $to } पर स्विच किया गया
+orchestration-trust = फ़ोल्डर पर भरोसा
+orchestration-trust-asks = क्या इस फ़ोल्डर पर भरोसा करके “{ $name }” शुरू करें?
+orchestration-trust-about = भरोसा करने पर, Claude Code इस फ़ोल्डर की फ़ाइलें पढ़ और लिख सकता है और कमांड चला सकता है। फ़ोल्डर की सेटिंग और hooks आपसे पूछे बिना चल सकते हैं। Claude Code आपका फ़ैसला याद रखता है और आपसे दोबारा नहीं पूछा जाएगा।
+orchestration-trust-changed = Claude Code की चेतावनियाँ बदल गई हैं, इसलिए फ़ोल्डर पर अभी भरोसा नहीं किया गया है। नई चेतावनियाँ देखें और फिर से जवाब दें।
+orchestration-trust-refusing = “भरोसा न करें”: यह काम शुरू नहीं होगा और ऑर्केस्ट्रेटर को बता दिया जाएगा
+orchestration-trust-refuse = भरोसा न करें
+orchestration-trust-go = भरोसा करें और शुरू करें
+orchestration-trust-going = शुरू हो रहा है…
+orchestration-trust-notice = “{ $name }” के फ़ोल्डर पर भरोसा: { $says }
 
 ## Why a model cannot be used (src/trial/orchestration/settings.rs)
 

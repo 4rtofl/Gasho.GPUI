@@ -520,6 +520,7 @@ impl Root {
                         g2rusl::answered(self, &request_id, &result, cx);
                         self.scheduled_result(&request_id, &result, cx);
                         self.handoff_result(&request_id, &result, cx);
+                        self.trust_result(&request_id, &result, cx);
                         self.add_repo_result(&request_id, &result, cx);
                     }
                     self.handle_input_result(&request_id, &result, cx);

@@ -42,6 +42,15 @@ orchestration-handoff-going = Passage de relais…
 orchestration-handoff-failed = Cela n’a pas fonctionné. Réessayez.
 orchestration-handoff-notice = Passage de relais pour « { $session } » : { $says }
 orchestration-rerouted = { $from } remplacé par { $to }
+orchestration-trust = Confiance dans le dossier
+orchestration-trust-asks = Faire confiance à ce dossier et démarrer « { $name } » ?
+orchestration-trust-about = Si vous lui faites confiance, Claude Code pourra lire et modifier les fichiers de ce dossier et exécuter des commandes. Les paramètres et les hooks du dossier peuvent s’exécuter sans vous demander. Claude Code retient votre choix et ne vous le redemandera pas.
+orchestration-trust-changed = Les avertissements de Claude Code ont changé : le dossier n’est donc pas encore approuvé. Vérifiez les nouveaux avertissements, puis répondez à nouveau.
+orchestration-trust-refusing = « Ne pas faire confiance » : la tâche ne démarre pas et l’orchestrateur en est informé
+orchestration-trust-refuse = Ne pas faire confiance
+orchestration-trust-go = Faire confiance et démarrer
+orchestration-trust-going = Démarrage…
+orchestration-trust-notice = Confiance dans le dossier de « { $name } » : { $says }
 
 ## Why a model cannot be used (src/trial/orchestration/settings.rs)
 

@@ -42,6 +42,15 @@ orchestration-handoff-going = হস্তান্তর হচ্ছে…
 orchestration-handoff-failed = কাজটি করা যায়নি। আবার চেষ্টা করুন।
 orchestration-handoff-notice = “{ $session }” হস্তান্তর: { $says }
 orchestration-rerouted = { $from } থেকে { $to }-এ বদলানো হয়েছে
+orchestration-trust = ফোল্ডারে বিশ্বাস
+orchestration-trust-asks = এই ফোল্ডারটি বিশ্বাস করে “{ $name }” শুরু করবেন?
+orchestration-trust-about = বিশ্বাস করলে Claude Code এই ফোল্ডারের ফাইল পড়তে ও লিখতে পারবে এবং কমান্ড চালাতে পারবে। ফোল্ডারের ভেতরের সেটিংস ও hooks আপনাকে জিজ্ঞেস না করেই চলতে পারে। Claude Code আপনার সিদ্ধান্ত মনে রাখবে, আর জিজ্ঞেস করবে না।
+orchestration-trust-changed = Claude Code-এর সতর্কতা বদলে গেছে, তাই ফোল্ডারটি এখনও বিশ্বাস করা হয়নি। নতুন সতর্কতা দেখে আবার উত্তর দিন।
+orchestration-trust-refusing = “বিশ্বাস করবেন না”: কাজটি শুরু হবে না, আর অর্কেস্ট্রেটরকে তা জানানো হবে
+orchestration-trust-refuse = বিশ্বাস করবেন না
+orchestration-trust-go = বিশ্বাস করে শুরু করুন
+orchestration-trust-going = শুরু হচ্ছে…
+orchestration-trust-notice = “{ $name }”-এর ফোল্ডারে বিশ্বাস: { $says }
 
 ## Why a model cannot be used (src/trial/orchestration/settings.rs)
 

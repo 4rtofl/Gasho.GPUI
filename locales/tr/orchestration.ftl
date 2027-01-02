@@ -42,6 +42,15 @@ orchestration-handoff-going = Devrediliyor…
 orchestration-handoff-failed = İşlem tamamlanamadı. Yeniden deneyin.
 orchestration-handoff-notice = “{ $session }” oturumunun devri: { $says }
 orchestration-rerouted = { $from } yerine { $to } modeline geçildi
+orchestration-trust = Klasöre güven
+orchestration-trust-asks = Bu klasöre güvenilsin ve “{ $name }” başlatılsın mı?
+orchestration-trust-about = Güvenirseniz Claude Code bu klasördeki dosyaları okuyup yazabilir ve komut çalıştırabilir. Klasördeki ayarlar ve hook’lar size sorulmadan çalışabilir. Claude Code seçiminizi hatırlar ve bu size bir daha sorulmaz.
+orchestration-trust-changed = Claude Code’un uyarıları değişti, bu yüzden klasöre henüz güvenilmiyor. Yeni uyarıları kontrol edip yeniden yanıtlayın.
+orchestration-trust-refusing = “Güvenme”: görev başlatılmaz ve orkestratöre bildirilir
+orchestration-trust-refuse = Güvenme
+orchestration-trust-go = Güven ve başlat
+orchestration-trust-going = Başlatılıyor…
+orchestration-trust-notice = “{ $name }” için klasöre güven: { $says }
 
 ## Why a model cannot be used (src/trial/orchestration/settings.rs)
 

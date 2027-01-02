@@ -17,6 +17,9 @@ pub fn orchestrator_beside<'a>(_machine: &'a MachineInfo, _session: &SessionInfo
     None
 }
 
+/// …nor does any conversation ask whether to trust a folder: a subtask given in one not trusted fails.
+pub const FEATURES: &[&str] = &["machine.sessions"];
+
 /// A chat's box (Just Chat) takes no files: a session's alone does ([`crate::attachment::allows_attachments`]).
 pub const CHAT_ATTACHMENTS: bool = false;
 

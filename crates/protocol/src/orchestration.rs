@@ -7,3 +7,4 @@
 pub mod handoff;
 pub mod settings;
 pub mod subtasks;
+pub mod trust;

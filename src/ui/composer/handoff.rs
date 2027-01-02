@@ -26,7 +26,7 @@ const REST: f32 = 600.;
 /// …but no less than a model, with the space under it.
 const ROW: f32 = 46.;
 /// What is said at the left of the buttons goes over them where it would be narrower.
-const SAID: f32 = 240.;
+pub(super) const SAID: f32 = 240.;
 
 /// What the card keeps of the handoff it is of.
 #[derive(Default)]
@@ -401,9 +401,9 @@ fn render_foot(
 }
 
 /// A button of the card, as high as a question's card has them. None while it cannot be pressed.
-fn button(
+pub(super) fn button(
     stop: &Stop,
-    id: &'static str,
+    id: impl Into<SharedString>,
     label: Cow<'static, str>,
     look: Look,
     act: Option<impl Fn(&mut Window, &mut App) + 'static>,
@@ -414,9 +414,11 @@ fn button(
         _ => (overlay(0x00), overlay(0x14), NEUTRAL_400()),
     };
     let enabled = act.is_some();
+    let id = id.into();
+    let selector = id.clone();
     let button = div()
         .id(id)
-        .debug_selector(move || id.to_owned())
+        .debug_selector(move || selector.to_string())
         .flex_none()
         .whitespace_nowrap()
         .h(px(32.))
