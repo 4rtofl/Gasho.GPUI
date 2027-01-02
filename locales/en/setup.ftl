@@ -92,8 +92,10 @@ setup-confirm-windows = Daemon can’t be installed on Windows machines.
 # The machine gasho-hub runs on, which every Daemon connects to.
 setup-relay = Relay server
 setup-relay-note = Gasho needs a relay server that brings the Daemons together.
-# Under the machine picked for the relay server, where it is on Windows: there is no gasho-hub for it yet.
-setup-relay-windows = The relay server isn’t available for Windows yet. You can choose a Linux machine or a Mac.
+# Under the machine picked for the relay server, where it is on Windows. A link to the file follows.
+setup-relay-windows = On a Windows machine, you install the relay server yourself. Open this file on the machine you chose. For other machines to connect, allow TCP port 7742 in Windows Firewall there.
+# The installation stopped, as nothing answers on the Windows machine picked for the relay server.
+setup-relay-windows-off = The relay server isn’t running on { $machine }. Open the file you downloaded on that machine, then try again.
 # Beside the machine best for it.
 setup-relay-best = Recommended
 setup-relay-find = Search machines

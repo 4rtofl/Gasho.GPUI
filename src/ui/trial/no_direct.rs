@@ -2,8 +2,8 @@
 //
 // SPDX-License-Identifier: MPL-2.0
 
-//! No direct way to gasho-daemon (4rtofl/Gasho.Epic#2164): in Gasho, and where there is no Unix socket. Every screen is
-//! of a Gasho server.
+//! No direct way to gasho-daemon (4rtofl/Gasho.Epic#2164): in Gasho, on Android and on the web. Every screen is of a
+//! Gasho server.
 
 use gpui::{AnyElement, Context};
 

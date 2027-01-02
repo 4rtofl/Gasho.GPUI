@@ -22,9 +22,9 @@ mod over;
 #[cfg(all(test, target_os = "linux"))]
 mod over_tests;
 // Where the app has its direct way to gasho-daemon (`trial/direct.rs`).
-#[cfg(all(unix, not(target_os = "android")))]
+#[cfg(all(any(unix, windows), not(target_os = "android")))]
 mod quick;
-#[cfg(not(all(unix, not(target_os = "android"))))]
+#[cfg(not(all(any(unix, windows), not(target_os = "android"))))]
 #[path = "server_setup/no_quick.rs"]
 mod quick;
 #[cfg(all(test, target_os = "linux"))]

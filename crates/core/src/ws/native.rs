@@ -21,6 +21,7 @@ use tungstenite::protocol::frame::coding::CloseCode;
 use tungstenite::stream::MaybeTlsStream;
 use tungstenite::{Connector, Message, WebSocket};
 
+use super::polled::{Polled, SOCKET};
 use super::{CLOSE_UNAUTHORIZED, Event, Options, Outgoing, PING, SILENT_WAIT, client_url, mismatch_of, read, silent};
 use crate::config::Device;
 use crate::direct::{self, Socket};
@@ -307,9 +308,6 @@ struct Worker {
     wakes: Arc<AtomicU64>,
 }
 
-/// The key of the socket in the poller, the only source registered in it.
-const SOCKET: usize = 0;
-
 /// A connection's socket, registered in the poller from [`Registered::new`] until it is dropped: polling requires it to
 /// be deleted from the poller before it is closed.
 struct Registered {
@@ -323,7 +321,7 @@ impl Registered {
         let tcp = tcp_of(socket.get_ref())?;
         tcp.set_nonblocking(true)?;
         // SAFETY: deleted in Drop, before the socket is dropped (fields drop after it).
-        unsafe { poller.add(tcp, polling::Event::none(SOCKET))? };
+        unsafe { tcp.add_to(&poller)? };
         Ok(Self { socket, poller })
     }
 
@@ -335,12 +333,7 @@ impl Registered {
         deadline: Option<Instant>,
         events: &mut polling::Events,
     ) -> io::Result<()> {
-        let tcp = tcp_of(self.socket.get_ref())?;
-        self.poller.modify(tcp, interest)?;
-        events.clear();
-        let timeout = deadline.map(|d| d.saturating_duration_since(Instant::now()));
-        self.poller.wait(events, timeout)?;
-        Ok(())
+        tcp_of(self.socket.get_ref())?.wait_in(&self.poller, interest, deadline, events)
     }
 
     /// Writes what is buffered, for `limit` at most: for the last frames, the close, which would be lost if the socket
@@ -361,7 +354,7 @@ impl Registered {
 impl Drop for Registered {
     fn drop(&mut self) {
         if let Ok(tcp) = tcp_of(self.socket.get_ref()) {
-            self.poller.delete(tcp).ok();
+            tcp.delete_from(&self.poller).ok();
         }
     }
 }

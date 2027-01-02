@@ -2182,7 +2182,8 @@ setup-relay-none 7d4261b4 f5796573
 setup-relay-note bd6ff9fd 066ef57b
 setup-relay-shut-out 0c76bc80 1a5005e5
 setup-relay-unreachable fa897546 1684c782
-setup-relay-windows 9e93d32e e7a03a6b
+setup-relay-windows e6ef5143 19d8b7f7
+setup-relay-windows-off bf0a4229 db82273d
 setup-servers 2d55f5e7 7355a872
 setup-servers-note 37261a19 d495dcfd
 setup-software-none 43e53e15 7b0c4927
