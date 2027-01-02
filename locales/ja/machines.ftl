@@ -57,3 +57,23 @@ machines-update-app-last = 最後に、Gasho App を開き直します。
 
 # What the category is found by in the search of the settings, besides its name.
 machines-words = マシン 更新 Gasho App Daemon Senju エージェント ログイン 登録コード
+
+## What the shared texts of devices.ftl say, in the words of this screen (devices_text of crates/core/src/trial/canary.rs)
+
+machines-shown-once-connected = 中継サーバーにつながると出します。
+machines-none = マシンはまだありません
+# The machines, in a list of what can be updated.
+machines-count = マシン { $count } 台
+machines-lost-relay = 中継サーバーにつながりません
+machines-offline = 中継サーバーにつながっていません
+machines-db-failing = 中継サーバーがデータベースに書き込めていません
+machines-does-not-check = この中継サーバーは、最新のバージョンを調べていません
+# Of a machine.
+machines-lost-note = 動かし直してから2分以上たっても、つながりません。マシンのログを見てください。
+machines-lost-relay-note = 起動し直してから2分以上たっても、つながりません。中継サーバーのマシンでログを見てください。
+machines-db-failed = データベース（hub.db）に書き込めていません（{ $elapsed }前から。最後の失敗は{ $ago }）。画面の更新と操作は続きますが、そのあいだのイベント・通知・操作の記録は残りません。中継サーバーのマシンのディスクの空きと、hub.db に書き込めるかを確かめてください。
+machines-agy-needs-relay = 中継サーバーを { $version } 以降に更新すると使えます
+machines-update-relay-title = 中継サーバーを { $version } に更新しますか？
+machines-revert-relay-title = 中継サーバーを { $version } に戻しますか？
+# In the dialog of going back to an earlier version of a machine’s Daemon.
+machines-restart-note = セッションは止まりません。動かし直すあいだ（10秒ほど）は、このマシンの様子が届きません。

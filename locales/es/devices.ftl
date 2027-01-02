@@ -196,6 +196,6 @@ devices-outside-ended = { $count ->
     [one] Se cerró Claude Code en { $count } conversación. Puedes reabrirla en Gasho desde las conversaciones anteriores, a la izquierda de las pestañas.
    *[other] Se cerró Claude Code en { $count } conversaciones. Puedes reabrirlas en Gasho desde las conversaciones anteriores, a la izquierda de las pestañas.
 }
-devices-direct-state = Conexión directa con gasho-daemon
-devices-direct-note = Para usar plugins y Senju, o para usar Gasho desde otros dispositivos, regístrate en un servidor de Gasho.
-devices-direct-register = Registrar en un servidor de Gasho
+devices-direct-state = Conexión directa con este equipo
+devices-direct-note = Para usar plugins y Senju, o para usar Gasho desde otros dispositivos, necesitas un servidor de retransmisión.
+devices-direct-register = Registrar en un servidor de retransmisión

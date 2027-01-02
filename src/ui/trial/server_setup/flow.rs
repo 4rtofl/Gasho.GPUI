@@ -48,7 +48,7 @@ impl Setup {
         cx.spawn(async move |this, cx| {
             let known = known.await;
             this.update(cx, |this, cx| {
-                this.machines.know(known);
+                this.machines.change(|machines| machines.know(known));
                 cx.notify();
             })
             .ok();
@@ -62,7 +62,7 @@ impl Setup {
             return;
         };
         if machine.added {
-            self.machines.leave(id);
+            self.machines.change(|machines| machines.leave(id));
         } else if self.joins(id) {
             self.joining = None;
         } else if self.joining.is_none() {
@@ -184,15 +184,14 @@ impl Setup {
         cx.notify();
     }
 
-    fn joined(&mut self, what: Joins, place: Place, os: String, cx: &mut Context<Self>) {
+    pub(super) fn joined(&mut self, what: Joins, place: Place, os: String, cx: &mut Context<Self>) {
         self.joining = None;
         if self.over.is_some() {
             return self.joined_over(what, place, os, cx);
         }
         let for_relay = what == Joins::New { for_relay: true };
         // A machine of the list may have been edited since to be another: it is the one connected to that is added.
-        self.machines.joined(place, os, for_relay);
-        self.keep_machines();
+        self.machines.change(|machines| machines.joined(place, os, for_relay));
         if for_relay {
             self.show(Dialog::Confirm { picking: false }, cx);
         } else if matches!(self.dialog, Some(Dialog::Connect)) {
@@ -228,11 +227,6 @@ impl Setup {
         }
     }
 
-    pub(super) fn keep_machines(&self) {
-        // The list is only longer to make again where it cannot be kept.
-        kept::save(&self.config, self.machines.kept()).ok();
-    }
-
     pub(super) fn open_add(&mut self, for_relay: bool, cx: &mut Context<Self>) {
         for field in [&self.fields.name, &self.fields.host, &self.fields.port] {
             Self::write(field, "", cx);
@@ -255,7 +249,7 @@ impl Setup {
         let [name, host, port] =
             [&self.fields.name, &self.fields.host, &self.fields.port].map(|field| Self::field_text(field, cx));
         let written = match of {
-            Some(id) => match self.machines.rewrite(id, &name, &host, &port) {
+            Some(id) => match (self.machines).change(|machines| machines.rewrite(id, &name, &host, &port)) {
                 Ok(()) => return self.rewritten(id, cx),
                 Err(fault) => Err(fault),
             },
@@ -301,13 +295,12 @@ impl Setup {
             &self.fields.port,
         ]
         .map(|field| Self::field_text(field, cx));
-        match self.machines.edit(id, &name, &user, &address, &port) {
+        match (self.machines).change(|machines| machines.edit(id, &name, &user, &address, &port)) {
             Ok(edited) => {
                 self.lost.remove(&id);
                 if self.joins(id) {
                     self.joining = None;
                 }
-                self.keep_machines();
                 self.dialog = None;
                 self.restage(cx);
                 let place = self.machines.get(id).map(|machine| machine.place.clone());
@@ -400,7 +393,7 @@ impl Setup {
     }
 
     pub(super) fn pick_relay(&mut self, id: u64, cx: &mut Context<Self>) {
-        self.machines.pick_relay(id);
+        self.machines.change(|machines| machines.pick_relay(id));
         self.show(Dialog::Confirm { picking: false }, cx);
     }
 
@@ -442,15 +435,16 @@ impl Setup {
             return;
         };
         if let Ok(Outcome::Code { server, code }) = &ended.came {
-            let (server, code, relay) = (server.clone(), code.clone(), install.relay().clone());
-            let ssh = self.ssh.clone();
-            self.root
-                .update(cx, |root, cx| root.register_by_setup(server, relay, code, ssh, cx))
-                .ok();
+            let new = NewRelay {
+                server: server.clone(),
+                relay: install.relay().clone(),
+                code: code.clone(),
+                ssh: self.ssh.clone(),
+            };
+            self.root.update(cx, |root, cx| root.register_by_setup(new, cx)).ok();
         }
         if let Ok(Outcome::Registered(device)) = &ended.came {
-            self.machines.registered(ended.machine, device);
-            kept::save(&self.config, self.machines.kept()).ok();
+            (self.machines).change(|machines| machines.registered(ended.machine, device));
         }
         install.ended(ended.machine, ended.part, ended.came);
         self.run_jobs();
@@ -478,8 +472,22 @@ impl Setup {
 
     /// Whether 「Gasho を開く」 opens it: this app is registered, and a machine has an agent.
     pub(super) fn may_open(&self) -> bool {
+        if let Some(may) = self.may_open_own() {
+            return may;
+        }
         let app = (self.install.iter().flat_map(Install::jobs)).find(|job| job.part == Part::App);
-        app.is_some_and(|job| job.state == install::State::Done) && self.software.has_agent()
+        // The app it was opened from has its machine already.
+        app.is_some_and(|job| job.state == install::State::Done) && (self.from_app || self.software.has_agent())
+    }
+
+    /// Whether the app it was opened from can be gone back to: what of Gasho failed is not to be tried again.
+    pub(super) fn may_leave(&self) -> bool {
+        let done = |job: &install::Job| job.part == Part::App && job.state == install::State::Done;
+        self.from_app
+            && self.install.as_ref().is_some_and(|install| {
+                install.failed().next().is_some()
+                    && !(install.jobs().iter()).any(|job| done(job) || job.state == install::State::Running)
+            })
     }
 }
 
@@ -506,6 +514,7 @@ impl Setup {
     pub(super) fn follow(&mut self, online: bool, machines: Vec<MachineInfo>, cx: &mut Context<Self>) {
         self.online = online;
         self.told = machines;
+        self.follow_own();
         self.ask_tools();
         self.set_defaults();
         self.follow_login(cx);
@@ -522,8 +531,7 @@ impl Setup {
     }
 
     fn ask(&mut self, asked: Asked, message: impl FnOnce(String) -> ClientToHub) {
-        self.requests += 1;
-        let request_id = format!("{REQUEST}{}", self.requests);
+        let request_id = format!("{REQUEST}{}", REQUESTS.fetch_add(1, Ordering::Relaxed));
         self.asked.insert(request_id.clone(), asked);
         self.out.push(message(request_id));
     }
@@ -586,7 +594,7 @@ impl Setup {
         };
         let of = match &asked {
             Asked::Install(id, _) | Asked::Git(id) => Some(*id),
-            Asked::Tools(_) | Asked::LoginStart | Asked::LoginCode | Asked::Nothing => None,
+            Asked::Tools(_) | Asked::LoginStart | Asked::LoginCode | Asked::Default(_) | Asked::Nothing => None,
         };
         match asked {
             Asked::Tools(id) if result.ok => {
@@ -594,6 +602,11 @@ impl Setup {
                 self.ask_wanted(id);
             }
             Asked::Tools(_) | Asked::Nothing => {}
+            Asked::Default(id) => {
+                // What was asked before may be told of the default there was.
+                (self.asked).retain(|_, asked| !matches!(asked, Asked::Tools(of) if *of == id));
+                self.ask_tools_of(id);
+            }
             Asked::Install(id, product) => {
                 let refused = (!result.ok).then(|| said(result.error.clone()));
                 self.software.answered(id, product, refused);
@@ -831,8 +844,10 @@ impl Setup {
                 self.to_default.push((id, product, before));
                 continue;
             };
+            // The card asked for the login: the account there was may be told as a good one for a while after it ended.
+            let asked = (self.software.tool(id, product)).is_some_and(|t| t.login.as_deref() == Some("loginRequired"));
             let usable = (known.accounts.iter()).any(|account| account.is_default && account.status == "available");
-            if usable {
+            if usable && !asked {
                 continue;
             }
             let fresh = (known.accounts.iter())
@@ -840,13 +855,12 @@ impl Setup {
                 .map(|account| account.id.clone());
             match (fresh, self.id_of(id)) {
                 (Some(account), Some(machine)) => {
-                    self.ask(Asked::Nothing, |request_id| ClientToHub::AccountDefaultSet {
+                    self.ask(Asked::Default(id), |request_id| ClientToHub::AccountDefaultSet {
                         request_id,
                         machine,
                         agent: product.id(),
                         account,
                     });
-                    self.ask_tools_of(id);
                 }
                 _ => self.to_default.push((id, product, before)),
             }
@@ -981,6 +995,12 @@ fn looks_like_email(text: &str) -> bool {
 
 // The Gasho server the person has.
 impl Setup {
+    /// 「Gasho サーバーを構築済み？」.
+    pub(super) fn ask_for_server(&mut self, cx: &mut Context<Self>) {
+        Self::write(&self.fields.relay, "", cx);
+        self.show(Dialog::Relay { asking: None }, cx);
+    }
+
     /// 「次へ」 of 「中継サーバーに接続」.
     pub(super) fn find_relay(&mut self, cx: &mut Context<Self>) {
         let Some(Dialog::Relay { asking: None }) = &self.dialog else {

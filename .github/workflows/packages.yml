@@ -26,6 +26,7 @@ on:
       - scripts/check-install.ts
       - crates/core/src/app_icon.rs
       - crates/core/src/self_update/place.rs
+      - crates/core/src/server_setup/this_machine.rs
 
 permissions:
   contents: read

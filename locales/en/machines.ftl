@@ -65,3 +65,26 @@ machines-update-app-last = Gasho App reopens last.
 
 # What the category is found by in the search of the settings, besides its name.
 machines-words = machines update Gasho App Daemon Senju agents log in login registration code
+
+## What the shared texts of devices.ftl say, in the words of this screen (devices_text of crates/core/src/trial/canary.rs)
+
+machines-shown-once-connected = Shown once connected to the relay server.
+machines-none = No machines yet
+# The machines, in a list of what can be updated.
+machines-count = { $count ->
+    [one] { $count } machine
+   *[other] { $count } machines
+}
+machines-lost-relay = Can’t reach the relay server
+machines-offline = Not connected to the relay server
+machines-db-failing = The relay server can’t write to its database
+machines-does-not-check = This relay server doesn’t check for the latest versions
+# Of a machine.
+machines-lost-note = It restarted over 2 minutes ago and still can’t be reached. Check the machine’s log.
+machines-lost-relay-note = It restarted over 2 minutes ago and still can’t be reached. Check the log on the relay server’s machine.
+machines-db-failed = The database (hub.db) hasn’t been writable for { $elapsed } (last failure: { $ago }). The screens keep updating and still work, but events, notifications, and actions aren’t recorded meanwhile. On the relay server’s machine, check the free disk space and whether hub.db can be written to.
+machines-agy-needs-relay = Update the relay server to { $version } or later to use it
+machines-update-relay-title = Update the relay server to { $version }?
+machines-revert-relay-title = Revert the relay server to { $version }?
+# In the dialog of going back to an earlier version of a machine’s Daemon.
+machines-restart-note = Sessions keep running. During the restart (about 10 seconds), Gasho hears nothing from this machine.

@@ -199,6 +199,6 @@ devices-outside-ended = { $count } 件の会話の Claude Code を終了しま�
 
 ## On gasho-daemon’s direct way, with no Gasho server (4rtofl/Gasho.Epic#2164)
 
-devices-direct-state = gasho-daemon に直接接続
-devices-direct-note = プラグインや Senju を使うとき、ほかの端末からも使うときは、Gasho サーバーに登録します。
-devices-direct-register = Gasho サーバーに登録
+devices-direct-state = このマシンに直接接続
+devices-direct-note = プラグインや Senju を使うとき、ほかの端末からも使うときは、中継サーバーが必要です。
+devices-direct-register = 中継サーバーに登録

@@ -48,3 +48,17 @@ machines-update-app-last = 最後會重新開啟 Gasho App。
 ## The category of the settings (src/ui/settings/nav.rs)
 
 machines-words = 機器 更新 Gasho App Daemon Senju 代理程式 登入 註冊代碼
+machines-shown-once-connected = 連線到中繼伺服器後就會顯示。
+machines-none = 還沒有機器
+machines-count = { $count } 台機器
+machines-lost-relay = 無法連線到中繼伺服器
+machines-offline = 未連線到中繼伺服器
+machines-db-failing = 中繼伺服器無法寫入資料庫
+machines-does-not-check = 這台中繼伺服器不會檢查最新版本
+machines-lost-note = 重新啟動至今已超過 2 分鐘，仍然無法連線。請查看機器的記錄檔。
+machines-lost-relay-note = 重新啟動至今已超過 2 分鐘，仍然無法連線。請在中繼伺服器所在的機器上查看記錄檔。
+machines-db-failed = 已有 { $elapsed }無法寫入資料庫（hub.db），上次失敗：{ $ago }。畫面仍會更新，你也可以繼續操作，但這段期間的事件、通知和操作都不會留下記錄。請檢查中繼伺服器所在機器的可用磁碟空間，以及 hub.db 是否可以寫入。
+machines-agy-needs-relay = 將中繼伺服器更新到 { $version } 以上的版本即可使用
+machines-update-relay-title = 要將中繼伺服器更新到 { $version } 嗎？
+machines-revert-relay-title = 要將中繼伺服器還原到 { $version } 嗎？
+machines-restart-note = 工作階段會繼續執行。重新啟動期間（約 10 秒），Gasho 不會收到這台機器的狀態。

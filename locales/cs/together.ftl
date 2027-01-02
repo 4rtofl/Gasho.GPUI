@@ -7,13 +7,7 @@
 
 ## What is updated, as the sentence at the top names it
 
-together-hub-name = Server Gasho
 # In a list of what can be updated: 「Gasho サーバー・working server 2 台・Senju 1 台・GPUI」.
-together-names-daemons = { $count ->
-    [one] { $count } pracovní server
-    [few] { $count } pracovní servery
-   *[other] { $count } pracovních serverů
-}
 together-names-senju = { $count } Senju
 # Between the names of that list.
 together-names-separator = ,{ " " }
@@ -29,9 +23,9 @@ together-summary-can-close = Lze aktualizovat: { $names }
 together-ask-lock = Dokud aktualizace neskončí, nelze Gasho používat.
 # Under a working server in the list, where something waits on it.
 together-ask-inputs = { $count ->
-    [one] { $count } prompt čeká na odeslání. Přepnutí proběhne, až se odešle. Pokud bude čekat i po 5 minutách, aktualizace tohoto pracovního serveru se zruší.
-    [few] { $count } prompty čekají na odeslání. Přepnutí proběhne, až se odešlou. Pokud budou některé čekat i po 5 minutách, aktualizace tohoto pracovního serveru se zruší.
-   *[other] { $count } promptů čeká na odeslání. Přepnutí proběhne, až se odešlou. Pokud budou některé čekat i po 5 minutách, aktualizace tohoto pracovního serveru se zruší.
+    [one] { $count } prompt čeká na odeslání. Přepnutí proběhne, až se odešle. Pokud bude čekat i po 5 minutách, aktualizace tohoto počítače se zruší.
+    [few] { $count } prompty čekají na odeslání. Přepnutí proběhne, až se odešlou. Pokud budou některé čekat i po 5 minutách, aktualizace tohoto počítače se zruší.
+   *[other] { $count } promptů čeká na odeslání. Přepnutí proběhne, až se odešlou. Pokud budou některé čekat i po 5 minutách, aktualizace tohoto počítače se zruší.
 }
 together-ask-requests = { $count ->
     [one] { $count } žádost o povolení čeká. Po restartu na ni z Gasho nepůjde odpovědět, proto na ni odpovězte v terminálu nebo v oficiální aplikaci.

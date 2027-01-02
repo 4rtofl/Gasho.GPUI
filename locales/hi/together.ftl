@@ -7,9 +7,7 @@
 
 ## What is updated, as the sentence at the top names it
 
-together-hub-name = Gasho सर्वर
 # In a list of what can be updated: 「Gasho サーバー・working server 2 台・Senju 1 台・GPUI」.
-together-names-daemons = { $count } वर्किंग सर्वर
 together-names-senju = { $count } Senju
 # Between the names of that list.
 together-names-separator = ,{ " " }
@@ -25,8 +23,8 @@ together-summary-can-close = अपडेट के लिए तैयार: {
 together-ask-lock = अपडेट पूरा होने तक Gasho इस्तेमाल नहीं किया जा सकता।
 # Under a working server in the list, where something waits on it.
 together-ask-inputs = { $count ->
-    [one] { $count } प्रॉम्प्ट भेजे जाने की कतार में है। उसके भेजे जाने के बाद ही वर्शन बदलेगा। अगर वह 5 मिनट बाद भी कतार में रहा, तो इस वर्किंग सर्वर का अपडेट रद्द हो जाएगा।
-   *[other] { $count } प्रॉम्प्ट भेजे जाने की कतार में हैं। उनके भेजे जाने के बाद ही वर्शन बदलेगा। अगर उनमें से कोई 5 मिनट बाद भी कतार में रहा, तो इस वर्किंग सर्वर का अपडेट रद्द हो जाएगा।
+    [one] { $count } प्रॉम्प्ट भेजे जाने की कतार में है। उसके भेजे जाने के बाद ही वर्शन बदलेगा। अगर वह 5 मिनट बाद भी कतार में रहा, तो इस मशीन का अपडेट रद्द हो जाएगा।
+   *[other] { $count } प्रॉम्प्ट भेजे जाने की कतार में हैं। उनके भेजे जाने के बाद ही वर्शन बदलेगा। अगर उनमें से कोई 5 मिनट बाद भी कतार में रहा, तो इस मशीन का अपडेट रद्द हो जाएगा।
 }
 together-ask-requests = { $count ->
     [one] अनुमति के { $count } अनुरोध को जवाब का इंतज़ार है। रीस्टार्ट के बाद Gasho से उसका जवाब नहीं दिया जा सकेगा, इसलिए टर्मिनल या आधिकारिक ऐप में जवाब दें।

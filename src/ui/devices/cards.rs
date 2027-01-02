@@ -18,6 +18,7 @@ use gasho_gpui::{
     i18n,
     motion::Tween,
     state::{MachineInfo, Machines},
+    trial::devices_text,
     usage::now_ms,
 };
 use gpui::{
@@ -1197,7 +1198,7 @@ pub(in crate::ui) fn card_items(live: &Live, card: Option<&str>, running: bool) 
         let to = bulk_update::hub_update_to(server, latest);
         return update(
             None,
-            &i18n::text("common-gasho-server"),
+            &i18n::text(devices_text("common-gasho-server")),
             to,
             previous(server.and_then(|s| s.update.as_ref())),
         );

@@ -317,6 +317,7 @@ impl Root {
             }
             Taken::Late => {}
         }
+        trial::server_setup_signed_out(self, cx);
     }
 
     /// `event` of the connection opened for `attempt`, unless that one is over.

@@ -56,3 +56,20 @@ machines-update-app-last = Sist öppnas Gasho App igen.
 ## The category of the settings (src/ui/settings/nav.rs)
 
 machines-words = maskiner uppdatera uppdatering Gasho App Daemon Senju agenter logga in registreringskod
+machines-shown-once-connected = Visas när du är ansluten till reläservern.
+machines-none = Inga maskiner än
+machines-count = { $count ->
+    [one] { $count } maskin
+   *[other] { $count } maskiner
+}
+machines-lost-relay = Kan inte nå reläservern
+machines-offline = Inte ansluten till reläservern
+machines-db-failing = Reläservern kan inte skriva till sin databas
+machines-does-not-check = Den här reläservern söker inte efter de senaste versionerna
+machines-lost-note = Omstarten gjordes för över 2 minuter sedan, men maskinen går fortfarande inte att nå. Kontrollera maskinens logg.
+machines-lost-relay-note = Omstarten gjordes för över 2 minuter sedan, men servern går fortfarande inte att nå. Kontrollera loggen på reläserverns maskin.
+machines-db-failed = Det har inte gått att skriva till databasen (hub.db) på { $elapsed } (senaste felet: { $ago }). Sidorna uppdateras och fungerar fortfarande, men under tiden sparas inga händelser, notiser eller åtgärder. Kontrollera ledigt diskutrymme på reläserverns maskin och om det går att skriva till hub.db.
+machines-agy-needs-relay = Uppdatera reläservern till { $version } eller senare för att använda agenten
+machines-update-relay-title = Vill du uppdatera reläservern till { $version }?
+machines-revert-relay-title = Vill du återgå till { $version } på reläservern?
+machines-restart-note = Sessionerna fortsätter att köras. Under omstarten (cirka 10 sekunder) får Gasho ingen information från den här maskinen.

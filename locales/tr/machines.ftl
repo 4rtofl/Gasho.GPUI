@@ -48,3 +48,17 @@ machines-update-app-last = Son olarak Gasho App yeniden açılır.
 ## The category of the settings (src/ui/settings/nav.rs)
 
 machines-words = makineler güncelle güncelleme Gasho App Daemon Senju ajanlar oturum aç giriş kayıt kodu
+machines-shown-once-connected = Aktarma sunucusuna bağlanınca gösterilir.
+machines-none = Henüz makine yok
+machines-count = { $count } makine
+machines-lost-relay = Aktarma sunucusuyla bağlantı kurulamıyor
+machines-offline = Aktarma sunucusuna bağlı değil
+machines-db-failing = Aktarma sunucusu veritabanına yazamıyor
+machines-does-not-check = Bu aktarma sunucusu en son sürümleri denetlemiyor
+machines-lost-note = Yeniden başlatılalı 2 dakikadan fazla oldu ama hâlâ bağlantı kurulamıyor. Makinenin günlüğüne bakın.
+machines-lost-relay-note = Yeniden başlatılalı 2 dakikadan fazla oldu ama hâlâ bağlantı kurulamıyor. Aktarma sunucusunun makinesindeki günlüğe bakın.
+machines-db-failed = Veritabanına (hub.db) yazılamıyor ({ $elapsed } önce başladı, son hata: { $ago }). Ekranlar güncellenmeye ve çalışmaya devam eder ama bu sırada olaylar, bildirimler ve işlemler kaydedilmez. Aktarma sunucusunun makinesinde boş disk alanını ve hub.db dosyasına yazılıp yazılamadığını denetleyin.
+machines-agy-needs-relay = Kullanmak için aktarma sunucusunu { $version } veya sonraki bir sürüme güncelleyin
+machines-update-relay-title = Aktarma sunucusu { $version } sürümüne güncellensin mi?
+machines-revert-relay-title = Aktarma sunucusu { $version } sürümüne geri döndürülsün mü?
+machines-restart-note = Oturumlar çalışmaya devam eder. Yeniden başlatma sırasında (yaklaşık 10 saniye) Gasho bu makineden bilgi alamaz.

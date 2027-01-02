@@ -107,3 +107,8 @@ pub const STOPPED_FOLDER: &str = "reactions-worktree-of-pr";
 pub fn stopped_event(_state: Option<&str>, _name: Option<&str>) -> Option<String> {
     None
 }
+
+/// devices-in-settings: 「端末」 calls the Gasho server and the working servers as the rest of the screens do.
+pub fn devices_text(id: &'static str) -> &'static str {
+    id
+}

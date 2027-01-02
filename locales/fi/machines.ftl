@@ -56,3 +56,20 @@ machines-update-app-last = Lopuksi Gasho App käynnistetään uudelleen.
 ## The category of the settings (src/ui/settings/nav.rs)
 
 machines-words = koneet päivitä päivitys Gasho App Daemon Senju agentit kirjaudu kirjautuminen rekisteröintikoodi
+machines-shown-once-connected = Näkyy, kun yhteys relepalvelimeen on muodostettu.
+machines-none = Ei vielä koneita
+machines-count = { $count ->
+    [one] { $count } kone
+   *[other] { $count } konetta
+}
+machines-lost-relay = Ei yhteyttä relepalvelimeen
+machines-offline = Yhteys relepalvelimeen puuttuu
+machines-db-failing = Relepalvelin ei voi kirjoittaa tietokantaansa
+machines-does-not-check = Tämä relepalvelin ei tarkista uusimpia versioita
+machines-lost-note = Se käynnistyi uudelleen yli 2 minuuttia sitten, eikä siihen saada vieläkään yhteyttä. Katso koneen lokia.
+machines-lost-relay-note = Se käynnistyi uudelleen yli 2 minuuttia sitten, eikä siihen saada vieläkään yhteyttä. Katso lokia relepalvelimen koneelta.
+machines-db-failed = Tietokantaan (hub.db) ei ole voitu kirjoittaa (kesto { $elapsed }, viimeisin virhe { $ago }). Sivut päivittyvät ja toimivat edelleen, mutta tänä aikana tapahtumat, ilmoitukset ja toiminnot eivät tallennu. Tarkista relepalvelimen koneelta vapaa levytila ja se, voiko tiedostoon hub.db kirjoittaa.
+machines-agy-needs-relay = Käyttö edellyttää relepalvelimen päivitystä vähintään versioon { $version }
+machines-update-relay-title = Päivitetäänkö relepalvelin versioon { $version }?
+machines-revert-relay-title = Palautetaanko relepalvelimen versio { $version }?
+machines-restart-note = Istunnot jatkuvat. Uudelleenkäynnistyksen aikana (noin 10 sekuntia) Gasho ei saa tietoja tältä koneelta.

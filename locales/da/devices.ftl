@@ -193,6 +193,6 @@ devices-outside-ended = { $count ->
     [one] Claude Code er afsluttet i { $count } samtale. Du kan genåbne den i Gasho fra de tidligere samtaler til venstre for fanerne.
    *[other] Claude Code er afsluttet i { $count } samtaler. Du kan genåbne dem i Gasho fra de tidligere samtaler til venstre for fanerne.
 }
-devices-direct-state = Forbundet direkte til gasho-daemon
-devices-direct-note = Registrer dig hos en Gasho-server for at bruge plugins og Senju eller for at bruge Gasho fra andre enheder.
-devices-direct-register = Registrer hos en Gasho-server
+devices-direct-state = Forbundet direkte til denne maskine
+devices-direct-note = Du skal have en relæserver for at bruge plugins og Senju eller for at bruge Gasho fra andre enheder.
+devices-direct-register = Registrer hos en relæserver

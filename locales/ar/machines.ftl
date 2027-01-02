@@ -62,3 +62,23 @@ machines-update-app-last = يُعاد فتح Gasho App في النهاية.
 ## The category of the settings (src/ui/settings/nav.rs)
 
 machines-words = آلات تحديث Gasho App Daemon Senju وكلاء تسجيل الدخول رمز التسجيل
+machines-shown-once-connected = تظهر بعد الاتصال بخادم الترحيل.
+machines-none = لا توجد آلات بعد
+machines-count = { $count ->
+    [one] آلة واحدة
+    [two] آلتان
+    [few] { $count } آلات
+    [many] { $count } آلة
+   *[other] { $count } آلة
+}
+machines-lost-relay = لا يمكن الوصول إلى خادم الترحيل
+machines-offline = لا يوجد اتصال بخادم الترحيل
+machines-db-failing = لا يستطيع خادم الترحيل الكتابة في قاعدة بياناته
+machines-does-not-check = لا يبحث خادم الترحيل هذا عن أحدث الإصدارات
+machines-lost-note = مرّ أكثر من دقيقتين على إعادة تشغيلها وما زال الوصول إليها غير ممكن. راجع سجل الآلة.
+machines-lost-relay-note = مرّ أكثر من دقيقتين على إعادة تشغيله وما زال الوصول إليه غير ممكن. راجع السجل على آلة خادم الترحيل.
+machines-db-failed = تتعذّر الكتابة في قاعدة البيانات (hub.db) منذ { $elapsed } (آخر إخفاق: { $ago }). يستمر تحديث الشاشات ويمكنك متابعة العمل، لكن الأحداث والإشعارات والإجراءات لا تُسجَّل خلال ذلك. تحقّق من المساحة الحرة في القرص ومن إمكانية الكتابة في hub.db على آلة خادم الترحيل.
+machines-agy-needs-relay = لاستخدامه، حدّث خادم الترحيل إلى الإصدار { $version } أو أحدث
+machines-update-relay-title = هل تريد تحديث خادم الترحيل إلى { $version }؟
+machines-revert-relay-title = هل تريد إرجاع خادم الترحيل إلى { $version }؟
+machines-restart-note = تستمر الجلسات في العمل. أثناء إعادة التشغيل (نحو 10 ثوانٍ)، لا يصل إلى Gasho أي شيء من هذه الآلة.

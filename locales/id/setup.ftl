@@ -9,9 +9,14 @@
 setup-start = Mulai
 setup-method = Cara penyiapan
 setup-method-note = Anda dapat menjalankan penyiapan server kapan saja.
+setup-quick = Penyiapan cepat
+setup-quick-note-mac = Siapkan Gasho di Mac ini.
+setup-quick-note-pc = Siapkan Gasho di PC ini.
 setup-servers = Penyiapan server
 setup-servers-note = Hubungkan ke server melalui SSH dan siapkan Gasho di sana.
 setup-have-server = Sudah punya server Gasho?
+setup-daemon-stopped = Daemon tidak berjalan
+setup-daemon-not-ready = Gagal menyiapkan Daemon.
 setup-back = Kembali ke penyiapan
 
 ## The machines
@@ -111,6 +116,12 @@ setup-relay-shut-out = Server relai di { $host } tidak menerima koneksi dari Tai
 setup-relay-another = { $server } bukan server relai yang dipilih. Periksa alamatnya.
 setup-daemon-left = Pendaftaran Daemon di { $machine } tidak dapat dibatalkan. Hentikan Daemon lewat terminal di sana.
 setup-open = Buka Gasho
+setup-quick-title-mac = Gasho di Mac ini
+setup-quick-title-pc = Gasho di PC ini
+setup-quick-installing-mac = Menginstal di Mac ini
+setup-quick-installing-pc = Menginstal di PC ini
+setup-quick-agent = Instal agen
+setup-quick-failed = Gagal menginstal { $count } item
 
 ## The terms agreed to before a product is installed
 
@@ -126,6 +137,7 @@ setup-agree = Setujui dan instal
 ## Logging in, and Git
 
 setup-login-title = Login ke { $product } di { $machine }
+setup-quick-login = Login ke { $product }
 setup-login-next = Berikutnya, login di { $machines }.
 setup-git-title = Atur Git
 setup-git-note = Nama dan alamat email ini dicatat di commit.
