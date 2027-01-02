@@ -33,8 +33,13 @@ pub use system::is_laptop;
 /// The folder beside the app that its release of gasho-daemon is in.
 const BUNDLED: &str = "gasho-daemon";
 /// The file beside an app of an MSI that says it brought this machine its gasho-daemon, and takes that one away with it
-/// ([`super::msi`]). Where it is not, gasho-daemon is the person's own.
+/// ([`super::msi`]). Where it is not, gasho-daemon is the person's own. In it is what is still to be done of that, which
+/// was cut off or failed: [`TO_INSTALL`], [`TO_START`], or nothing.
 const BROUGHT: &str = "brought-gasho-daemon";
+/// It is written before gasho-daemon is installed: one that was cut off is not taken for the person's own.
+pub const TO_INSTALL: &str = "install";
+/// It is there, and is to be started, now and as the person signs in.
+const TO_START: &str = "service install";
 /// The file beside it that says the gasho-daemon in this MSI has been seen to ([`ThisMachine::put`]). The MSI takes it
 /// away, and the next one's is seen to again.
 pub const DONE: &str = "put-gasho-daemon";
@@ -65,6 +70,9 @@ pub struct ThisMachine {
     pub bundled: Option<PathBuf>,
     /// [`BROUGHT`], for an app of an MSI.
     pub brought: Option<PathBuf>,
+    /// The key of this user's registry that has what the sign-in starts.
+    #[cfg(windows)]
+    pub sign_in: String,
     /// The PATH programs are run with: where it is None, that of the person's shell, and on Windows the app's own.
     pub path: Option<String>,
     pub shell: Option<PathBuf>,
@@ -95,6 +103,8 @@ impl ThisMachine {
             brought: app
                 .filter(|app| Place::of(app).package == Some(Package::Msi))
                 .map(|app| app.with_file_name(BROUGHT)),
+            #[cfg(windows)]
+            sign_in: system::SIGN_IN.into(),
             path: None,
             shell: folder("SHELL"),
             env: Vec::new(),
@@ -112,6 +122,8 @@ impl ThisMachine {
             units: home.join(".config"),
             bundled: None,
             brought: None,
+            #[cfg(windows)]
+            sign_in: system::SIGN_IN.into(),
             path: None,
             shell: None,
             env: Vec::new(),
@@ -207,17 +219,26 @@ impl ThisMachine {
     /// there, or else the one its installer downloads.
     fn install(&self, path: &str) -> Result<(), String> {
         let was_there = self.program().exists();
+        if !was_there {
+            self.mark(TO_INSTALL)?;
+        }
         let done = match self.newer(path) {
             Some(program) => self.run(path, &program, &["install"]),
             None => system::install(self, path),
         };
-        if let Some(brought) = &self.brought
-            && !was_there
-            && self.program().exists()
-        {
-            std::fs::write(brought, "").map_err(|e| format!("{}: {e}", brought.display()))?;
+        if !was_there && self.program().exists() {
+            self.mark(TO_START)?;
+        } else if !was_there && let Some(brought) = &self.brought {
+            // What the person may install now is theirs.
+            std::fs::remove_file(brought).ok();
         }
         done.map(|_| ())
+    }
+
+    /// Writes [`BROUGHT`], with what is still `to_do`, for an app of an MSI.
+    fn mark(&self, to_do: &str) -> Result<(), String> {
+        let Some(brought) = &self.brought else { return Ok(()) };
+        std::fs::write(brought, to_do).map_err(|e| format!("{}: {e}", brought.display()))
     }
 
     /// Keeps another process of an app of an MSI from installing gasho-daemon at the same time: one is at the sign-in, and
@@ -231,15 +252,16 @@ impl ThisMachine {
 
     /// The gasho-daemon that came with the app, where it is newer than the one there.
     fn newer(&self, path: &str) -> Option<PathBuf> {
-        let there = self.version_of(path, &self.program());
+        let there = self.version_of(path, &self.program()).ok();
         let program = self.bundled.as_ref()?.join(system::PROGRAM);
-        (self.version_of(path, &program) > there).then_some(program)
+        (self.version_of(path, &program).ok() > there).then_some(program)
     }
 
-    /// None where it does not run.
-    fn version_of(&self, path: &str, program: &Path) -> Option<Vec<u64>> {
-        let said = self.run(path, program, &["version"]).ok()?;
-        said.split('.').map(|part| part.parse().ok()).collect()
+    /// Err where it does not run.
+    fn version_of(&self, path: &str, program: &Path) -> Result<Vec<u64>, String> {
+        let said = self.run(path, program, &["version"])?;
+        let parts = said.split('.').map(|part| part.parse().ok()).collect::<Option<_>>();
+        parts.ok_or_else(|| format!("{}: {said}", program.display()))
     }
 
     fn daemon(&self, path: &str, args: &[&str]) -> Result<String, String> {
