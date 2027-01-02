@@ -50,6 +50,7 @@ app-list-unread = Luettelon luku ei onnistunut.
 ## A newer version of the app, on its card in the 端末 screen (src/ui/app_update.rs)
 
 app-update-by-hand = Versio { $version } on saatavilla. Päivitä sovellus samalla tavalla kuin asensit sen.
+app-update-by-package = Versio { $version } on saatavilla. Päivitä sovellus tällä komennolla.
 app-update-move-app = Versio { $version } on saatavilla. Jos haluat päivittää täältä, siirrä { $app }.app Apit-kansioon ja käynnistä sovellus uudelleen.
 app-update-downloading = Ladataan versiota { $version } ({ $percent }{ "\u00A0" }%)
 app-update-checking = Tarkistetaan versiota { $version }…

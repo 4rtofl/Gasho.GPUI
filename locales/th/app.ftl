@@ -50,6 +50,7 @@ app-list-unread = อ่านรายการไม่ได้
 ## A newer version of the app, on its card in the 端末 screen (src/ui/app_update.rs)
 
 app-update-by-hand = มีเวอร์ชัน { $version } แล้ว ให้อัปเดตด้วยวิธีเดียวกับตอนที่ติดตั้ง
+app-update-by-package = มีเวอร์ชัน { $version } แล้ว อัปเดตได้ด้วยคำสั่งนี้
 app-update-move-app = มีเวอร์ชัน { $version } แล้ว ถ้าต้องการอัปเดตจากที่นี่ ให้ย้าย { $app }.app ไปยังโฟลเดอร์แอปพลิเคชัน แล้วเปิดอีกครั้ง
 app-update-downloading = กำลังดาวน์โหลดเวอร์ชัน { $version } ({ $percent }%)
 app-update-checking = กำลังตรวจสอบเวอร์ชัน { $version }…

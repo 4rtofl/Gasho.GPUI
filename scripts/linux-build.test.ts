@@ -41,7 +41,7 @@ test("the release builds linux-x64, and it alone, in a container of ubuntu:22.04
 
 test("CI and build.yml build linux-x64 in a container of ubuntu:22.04, made ready as the release's", () => {
   const want = setup(job(workflow("release-build"), "native"));
-  for (const text of [job(workflow("ci"), "linux"), job(workflow("build"), "build")]) {
+  for (const text of [job(workflow("ci"), "linux"), job(workflow("build"), "build"), job(workflow("packages"), "build")]) {
     assert.match(text, /\n {4}container: ubuntu:22\.04\n/);
     assert.equal(setup(text), want);
   }

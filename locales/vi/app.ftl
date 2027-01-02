@@ -50,6 +50,7 @@ app-list-unread = Không thể đọc danh sách.
 ## A newer version of the app, on its card in the 端末 screen (src/ui/app_update.rs)
 
 app-update-by-hand = Đã có { $version }. Hãy cập nhật theo cách bạn đã dùng để cài ứng dụng.
+app-update-by-package = Đã có { $version }. Hãy cập nhật ứng dụng bằng lệnh này.
 app-update-move-app = Đã có { $version }. Để cập nhật từ đây, hãy chuyển { $app }.app vào thư mục “Ứng dụng” rồi mở lại.
 app-update-downloading = Đang tải xuống { $version } ({ $percent }%)
 app-update-checking = Đang kiểm tra { $version }…

@@ -50,6 +50,7 @@ app-list-unread = Nu s-a putut citi lista.
 ## A newer version of the app, on its card in the 端末 screen (src/ui/app_update.rs)
 
 app-update-by-hand = A apărut { $version }. Actualizați aplicația în același mod în care ați instalat-o.
+app-update-by-package = A apărut { $version }. Actualizați aplicația cu această comandă.
 app-update-move-app = A apărut { $version }. Pentru a actualiza de aici, mutați { $app }.app în folderul Aplicații și redeschideți aplicația.
 app-update-downloading = Se descarcă { $version } ({ $percent }%)
 app-update-checking = Se verifică { $version }…

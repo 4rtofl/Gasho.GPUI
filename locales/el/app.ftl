@@ -50,6 +50,7 @@ app-list-unread = Δεν ήταν δυνατή η ανάγνωση της λίσ
 ## A newer version of the app, on its card in the 端末 screen (src/ui/app_update.rs)
 
 app-update-by-hand = Η έκδοση { $version } είναι διαθέσιμη. Ενημερώστε την εφαρμογή με τον ίδιο τρόπο που την εγκαταστήσατε.
+app-update-by-package = Η έκδοση { $version } είναι διαθέσιμη. Ενημερώστε την εφαρμογή με αυτή την εντολή.
 app-update-move-app = Η έκδοση { $version } είναι διαθέσιμη. Για να ενημερώσετε την εφαρμογή από εδώ, μετακινήστε το { $app }.app στον φάκελο «Εφαρμογές» και ανοίξτε το ξανά.
 app-update-downloading = Λήψη της έκδοσης { $version } ({ $percent }%)
 app-update-checking = Έλεγχος της έκδοσης { $version }…

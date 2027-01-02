@@ -305,6 +305,7 @@ app-update-answer-unread 1237542d e998b200
 app-update-bad-path 8833acfd c7fd49b5
 app-update-busy 9c3eaeaf 32431bda
 app-update-by-hand 1cde20be 537227d3
+app-update-by-package 85e54c49 430cff4e
 app-update-checking 10a76437 e4134264
 app-update-cut 77f0d5ea 8f797cef
 app-update-did-not-start 0e5aff56 e1d2a84f

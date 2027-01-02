@@ -50,6 +50,7 @@ app-list-unread = 無法讀取清單。
 ## A newer version of the app, on its card in the 端末 screen (src/ui/app_update.rs)
 
 app-update-by-hand = { $version } 已推出。請用當初安裝的方式更新。
+app-update-by-package = { $version } 已推出。可以用以下指令更新。
 app-update-move-app = { $version } 已推出。將 { $app }.app 移到「應用程式」資料夾並重新開啟，就能從這裡更新。
 app-update-downloading = 正在下載 { $version }（{ $percent }%）
 app-update-checking = 正在檢查 { $version }…

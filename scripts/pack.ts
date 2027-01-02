@@ -14,6 +14,13 @@
 //                                    gasho-gpui at its top
 //   manifest.json                    the version, and the file, SHA-256 and size of each archive
 //
+// and in Gasho Canary's, the packages a person installs (4rtofl/Gasho.Epic#2168), as they are in native/<platform>/packages/:
+//
+//   gasho-canary-darwin-arm64.dmg    Gasho Canary.app (native.ts, dmg.ts)
+//   gasho-canary-linux-x64.AppImage, .tar.gz, and the .deb, .rpm and .pkg.tar.zst with the version in their names
+//                                    (packages.ts). The AppImage is in manifest.json too, as linux-x64-appimage: the app
+//                                    that runs from one updates itself by it
+//
 // The version is that of [workspace.package] in Cargo.toml (release.ts writes it there and in Cargo.lock). With
 // GASHO_NATIVE_REQUIRED=1 (the release), the program missing for one of RELEASE_TARGETS, or the app, fails the build.
 //
@@ -24,7 +31,7 @@ import crypto from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
 import zlib from "node:zlib";
-import { APP_ARCHIVE, APP_PLATFORM, APP_ZIP } from "./app.ts";
+import { APP_ARCHIVE, APP_PLATFORM, APP_ZIP, APPIMAGE_PLATFORM, GASHO_CANARY, packageFiles, PACKAGES } from "./app.ts";
 import { binaryName, NATIVE, RELEASE_TARGETS, ROOT, SOURCE_FILE, sourceHash } from "./native.ts";
 
 export const PACKAGE = "gasho-gpui";
@@ -70,6 +77,7 @@ export const OUT = outDir();
 
 export function archiveName(platform: string): string {
   if (platform === APP_PLATFORM) return APP_ARCHIVE;
+  if (platform === APPIMAGE_PLATFORM) return packageFiles(GASHO_CANARY, "").appimage;
   return `${PACKAGE}-${platform}${platform.startsWith("windows-") ? ".zip" : ".tar.gz"}`;
 }
 
@@ -134,9 +142,15 @@ function entry(file: string): Manifest["platforms"][string] {
   return { file: path.basename(file), sha256: sha256(file), size: fs.statSync(file).size };
 }
 
-/** The files of the release in dist/release, the manifest last: what release.ts puts on the release. */
-export function releaseFiles(manifest: Manifest): string[] {
-  return [...Object.values(manifest.platforms).map((p) => p.file), MANIFEST];
+/** The packages of Gasho Canary of `version` that are in `dir`. */
+export function packagesIn(dir: string, version: string): string[] {
+  return Object.values(packageFiles(GASHO_CANARY, version)).filter((f) => fs.existsSync(path.join(dir, f)));
+}
+
+/** The files of the release in `dir`, the manifest last: what release.ts puts on the release. */
+export function releaseFiles(manifest: Manifest, dir = OUT): string[] {
+  const archives = Object.values(manifest.platforms).map((p) => p.file);
+  return [...new Set([...archives, ...packagesIn(dir, manifest.version)]), MANIFEST];
 }
 
 export function readManifest(dir = OUT): Manifest {
@@ -294,6 +308,12 @@ export function pack(root = ROOT): Manifest {
       manifest.platforms[APP_PLATFORM] = entry(path.join(out, APP_ARCHIVE));
     }
   }
+  for (const platform of platforms) {
+    const packages = path.join(native, platform, PACKAGES);
+    for (const f of packagesIn(packages, version)) fs.copyFileSync(path.join(packages, f), path.join(out, f));
+  }
+  const appimage = path.join(out, archiveName(APPIMAGE_PLATFORM));
+  if (fs.existsSync(appimage)) manifest.platforms[APPIMAGE_PLATFORM] = entry(appimage);
   fs.rmSync(stage, { recursive: true, force: true });
   fs.writeFileSync(path.join(out, MANIFEST), `${JSON.stringify(manifest, null, 2)}\n`);
   for (const [platform, p] of Object.entries(manifest.platforms)) console.log(`${platform}: ${p.file} ${p.size} bytes, sha256 ${p.sha256}`);
