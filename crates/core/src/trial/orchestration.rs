@@ -36,10 +36,11 @@ pub struct ModelChoice {
 /// The agent and the account a launch form has picked: none for the default.
 pub type Form = (Option<&'static str>, Option<String>);
 
-/// The orchestrator set for every client ([`settings::Commander`]), as the form picks it on `machine`, and its model
-/// (none: the default). None while none is set, and where it cannot start there.
+/// The orchestrator set for every client ([`settings::Commander`]), else the one built in, as the form picks it on
+/// `machine`, and its model (none: the default). None while there is neither, and where it cannot start there.
 pub fn commander(machines: &Machines, machine: &MachineInfo) -> Option<(Form, Option<String>)> {
-    let set = machines.server.as_ref()?.orchestration.as_ref()?.commander.as_ref()?;
+    let set = machines.server.as_ref()?.orchestration.as_ref()?.commander.as_ref();
+    let set = set.or_else(|| settings::defaults(&machines.list)?.commander.as_ref())?;
     let agent = std::iter::once(CLAUDE)
         .chain(OTHER_AGENTS)
         .find(|&agent| agent == set.agent && orchestrates(agent) && machine.usable(agent))?;
