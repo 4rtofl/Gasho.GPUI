@@ -50,6 +50,7 @@ app-list-unread = Nu s-a putut citi lista.
 ## A newer version of the app, on its card in the 端末 screen (src/ui/app_update.rs)
 
 app-update-by-hand = A apărut { $version }. Actualizați aplicația în același mod în care ați instalat-o.
+app-update-by-package = A apărut { $version }. Actualizați aplicația cu această comandă.
 app-update-move-app = A apărut { $version }. Pentru a actualiza de aici, mutați { $app }.app în folderul Aplicații și redeschideți aplicația.
 app-update-downloading = Se descarcă { $version } ({ $percent }%)
 app-update-checking = Se verifică { $version }…
@@ -325,3 +326,12 @@ app-page-version = Versiunile gashoHost nu corespund (pagina: { $page }, aceast�
 app-page-stopped = Aplicația s-a oprit: { $error }
 app-page-no-reason = Pagina nu a indicat niciun motiv
 app-page-no-answer = Pagina nu a răspuns
+app-direct-registers-both = Se înregistrează și gasho-daemon de pe acest calculator, iar secțiunile și setările se păstrează.
+app-direct-back = Folosește fără înregistrare
+app-direct-moved = gasho-daemon de pe acest calculator a fost înregistrat la un server Gasho. Înregistrați și acest dispozitiv pentru a continua de unde ați rămas.
+app-direct-not-registered = Nu s-a putut înregistra gasho-daemon de pe acest calculator: { $error }
+
+## Errors of the app of Android that holds this app (src/android_host.rs)
+
+# The host: what the app of Android gives this app, to keep the settings and to show the notifications.
+app-shell-no-host = Aplicația Android nu a furnizat un host

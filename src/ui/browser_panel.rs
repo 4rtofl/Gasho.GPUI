@@ -62,7 +62,7 @@ use console::Console;
 use host::Around;
 use pick::Pick;
 
-/// Whether the browser is for this device: not for one used by touch, an iPhone, whose screens have none
+/// Whether the browser is for this device: not for one used by touch, an iPhone or Android, whose screens have none
 /// (4rtofl/Gasho.Epic#1554). The button is drawn by it, and [`Root::open_panel`] opens the panel by it.
 pub(super) fn offered() -> bool {
     !super::touch::on()

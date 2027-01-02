@@ -59,6 +59,7 @@ app-list-unread = קריאת הרשימה נכשלה.
 
 # Where the app can't replace itself: as it was installed by a package manager, for one.
 app-update-by-hand = גרסה { $version } זמינה. יש לעדכן באותה דרך שבה האפליקציה הותקנה.
+app-update-by-package = גרסה { $version } זמינה. אפשר לעדכן את האפליקציה בפקודה הזאת.
 app-update-move-app = גרסה { $version } זמינה. כדי לעדכן מכאן, יש להעביר את { "\u2066" }{ $app }.app{ "\u2069" } לתיקיית היישומים ולפתוח אותו מחדש.
 app-update-downloading = מוריד את גרסה { $version } ({ "\u2066" }{ $percent }%{ "\u2069" })
 app-update-checking = בודק את גרסה { $version }…
@@ -373,3 +374,12 @@ app-page-version = הגרסאות של gashoHost לא תואמות (הדף: { $p
 app-page-stopped = האפליקציה נעצרה: { $error }
 app-page-no-reason = הדף לא ציין סיבה
 app-page-no-answer = הדף לא ענה
+app-direct-registers-both = גם gasho-daemon במחשב הזה יירשם, והכותרות וההגדרות יישמרו.
+app-direct-back = שימוש בלי רישום
+app-direct-moved = בשרת Gasho נרשם gasho-daemon שבמחשב הזה. אחרי רישום המכשיר הזה אפשר להמשיך מאותו מקום.
+app-direct-not-registered = הרישום של gasho-daemon במחשב הזה נכשל: { $error }
+
+## Errors of the app of Android that holds this app (src/android_host.rs)
+
+# The host: what the app of Android gives this app, to keep the settings and to show the notifications.
+app-shell-no-host = אפליקציית Android לא סיפקה מארח

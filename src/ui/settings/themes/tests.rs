@@ -97,6 +97,11 @@ fn assert_drawn_in_tokyo_night(cx: &mut VisualTestContext) {
     assert_eq!(theme::color(Var::Foreground), rgb(0xa9b1d6));
     assert_eq!(theme::color(Var::Primary), rgb(0x7aa2f7));
     assert_eq!(theme::color(Var::PrimaryForeground), rgb(0x1a1b26));
+    let fallback = gpui::rgba(0x12345678);
+    assert_eq!(theme::selected_fg(fallback), rgb(0x7aa2f7));
+    assert_eq!(theme::selected_bg(fallback), rgb(0x292e42));
+    assert_eq!(theme::row_hover_bg(fallback), rgb(0x1f2335));
+    assert_eq!(theme::input_focus_border(fallback), rgb(0x7aa2f7));
     assert!(!theme::set(&BuiltinTheme::TokyoNight.values()));
     assert_eq!(rgb(AMBER_400), rgb(0xffb900));
     assert_eq!(rgb(EMERALD), rgb(0x00bc7d));
@@ -276,6 +281,24 @@ fn tokyo_night_picked_is_drawn_with_at_once_and_from_the_next_run_s_first_frame(
     theme::set(&Default::default());
     theme::set(&theme_at_start(saved.as_ref()));
     assert_drawn_in_tokyo_night(cx);
+}
+
+#[gpui::test]
+fn leaving_tokyo_night_restores_each_components_own_state_colors(app: &mut TestAppContext) {
+    let (root, _, cx) = display(app, &[]);
+    let fallback = gpui::rgba(0x12345678);
+    for id in [GASHO, LIGHT, AYU, VSCODE, DISCORD] {
+        press(&root, cx, TOKYO_NIGHT);
+        assert_drawn_in_tokyo_night(cx);
+        press(&root, cx, id);
+        assert_eq!(marked(cx), [id]);
+        assert_eq!(theme::selected_fg(fallback), fallback, "{id}");
+        assert_eq!(theme::selected_bg(fallback), fallback, "{id}");
+        assert_eq!(theme::row_hover_bg(fallback), fallback, "{id}");
+        assert_eq!(theme::input_focus_border(fallback), fallback, "{id}");
+        assert_eq!(theme::selected_subtle_fg(fallback), fallback, "{id}");
+        assert!(!theme::has_input_focus_border(), "{id}");
+    }
 }
 
 #[gpui::test]

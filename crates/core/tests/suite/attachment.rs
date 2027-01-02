@@ -276,6 +276,7 @@ fn to_input_files_and_session_input_serialization() {
         goal: None,
         orchestration: None,
         simplify: None,
+        gassho_mode: None,
         agent_model: None,
         agent_effort: None,
         files: Some(files),

@@ -166,3 +166,6 @@ devices-register-copy = Salin kode pendaftaran
 ## Claude Codes started outside Gasho (src/outside.rs)
 
 devices-outside-ended = Claude Code di { $count } percakapan sudah diakhiri. Anda dapat membukanya kembali di Gasho dari daftar percakapan sebelumnya, di sebelah kiri tab.
+devices-direct-state = Terhubung langsung ke mesin ini
+devices-direct-note = Untuk memakai plugin dan Senju, atau memakai Gasho dari perangkat lain, diperlukan server relai.
+devices-direct-register = Daftarkan ke server relai

@@ -50,6 +50,7 @@ app-list-unread = 목록을 읽지 못했습니다.
 ## A newer version of the app, on its card in the 端末 screen (src/ui/app_update.rs)
 
 app-update-by-hand = { $version } 버전이 나왔습니다. 설치할 때와 같은 방법으로 업데이트하세요.
+app-update-by-package = { $version } 버전이 나왔습니다. 다음 명령으로 업데이트할 수 있습니다.
 app-update-move-app = { $version } 버전이 나왔습니다. { $app }.app을 ‘응용 프로그램’ 폴더로 옮긴 뒤 다시 열면 여기서 업데이트할 수 있습니다.
 app-update-downloading = { $version } 버전 다운로드 중({ $percent }%)
 app-update-checking = { $version } 버전 확인 중…
@@ -313,3 +314,12 @@ app-page-version = gashoHost의 버전이 일치하지 않습니다(페이지: {
 app-page-stopped = 앱이 중지되었습니다: { $error }
 app-page-no-reason = 페이지에서 이유를 알려 주지 않았습니다
 app-page-no-answer = 페이지가 응답하지 않았습니다
+app-direct-registers-both = 이 컴퓨터의 gasho-daemon도 함께 등록되며, 섹션과 설정은 그대로 유지됩니다.
+app-direct-back = 등록하지 않고 사용
+app-direct-moved = 이 컴퓨터의 gasho-daemon이 Gasho 서버에 등록되었습니다. 이어서 사용하려면 이 기기도 등록하세요.
+app-direct-not-registered = 이 컴퓨터의 gasho-daemon을 등록하지 못했습니다: { $error }
+
+## Errors of the app of Android that holds this app (src/android_host.rs)
+
+# The host: what the app of Android gives this app, to keep the settings and to show the notifications.
+app-shell-no-host = Android 앱이 호스트를 제공하지 않았습니다

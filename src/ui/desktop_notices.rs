@@ -7,7 +7,7 @@
 
 use std::cell::LazyCell;
 use std::collections::HashSet;
-#[cfg(any(target_family = "wasm", all(test, target_os = "linux")))]
+#[cfg(any(target_family = "wasm", target_os = "android", all(test, target_os = "linux")))]
 use std::pin::Pin;
 
 use gasho_gpui::i18n;
@@ -17,7 +17,7 @@ use gasho_gpui::usage::now_ms;
 use gpui::{App, Context};
 
 use super::Root;
-#[cfg(any(target_family = "wasm", all(test, target_os = "linux")))]
+#[cfg(any(target_family = "wasm", target_os = "android", all(test, target_os = "linux")))]
 use super::Screen;
 
 #[cfg(target_os = "linux")]
@@ -45,17 +45,21 @@ pub(super) fn os(cx: &mut Context<Root>) -> Show {
     Box::new(move |notice, clicked| desktop.show(notice, clicked))
 }
 
-/// Has the page ask the person to allow the notifications: why not, once they refused. The tests answer instead.
-#[cfg(any(target_family = "wasm", all(test, target_os = "linux")))]
+/// Has the page, or Android, ask the person to allow the notifications: why not, once they refused. The tests answer
+/// instead.
+#[cfg(any(target_family = "wasm", target_os = "android", all(test, target_os = "linux")))]
 pub(super) type Allow = Box<dyn Fn() -> Pin<Box<dyn Future<Output = Result<(), String>>>>>;
 
-/// The page's `allowNotifications` (docs/web-host.md); the desktop, on which only the tests come here, asks for nothing.
-#[cfg(any(target_family = "wasm", all(test, target_os = "linux")))]
+/// The page's `allowNotifications` (docs/web-host.md), and the like of the app of Android that holds this library
+/// (docs/android-host.md); the desktop, on which only the tests come here, asks for nothing.
+#[cfg(any(target_family = "wasm", target_os = "android", all(test, target_os = "linux")))]
 pub(super) fn page() -> Allow {
     Box::new(|| {
         #[cfg(target_family = "wasm")]
         let allowed = gasho_gpui::web_host::allow_notifications();
-        #[cfg(not(target_family = "wasm"))]
+        #[cfg(target_os = "android")]
+        let allowed = gasho_gpui::android_host::allow_notifications();
+        #[cfg(not(any(target_family = "wasm", target_os = "android")))]
         let allowed = std::future::ready(Ok(()));
         Box::pin(allowed)
     })
@@ -64,11 +68,14 @@ pub(super) fn page() -> Allow {
 /// Whether the app runs in a page.
 pub(super) const ON_WEB: bool = cfg!(target_family = "wasm");
 
-/// Whether the app is in front, where it shows no notification. On the web that is whether its window is used
+/// Whether the app runs on a phone's platform, in a page or on Android, whose one window alone says whether it is used.
+pub(super) const ONE_WINDOW: bool = ON_WEB || cfg!(target_os = "android");
+
+/// Whether the app is in front, where it shows no notification. With [`ONE_WINDOW`] that is whether its window is used
 /// (`Root::window_active`): gpui_platform_web 0.3.0 has its window as the active one until it is closed, also while the
-/// page is not seen.
-pub(super) fn in_front(on_web: bool, window_active: bool, cx: &App) -> bool {
-    if on_web {
+/// page is not seen, and gpui-mobile has none on Android.
+pub(super) fn in_front(one_window: bool, window_active: bool, cx: &App) -> bool {
+    if one_window {
         window_active
     } else {
         cx.active_window().is_some()
@@ -115,6 +122,33 @@ pub(super) fn known_before(message: &HubToClient, machines: &Machines) -> Option
         .then(|| machines.notifications.iter().map(|n| n.id.clone()).collect())
 }
 
+/// Opens the session of each notification pressed, as the page or the app of Android that holds this library tells it,
+/// for as long as the app runs.
+#[cfg(any(target_family = "wasm", target_os = "android"))]
+pub(super) fn follow_pressed(cx: &mut Context<Root>) {
+    #[cfg(target_os = "android")]
+    use gasho_gpui::android_host as host;
+    #[cfg(target_family = "wasm")]
+    use gasho_gpui::web_host as host;
+
+    let (tell, pressed) = async_channel::unbounded();
+    host::on_notification_opened(move |id| {
+        tell.try_send(id).ok();
+    });
+    cx.spawn(async move |this, cx| {
+        while let Ok(id) = pressed.recv().await {
+            let told = this.update(cx, |this, cx| {
+                this.pressed_notification = Some(id);
+                this.open_pressed_notification(cx);
+            });
+            if told.is_err() {
+                return;
+            }
+        }
+    })
+    .detach();
+}
+
 impl Root {
     pub(super) fn show_notification(
         show: &Show,
@@ -141,9 +175,9 @@ impl Root {
         }
     }
 
-    /// Opens the session of the notification pressed on the web, told by its id alone, once gasho-hub told of it: the
+    /// Opens the session of the notification pressed on a phone, told by its id alone, once gasho-hub told of it: the
     /// app may have started for it.
-    #[cfg(any(target_family = "wasm", all(test, target_os = "linux")))]
+    #[cfg(any(target_family = "wasm", target_os = "android", all(test, target_os = "linux")))]
     pub(super) fn open_pressed_notification(&mut self, cx: &mut Context<Self>) {
         let (Some(id), Screen::Connected(live)) = (&self.pressed_notification, &self.screen) else {
             return;
@@ -155,10 +189,10 @@ impl Root {
         self.open_notification(&notification.id, &notification.machine, &notification.session_id, cx);
     }
 
-    /// Has the page ask the person to allow the notifications, where they are on, as they are turned on: the first one
-    /// comes while the app is not in front, too late to ask. And as the app opens registered: an iPhone forgets what it
-    /// allowed once the app is removed, and its Keychain keeps the settings.
-    #[cfg(any(target_family = "wasm", all(test, target_os = "linux")))]
+    /// Has the page, or Android, ask the person to allow the notifications, where they are on, as they are turned on: the
+    /// first one comes while the app is not in front, too late to ask. And as the app opens registered: an iPhone forgets
+    /// what it allowed once the app is removed, and its Keychain keeps the settings.
+    #[cfg(any(target_family = "wasm", target_os = "android", all(test, target_os = "linux")))]
     pub(super) fn ask_to_allow_notices(&mut self, cx: &mut Context<Self>) {
         if !self.notify.enabled {
             return;
@@ -350,14 +384,155 @@ mod tests {
         });
     }
 
+    /// m1 with those of `ids` of 設計 (s1) and what it started: 実装 (w1), which was w0 before its /clear, and 調査 (o1), which
+    /// started 検索 (w2) while it was o0.
+    fn team(ids: &[&str]) -> Value {
+        let by = |id: &str| json!({"sessionId": id, "cwd": "/repo"});
+        let sessions: Vec<_> = [
+            ("s1", "設計", Value::Null, json!([])),
+            ("w1", "実装", by("s1"), json!(["w0"])),
+            ("o1", "調査", by("s1"), json!(["o0"])),
+            ("w2", "検索", by("o0"), json!([])),
+        ]
+        .into_iter()
+        .filter(|(id, ..)| ids.contains(id))
+        .map(|(id, title, launched_by, previous)| {
+            json!({"sessionId": id, "managed": true, "cwd": "/repo", "status": "idle", "title": title,
+                "launchedBy": launched_by, "previousSessionIds": previous})
+        })
+        .collect();
+        json!({"id": "m1", "name": "box", "connected": true, "sessions": sessions})
+    }
+
+    /// The snapshot of a connection to the whole [`team`], and `notifications`.
+    fn team_snapshot(notifications: &[Value]) -> ws::Event {
+        let machines = [team(&["s1", "w1", "o1", "w2"])];
+        hub_event(json!({"type": "snapshot", "machines": machines, "notifications": notifications}))
+    }
+
+    /// The settings as the file keeps them, every kind on: with nothing said of the workers, or with them `muted`.
+    fn every_kind(muted: bool) -> gasho_gpui::config::Notify {
+        let mut saved = json!({"enabled": true, "kinds": ["done", "permission", "idle", "error"]});
+        if muted {
+            saved["workersMuted"] = json!(true);
+        }
+        serde_json::from_value(saved).unwrap()
+    }
+
+    fn of_kind(kind: &str, session: &str) -> Value {
+        let mut told = told(&format!("{session}-{kind}"), session, false);
+        told["kind"] = json!(kind);
+        told
+    }
+
+    /// Whether the notification of `kind` of `session` shows as it comes.
+    fn shows(root: &mut Root, shown: &Shown, kind: &str, session: &str, cx: &mut Context<Root>) -> bool {
+        let told = of_kind(kind, session);
+        root.ws_event(hub_event(json!({"type": "notification", "notification": told})), cx);
+        !shown.take().is_empty()
+    }
+
+    // 4rtofl/Gasho.GPUI#1287 の完了の条件 1.
+    #[test]
+    fn that_workers_ended_or_wait_for_input_shows_while_the_settings_say_nothing_of_them() {
+        run(|root, shown, cx| {
+            root.notify = every_kind(false);
+            root.ws_event(team_snapshot(&[]), cx);
+            for worker in ["w1", "w2"] {
+                for kind in ["done", "idle"] {
+                    assert!(shows(root, shown, kind, worker, cx), "{kind} of {worker}");
+                }
+            }
+        });
+    }
+
+    // 4rtofl/Gasho.GPUI#1287 の完了の条件 2.
+    #[cfg(feature = "canary")]
+    #[test]
+    fn that_workers_ended_or_wait_for_input_does_not_show_while_they_are_muted() {
+        run(|root, shown, cx| {
+            root.notify = every_kind(true);
+            root.ws_event(team_snapshot(&[]), cx);
+            for worker in ["w1", "w0", "w2"] {
+                for kind in ["done", "idle"] {
+                    assert!(!shows(root, shown, kind, worker, cx), "{kind} of {worker}");
+                }
+            }
+            // What 調査 started is not in the list any more: it is a worker as the others.
+            root.ws_event(
+                hub_event(json!({"type": "machine", "machine": team(&["s1", "w1", "o1"])})),
+                cx,
+            );
+            assert!(!shows(root, shown, "done", "o1", cx));
+        });
+    }
+
+    // 4rtofl/Gasho.GPUI#1287 の完了の条件 3.
+    #[cfg(feature = "canary")]
+    #[test]
+    fn what_muted_workers_ask_and_their_errors_show_where_their_kinds_are_on() {
+        run(|root, shown, cx| {
+            root.notify = every_kind(true);
+            root.ws_event(team_snapshot(&[]), cx);
+            for kind in ["permission", "error"] {
+                assert!(shows(root, shown, kind, "w1", cx), "{kind}");
+                root.notify.kinds.retain(|on| on != kind);
+                assert!(!shows(root, shown, kind, "w2", cx), "{kind}, turned off");
+            }
+        });
+    }
+
+    // 4rtofl/Gasho.GPUI#1287 の完了の条件 4.
+    #[cfg(feature = "canary")]
+    #[test]
+    fn orchestrators_show_all_the_same_while_workers_are_muted() {
+        run(|root, shown, cx| {
+            root.notify = every_kind(true);
+            root.ws_event(team_snapshot(&[]), cx);
+            for orchestrator in ["s1", "o1"] {
+                for kind in ["done", "idle"] {
+                    assert!(shows(root, shown, kind, orchestrator, cx), "{kind} of {orchestrator}");
+                }
+            }
+        });
+    }
+
+    // 4rtofl/Gasho.GPUI#1287 の完了の条件 5.
+    #[cfg(feature = "canary")]
+    #[test]
+    fn what_muted_workers_did_while_the_connection_was_lost_does_not_show() {
+        run(|root, shown, cx| {
+            root.notify = every_kind(true);
+            root.ws_event(team_snapshot(&[]), cx);
+            root.ws_event(ws::Event::Reconnecting { error: "lost".into() }, cx);
+            root.ws_event(ws::Event::Connected, cx);
+            let missed = [of_kind("done", "w1"), of_kind("idle", "w2"), of_kind("done", "o1")];
+            root.ws_event(team_snapshot(&missed), cx);
+            assert_eq!(shown.take(), [done("調査")]);
+        });
+    }
+
+    // 4rtofl/Gasho.GPUI#1287 の完了の条件 7.
+    #[cfg(not(feature = "canary"))]
+    #[test]
+    fn gasho_shows_what_workers_did_whatever_its_settings_say_of_them() {
+        run(|root, shown, cx| {
+            root.notify = every_kind(true);
+            root.ws_event(team_snapshot(&[]), cx);
+            for kind in ["done", "idle"] {
+                assert!(shows(root, shown, kind, "w1", cx), "{kind}");
+            }
+        });
+    }
+
     // gpui's web side says that its window is the active one until it is closed, also while the page is not seen
     // (4rtofl/Gasho.GPUI#868).
     #[gpui::test]
     fn the_web_s_app_is_in_front_while_its_window_is_used_and_the_desktop_s_while_one_of_its_windows_is(
         app: &mut TestAppContext,
     ) {
-        let in_front = |app: &mut TestAppContext, on_web, window_active| {
-            app.update(|cx| super::in_front(on_web, window_active, cx))
+        let in_front = |app: &mut TestAppContext, one_window, window_active| {
+            app.update(|cx| super::in_front(one_window, window_active, cx))
         };
         assert!(in_front(app, true, true));
         assert!(!in_front(app, false, true), "the OS says which window is used");

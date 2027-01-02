@@ -22,7 +22,7 @@ main のルールセットは、PR に次のチェックを求めます。すべ
 
 画面に依らない試験は、`crates/core/tests/suite/` に足し、`mod` の行を `main.rs` に書きます（書き忘れると、その試験は走りません。CI の `scripts` が落ちて知らせます）。1 つのバイナリにまとまり、gpui はリンクしません。環境変数を書き換える試験だけは、`crates/core/tests/app_part.rs` のように、別のバイナリにします。根の `tests/` に置くのは、できたアプリを動かす試験（`self_update.rs`・`file_viewer.rs`）、リポジトリのすべてのソースを読む試験（`no_beta.rs`）だけです。偽の gasho-hub は `crates/test-support`（crate `gasho-gpui-test-support`）にあり、画面の試験からも使います。`dev-dependencies` だけに書き、アプリには入れません。
 
-画面に依らないモジュールは、`src/` ではなく `crates/core/src/`（crate `gasho-gpui-core`）に足し、`pub mod` の行を `crates/core/src/lib.rs` に書きます。根の crate が元の名前のまま再輸出するので、画面と試験からは `gasho_gpui::…` で使えます。`gasho-gpui-core` は gpui を使いません（使うと `ael` が落ちます）。gasho-hub とやりとりする JSON の型は、その下の層の `crates/protocol/`（crate `gasho-gpui-protocol`）に置き、core が元の名前のまま再輸出します。型とその読み書きだけを持ち、画面に出す文・業務の判定・通信は core に残します。core・画面の crate・gpui は使いません（使うと CI の `scripts` と `ael` が落ちます）。試験は core の `crates/core/tests/suite/` に置きます。gpui の要るモジュールは `src/` に足し、`src/gasho_gpui.rs` に書きます。画面の部品の土台になるもの（動きの曲線 `motion`、入力欄の編集 `text_edit`、打った Markdown の見え方 `md_looks`）だけは、いちばん下の層の `crates/primitives/`（crate `gasho-gpui-primitives`）にあり、根の crate が名前を書いて再輸出します。gpui は使えますが、`gasho-gpui-core` は使いません（使うと CI の `scripts` と `ael` が落ちます）。その試験は `crates/primitives/tests/` に置きます。その上の `crates/ui-kit/`（crate `gasho-gpui-ui-kit`）には、どの画面も使う見た目（`theme`・`fonts`・`icons`・`anim`）と、文字の入力欄（`input`）、Markdown の表示と文字の選択（`markdown_view`・`rich_text`・`text_picks`）、キーで回る部品とその枠（`tab_stops`・`focus_ring`）、スクロールバー（`scrollbar`）、説明の吹き出し（`tooltip`）、ダイアログの枠と確認ダイアログ（`modal`・`confirm`）とその出方（`enter`）、キーで選ぶ一覧（`selectable_list`）、画面の下の通知（`toast`）と画面の中の知らせ（`inline_notice`）、指で使う端末でのふるまい（`touch`）があり、`src/ui/mod.rs` から元の名前のまま使えます。これも `gasho-gpui-core` と画面を使いません（使うと同じように落ちます）。core や画面の要るもの（プラグインのテーマの読み、OS の「動きを減らす」の読み、使う言語の読む向きと文、読んだ Markdown を表示の値に変えるところ、指で使う端末の見分けなど）は `src/ui/theme/`・`src/ui/anim/`・`src/ui/reading.rs`・`src/ui/markdown_view/`・`src/ui/touch/` に置き、ui-kit には値を渡します。画面の試験が描かれたものを読むための口は、ui-kit の feature `test-support` に置き、`dev-dependencies` だけで入れます。feature `canary` は、根の `Cargo.toml` が同じ名前のものを渡し、protocol には core の `Cargo.toml` が渡します。渡し忘れて食い違うと、`src/gasho_gpui.rs` か `crates/core/src/lib.rs` がコンパイルで落ちます。
+画面に依らないモジュールは、`src/` ではなく `crates/core/src/`（crate `gasho-gpui-core`）に足し、`pub mod` の行を `crates/core/src/lib.rs` に書きます。根の crate が元の名前のまま再輸出するので、画面と試験からは `gasho_gpui::…` で使えます。`gasho-gpui-core` は gpui を使いません（使うと `ael` が落ちます）。gasho-hub とやりとりする JSON の型は、その下の層の `crates/protocol/`（crate `gasho-gpui-protocol`）に置き、core が元の名前のまま再輸出します。型とその読み書きだけを持ち、画面に出す文・業務の判定・通信は core に残します。core・画面の crate・gpui は使いません（使うと CI の `scripts` と `ael` が落ちます）。試験は core の `crates/core/tests/suite/` に置きます。gpui の要るモジュールは `src/` に足し、`src/gasho_gpui.rs` に書きます。画面の部品の土台になるもの（動きの曲線 `motion`、入力欄の編集 `text_edit`、打った Markdown の見え方 `md_looks`）だけは、いちばん下の層の `crates/primitives/`（crate `gasho-gpui-primitives`）にあり、根の crate が名前を書いて再輸出します。gpui は使えますが、`gasho-gpui-core` は使いません（使うと CI の `scripts` と `ael` が落ちます）。その試験は `crates/primitives/tests/` に置きます。その上の `crates/ui-kit/`（crate `gasho-gpui-ui-kit`）には、どの画面も使う見た目（`theme`・`fonts`・`icons`・`anim`）と、文字の入力欄（`input`）、Markdown の表示と文字の選択（`markdown_view`・`rich_text`・`text_picks`）、キーで回る部品とその枠（`tab_stops`・`focus_ring`）、スクロールバー（`scrollbar`）、説明の吹き出し（`tooltip`）、ダイアログの枠と確認ダイアログ（`modal`・`confirm`）とその出方（`enter`）、画面の下の通知（`toast`）と画面の中の知らせ（`inline_notice`）、指で使う端末でのふるまい（`touch`）があり、`src/ui/mod.rs` から元の名前のまま使えます。これも `gasho-gpui-core` と画面を使いません（使うと同じように落ちます）。core や画面の要るもの（プラグインのテーマの読み、OS の「動きを減らす」の読み、使う言語の読む向きと文、読んだ Markdown を表示の値に変えるところ、指で使う端末の見分けなど）は `src/ui/theme/`・`src/ui/anim/`・`src/ui/reading.rs`・`src/ui/markdown_view/`・`src/ui/touch/` に置き、ui-kit には値を渡します。画面の試験が描かれたものを読むための口は、ui-kit の feature `test-support` に置き、`dev-dependencies` だけで入れます。feature `canary` は、根の `Cargo.toml` が同じ名前のものを渡し、protocol には core の `Cargo.toml` が渡します。渡し忘れて食い違うと、`src/gasho_gpui.rs` か `crates/core/src/lib.rs` がコンパイルで落ちます。
 
 macOS の確かめは、PR では流れません。main への push とリリースの前に流します（下の「macOS の確かめ」）。
 
@@ -32,9 +32,33 @@ Gasho（Stable）の `stable` ブランチのルールセットは、`epic-appro
 
 linux-x64 は、リリースと同じ ubuntu:22.04 のコンテナで組みます。`test (linux-x64)` は、Gasho Canary の dev ビルドをリリースと同じアーカイブにして、要る glibc の版（2.35 まで）も `scripts/check-release.ts` で確かめます。そのアーカイブの `gasho-gpui` を、`launch (ubuntu-22.04)`・`launch (ubuntu-24.04)` が、それぞれの Ubuntu の素のコンテナで起動し、偽の gasho-hub につなぎ、窓を開き、動き続けることを確かめます（`scripts/check-launch.ts`）。`launch` の 2 つは、必須のチェックに入っていません。
 
+Linux のパッケージ（AppImage・deb・rpm・pacman・Homebrew 用の tar.gz）を変える PR では、`packages.yml` も流れます。リリースと同じように組み、Ubuntu 22.04・24.04・Fedora・Arch Linux のコンテナで、入れる・開く・取り除くを確かめます（`scripts/check-install.ts`、[docs/release.md](docs/release.md)）。必須のチェックに入っていません。ほかのブランチでは `gh workflow run packages.yml -R 4rtofl/Gasho.GPUI --ref <ブランチ>` で流します。
+
+Windows の MSI を変える PR では、`msi.yml` も流れます。dev ビルドと最新の gasho-daemon で MSI を組み、管理者でない使い捨ての利用者で、入れる・使う・更新する・取り除くを確かめます（`scripts/check-msi.ts`、[docs/release.md](docs/release.md)）。必須のチェックに入っていません。
+
 AEL の `ael`（`ael.yml`）は、必須のチェックに入っていません（下の「AEL」）。
 
 必須のチェックや、下の「手元で確かめる」のコマンドを変えたときは、このファイルを同じ PR で直します。[Gasho.Epic の CONTRIBUTING.md](https://github.com/4rtofl/Gasho.Epic/blob/main/CONTRIBUTING.md) の必須のチェックの表も、同じ親の Issue の中で直します（[この決まりを変えるとき](https://github.com/4rtofl/Gasho.Epic/blob/main/CONTRIBUTING.md#この決まりを変えるとき)）。
+
+### 重い確かめを省く PR
+
+main への PR で、変えたファイルがすべて次の一覧に入るときは、ビルドと試験を省きます（[4rtofl/Gasho.Epic#2221](https://github.com/4rtofl/Gasho.Epic/issues/2221)）。どれも、製品のビルドにも、省く試験にも使わないファイルです。一覧の正は、`scripts/skip-heavy.ts` です。
+
+- 根の `*.md`（`README.md`・`CONTRIBUTING.md`・`AGENTS.md` など）と `REUSE.toml`
+- `docs/`・`infra/`・`LICENSES/`・`.ael/`・`.agents/`・`.claude/`・`.github/ISSUE_TEMPLATE/`
+- `.github/chusai.json` と、PR を確かめない workflow（`chusai.yml`・`sub-pr-auto-merge.yml`・`darwin-check.yml`・`macos.yml`・`macos-gate.yml`・`release.yml`・`release-build.yml`・`stable.yml`）
+
+| | 省く PR | ほかの PR |
+|---|---|---|
+| `clippy (linux-x64)`・`test (linux-x64)`・`windows-x64`・`launch` | 同じ名前で付き、手順を流さずに成功する。`windows-x64` も Ubuntu のランナーで終わり、Windows のランナーを待たない | すべて流れる |
+| `clippy (wasm32)`・`app (Chromium)`・`clippy (android-arm64)` | skipped になる | すべて流れる |
+| `fmt`（`reuse lint` も）・`scripts`・`install-worker`・`ael` | 流れる | 流れる |
+
+- 一覧に無いファイルを 1 つでも変えた・消した・一覧の中へ名前を変えた PR では、すべて流れます。変えたファイルを決められないときと、判定が落ちたときも同じです
+- main への push と、main のほかのブランチ（`stable` など）への PR では、判定をせず、すべて流れます。ほかの PR に積んだ PR で省くと、下の PR が main に入らないまま base を main に変えたとき、下のコードを確かめていない成功が残るためです（base を変えても、CI は流れ直しません）
+- 判定は、`ci.yml`・`wasm.yml`・`android.yml` の job `judge` が、PR のマージのコミットとその 1 つめの親（main の側）を比べて決めます。使うのは main の側の `scripts/skip-heavy.ts` なので、一覧を変えた PR は、変える前の一覧で判定されます。わけは、`judge` のログと、run の Summary に出ます
+- 一覧に足すのは、`include_str!`・ファイルを読む呼び出し・workflow を検索し、ビルドからも、省く試験からも読まれないと確かめたものだけです。迷うものは入れません。`scripts/` と、PR を確かめる workflow（`ci.yml`・`wasm.yml`・`android.yml`・`ael.yml`・`build.yml`）は入れません。一覧のファイルを読む試験は、いつも流れる `scripts` か `install-worker` に置きます
+- `clippy (linux-x64)` などの job に手順を足すときは、`if` に `needs.judge.outputs.skip != 'true'` を付けます（付け忘れると、`scripts/skip-heavy.test.ts` が落ちます）
 
 ## 手元で確かめる
 
@@ -48,7 +72,7 @@ node --test scripts/check-translations.test.ts   # 上の検査を変えたと�
 (cd infra/install && npm test)   # infra/install の Worker を変えたとき（Node.js 24。CI の install-worker と同じ）
 ```
 
-`cargo build`・`cargo clippy`・`cargo test` は手元で流しません。clippy と test は PR の CI（`ci.yml`）に任せ、落ちたら `gh run view <run> --log-failed` で読んで直します。試す前にマージされたくないときは、Draft の PR で CI を回します。sub PR の自動マージは Draft を対象にせず、CI は Draft でも走ります。macOS だけは PR では流れないので、macOS に関わる変更は、下の「macOS の確かめ」のとおりブランチを選んで流します。
+`cargo build`・`cargo clippy`・`cargo test` は手元で流しません。clippy と test は PR の CI（`ci.yml`。[製品コードに触れない PR では省く](#重い確かめを省く-pr)）に任せ、落ちたら `gh run view <run> --log-failed` で読んで直します。試す前にマージされたくないときは、Draft の PR で CI を回します。sub PR の自動マージは Draft を対象にせず、CI は Draft でも走ります。macOS だけは PR では流れないので、macOS に関わる変更は、下の「macOS の確かめ」のとおりブランチを選んで流します。
 
 ### macOS の確かめ
 
@@ -112,6 +136,12 @@ node scripts/check-web.ts --web web --size 440x956 --scale 3 --only sessions   #
 ページで動くアプリは、機械のフォントを使えません。Gen Interface JP に加えて、等幅の Liberation Mono と、記号のための DejaVu Sans を同梱します（`crates/ui-kit/src/fonts.rs`）。絵文字・ハングル・簡体字だけは、ブラウザーのフォントが補います。どのフォントにも無い記号を画面に足すと、`the_fonts_of_the_web_have_every_symbol_the_app_draws` が、訳の文に足すと、`the_fonts_of_the_web_have_every_letter_of_the_languages_offered_there` が落ちます。
 
 egpui 0.3.10 は `std::time::Instant` を使い、wasm32 では動きません。`scripts/web.ts` は、組むときだけ、`web_time` の `Instant` に書き換えた写しを使います。egpui の版を上げたら、この書き換えがまだ要るかを確かめ、`scripts/web.ts` の版を合わせます。wasm-bindgen の版を上げたときも、同じ所の版と SHA-256 を合わせます（`scripts/web.test.ts` が、版の食い違いで落ちます）。
+
+### Android のアプリが使う lib
+
+画面は lib（`src/ui`。入口は `src/app.rs`）にあり、デスクトップとページの bin（`src/main.rs`）と、Android のアプリ（Gasho.Android）が呼びます。Android のアプリに頼むことは [docs/android-host.md](docs/android-host.md) にあります。
+
+手元では組みません。PR と main への push の `.github/workflows/android.yml` の `clippy (android-arm64)` が、Gasho Canary の lib を、CI の機械の NDK で、Android 向け（`aarch64-linux-android`）に警告なしで組めることを確かめます。必須のチェックには入っていないので、結果は自分で確かめます。Android だけの分かれ目（通知と設定の保存）は、Linux などの `cargo test` でも、偽の殻を渡して確かめます（`crates/core/src/android_host/tests.rs`）。
 
 ### 前の会話を読み込んだときの表示位置
 
@@ -179,7 +209,7 @@ CI の `ael`（`.github/workflows/ael.yml`）は、`ael check` で、`.ael/` と
 
 ### `.ael/` を変える PR
 
-`.ael/` の変更が、親の `bump:*` を問わず人のレビュー（CODEOWNERS の `*` の行の人の Approve）に回るのは、禁じる依存を緩めるときだけです。`forbids` の項目を減らす、`forbids` を持つコンポーネントを消す、Waiver を足す・広げる、検査から外すファイル（`kcl.mod` の `ignore`）を増やす、のどれかです。緩めるかどうかを判断できない変更も回ります。`owns` にファイルを足すだけの変更や、`forbids` を増やす変更は、親の `bump:*` のとおりに扱います。決まりの全体は、[Gasho.Epic の CONTRIBUTING.md](https://github.com/4rtofl/Gasho.Epic/blob/main/CONTRIBUTING.md) の「AEL」にあります。
+`.ael/` の変更が、親の `bump:*` を問わず人のレビュー（Gasho.Epic の CODEOWNERS の `*` の行の人の Approve）に回るのは、禁じる依存を緩めるときだけです。`forbids` の項目を減らす、`forbids` を持つコンポーネントを消す、Waiver を足す・広げる、検査から外すファイル（`kcl.mod` の `ignore`）を増やす、のどれかです。緩めるかどうかを判断できない変更も回ります。`owns` にファイルを足すだけの変更や、`forbids` を増やす変更は、親の `bump:*` のとおりに扱います。決まりの全体は、[Gasho.Epic の CONTRIBUTING.md](https://github.com/4rtofl/Gasho.Epic/blob/main/CONTRIBUTING.md) の「AEL」にあります。
 
 `.ael/` に合わせるためにコードを曲げることも、コードに合わせるために `.ael/` の約束を弱めることもしません。合わないときは、`impl.Gap` か Decision に書き、PR の本文で知らせます。
 

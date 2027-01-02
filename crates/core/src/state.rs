@@ -33,8 +33,9 @@ pub fn result_lost() -> Cow<'static, str> {
     i18n::text("common-result-lost")
 }
 
-/// The `features` this app says: only the sessions that changed, rather than the whole machine.
-pub const FEATURES: &[&str] = &["machine.sessions"];
+/// The `features` this app says: only the sessions that changed, rather than the whole machine, and, in Gasho Canary
+/// only, what its trial features take.
+pub use crate::trial::FEATURES;
 
 /// The agents besides Claude Code, which every gasho-daemon starts, in the order the screen offers them: Qwen Code
 /// among them in Gasho Canary only ([`crate::trial::OTHER_AGENTS`]).
@@ -738,6 +739,7 @@ impl Machines {
             | HubToClient::PluginViewScreen { .. }
             | HubToClient::PluginViewRefresh { .. }
             | HubToClient::AutomationRun { .. }
+            | HubToClient::SetupTool { .. }
             | HubToClient::Unrecognized => return Some(message),
             #[cfg(feature = "canary")]
             HubToClient::BrowserOpened(_)
@@ -751,7 +753,8 @@ impl Machines {
             | HubToClient::BrowserElement(_)
             | HubToClient::BrowserConsole(_)
             | HubToClient::BrowserPorts(_)
-            | HubToClient::BrowserDataCleared(_) => return Some(message),
+            | HubToClient::BrowserDataCleared(_)
+            | HubToClient::MachineMonitor { .. } => return Some(message),
         }
         if self.list.version() != version {
             self.checks.follow(&self.list, self.list.kept(), &self.asked_again);
@@ -967,7 +970,7 @@ impl Machines {
 
     /// The session `notification` tells of, with its working server. One told before /clear has the id the session had
     /// then.
-    fn session_told_of(&self, notification: &GashoNotification) -> Option<(&MachineInfo, &SessionInfo)> {
+    pub(crate) fn session_told_of(&self, notification: &GashoNotification) -> Option<(&MachineInfo, &SessionInfo)> {
         let machine = self.list.iter().find(|m| m.id == notification.machine)?;
         let id = &notification.session_id;
         let session = (machine.sessions.iter().find(|s| s.session_id == *id))

@@ -122,7 +122,7 @@ fn a_plugin_s_page_opens_from_its_item_in_the_sidebar() {
     let ids = root.update(cx, |root, _| {
         items::first(live(root)).iter().map(|item| item.id).collect::<Vec<_>>()
     });
-    assert_eq!(ids, ["home", BOARD, "devices", "plugins", "automations"]);
+    assert_eq!(ids, ["home", BOARD, "plugins", "automations"]);
     let item = cx.debug_bounds("nav-plugin:kanban:board").expect("its item is drawn");
     cx.simulate_click(item.center(), Modifiers::none());
     redraw(&root, cx);
@@ -161,14 +161,14 @@ fn a_plugin_s_item_is_in_the_order_gasho_hub_keeps(app: &mut TestAppContext) {
             (ids(&items.shown), ids(&items.hidden))
         })
     };
-    let order = ["devices", BOARD, "home", "plugins", "automations"];
+    let order = ["plugins", BOARD, "home", "automations"];
     assert_eq!(
         shown(json!({"order": order, "hidden": []}), cx),
         (order.to_vec(), vec![])
     );
     assert_eq!(
         shown(json!({"order": order, "hidden": [BOARD]}), cx),
-        (vec!["devices", "home", "plugins", "automations"], vec![BOARD])
+        (vec!["plugins", "home", "automations"], vec![BOARD])
     );
 }
 

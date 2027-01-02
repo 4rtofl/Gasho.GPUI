@@ -13,6 +13,8 @@
 //
 // darwin's is put into an app too, Gasho.app or Gasho Canary.app (app.ts), which is signed with it and zipped into
 // native/<platform>/app.zip: the zip carries the app's modes and signature to the release job, which runs on Linux.
+// Gasho Canary.app has the latest gasho-daemon in it (daemon.ts), and goes into native/<platform>/packages/ as a .dmg too
+// (dmg.ts). Linux's packages are made after this, by packages.ts.
 //
 // It is built for release (cargo build --release), unless GASHO_NATIVE_PROFILE=dev: CI's darwin-arm64 builds it so,
 // with the dependencies cargo test built, to sign it as the release does in a few minutes, and so does its test
@@ -32,8 +34,10 @@ import crypto from "node:crypto";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
-import { APP_ZIP, macApp, makeApp, zipApp } from "./app.ts";
-import { signRelease } from "./sign.ts";
+import { APP_ZIP, GASHO_CANARY, macApp, makeApp, packageFiles, PACKAGES, zipApp } from "./app.ts";
+import { fetchDaemon } from "./daemon.ts";
+import { dmgIdentifier, makeDmg } from "./dmg.ts";
+import { signDmg, signRelease } from "./sign.ts";
 
 export const ROOT = path.resolve(import.meta.dirname, "..");
 export const NATIVE = "native";
@@ -131,7 +135,7 @@ function cargoVersion(): string {
   return version;
 }
 
-function build(platform: string, target: string | undefined): void {
+async function build(platform: string, target: string | undefined): Promise<void> {
   const profile = profileOf();
   const features = featuresOf();
   if (target) execFileSync("rustup", ["target", "add", target], { stdio: "inherit", cwd: ROOT });
@@ -149,13 +153,22 @@ function build(platform: string, target: string | undefined): void {
   if (signs(platform)) {
     // Not one of an earlier build.
     fs.rmSync(path.join(dir, APP_ZIP), { force: true });
+    fs.rmSync(path.join(dir, PACKAGES), { recursive: true, force: true });
     const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "gasho-gpui-app-"));
     let signing: string;
     try {
       const app = macApp(features);
-      const file = makeApp({ app, program: path.join(dir, name), dir: tmp, version: cargoVersion(), root: ROOT });
+      const version = cargoVersion();
+      const daemon = app === GASHO_CANARY ? path.join(tmp, "daemon") : undefined;
+      if (daemon) await fetchDaemon(platform, daemon);
+      const file = makeApp({ app, program: path.join(dir, name), dir: tmp, version, root: ROOT, daemon });
       signing = signRelease(dir, process.env, { file, identifier: app.identifier });
       zipApp(file, path.join(dir, APP_ZIP));
+      if (app === GASHO_CANARY) {
+        const dmg = path.join(dir, PACKAGES, packageFiles(app, version).dmg);
+        makeDmg(app, file, dmg);
+        signDmg(dmg, dmgIdentifier(app));
+      }
     } finally {
       fs.rmSync(tmp, { recursive: true, force: true });
     }
@@ -170,9 +183,9 @@ function build(platform: string, target: string | undefined): void {
 if (import.meta.main) {
   const platform = process.argv[2];
   if (platform === undefined) {
-    build(`${process.platform === "win32" ? "windows" : process.platform}-${process.arch}`, undefined);
+    await build(`${process.platform === "win32" ? "windows" : process.platform}-${process.arch}`, undefined);
   } else if (RELEASE_TARGETS[platform]) {
-    build(platform, RELEASE_TARGETS[platform]);
+    await build(platform, RELEASE_TARGETS[platform]);
   } else {
     console.error(`usage: node scripts/native.ts [${Object.keys(RELEASE_TARGETS).join(" | ")}]`);
     process.exit(2);

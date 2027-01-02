@@ -34,7 +34,8 @@ use super::super::scrollbar::ScrollbarsExt;
 use super::super::tab_stops::{KeyedExt, act};
 use super::super::theme::{
     EMERALD_400, FOREGROUND, HIGHLIGHT, MONO, MUTED_FG, MUTED_ON_GRAY, NEUTRAL_400, RADIUS_LG, RADIUS_MD, RADIUS_XL,
-    RED_300, SUBTLE_FG, SUBTLE_ON_GRAY, SURFACE, SURFACE_RAISED, TwShadow, TwText, alpha, border, rgb,
+    RED_300, SUBTLE_FG, SUBTLE_ON_GRAY, SURFACE, SURFACE_RAISED, TwShadow, TwText, alpha, border, rgb, row_hover_bg,
+    selected_bg, selected_fg, selected_subtle_fg,
 };
 use super::super::tooltip;
 use super::super::touch;
@@ -562,6 +563,7 @@ fn panel(
     let query = add.query(cx);
     let lines = lines(&live.machines.list, &query, add);
     let active = picked(&lines, &query, add.highlight.as_ref());
+    let clone_selected = active == Some(Pick::Clone);
     let list_max = (state.window_height - 2. * EDGE - BOX - FOOT).clamp(LIST_MIN, LIST_MAX);
     let body = div()
         .id("repo-add-panel")
@@ -631,8 +633,16 @@ fn panel(
                     .cursor_pointer()
                     .text_size(px(13.))
                     .text_color(MUTED_ON_GRAY())
-                    .when(active == Some(Pick::Clone), |b| b.bg(HIGHLIGHT()))
-                    .hover_now(|b| b.bg(HIGHLIGHT()))
+                    .when(clone_selected, |b| {
+                        b.bg(selected_bg(HIGHLIGHT())).text_color(selected_fg(MUTED_ON_GRAY()))
+                    })
+                    .hover_now(|b| {
+                        if clone_selected {
+                            b
+                        } else {
+                            b.bg(row_hover_bg(HIGHLIGHT()))
+                        }
+                    })
                     .on_mouse_move(highlights(Pick::Clone, cx))
                     .on_click(cx.listener(|this, _, window, cx| this.run_add_repo(Pick::Clone, window, cx)))
                     .child(icon("download", 16., MUTED_FG()))
@@ -701,7 +711,7 @@ fn heading(text: String, offline: bool) -> Div {
 }
 
 /// A repository's folder, whose end tells it apart: too long for its room, its start is left out.
-fn folder(path: String) -> Div {
+fn folder(path: String, current: bool) -> Div {
     div()
         .min_w_0()
         .overflow_hidden()
@@ -709,11 +719,16 @@ fn folder(path: String) -> Div {
         .text_ellipsis_start()
         .font_family(MONO)
         .tw_text_xs()
-        .text_color(SUBTLE_ON_GRAY())
+        .text_color(if current {
+            selected_subtle_fg(SUBTLE_ON_GRAY())
+        } else {
+            SUBTLE_ON_GRAY()
+        })
         .child(mono_text(path))
 }
 
 fn line(line: &Line, live: &Live, active: Option<&Pick>, cx: &Context<Root>) -> AnyElement {
+    let current = |repo: &Repo| matches!(active, Some(Pick::Repo(key)) if key == repo);
     let row = |repo: &Repo, part: &str| {
         let id = repo.id(part);
         let selector = id.to_string();
@@ -724,8 +739,8 @@ fn line(line: &Line, live: &Live, active: Option<&Pick>, cx: &Context<Root>) -> 
             .flex()
             .items_center()
             .rounded(px(ROW_RADIUS))
-            .when(matches!(active, Some(Pick::Repo(active)) if active == repo), |b| {
-                b.bg(HIGHLIGHT())
+            .when(current(repo), |b| {
+                b.bg(selected_bg(HIGHLIGHT())).text_color(selected_fg(FOREGROUND()))
             })
             .on_mouse_move(highlights(Pick::Repo(repo.clone()), cx))
     };
@@ -770,7 +785,7 @@ fn line(line: &Line, live: &Live, active: Option<&Pick>, cx: &Context<Root>) -> 
                                         .font_weight(FontWeight::MEDIUM)
                                         .child(name.clone()),
                                 )
-                                .child(folder(place.clone())),
+                                .child(folder(place.clone(), current(repo))),
                         )
                         .child(
                             div()
@@ -808,11 +823,17 @@ fn line(line: &Line, live: &Live, active: Option<&Pick>, cx: &Context<Root>) -> 
                 .gap_3()
                 .px(px(10.))
                 .cursor_pointer()
-                .hover_now(|b| b.bg(HIGHLIGHT()))
+                .hover_now(|b| {
+                    if current(repo) {
+                        b
+                    } else {
+                        b.bg(row_hover_bg(HIGHLIGHT()))
+                    }
+                })
                 .tooltip(tooltip::text(repo.path.clone()))
                 .on_click(runs(repo))
                 .child(name_column().child(name))
-                .child(folder(repo.path.clone()).flex_1())
+                .child(folder(repo.path.clone(), current(repo)).flex_1())
                 .child(div().flex_none().child(mark))
                 .into_any_element()
         }
@@ -837,7 +858,11 @@ fn line(line: &Line, live: &Live, active: Option<&Pick>, cx: &Context<Root>) -> 
                         .whitespace_nowrap()
                         .pl_1()
                         .tw_text_xs()
-                        .text_color(SUBTLE_ON_GRAY())
+                        .text_color(if current(repo) {
+                            selected_subtle_fg(SUBTLE_ON_GRAY())
+                        } else {
+                            SUBTLE_ON_GRAY()
+                        })
                         .child(i18n::text("clone-add-done")),
                 )
                 .child(
@@ -855,7 +880,7 @@ fn line(line: &Line, live: &Live, active: Option<&Pick>, cx: &Context<Root>) -> 
             .px(px(10.))
             .text_color(SUBTLE_FG())
             .child(name_column().child(name.clone()))
-            .child(folder(path.clone()).flex_1())
+            .child(folder(path.clone(), false).flex_1())
             .child(div().flex_none().tw_text_xs().child(i18n::text("clone-add-registered")))
             .into_any_element(),
         Line::Refused(why) => div()

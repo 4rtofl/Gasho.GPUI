@@ -42,6 +42,15 @@ orchestration-handoff-going = Se predă ștafeta…
 orchestration-handoff-failed = Nu a reușit. Încercați din nou.
 orchestration-handoff-notice = Predarea ștafetei pentru „{ $session }”: { $says }
 orchestration-rerouted = S-a trecut de la { $from } la { $to }
+orchestration-trust = Încrederea în folder
+orchestration-trust-asks = Acordați încredere acestui folder și porniți „{ $name }”?
+orchestration-trust-about = Dacă îi acordați încredere, Claude Code poate citi și scrie fișierele din acest folder și poate rula comenzi. Setările și hookurile din folder pot rula fără să vă întrebe. Claude Code reține alegerea și nu vă mai întreabă.
+orchestration-trust-changed = Avertismentele de la Claude Code s-au schimbat, așa că folderul nu este încă de încredere. Verificați noile avertismente și răspundeți din nou.
+orchestration-trust-refusing = „Nu acorda încredere”: sarcina nu pornește, iar orchestratorul este anunțat
+orchestration-trust-refuse = Nu acorda încredere
+orchestration-trust-go = Acordă încredere și pornește
+orchestration-trust-going = Se pornește…
+orchestration-trust-notice = Încrederea în folderul pentru „{ $name }”: { $says }
 
 ## Why a model cannot be used (src/trial/orchestration/settings.rs)
 

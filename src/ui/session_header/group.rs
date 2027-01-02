@@ -163,10 +163,12 @@ impl Root {
         let n = group.panels.len();
         let at = self.lit_list_row(cx).map(|at| at.min(n - 1));
         let to = match key {
-            "down" => at.map_or(0, |at| (at + 1) % n),
-            "up" => at.map_or(n - 1, |at| (at + n - 1) % n),
-            "home" => 0,
-            "end" => n - 1,
+            "down" | "up" | "home" | "end" => {
+                match gasho_gpui::selectable_list::step_row(at, n, key, gasho_gpui::selectable_list::Ends::Wrap) {
+                    Some(to) => to,
+                    None => return false,
+                }
+            }
             "enter" | "space" => {
                 if let Some(at) = at {
                     self.pick_in_group(at, window, cx);

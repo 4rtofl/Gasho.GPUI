@@ -294,6 +294,7 @@ impl Drawing {
             (_, true) if as_menu => rgb(RED_400),
             (false, _) => FOREGROUND(),
             (true, true) => rgb(RED_400),
+            (true, false) if lit => selected_fg(FOREGROUND()),
             (true, false) => FOREGROUND(),
         };
         let row: Stateful<Div> =
@@ -311,7 +312,7 @@ impl Drawing {
                 .py(px(6.))
                 .rounded(px(if as_menu { RADIUS_LG } else { 6. }))
                 .text_color(color)
-                .when(lit && enabled, |row| row.bg(SURFACE_RAISED()))
+                .when(lit && enabled, |row| row.bg(selected_bg(SURFACE_RAISED())))
                 .children(check.map(|on| {
                     (div().flex_none().size(px(16.))).when(on, |b| b.child(icon("check", 16., FOREGROUND())))
                 }))

@@ -36,7 +36,9 @@ use super::super::lazy_rows::lazy_rows;
 use super::super::markdown_view::line;
 use super::super::scrollbar::ScrollbarsExt;
 use super::super::tab_stops::act;
-use super::super::theme::{FOREGROUND, HIGHLIGHT, MUTED_FG, MUTED_ON_GRAY, TwText, border};
+use super::super::theme::{
+    FOREGROUND, HIGHLIGHT, MUTED_FG, MUTED_ON_GRAY, TwText, border, row_hover_bg, selected_bg, selected_fg,
+};
 use super::super::touch::ScrollsDown as _;
 use super::super::{Detail, Root, icons::icon, tooltip};
 use super::epub::{Book, Chapter, Part, TocEntry};
@@ -494,10 +496,16 @@ impl BookPane {
                 .items_center()
                 .cursor_pointer()
                 .tw_text_sm()
-                .text_color(if is_current { FOREGROUND() } else { MUTED_ON_GRAY() })
-                .when(is_current, |b| b.bg(HIGHLIGHT()).font_weight(FontWeight::MEDIUM))
+                .text_color(if is_current {
+                    selected_fg(FOREGROUND())
+                } else {
+                    MUTED_ON_GRAY()
+                })
+                .when(is_current, |b| {
+                    b.bg(selected_bg(HIGHLIGHT())).font_weight(FontWeight::MEDIUM)
+                })
                 .child(div().min_w_0().truncate().child(label))
-                .hover_now(|b| b.bg(HIGHLIGHT()));
+                .hover_now(|b| if is_current { b } else { b.bg(row_hover_bg(HIGHLIGHT())) });
             let press = act(cx, move |this, _, cx| this.show_viewed_chapter(chapter, Some(i), cx));
             Some(
                 (detail.viewer_stops)

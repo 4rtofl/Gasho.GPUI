@@ -28,7 +28,7 @@ use super::super::scrollbar::ScrollbarsExt;
 use super::super::tab_stops::{KeyedExt, Stop, act};
 use super::super::theme::{
     FOREGROUND, HIGHLIGHT, MUTED_FG, MUTED_ON_GRAY, NEUTRAL_600, PRIMARY, PRIMARY_FG, RADIUS_LG, RADIUS_XL, SURFACE,
-    SURFACE_RAISED, TwShadow, TwText, border, is_light,
+    SURFACE_RAISED, TwShadow, TwText, border, is_light, row_hover_bg, selected_bg, selected_fg,
 };
 use super::super::{Root, tooltip, touch, trial};
 
@@ -162,6 +162,7 @@ fn menu(filter: Filter, cx: &Context<Root>) -> impl IntoElement + use<> {
     let item = |id: SharedString, mark: AnyElement, text: AnyElement, what: FilterItem| {
         let selector = id.to_string();
         let at = all_items.iter().position(|i| *i == what);
+        let current = at.is_some() && at == highlight;
         div()
             .id(id)
             .debug_selector(move || selector)
@@ -172,8 +173,10 @@ fn menu(filter: Filter, cx: &Context<Root>) -> impl IntoElement + use<> {
             .px(px(10.))
             .py(px(6.))
             .rounded(px(RADIUS_LG))
-            .when(at.is_some() && at == highlight, |b| b.bg(HIGHLIGHT()))
-            .hover_now(|b| b.bg(HIGHLIGHT()))
+            .when(current, |b| {
+                b.bg(selected_bg(HIGHLIGHT())).text_color(selected_fg(FOREGROUND()))
+            })
+            .hover_now(|b| if current { b } else { b.bg(row_hover_bg(HIGHLIGHT())) })
             // The pointer over it highlights it, from where the keys go on (Radix's `onPointerMove`).
             .on_mouse_move(cx.listener(move |this, _, _, cx| {
                 if at.is_some() && this.sidebar_view.read(cx).filter_highlight != at {

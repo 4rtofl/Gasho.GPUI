@@ -23,6 +23,7 @@ Gasho・Gasho Canary・Senju・Just Chat・Reactions（1 つは Reaction）・Cl
 | 端末（Gasho を使う機械） | device | جهاز | מכשיר | Gasho を開いているパソコンやスマートフォン。「この端末」は this device |
 | この機械 | this machine | هذه الآلة | המחשב הזה | 表示している working server の機械。端末と別の語にする |
 | 端末・ターミナル（文字の画面） | terminal | الطرفية | מסוף | コマンドを打つ画面。「端末で claude を起動して」の「端末」はこちら |
+| 合掌モード | Gassho mode | وضع Gassho | מצב Gassho | 返答の絵文字を 🙏 だけにする設定。漢字と韓国語では「合掌」をその言語で書き、ほかは Gassho のまま書く |
 | 端末を登録する | register this device | تسجيل هذا الجهاز | רישום המכשיר הזה | Gasho サーバーに、端末を使えるようにする |
 | 登録コード | registration code | رمز التسجيل | קוד רישום | 端末や working server を登録するときに入れるコード |
 | 登録を取り消す（端末） | unregister | إلغاء تسجيل | ביטול הרישום | その端末や working server を、使えないようにする |

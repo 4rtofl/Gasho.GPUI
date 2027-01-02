@@ -7,9 +7,7 @@
 
 ## What is updated, as the sentence at the top names it
 
-together-hub-name = ilo lawa Gasho
 # In a list of what can be updated: 「Gasho サーバー・working server 2 台・Senju 1 台・GPUI」.
-together-names-daemons = ilo pali { $count }
 together-names-senju = ilo Senju { $count }
 # Between the names of that list.
 together-names-separator = ,{ " " }
@@ -21,32 +19,15 @@ together-summary-can-close = sina ken sin e { $names }
 
 ## The dialog that asks before the updates start
 
-together-ask-all-to = sina wile ala wile sin e ijo { $count } tawa { $version }?
-# Where they do not all go to one version.
-together-ask-all = sina wile ala wile sin e ijo { $count }?
-together-ask-together = mi sin e ale lon tenpo sama. ona li pini ala la (1–2 min) sina ken ala kepeken e ilo Gasho. tenpo pali li awen pali.
-together-ask-back = ijo li open pona ala la mi kepeken sin e nanpa pini ona.
-# Only when this app is one of them.
-together-ask-app-last = pini la ilo ni li open sin. toki sina li pana ala la mi toki e ni tawa sina lon open.
 # The last line of the dialog of one card's update.
 together-ask-lock = ona li pini ala la sina ken ala kepeken e ilo Gasho.
-together-ask-senju = sina wile ala wile sin e ilo gasho-senju lon “{ $name }” tawa { $version }?
-together-ask-senju-does = mi kama jo e { $version }, li ante tawa ona, li open sin e ilo gasho-senju. ni li pakala la ala li ante.
-together-ask-senju-meanwhile = ona li open sin la (tenpo lili) tenpo pali li ken ala lawa e ilo Senju ni.
 # Under a working server in the list, where something waits on it.
 together-ask-inputs = wile { $count } li awen e tenpo pana. mi pana e ona, li ante. 5 min li pini la ona li awen la mi sin ala e ilo pali ni.
 together-ask-requests = wile ken { $count } li awen e sina. ilo li open sin la sina ken ala pana e sona tan ilo Gasho. tan ni la o pana e sona lon ilo sitelen anu ilo Anthropic.
-# The tooltip of the versions in the list, which open the changes.
-together-ask-changes = o lukin e ante lon ilo GitHub
 together-ask-run = o sin
 
 ## The panel over the whole window while the updates run
 
-together-lock-title = mi sin e ijo { $count }…
-# Of one card's update. { $name }: what is updated, which ends in Latin letters…
-together-lock-title-one = mi sin e { $name }…
-# …or does not.
-together-lock-title-one-close = mi sin e { $name }…
 together-lock-sub = ona li pini ala la sina ken ala kepeken e ilo Gasho. tenpo pali li awen pali.
 together-lock-leaving = mi open sin kepeken nanpa { $version }…
 together-lock-failed = ijo li ken ala kama { $version }

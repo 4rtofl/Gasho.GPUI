@@ -173,7 +173,7 @@ fn c1_on_a_wide_window_they_open_over_the_screen_the_categories_beside_what_they
     assert_eq!(modal.center(), point(px(700.), px(450.)));
     let (list, page) = (at(cx, "settings-modal-categories"), at(cx, "settings-modal-page"));
     assert!(list.right() <= page.left(), "{list:?} beside {page:?}");
-    for name in ["表示", "言語", "通知", "既定", "バージョン"] {
+    for name in ["表示", "言語", "通知", "端末", "既定"] {
         let row = at(cx, &format!("settings-category:{name}"));
         assert!(row.left() >= list.left() && row.right() <= list.right(), "{name}");
     }

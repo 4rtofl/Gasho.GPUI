@@ -42,6 +42,15 @@ orchestration-handoff-going = Overdragen…
 orchestration-handoff-failed = Dat is niet gelukt. Probeer het opnieuw.
 orchestration-handoff-notice = Overdracht van “{ $session }”: { $says }
 orchestration-rerouted = Gewisseld van { $from } naar { $to }
+orchestration-trust = Vertrouwen in de map
+orchestration-trust-asks = Deze map vertrouwen en “{ $name }” starten?
+orchestration-trust-about = Als je de map vertrouwt, kan Claude Code de bestanden erin lezen en schrijven en opdrachten uitvoeren. De instellingen en hooks in de map kunnen worden uitgevoerd zonder het je te vragen. Claude Code onthoudt je keuze en vraagt het niet opnieuw.
+orchestration-trust-changed = De waarschuwingen van Claude Code zijn gewijzigd, dus de map wordt nog niet vertrouwd. Bekijk de nieuwe waarschuwingen en antwoord opnieuw.
+orchestration-trust-refusing = “Niet vertrouwen”: de taak start niet en de orkestrator krijgt dat te horen
+orchestration-trust-refuse = Niet vertrouwen
+orchestration-trust-go = Vertrouwen en starten
+orchestration-trust-going = Starten…
+orchestration-trust-notice = Vertrouwen in de map van “{ $name }”: { $says }
 
 ## Why a model cannot be used (src/trial/orchestration/settings.rs)
 

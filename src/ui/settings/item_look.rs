@@ -27,8 +27,8 @@ const KEY: &str = "item-look";
 /// A sidebar's items as the pictures show them: the icon and the id of the name of each.
 const PICTURED: [(&str, &str); 5] = [
     ("home", "sidebar-home"),
-    ("key-round", "sidebar-devices"),
     ("puzzle", "sidebar-plugins"),
+    ("bot", "sidebar-automations"),
     ("ellipsis", "sidebar-more"),
     ("settings", "sidebar-settings"),
 ];

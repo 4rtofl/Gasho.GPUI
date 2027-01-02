@@ -42,6 +42,15 @@ orchestration-handoff-going = Lämnar över…
 orchestration-handoff-failed = Det gick inte. Försök igen.
 orchestration-handoff-notice = Överlämning av ”{ $session }”: { $says }
 orchestration-rerouted = Bytte från { $from } till { $to }
+orchestration-trust = Förtroende för mappen
+orchestration-trust-asks = Vill du lita på den här mappen och starta ”{ $name }”?
+orchestration-trust-about = Om du litar på mappen kan Claude Code läsa och skriva filerna i den och köra kommandon. Mappens inställningar och hooks kan köras utan att du tillfrågas. Claude Code kommer ihåg ditt val, så du får inte frågan igen.
+orchestration-trust-changed = Varningarna från Claude Code har ändrats, så mappen är inte betrodd än. Läs de nya varningarna och svara igen.
+orchestration-trust-refusing = ”Lita inte på mappen”: uppgiften startar inte, och orkestreraren får veta det
+orchestration-trust-refuse = Lita inte på mappen
+orchestration-trust-go = Lita på mappen och starta
+orchestration-trust-going = Startar…
+orchestration-trust-notice = Förtroende för mappen till ”{ $name }”: { $says }
 
 ## Why a model cannot be used (src/trial/orchestration/settings.rs)
 

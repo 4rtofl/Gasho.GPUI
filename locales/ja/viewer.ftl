@@ -223,7 +223,7 @@ viewer-frame-next = 次のコマ
 
 viewer-play = 再生
 viewer-pause = 一時停止
-# { $why }: one of the texts below.
+# { $why }: one of the texts below, or g2rusl-sound-no-answer (g2rusl.ftl).
 viewer-sound-not-played = 再生できません。{ $why }
 viewer-sound-broken = この音声は再生できません。ファイルが壊れているか、対応していない形式です。
 viewer-sound-timed-out = 30 秒たっても音を読み終わらないので、止めました。

@@ -10,7 +10,7 @@
 //! (`views/settings.tsx`); the list is drawn here, where a browser has the OS draw it. Where it does not fit under the
 //! field, it is moved up into the window, over the field.
 
-use crate::ui::theme::{HIGHLIGHT, rgb};
+use crate::ui::theme::{HIGHLIGHT, has_selected_bg, input_focus_border, row_hover_bg, selected_bg, selected_fg};
 use crate::ui::touch::ScrollsDown as _;
 use std::rc::Rc;
 
@@ -191,7 +191,11 @@ impl RenderOnce for Select {
             .items_center()
             .gap_2()
             .border_1()
-            .border_color(if focused || open { border_hover() } else { border() })
+            .border_color(if focused || open {
+                input_focus_border(border_hover())
+            } else {
+                border()
+            })
             .bg(BACKGROUND())
             .text_color(FOREGROUND())
             .map(|field| {
@@ -300,8 +304,19 @@ impl RenderOnce for Select {
                     .px_3()
                     .py(px(6.))
                     .rounded(px(6.))
-                    .when(i == highlight && option.enabled, |row| row.bg(HIGHLIGHT()))
-                    .text_color(rgb(if option.enabled { FOREGROUND() } else { MUTED_FG() }))
+                    .map(|row| {
+                        if !option.enabled {
+                            row.text_color(MUTED_FG())
+                        } else if selected == Some(i) {
+                            row.when(i == highlight || has_selected_bg(), |row| {
+                                row.bg(selected_bg(HIGHLIGHT()))
+                            })
+                            .text_color(selected_fg(FOREGROUND()))
+                        } else {
+                            row.text_color(FOREGROUND())
+                                .when(i == highlight, |row| row.bg(row_hover_bg(HIGHLIGHT())))
+                        }
+                    })
                     .map(|row| match option.mark {
                         Some(mark) => (row.flex().items_center().gap_2())
                             .child(mark())

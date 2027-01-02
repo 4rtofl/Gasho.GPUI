@@ -86,6 +86,8 @@ settings-notify-idle = Eingabebereit
 settings-notify-idle-note = Wenn nach einer Antwort eine Weile keine Eingabe erfolgt
 settings-notify-error = Fehler
 settings-notify-error-note = Wenn eine Sitzung durch einen Fehler gestoppt wird
+settings-notify-workers = Untergeordnete Sitzungen
+settings-notify-workers-note = Wenn dies ausgeschaltet ist, erhalten Sie von Sitzungen, die eine andere Sitzung gestartet hat, keine Benachrichtigungen „Fertig“ und „Eingabebereit“. „Wartet auf Sie“ und „Fehler“ erhalten Sie weiterhin.
 
 ## The agents' defaults
 
@@ -206,6 +208,39 @@ settings-versions-copied = Kopiert
 settings-versions-update = Update auf { $version }
 settings-versions-newer = { $version } ist erschienen
 settings-versions-open-updates = Updates auf der Seite „Geräte“ öffnen
+
+## モニタ
+
+settings-monitor = Monitor
+settings-monitor-words = Hardware Monitor CPU GPU Arbeitsspeicher Datenträger Netzwerk Last Auslastung
+settings-monitor-every = Alle 2 Sekunden aktualisiert
+settings-monitor-outdated = Bitte gasho-daemon und den Gasho-Server aktualisieren, um die Werte zu sehen.
+settings-monitor-outdated-direct = Bitte gasho-daemon aktualisieren, um die Werte zu sehen.
+settings-monitor-behind = Solange das Fenster hinter einem anderen liegt, ist die Aktualisierung angehalten.
+settings-monitor-stopped = Die Aktualisierung ist stehen geblieben.
+settings-monitor-cores = { $count ->
+    [one] { $count } Kern
+   *[other] { $count } Kerne
+}
+settings-monitor-load = Last { $load }
+settings-monitor-disk = Datenträger
+settings-monitor-network = Netzwerk
+settings-monitor-read = Lesen { $speed }
+settings-monitor-written = Schreiben { $speed }
+settings-monitor-received = Empfangen { $speed }
+settings-monitor-sent = Gesendet { $speed }
+settings-monitor-speed = { $amount }/s
+settings-monitor-highest = Maximum { $speed }
+settings-monitor-graph = Letzte 5 Minuten: { $values }
+settings-monitor-range = { $low } bis { $high }
+settings-monitor-gpus-unreadable = Die Werte der GPU können nicht gelesen werden
+settings-monitor-no-gpu = Keine GPU
+settings-monitor-gpu-driver = Die Auslastung kann nicht gelesen werden, da nvidia-smi nicht verfügbar ist
+settings-monitor-gpu-permission = Die Auslastung kann ohne Berechtigung nicht gelesen werden
+settings-monitor-gpu-unsupported = Die Auslastung dieser GPU kann nicht gelesen werden
+settings-monitor-unreadable = Kann nicht gelesen werden
+settings-monitor-disk-space-unreadable = Der belegte Speicherplatz kann nicht gelesen werden
+settings-monitor-disk-speed-unreadable = Die Lese- und Schreibgeschwindigkeit kann nicht gelesen werden
 
 ## Errors
 

@@ -42,6 +42,15 @@ orchestration-handoff-going = Siirretään…
 orchestration-handoff-failed = Se ei onnistunut. Yritä uudelleen.
 orchestration-handoff-notice = Istunnon ”{ $session }” siirto: { $says }
 orchestration-rerouted = Malli vaihdettu: { $from } → { $to }
+orchestration-trust = Kansioon luottaminen
+orchestration-trust-asks = Luotetaanko tähän kansioon ja käynnistetäänkö ”{ $name }”?
+orchestration-trust-about = Jos luotat kansioon, Claude Code voi lukea ja kirjoittaa sen tiedostoja ja suorittaa komentoja. Kansion asetukset ja hookit voivat toimia kysymättä sinulta. Claude Code muistaa valintasi, eikä sitä kysytä uudelleen.
+orchestration-trust-changed = Claude Coden varoitukset ovat muuttuneet, joten kansioon ei vielä luoteta. Tarkista uudet varoitukset ja vastaa uudelleen.
+orchestration-trust-refusing = ”Älä luota”: tehtävä ei käynnisty, ja orkestroija saa siitä tiedon
+orchestration-trust-refuse = Älä luota
+orchestration-trust-go = Luota ja käynnistä
+orchestration-trust-going = Käynnistetään…
+orchestration-trust-notice = Luottaminen tehtävän ”{ $name }” kansioon: { $says }
 
 ## Why a model cannot be used (src/trial/orchestration/settings.rs)
 

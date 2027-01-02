@@ -171,7 +171,7 @@ fn the_sentence_names_and_counts_all_that_can_be_updated() {
             .map(|t| (t.kind.clone(), t.name.as_str()))
             .collect::<Vec<_>>(),
         [
-            (Kind::Hub, "Gasho サーバー"),
+            (Kind::Hub, "中継サーバー"),
             (Kind::Daemon("build".into()), "build"),
             (Kind::Daemon("studio".into()), "mac-studio"),
             (Kind::Senju("desk".into()), "机の Windows"),
@@ -191,13 +191,13 @@ fn the_sentence_names_and_counts_all_that_can_be_updated() {
             (Some("1.133.4"), NEW),
         ]
     );
-    assert_eq!(names(&all), "Gasho サーバー・working server 2 台・Senju 1 台・GPUI");
+    assert_eq!(names(&all), "中継サーバー・マシン 2 台・Senju 1 台・GPUI");
 
     // What the sentence says of the Gasho server and the working servers alone, as before.
     let base = says(
         SummaryMark::Up,
         "1.134.0 が出ています",
-        Some("Gasho サーバー・working server 2 台を更新できます"),
+        Some("中継サーバー・マシン 2 台を更新できます"),
         true,
         true,
     );
@@ -206,7 +206,7 @@ fn the_sentence_names_and_counts_all_that_can_be_updated() {
         says(
             SummaryMark::Up,
             "1.134.0 が出ています",
-            Some("Gasho サーバー・working server 2 台・Senju 1 台・GPUI を更新できます"),
+            Some("中継サーバー・マシン 2 台・Senju 1 台・GPUI を更新できます"),
             true,
             true
         )
@@ -214,13 +214,13 @@ fn the_sentence_names_and_counts_all_that_can_be_updated() {
     // With no space before 「を」 after a name that does not end in Latin letters.
     assert_eq!(
         summary(base.clone(), &all[..4], false).sub.as_deref(),
-        Some("Gasho サーバー・working server 2 台・Senju 1 台を更新できます")
+        Some("中継サーバー・マシン 2 台・Senju 1 台を更新できます")
     );
     // Some are updated by a command on their machine: the sentence goes on saying so, and still offers the rest.
     let by_command = says(
         SummaryMark::Up,
         "1.134.0 が出ています",
-        Some("working server 1 台は、そのマシンでコマンドを実行して更新します"),
+        Some("マシン 1 台は、そのマシンでコマンドを実行して更新します"),
         true,
         true,
     );

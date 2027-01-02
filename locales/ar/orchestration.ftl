@@ -54,6 +54,15 @@ orchestration-handoff-failed = لم ينجح ذلك. حاول مرة أخرى.
 orchestration-handoff-notice = تسليم «{ $session }»: { $says }
 # Under the header of a session whose work went on with another model.
 orchestration-rerouted = تم التبديل من { $from } إلى { $to }
+orchestration-trust = الوثوق بالمجلد
+orchestration-trust-asks = هل تريد الوثوق بهذا المجلد وبدء «{ $name }»؟
+orchestration-trust-about = إذا وثقت به، فسيتمكن Claude Code من قراءة ملفات هذا المجلد والكتابة فيها ومن تشغيل الأوامر. وقد تعمل الإعدادات والـ hooks الموجودة في المجلد دون أن تُسأل. يحفظ Claude Code اختيارك، ولن تُسأل مرة أخرى.
+orchestration-trust-changed = تغيّرت تنبيهات Claude Code، لذلك لم يتم الوثوق بالمجلد بعد. راجع التنبيهات الجديدة ثم أجب مرة أخرى.
+orchestration-trust-refusing = عند اختيار «عدم الوثوق»: لن تبدأ هذه المهمة، وسيُبلَّغ المنسّق بذلك
+orchestration-trust-refuse = عدم الوثوق
+orchestration-trust-go = الوثوق والبدء
+orchestration-trust-going = جارٍ البدء…
+orchestration-trust-notice = الوثوق بمجلد «{ $name }»: { $says }
 
 ## Why a model cannot be used (src/trial/orchestration/settings.rs)
 

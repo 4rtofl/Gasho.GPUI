@@ -63,7 +63,11 @@ mod items;
 #[cfg(feature = "canary")]
 pub(super) mod language;
 #[cfg(feature = "canary")]
+pub(super) mod machines;
+#[cfg(feature = "canary")]
 pub(super) mod modal;
+#[cfg(feature = "canary")]
+pub(super) mod monitor;
 mod nav;
 #[cfg(feature = "canary")]
 pub(super) mod orchestration;
@@ -74,6 +78,8 @@ pub(super) mod themes;
 mod view;
 #[cfg(all(test, target_os = "linux"))]
 mod view_tests;
+#[cfg(feature = "canary")]
+pub(super) mod worker_notices;
 
 pub(super) use nav::Category;
 pub(super) use view::{SettingsField, SettingsFields, SettingsView};
@@ -263,6 +269,9 @@ pub(super) struct Settings {
     /// The list of the models open in 「既定」.
     #[cfg(feature = "canary")]
     picker: Option<modal::Picker>,
+    /// The machine whose page is open in 「端末」, by what runs on it.
+    #[cfg(feature = "canary")]
+    machine: Option<gasho_gpui::trial::machines::Part>,
     /// The focus of each control the keys come to.
     pub(super) stops: Stops,
     /// The conversation the size of its text is seen by, made as it is first drawn.
@@ -497,6 +506,7 @@ impl Root {
         #[cfg(feature = "canary")]
         {
             self.settings_modal = modal::Modal::default();
+            self.monitor.update(cx, |monitor, _| monitor.reset());
         }
     }
 
@@ -611,7 +621,7 @@ impl Root {
             },
             cx,
         );
-        #[cfg(any(target_family = "wasm", all(test, target_os = "linux")))]
+        #[cfg(any(target_family = "wasm", target_os = "android", all(test, target_os = "linux")))]
         if on {
             self.ask_to_allow_notices(cx);
         }
@@ -932,7 +942,7 @@ impl Root {
     /// The 端末 screen, at its updates (gasho-web's `go({ name: "devices", section: "updates" })`).
     pub(super) fn open_updates(&mut self, cx: &mut Context<Self>) {
         self.devices.read(cx).page.show_updates();
-        self.go(super::Route::Devices, cx);
+        trial::open_devices(self, cx);
     }
 
     fn copy_versions(&mut self, text: String, cx: &mut Context<Self>) {
@@ -954,6 +964,9 @@ impl Root {
 
 /// What the settings screen is drawn from.
 pub(super) struct Page<'a> {
+    /// What 「端末」 is drawn from, besides the settings, which are not read here.
+    #[cfg(feature = "canary")]
+    pub(super) root: &'a Root,
     pub(super) live: &'a Live,
     pub(super) size: u16,
     pub(super) notify: &'a config::Notify,
@@ -1050,6 +1063,7 @@ fn sections(page: &Page, only: Category, cx: &Context<Root>) -> Vec<Div> {
         Category::Defaults => return trial::default_sections(page, cx),
         Category::Orchestration => return trial::orchestration_cards(page, cx),
         Category::Language => return trial::language_card(page, cx).into_iter().collect(),
+        Category::Devices => return trial::machine_sections(page, cx),
         _ => {}
     }
     let mut shown = Vec::new();
@@ -1825,8 +1839,8 @@ pub(super) fn sidebar_top(page: &Page, look: &SidebarLook, cx: &Context<Root>) -
 }
 
 /// The categories, as searched for, in the sidebar's list while the settings are open in categories on a wide window.
-pub(super) fn sidebar_list(page: &Page, look: &SidebarLook, cx: &Context<Root>) -> AnyElement {
-    nav::render_sidebar_list(page, look, cx)
+pub(super) fn sidebar_list(page: &Page, active: &str, look: &SidebarLook, cx: &Context<Root>) -> AnyElement {
+    nav::render_sidebar_list(page, active, look, cx)
 }
 
 /// The id of the sidebar's row of the category shown, which the ground of the open row glides to.
@@ -2278,7 +2292,7 @@ fn notify_choices(notify: &config::Notify, settings: &Settings, cx: &Context<Roo
             .text_color(MUTED_FG())
             .child(i18n::text("settings-notify-choose"));
     }
-    kind_list(notify::KINDS.iter().enumerate().map(|(index, (kind, label, note))| {
+    let kinds = notify::KINDS.iter().enumerate().map(|(index, (kind, label, note))| {
         let on = notify.kinds.iter().any(|k| k == kind);
         kind_row(
             index,
@@ -2302,7 +2316,8 @@ fn notify_choices(notify: &config::Notify, settings: &Settings, cx: &Context<Roo
             })),
             cx,
         )
-    }))
+    });
+    kind_list(kinds.chain(trial::worker_notices(notify, settings, cx)))
 }
 
 /// The kinds of notification the home shows, each to turn on and off while this app is connected, as gasho-web's
@@ -4132,6 +4147,61 @@ mod screen_tests {
         assert_eq!(asked(), 2);
     }
 
+    // 4rtofl/Gasho.GPUI#1287 の完了の条件 6.
+    #[cfg(feature = "canary")]
+    #[test]
+    fn the_notices_of_workers_are_switched_off_and_on_and_kept_for_the_next_run() {
+        let path = config_path();
+        let untouched = json!({"enabled": true, "kinds": ["done", "idle"]});
+        let saved = json!({"server": "http://127.0.0.1:7742", "notify": untouched});
+        std::fs::write(&path, saved.to_string()).unwrap();
+        // The app opened with what the file has, and the switch pressed: what the file has then.
+        let pressed = || {
+            let mut app = TestAppContext::single();
+            let (root, cx) = screen(&mut app, json!({}), machine(&[], &json!([])));
+            root.update(cx, |root, _| {
+                root.notify = config::load(&path).unwrap().unwrap().notify.unwrap();
+                root.path = Ok(path.clone());
+            });
+            show(&root, cx, Category::Notify);
+            scroll_to(&root, cx, "notify-workers-switch-0");
+            let switch = at(cx, "notify-workers-switch-0");
+            cx.simulate_click(switch.center(), gpui::Modifiers::none());
+            redraw(&root, cx);
+            let saved: Value = serde_json::from_slice(&std::fs::read(&path).unwrap()).unwrap();
+            saved["notify"].clone()
+        };
+        let muted = json!({"enabled": true, "kinds": ["done", "idle"], "workersMuted": true});
+        assert_eq!(pressed(), muted);
+        assert_eq!(pressed(), untouched);
+    }
+
+    #[cfg(feature = "canary")]
+    #[gpui::test]
+    fn the_switch_of_the_notices_of_workers_is_searched_for(app: &mut TestAppContext) {
+        let (root, cx) = screen(app, json!({}), machine(&[], &json!([])));
+        root.read_with(cx, |root, _| {
+            let Screen::Connected(live) = &root.screen else {
+                panic!("expected connected screen");
+            };
+            let language = trial::language_summary_of(root);
+            let rows = nav::categories(live, root.chat_text_size, &root.notify, root.ctrl_enter_send, language);
+            let found = nav::search(&rows, "worker");
+            assert!(found.iter().any(|row| row.id == Category::Notify));
+        });
+    }
+
+    // 4rtofl/Gasho.GPUI#1287 の完了の条件 7.
+    #[cfg(not(feature = "canary"))]
+    #[gpui::test]
+    fn gasho_has_no_switch_of_the_notices_of_workers(app: &mut TestAppContext) {
+        let (root, cx) = screen(app, json!({}), machine(&[], &json!([])));
+        root.update(cx, |root, _| root.notify.enabled = true);
+        show(&root, cx, Category::Notify);
+        at(cx, "notify-kind-3");
+        assert!(cx.debug_bounds("notify-workers-0").is_none());
+    }
+
     /// The control the keys are at, by its id among the screen's.
     pub(super) fn focused_stop(root: &Entity<Root>, cx: &mut VisualTestContext) -> Option<String> {
         cx.update(|window, cx| {
@@ -4187,7 +4257,7 @@ mod screen_tests {
         });
         redraw(&root, cx);
         assert_eq!(at(cx), px(-120.), "kept while the category shows");
-        show(&root, cx, Category::About);
+        show(&root, cx, Category::Notify);
         assert_eq!(at(cx), px(0.));
     }
 

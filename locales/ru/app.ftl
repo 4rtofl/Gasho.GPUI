@@ -50,6 +50,7 @@ app-list-unread = Не удалось прочитать список.
 ## A newer version of the app, on its card in the 端末 screen (src/ui/app_update.rs)
 
 app-update-by-hand = Доступна версия { $version }. Обновите приложение тем же способом, каким его устанавливали.
+app-update-by-package = Доступна версия { $version }. Обновите приложение этой командой.
 app-update-move-app = Доступна версия { $version }. Чтобы обновить приложение отсюда, переместите { $app }.app в папку «Программы» и откройте его снова.
 app-update-downloading = Скачивание версии { $version } ({ $percent }%)
 app-update-checking = Проверка версии { $version }…
@@ -328,3 +329,12 @@ app-page-version = Версии gashoHost не совпадают (страни�
 app-page-stopped = Приложение перестало работать: { $error }
 app-page-no-reason = Страница не сообщила причину
 app-page-no-answer = Страница не ответила
+app-direct-registers-both = Вместе с приложением регистрируется и gasho-daemon на этом компьютере; разделы и настройки сохранятся.
+app-direct-back = Использовать без регистрации
+app-direct-moved = gasho-daemon на этом компьютере зарегистрирован на сервере Gasho. Зарегистрируйте и это устройство, чтобы продолжить с того же места.
+app-direct-not-registered = Не удалось зарегистрировать gasho-daemon на этом компьютере: { $error }
+
+## Errors of the app of Android that holds this app (src/android_host.rs)
+
+# The host: what the app of Android gives this app, to keep the settings and to show the notifications.
+app-shell-no-host = Приложение Android не предоставило хост

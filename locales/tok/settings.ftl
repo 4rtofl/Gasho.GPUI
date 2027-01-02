@@ -100,6 +100,8 @@ settings-notify-idle = awen
 settings-notify-idle-note = toki li pini, wile sina li kama ala lon tenpo suli la
 settings-notify-error = pakala
 settings-notify-error-note = pakala li pini e pali la
+settings-notify-workers = toki kama tan tenpo pali lili
+settings-notify-workers-note = tenpo pali ante li open e tenpo pali la ona li tenpo pali lili. ni li lape la “pini” en “awen” ona li kama ala. “wile e sina” en “pakala” ona li kama.
 
 ## The agents' defaults
 
@@ -242,6 +244,36 @@ settings-versions-update = sina ken sin tawa { $version }
 settings-versions-newer = { $version } li lon
 # Their tooltip.
 settings-versions-open-updates = o open e lipu ilo, e wan ona pi nanpa sin
+
+## モニタ
+
+settings-monitor = lukin ilo
+settings-monitor-words = lukin ilo CPU GPU sona ilo poki linja pali mute kepeken
+settings-monitor-every = 2 s ale la mi lukin sin
+settings-monitor-outdated = sina sin e ilo gasho-daemon e ilo lawa Gasho la sina ken lukin.
+settings-monitor-outdated-direct = sina sin e ilo gasho-daemon la sina ken lukin.
+settings-monitor-behind = lipu Gasho li lon monsi la mi lukin ala.
+settings-monitor-stopped = nanpa sin li kama ala.
+settings-monitor-cores = wan lawa { $count }
+settings-monitor-load = suli pali { $load }
+settings-monitor-disk = poki ilo
+settings-monitor-network = linja ilo
+settings-monitor-read = lukin { $speed }
+settings-monitor-written = sitelen { $speed }
+settings-monitor-received = kama { $speed }
+settings-monitor-sent = pana { $speed }
+settings-monitor-speed = { $amount }/s
+settings-monitor-highest = sewi { $speed }
+settings-monitor-graph = 5 min pini: { $values }
+settings-monitor-range = tan { $low } tawa { $high }
+settings-monitor-gpus-unreadable = mi ken ala lukin e nanpa GPU
+settings-monitor-no-gpu = GPU li lon ala
+settings-monitor-gpu-driver = ilo nvidia-smi li ken ala. tan ni la mi ken ala lukin e mute kepeken
+settings-monitor-gpu-permission = mi jo ala e ken. tan ni la mi ken ala lukin e mute kepeken
+settings-monitor-gpu-unsupported = mi ken ala lukin e mute kepeken pi GPU ni
+settings-monitor-unreadable = mi ken ala lukin
+settings-monitor-disk-space-unreadable = mi ken ala lukin e mute pi poki ilo
+settings-monitor-disk-speed-unreadable = mi ken ala lukin e wawa pi lukin en sitelen
 
 ## Errors
 

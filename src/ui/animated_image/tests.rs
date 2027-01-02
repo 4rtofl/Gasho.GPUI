@@ -1031,7 +1031,7 @@ fn a_whole_gif_is_read_as_gpui_reads_it() {
     let mut app = TestAppContext::single();
     let bytes = decode_base64(COLORS).expect("the GIF's bytes");
     let by_gpui = decoded(ImageFormat::Gif, bytes.clone(), &mut app);
-    let read = super::super::read_gif(bytes).expect("a GIF");
+    let read = super::super::media::read_gif(bytes).expect("a GIF");
     assert_eq!((read.frame_count(), by_gpui.frame_count()), (4, 4));
     for frame in 0..4 {
         assert_eq!(read.size(frame), by_gpui.size(frame), "{frame}");

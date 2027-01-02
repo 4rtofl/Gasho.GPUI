@@ -50,6 +50,7 @@ app-list-unread = Δεν ήταν δυνατή η ανάγνωση της λίσ
 ## A newer version of the app, on its card in the 端末 screen (src/ui/app_update.rs)
 
 app-update-by-hand = Η έκδοση { $version } είναι διαθέσιμη. Ενημερώστε την εφαρμογή με τον ίδιο τρόπο που την εγκαταστήσατε.
+app-update-by-package = Η έκδοση { $version } είναι διαθέσιμη. Ενημερώστε την εφαρμογή με αυτή την εντολή.
 app-update-move-app = Η έκδοση { $version } είναι διαθέσιμη. Για να ενημερώσετε την εφαρμογή από εδώ, μετακινήστε το { $app }.app στον φάκελο «Εφαρμογές» και ανοίξτε το ξανά.
 app-update-downloading = Λήψη της έκδοσης { $version } ({ $percent }%)
 app-update-checking = Έλεγχος της έκδοσης { $version }…
@@ -322,3 +323,12 @@ app-page-version = Οι εκδόσεις του gashoHost δεν ταιριάζ�
 app-page-stopped = Η εφαρμογή σταμάτησε: { $error }
 app-page-no-reason = Η σελίδα δεν ανέφερε την αιτία
 app-page-no-answer = Η σελίδα δεν απάντησε
+app-direct-registers-both = Καταχωρίζεται και το gasho-daemon σε αυτόν τον υπολογιστή και διατηρούνται οι επικεφαλίδες και οι ρυθμίσεις.
+app-direct-back = Χρήση χωρίς καταχώριση
+app-direct-moved = Το gasho-daemon σε αυτόν τον υπολογιστή καταχωρίστηκε σε διακομιστή Gasho. Καταχωρίστε και αυτή τη συσκευή για να συνεχίσετε από εκεί που μείνατε.
+app-direct-not-registered = Η καταχώριση του gasho-daemon σε αυτόν τον υπολογιστή απέτυχε: { $error }
+
+## Errors of the app of Android that holds this app (src/android_host.rs)
+
+# The host: what the app of Android gives this app, to keep the settings and to show the notifications.
+app-shell-no-host = Η εφαρμογή Android δεν παρείχε host

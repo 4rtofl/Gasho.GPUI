@@ -8,7 +8,7 @@
 //! Its pill look as tabs that switch a panel (`AnimatedTabList`, `components/ui/animated-tab-list.tsx`) is
 //! [`animated_tab_list`]: round tabs with a count beside their names, which ← → Home End move between.
 
-use crate::ui::theme::{HIGHLIGHT, rgb};
+use crate::ui::theme::{HIGHLIGHT, rgb, selected_bg, selected_fg};
 use egpui::{AnimatedTabs, AnimatedTabsVariant, TabItem};
 use gpui::{ElementId, FocusHandle, SharedString, div, prelude::*, px, transparent_black};
 
@@ -141,12 +141,12 @@ pub(super) fn animated_tab_list(
         .colors(|c| {
             c.bar_background = SURFACE().into();
             c.bar_border = border().into();
-            c.indicator = HIGHLIGHT().into();
+            c.indicator = selected_bg(HIGHLIGHT()).into();
             c.indicator_border = transparent_black();
             c.indicator_shadow = Vec::new();
             c.text = MUTED_FG().into();
             c.text_hover = FOREGROUND().into();
-            c.text_active = FOREGROUND().into();
+            c.text_active = selected_fg(FOREGROUND()).into();
             c.focus_ring = alpha(RING(), 0x80).into();
         });
     match focus {

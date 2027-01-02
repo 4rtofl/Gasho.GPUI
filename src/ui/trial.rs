@@ -18,6 +18,14 @@ pub(super) use canary::*;
 pub(super) use stable::*;
 
 #[cfg(feature = "canary")]
+mod monitor;
+#[cfg(not(feature = "canary"))]
+#[path = "trial/no_monitor.rs"]
+mod monitor;
+
+pub(super) use monitor::*;
+
+#[cfg(feature = "canary")]
 mod plugin_views;
 #[cfg(not(feature = "canary"))]
 #[path = "trial/no_plugin_views.rs"]
@@ -41,13 +49,29 @@ mod update_together;
 
 pub(super) use update_together::*;
 
-#[cfg(all(feature = "canary", not(target_family = "wasm")))]
+#[cfg(all(feature = "canary", not(any(target_family = "wasm", target_os = "android"))))]
 mod file_viewer;
-#[cfg(not(all(feature = "canary", not(target_family = "wasm"))))]
+#[cfg(not(all(feature = "canary", not(any(target_family = "wasm", target_os = "android")))))]
 #[path = "trial/no_file_viewer.rs"]
 mod file_viewer;
 
 pub(super) use file_viewer::*;
+
+#[cfg(all(feature = "canary", any(unix, windows), not(target_os = "android")))]
+mod direct;
+#[cfg(not(all(feature = "canary", any(unix, windows), not(target_os = "android"))))]
+#[path = "trial/no_direct.rs"]
+mod direct;
+
+pub(super) use direct::*;
+
+#[cfg(feature = "canary")]
+mod server_setup;
+#[cfg(not(feature = "canary"))]
+#[path = "trial/no_server_setup.rs"]
+mod server_setup;
+
+pub(super) use server_setup::*;
 
 /// Opens a file of the conversation as its chip is pressed.
 pub(super) type OpenFile = Box<dyn Fn(&mut super::Root, &mut gpui::Context<super::Root>)>;
@@ -57,6 +81,10 @@ const NO_SESSION: &str = "app-worktree-empty";
 
 #[cfg(all(test, target_os = "linux"))]
 mod agent_tools_tests;
+#[cfg(all(test, target_os = "linux", feature = "canary"))]
+mod direct_tests;
+#[cfg(all(test, target_os = "linux"))]
+mod gassho_tests;
 #[cfg(all(test, target_os = "linux"))]
 mod slash_command_tests;
 #[cfg(all(test, target_os = "linux"))]

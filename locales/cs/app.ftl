@@ -50,6 +50,7 @@ app-list-unread = Seznam se nepodařilo přečíst.
 ## A newer version of the app, on its card in the 端末 screen (src/ui/app_update.rs)
 
 app-update-by-hand = K dispozici je verze { $version }. Aktualizujte aplikaci stejným způsobem, jakým jste ji nainstalovali.
+app-update-by-package = K dispozici je verze { $version }. Aktualizujte aplikaci tímto příkazem.
 app-update-move-app = K dispozici je verze { $version }. Chcete-li aktualizovat odsud, přesuňte { $app }.app do složky Aplikace a aplikaci znovu otevřete.
 app-update-downloading = Stahuje se verze { $version } ({ $percent } %)
 app-update-checking = Ověřuje se verze { $version }…
@@ -325,3 +326,12 @@ app-page-version = Verze gashoHost se neshodují (stránka: { $page }, tato apli
 app-page-stopped = Aplikace přestala fungovat: { $error }
 app-page-no-reason = Stránka neuvedla důvod
 app-page-no-answer = Stránka neodpověděla
+app-direct-registers-both = Zaregistruje se i gasho-daemon na tomto počítači a sekce i nastavení zůstanou zachovány.
+app-direct-back = Používat bez registrace
+app-direct-moved = gasho-daemon na tomto počítači byl zaregistrován k serveru Gasho. Chcete-li pokračovat tam, kde jste přestali, zaregistrujte i toto zařízení.
+app-direct-not-registered = Nepodařilo se zaregistrovat gasho-daemon na tomto počítači: { $error }
+
+## Errors of the app of Android that holds this app (src/android_host.rs)
+
+# The host: what the app of Android gives this app, to keep the settings and to show the notifications.
+app-shell-no-host = Aplikace pro Android neposkytla host

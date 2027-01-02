@@ -897,6 +897,9 @@ impl Root {
                         pickers::switches(machine, session, &picks)
                     });
                 let text = message.text.clone();
+                let gassho = crate::ui::trial::gassho_mode(self);
+                let gassho_mode = (self.live_mut())
+                    .and_then(|live| live.gassho_mode_for(&from.session.machine, &from.session.session_id, gassho));
                 self.send_from_view(
                     view,
                     from,
@@ -916,6 +919,7 @@ impl Root {
                         goal: None,
                         orchestration: None,
                         simplify: None,
+                        gassho_mode,
                         agent_model: switches.own.model,
                         agent_effort: switches.own.effort,
                         files: None,

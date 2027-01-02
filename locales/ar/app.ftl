@@ -59,6 +59,7 @@ app-list-unread = تعذّرت قراءة القائمة.
 
 # Where the app can't replace itself: as it was installed by a package manager, for one.
 app-update-by-hand = يتوفر الإصدار { $version }. حدّث التطبيق بالطريقة نفسها التي ثُبّت بها.
+app-update-by-package = يتوفر الإصدار { $version }. حدّث التطبيق بتشغيل هذا الأمر.
 app-update-move-app = يتوفر الإصدار { $version }. للتحديث من هنا، انقل { "\u2066" }{ $app }.app{ "\u2069" } إلى مجلد التطبيقات ثم أعد فتحه.
 app-update-downloading = جارٍ تنزيل الإصدار { $version } ({ "\u2066" }{ $percent }%{ "\u2069" })
 app-update-checking = جارٍ التحقق من الإصدار { $version }…
@@ -379,3 +380,12 @@ app-page-version = إصدارا gashoHost غير متطابقين (الصفحة:
 app-page-stopped = توقف التطبيق: { $error }
 app-page-no-reason = لم تذكر الصفحة سببًا
 app-page-no-answer = لم تستجب الصفحة
+app-direct-registers-both = يُسجَّل أيضًا gasho-daemon على هذه الآلة، وتبقى العناوين والإعدادات كما هي.
+app-direct-back = الاستخدام دون تسجيل
+app-direct-moved = سُجّل gasho-daemon على هذه الآلة في خادم Gasho. يمكن المتابعة من حيث توقّف العمل بعد تسجيل هذا الجهاز أيضًا.
+app-direct-not-registered = تعذّر تسجيل gasho-daemon على هذه الآلة: { $error }
+
+## Errors of the app of Android that holds this app (src/android_host.rs)
+
+# The host: what the app of Android gives this app, to keep the settings and to show the notifications.
+app-shell-no-host = لم يوفّر تطبيق Android مضيفًا

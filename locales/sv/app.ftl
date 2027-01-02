@@ -50,6 +50,7 @@ app-list-unread = Kunde inte läsa listan.
 ## A newer version of the app, on its card in the 端末 screen (src/ui/app_update.rs)
 
 app-update-by-hand = { $version } är tillgänglig. Uppdatera appen på samma sätt som du installerade den.
+app-update-by-package = { $version } är tillgänglig. Uppdatera appen med det här kommandot.
 app-update-move-app = { $version } är tillgänglig. Om du vill uppdatera härifrån flyttar du { $app }.app till mappen Appar och öppnar appen igen.
 app-update-downloading = Laddar ned { $version } ({ $percent }{ "\u00A0" }%)
 app-update-checking = Kontrollerar { $version }…
@@ -322,3 +323,12 @@ app-page-version = Versionerna av gashoHost stämmer inte överens (sidan: { $pa
 app-page-stopped = Appen stoppades: { $error }
 app-page-no-reason = Sidan angav ingen orsak
 app-page-no-answer = Sidan svarade inte
+app-direct-registers-both = gasho-daemon på den här datorn registreras också, och rubrikerna och inställningarna behålls.
+app-direct-back = Använd utan att registrera
+app-direct-moved = gasho-daemon på den här datorn har registrerats på en Gasho-server. Registrera även den här enheten för att fortsätta där du var.
+app-direct-not-registered = Kunde inte registrera gasho-daemon på den här datorn: { $error }
+
+## Errors of the app of Android that holds this app (src/android_host.rs)
+
+# The host: what the app of Android gives this app, to keep the settings and to show the notifications.
+app-shell-no-host = Android-appen angav ingen host
