@@ -9,10 +9,11 @@
 use std::borrow::Cow;
 use std::fmt;
 #[cfg(target_family = "wasm")]
-use std::sync::Arc;
-#[cfg(target_family = "wasm")]
 use std::sync::atomic::AtomicBool;
+use std::sync::{Arc, Mutex, PoisonError};
 use std::time::Duration;
+
+use url::Url;
 
 use crate::i18n;
 
@@ -74,6 +75,56 @@ impl fmt::Display for SendError {
 
 impl std::error::Error for SendError {}
 
+/// What came of the requests of an agent of [`Agent::noted`], for the run log: nothing of it tells where they were sent,
+/// nor what the other side wrote.
+#[derive(Clone, Default)]
+pub(crate) struct Notes(Arc<Mutex<Noted>>);
+
+#[derive(Default)]
+enum Noted {
+    #[default]
+    NothingAsked,
+    Answered,
+    /// The first that went wrong since one was answered with 200: those after it look elsewhere because of it.
+    Wrong(String),
+}
+
+impl Notes {
+    fn take(&self, url: &str, answer: &Result<Response, SendError>) {
+        let mut noted = self.0.lock().unwrap_or_else(PoisonError::into_inner);
+        let wrong = match answer {
+            Ok(response) if response.status() == 200 => {
+                *noted = Noted::Answered;
+                return;
+            }
+            Ok(response) => format!("HTTP {}", response.status()),
+            Err(error) => without_place(url, error),
+        };
+        if !matches!(*noted, Noted::Wrong(_)) {
+            *noted = Noted::Wrong(wrong);
+        }
+    }
+
+    /// Why what the requests were for was not done.
+    pub fn why(&self) -> String {
+        match &*self.0.lock().unwrap_or_else(PoisonError::into_inner) {
+            Noted::NothingAsked => "nothing could be asked".into(),
+            Noted::Answered => "no answer of gasho-hub's".into(),
+            Noted::Wrong(why) => why.clone(),
+        }
+    }
+}
+
+/// `error` as the system or the page says it, if that does not tell of `url`, which was asked.
+fn without_place(url: &str, error: &SendError) -> String {
+    let said = error.to_string();
+    let host = Url::parse(url).ok().and_then(|url| url.host_str().map(str::to_owned));
+    if said.contains("://") || host.is_some_and(|host| said.contains(&host)) {
+        return i18n::text("app-hub-unreachable").into();
+    }
+    said
+}
+
 /// A request to send with [`Self::call`], or with a body with [`Self::send`].
 pub(crate) struct Request<'a> {
     agent: &'a Agent,
@@ -89,6 +140,16 @@ pub(crate) struct Request<'a> {
 }
 
 impl Agent {
+    /// The same agent, and what comes of the requests it sends from now on.
+    pub(crate) fn noted(&self) -> (Self, Notes) {
+        let notes = Notes::default();
+        let agent = Self {
+            notes: Some(notes.clone()),
+            ..self.clone()
+        };
+        (agent, notes)
+    }
+
     pub(crate) fn get(&self, url: impl Into<String>) -> Request<'_> {
         self.request("GET", url)
     }
@@ -143,12 +204,17 @@ impl Request<'_> {
 
     /// Any status is an answer, 4xx and 5xx too.
     pub async fn call(self) -> Result<Response, SendError> {
-        self.perform().await
+        let noted = self.agent.notes.clone().map(|notes| (notes, self.url.clone()));
+        let answer = self.perform().await;
+        if let Some((notes, url)) = noted {
+            notes.take(&url, &answer);
+        }
+        answer
     }
 
     pub async fn send(mut self, body: impl Into<String>) -> Result<Response, SendError> {
         self.body = Some(body.into());
-        self.perform().await
+        self.call().await
     }
 }
 

@@ -10,7 +10,7 @@ use std::time::Duration;
 use js_sys::{Array, Uint8Array};
 use wasm_bindgen::JsValue;
 
-use super::{Request, SendError, Times};
+use super::{Notes, Request, SendError, Times};
 use crate::i18n;
 use crate::web_host::{self, field};
 
@@ -18,6 +18,7 @@ use crate::web_host::{self, field};
 pub struct Agent {
     connect: Duration,
     total: Option<Duration>,
+    pub(super) notes: Option<Notes>,
 }
 
 impl Agent {
@@ -26,6 +27,7 @@ impl Agent {
         Self {
             connect: times.connect,
             total: times.total,
+            notes: None,
         }
     }
 

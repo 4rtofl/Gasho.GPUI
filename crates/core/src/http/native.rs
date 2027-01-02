@@ -14,16 +14,19 @@ use std::thread::{self, Thread};
 use std::time::Duration;
 
 use super::worker::{self, answer};
-use super::{MAX_REDIRECTS, Request, SendError, Times, connection_cut};
+use super::{MAX_REDIRECTS, Notes, Request, SendError, Times, connection_cut};
 use crate::direct;
 use crate::i18n;
 
 #[derive(Clone)]
-pub struct Agent(ureq::Agent);
+pub struct Agent {
+    agent: ureq::Agent,
+    pub(super) notes: Option<Notes>,
+}
 
 impl From<ureq::Agent> for Agent {
     fn from(agent: ureq::Agent) -> Self {
-        Self(agent)
+        Self { agent, notes: None }
     }
 }
 
@@ -42,11 +45,11 @@ impl Agent {
     }
 
     pub fn config(&self) -> &ureq::config::Config {
-        self.0.config()
+        self.agent.config()
     }
 
     pub(crate) fn total_time(&self) -> Option<Duration> {
-        self.0.config().timeouts().global
+        self.agent.config().timeouts().global
     }
 }
 
@@ -57,7 +60,7 @@ impl Request<'_> {
     /// One thread sends the request and keeps the body until the [`Response`] is dropped, so that what is left of the
     /// request's time is never spent waiting for another thread.
     pub(super) async fn perform(self) -> Result<Response, SendError> {
-        let agent = self.agent.0.clone();
+        let agent = self.agent.agent.clone();
         let (method, url, headers, body) = (self.method, self.url, self.headers, self.body);
         let (follow, total) = (self.follow, self.total);
         let (reads, asked) = mpsc::channel::<BodyRead>();

@@ -21,7 +21,7 @@ use crate::auth_session::AuthenticatedSession;
 use crate::direct;
 use crate::hub::{Agent, Error};
 use crate::session::{self, Connected};
-use crate::ws;
+use crate::{runlog, ws};
 
 /// How long the Gasho server is left alone between two tries (gasho-web's `retryLater(start, 5000)`).
 pub const RETRY_EVERY: Duration = Duration::from_secs(5);
@@ -54,7 +54,8 @@ impl HubEndpointProvider for HubEndpoint {
 }
 
 /// Checks the saved registration with the gasho-hub `provider` tells of, for [`Step::Check`]. `Ok(None)` when the device
-/// has not registered, unless gasho-daemon's direct way is open to it ([`direct`]).
+/// has not registered, unless gasho-daemon's direct way is open to it ([`direct`]). Why it fails is in the run log, once
+/// while it is tried again, as why a connection is gone is.
 ///
 /// # Errors
 ///
@@ -64,6 +65,15 @@ pub async fn check(
     path: &Path,
     provider: &impl HubEndpointProvider,
 ) -> Result<Option<Connected>, Error> {
+    let (agent, notes) = agent.noted();
+    let answer = check_by(&agent, path, provider).await;
+    if answer.is_err() {
+        runlog::lost(&format!("not opened: {}", notes.why()));
+    }
+    answer
+}
+
+async fn check_by(agent: &Agent, path: &Path, provider: &impl HubEndpointProvider) -> Result<Option<Connected>, Error> {
     match provider.endpoint().await? {
         HubEndpoint::Saved => match session::connect(agent, path).await? {
             None => direct::unregistered(agent, path).await,
