@@ -247,3 +247,39 @@ fn stopped_it_closes_the_socket_and_does_nothing_more() {
     assert_eq!(waiting.stop(), []);
     assert_eq!(waiting.tick(now + secs(60)), []);
 }
+
+// 4rtofl/Gasho.GPUI#1257: what the other side writes may be of a conversation, or a code to register with.
+#[test]
+fn the_log_has_the_code_and_the_stage_and_of_what_was_said_only_what_gasho_hub_always_says() {
+    let closed = |code, reason: &str| Lost::Closed {
+        code,
+        reason: reason.into(),
+    };
+    for (lost, opened, logged) in [
+        (
+            closed(4401, "registration revoked"),
+            true,
+            "closed (4401: registration revoked)",
+        ),
+        (closed(4401, "registration revoked: 社外秘"), true, "closed (4401)"),
+        (closed(4000, "社外秘"), true, "closed (4000)"),
+        (closed(1005, ""), true, "closed"),
+        (closed(1006, ""), true, "cut"),
+        (
+            Lost::Refused {
+                status: 503,
+                message: "社外秘".into(),
+            },
+            false,
+            "not opened: HTTP 503",
+        ),
+        ("refused".to_owned().into(), false, "not opened: refused"),
+        ("reset".to_owned().into(), true, "cut: reset"),
+    ] {
+        assert_eq!(lost.logged(opened), logged);
+    }
+    assert!(
+        closed(4000, "社外秘").told().contains("社外秘"),
+        "the screen is told it as before"
+    );
+}

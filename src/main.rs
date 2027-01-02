@@ -32,6 +32,8 @@ fn main() -> std::process::ExitCode {
         self_update::Command::Done(code) => return code.into(),
         self_update::Command::Open(opening) => opening,
     };
+    // Only now: what is done above writes no log, and its standard output is read by who started it.
+    gasho_gpui::runlog::start();
     #[cfg(feature = "canary")]
     app::clear_unused_files();
     app::run(gpui_platform::application(), opened.back.clone(), move || {
@@ -46,6 +48,8 @@ fn main() -> std::process::ExitCode {
 fn main() {
     use gasho_gpui::{app, web_host};
 
+    // Before web_init, which sets a logger of its own unless there is one: this one shows the console the same.
+    gasho_gpui::runlog::start();
     gpui_platform::web_init();
     if let Err(why) = web_host::check() {
         web_host::failed(&why);

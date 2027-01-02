@@ -168,12 +168,17 @@ impl HubSocket {
     }
 
     /// Ends the device's registration, as gasho-hub does.
-    pub fn close_4401(mut self) {
-        let refused = CloseFrame {
-            code: 4401.into(),
-            reason: "".into(),
+    pub fn close_4401(self) {
+        self.close_with(4401, "");
+    }
+
+    /// Ends the connection with the close code `code`, and why, of 123 bytes at most.
+    pub fn close_with(mut self, code: u16, reason: &str) {
+        let close = CloseFrame {
+            code: code.into(),
+            reason: reason.into(),
         };
-        self.0.close(Some(refused)).unwrap();
+        self.0.close(Some(close)).unwrap();
         // What the app sent is read, or the close would be lost with it.
         while self.0.read().is_ok() {}
     }

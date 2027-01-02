@@ -509,6 +509,7 @@ pub async fn pair(agent: &Agent, hub: &str, name: &str, code: &str) -> Result<De
     }
     let (device_id, token) =
         device_cookie(response.headers("set-cookie")).ok_or_else(|| other(i18n::text("app-hub-no-cookie")))?;
+    crate::runlog::hide(&token);
     let body = read_body(&mut response).await.map_err(Error::Other)?;
     let paired: PairResponse = serde_json::from_str(&body).map_err(|_| odd_answer("/api/pair"))?;
     Ok(Device {

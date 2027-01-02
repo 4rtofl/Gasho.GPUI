@@ -10,9 +10,9 @@ use std::time::Duration;
 
 use web_time::Instant;
 
-use super::{CLOSE_UNAUTHORIZED, Event, Options, PING, SILENT_WAIT, read, silent};
+use super::{CLOSE_UNAUTHORIZED, Event, Lost, Options, PING, SILENT_WAIT, read, silent};
 use crate::hub::ProtocolMismatch;
-use crate::i18n;
+use crate::runlog;
 use crate::state::HubToClient;
 
 /// What is to be done, in order.
@@ -151,7 +151,7 @@ impl Link {
                 self.state = State::Opening;
                 vec![Step::Open]
             }
-            Err(error) => self.lost(error, now),
+            Err(error) => self.lost(error.into(), now),
         }
     }
 
@@ -175,16 +175,12 @@ impl Link {
                 protocol.into_iter().chain([Event::Connected]).map(Step::Tell).collect()
             }
             SocketEvent::Text(text) => self.heard(&text, now),
-            SocketEvent::Closed {
-                code: CLOSE_UNAUTHORIZED,
-                ..
-            }
-            | SocketEvent::Failed { status: Some(401), .. } => {
-                self.state = State::Ended;
-                vec![Step::Tell(Event::Unauthorized)]
-            }
-            SocketEvent::Closed { code, reason } => self.lost(closed(code, &reason), now),
-            SocketEvent::Failed { message, .. } => self.lost(message, now),
+            SocketEvent::Closed { code, reason } => self.lost(Lost::Closed { code, reason }, now),
+            SocketEvent::Failed {
+                status: Some(status),
+                message,
+            } => self.lost(Lost::Refused { status, message }, now),
+            SocketEvent::Failed { status: None, message } => self.lost(message.into(), now),
         }
     }
 
@@ -286,41 +282,43 @@ impl Link {
             return None;
         }
         self.backoff = self.options.min_backoff;
-        let steps = self.wait(silent(), SILENT_WAIT.min(self.backoff), self.backoff, now);
+        let steps = self.wait(&silent().into(), SILENT_WAIT.min(self.backoff), self.backoff, now);
         Some([Step::Close].into_iter().chain(steps).collect())
     }
 
-    fn lost(&mut self, error: String, now: Instant) -> Vec<Step> {
+    fn lost(&mut self, lost: Lost, now: Instant) -> Vec<Step> {
+        if let Lost::Closed {
+            code: CLOSE_UNAUTHORIZED,
+            ..
+        }
+        | Lost::Refused { status: 401, .. } = lost
+        {
+            self.log(&lost);
+            self.state = State::Ended;
+            return vec![Step::Tell(Event::Unauthorized)];
+        }
         if matches!(self.state, State::Open { settled: true, .. }) {
             self.backoff = self.options.min_backoff;
         }
         let next = (self.backoff * 2).min(self.options.max_backoff);
-        self.wait(error, self.backoff, next, now)
+        self.wait(&lost, self.backoff, next, now)
     }
 
-    fn wait(&mut self, error: String, wait: Duration, next: Duration, now: Instant) -> Vec<Step> {
+    fn log(&self, lost: &Lost) {
+        runlog::lost(&lost.logged(matches!(self.state, State::Open { .. })));
+    }
+
+    fn wait(&mut self, lost: &Lost, wait: Duration, next: Duration, now: Instant) -> Vec<Step> {
+        self.log(lost);
         self.state = State::Waiting {
             until: now + wait,
             next,
         };
-        let mut steps = vec![Step::Tell(Event::Reconnecting { error })];
+        let mut steps = vec![Step::Tell(Event::Reconnecting { error: lost.told() })];
         if std::mem::take(&mut self.check) {
             steps.extend(self.check(now));
         }
         steps
-    }
-}
-
-fn closed(code: u16, reason: &str) -> String {
-    match code {
-        // No code came with the close, or none at all (docs/web-host.md).
-        1005 => i18n::text("app-ws-closed").into(),
-        1006 => i18n::text("app-ws-cut").into(),
-        _ if reason.is_empty() => i18n::text_with("app-ws-closed-code", [("code", code.to_string().into())]),
-        _ => i18n::text_with(
-            "app-ws-closed-why",
-            [("code", code.to_string().into()), ("reason", reason.into())],
-        ),
     }
 }
 

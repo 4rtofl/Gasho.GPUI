@@ -204,6 +204,7 @@ Gasho はポリレポ構成です。Issue の管理と全リポジトリ共通�
 - ビルド手順・設定保存先・技術メモ：[docs/development.md](./docs/development.md)
 - Gasho と Gasho Canary の違い：[docs/canary.md](./docs/canary.md)
 - 自動更新の仕組み：[docs/self-update.md](./docs/self-update.md)
+- 実行ログ：[docs/run-log.md](./docs/run-log.md)
 - リリース・署名・公証の運用：[docs/release.md](./docs/release.md)
 
 ## ライセンス

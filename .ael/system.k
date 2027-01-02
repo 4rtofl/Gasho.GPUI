@@ -192,6 +192,7 @@ ael.Component("hub_client") {
         ael.Use(ref.component("screen_state")) {purpose = "/ws/client の HubToClient・ClientToHub の型で読み書きする。"}
         ael.Use(ref.component("http_stack")) {purpose = "デスクトップで、HTTP・WebSocket・TLS で gasho-hub とやりとりする。"}
         ael.Use(ref.component("web_host")) {purpose = "wasm32 で、HTTP と WebSocket をページに頼む。"}
+        ael.Use(ref.component("run_log")) {purpose = "端末のトークンを、実行ログで隠すものに足す。つながったことと切れた理由を、実行ログに書く。"}
     ]
     forbids = [
         ael.Forbid(ref.component("gpui")) {per = [ref.decision("connection_on_its_own_thread")]}
@@ -515,11 +516,12 @@ impl.Bind(ref.component("server_setup")) {
 
 ael.Component("web_host") {
     title = "ページとの約束事"
-    statement = "wasm32 のアプリが、通信・設定の保存・ファイル・通知・バッジを、ページの `globalThis.gashoHost` に頼む入口を持つ。"
+    statement = "wasm32 のアプリが、通信・設定の保存・ファイル・通知・バッジ・実行ログの保存を、ページの `globalThis.gashoHost` に頼む入口を持つ。"
     description = "約束の正は docs/web-host.md（4rtofl/Gasho.GPUI#828）。ホストは Gasho.iOS のアプリが持つ。crates/core/src/web_host.rs は wasm32 のときだけ組む。"
     parent = ref.component("core")
     satisfies = [ref.requirement("runs_in_a_page")]
     preserves = [ref.invariant("starts_only_with_a_known_host")]
+    uses = [ael.Use(ref.component("run_log")) {purpose = "panic の場所と理由を、実行ログの行にする。"}]
     forbids = [
         ael.Forbid(ref.component("hub_client")) {per = [ref.decision("page_does_the_io")]}
         ael.Forbid(ref.component("http_stack")) {per = [ref.decision("page_does_the_io")]}
@@ -531,9 +533,27 @@ impl.Bind(ref.component("web_host")) {
     owns = [impl.glob("crates/core/src/web_host.rs")]
 }
 
+ael.Component("run_log") {
+    title = "実行ログ"
+    statement = "起動と終了・gasho-hub から切れた理由・panic・依存の crate の警告を、秘密を隠して 1 行ずつ残す。"
+    description = "Gasho Canary だけが持つ（4rtofl/Gasho.GPUI#1257、docs/run-log.md）。デスクトップでは、Gasho.Daemon の crate gasho-log でファイルに書く（crates/core/src/runlog/files.rs）。wasm32 ではページに、Android では殻に渡す（crates/core/src/runlog/page.rs・crates/core/src/runlog/android.rs）。Gasho では、何もしない crates/core/src/runlog/none.rs を代わりに組む。会話・入力欄の文・返答の中身は、ここに渡さない。"
+    parent = ref.component("core")
+    uses = [
+        ael.Use(ref.component("hub_client")) {purpose = "接続の出来事（ws::Event）から、つながったことと、プロトコルの版が合わないことを読む。"}
+        ael.Use(ref.component("local_config")) {purpose = "設定ファイルを別の所に置いたときに、ログもその隣に置くために、その環境変数の名前を読む。"}
+        ael.Use(ref.component("edition")) {purpose = "ログのフォルダーと行に出す、アプリの ID を読む。"}
+        ael.Use(ref.component("web_host")) {purpose = "wasm32 で、行をページに渡す。"}
+        ael.Use(ref.component("android_host")) {purpose = "Android で、行を殻に渡す。"}
+    ]
+}
+
+impl.Bind(ref.component("run_log")) {
+    owns = [impl.glob("crates/core/src/runlog.rs"), impl.glob("crates/core/src/runlog/**")]
+}
+
 ael.Component("android_host") {
     title = "Android の殻との約束事"
-    statement = "Android のアプリの殻（Gasho.Android）が渡すホストに、端末の名前・設定の保存・通知・バッジを頼む入口を持つ。"
+    statement = "Android のアプリの殻（Gasho.Android）が渡すホストに、端末の名前・設定の保存・通知・バッジ・実行ログの保存を頼む入口を持つ。"
     description = "約束の正は docs/android-host.md（4rtofl/Gasho.GPUI#902）。gpui-mobile にも JNI にも依らない。Android のほかでは、試験のときだけ組む。"
     parent = ref.component("core")
     satisfies = [ref.requirement("runs_in_an_android_app")]

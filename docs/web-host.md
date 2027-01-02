@@ -57,6 +57,10 @@ interface GashoHost {
   ready(): void;
   /** アプリが始められない、または止まった。message は原因の文 */
   failed(message: string): void;
+
+  // 実行ログ
+  /** アプリの実行ログの 1 行。このメソッドの無いページでは、アプリは呼ばない */
+  log?(line: { level: "error" | "warn" | "info" | "debug"; from: string; text: string }): void;
 }
 
 type Header = [name: string, value: string];
@@ -117,6 +121,16 @@ interface PickedFile { name: string; mime: string; bytes: Uint8Array }
 - reject されたら、アプリは理由の文を、設定の「この端末に通知を出せませんでした：…」に出します。設定はオンのままです
 - `allowNotifications` は、`version` が 1 のまま、あとから足したものです（[4rtofl/Gasho.GPUI#868](https://github.com/4rtofl/Gasho.GPUI/issues/868)）。無いページでは、アプリは呼ばずにオンにします
 - `notify` は、アプリが前面に無いあいだだけ呼びます。前面にあるとみなすのは、`document.visibilityState` が `visible` で、`document.hasFocus()` が `true` のときです。裏に回ったときと戻ったときに、ページに `visibilitychange` が届くようにします
+
+## 実行ログ
+
+アプリは、起動・gasho-hub から切れた理由・panic・依存の crate の警告を、起きたときに 1 行ずつ `log` に渡します（[run-log.md](run-log.md)）。ページにはファイルが無いので、残すのはホストです。
+
+- `from` は、行を書いた部分の名前です（`start`・`hub`・`panic` と、`gpui::window` のような crate のモジュールの名前）。`text` は 1 つの文で、改行を含むことがあります
+- 時刻は渡しません。ホストが、受け取ったときの時刻を付けます。長さの上限も、ホストが決めます
+- アプリは、端末のトークンなどの秘密を `…` に置き換えてから渡します。会話・入力欄の文・返答の中身は渡しません。ホストも、書く前に、自分の知っている秘密を隠します
+- アプリは、返りを待たず、投げられた例外を捨てます。panic の行は、`failed` の前に渡します。panic のあと、アプリは動きません。`failed` の文は、秘密を `…` にしておらず、標準ライブラリが引用した文も除いていないので、ログには `log` の行のほうを残します
+- `log` は、`version` が 1 のまま、あとから足したものです（[4rtofl/Gasho.GPUI#1257](https://github.com/4rtofl/Gasho.GPUI/issues/1257)）。無いページでも、アプリは今までと同じに動きます。`version` がアプリの知らない番号のページでは、アプリは `log` を呼びません
 
 ## ホストを通さないもの
 
