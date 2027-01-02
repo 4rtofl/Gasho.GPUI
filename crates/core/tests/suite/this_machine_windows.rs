@@ -12,8 +12,9 @@ use std::process::Command;
 use std::sync::OnceLock;
 use std::time::Duration;
 
-use gasho_gpui_core::server_setup::this_machine::{DONE, Ready, ThisMachine};
+use gasho_gpui_core::server_setup::this_machine::{DONE, Ready, TO_INSTALL, ThisMachine};
 use gasho_gpui_test_support::{DirectWay, closed_url, pipe_name, temp_dir};
+use windows_registry::CURRENT_USER;
 
 /// gasho-daemon and curl, by the name it has, for only a program of Windows' own kind is found by its name. As
 /// gasho-daemon, it writes down what it is told. What it is, is beside it: `version`, and `old` where it has no direct way.
@@ -22,6 +23,7 @@ const PROGRAM: &str = r#"
 using System;
 using System.Diagnostics;
 using System.IO;
+using Microsoft.Win32;
 
 static class Program {
     static readonly string Made = Environment.GetEnvironmentVariable("MADE_UP");
@@ -29,6 +31,13 @@ static class Program {
     static bool Is(string name) { return File.Exists(Path.Combine(Made, name)); }
 
     static void Log(string name, string text) { File.AppendAllText(Path.Combine(Made, name), text + "\n"); }
+
+    /// Has the sign-in start it, and starts it now.
+    static void Activate() {
+        using (RegistryKey run = Registry.CurrentUser.CreateSubKey(Environment.GetEnvironmentVariable("MADE_UP_RUN")))
+            run.SetValue("GashoDaemon", "gasho-daemon-service.exe");
+        File.WriteAllText(Path.Combine(Made, "started"), "");
+    }
 
     static int Main(string[] args) {
         string here = AppDomain.CurrentDomain.BaseDirectory;
@@ -43,7 +52,6 @@ static class Program {
         string state = Path.GetDirectoryName(Environment.GetEnvironmentVariable("GASHO_DAEMON_CONFIG"));
         string root = Environment.GetEnvironmentVariable("GASHO_DAEMON_HOME");
         string service = Path.Combine(root, "service.json");
-        string started = Path.Combine(Made, "started");
         Log("said.log", version + " " + words);
         Log("path.log", Environment.GetEnvironmentVariable("PATH"));
         if (words == "version") { Console.WriteLine(version); return 0; }
@@ -51,29 +59,35 @@ static class Program {
             if (File.Exists(Path.Combine(here, "old"))) { Console.Error.WriteLine("usage: gasho-daemon run"); return 1; }
             if (args[1] == "enable") {
                 File.WriteAllText(Path.Combine(state, "direct.json"), "{\"enabled\": true}");
-                if (File.Exists(service)) File.WriteAllText(started, "");
+                if (File.Exists(service)) Activate();
             }
             Console.WriteLine("enabled, not open");
             if (Is("breaks")) Console.WriteLine("the disk is full");
             return 0;
         }
         if (words == "install") {
+            if (Is("no-install")) { Console.Error.WriteLine("no space is left"); return 1; }
             string current = Path.Combine(root, "current");
             if (Directory.Exists(current)) Directory.Delete(current, true);
             Directory.CreateDirectory(current);
             foreach (string file in Directory.GetFiles(here)) File.Copy(file, Path.Combine(current, Path.GetFileName(file)));
             File.WriteAllText(service, "{}");
+            // One that nothing uses is not started, nor is it by the sign-in.
+            if (File.Exists(Path.Combine(state, "direct.json"))) Activate();
             Log("installed.log", version);
             return 0;
         }
         if (words == "service install") {
             File.WriteAllText(service, "{}");
-            File.WriteAllText(started, "");
+            if (Is("no-service")) { Console.Error.WriteLine("could not have the sign-in start it"); return 1; }
+            Activate();
             return 0;
         }
         if (words == "uninstall") {
             if (Is("terminals")) { Console.Error.WriteLine("1 terminal(s) still run"); return 1; }
             File.Delete(service);
+            using (RegistryKey run = Registry.CurrentUser.CreateSubKey(Environment.GetEnvironmentVariable("MADE_UP_RUN")))
+                run.DeleteValue("GashoDaemon", false);
             return 0;
         }
         return 2;
@@ -137,6 +151,10 @@ impl MadeUp {
         let path = std::env::join_paths([bin].into_iter().chain(std::env::split_paths(&path))).unwrap();
         this.path = Some(path.into_string().unwrap());
         this.env.push(("MADE_UP".into(), dir.clone().into()));
+        // In place of the one Windows reads.
+        let folder = dir.file_name().unwrap().to_string_lossy();
+        this.sign_in = format!(r"Software\gasho-gpui-tests\{}-{folder}", std::process::id());
+        this.env.push(("MADE_UP_RUN".into(), this.sign_in.clone().into()));
         this.waits = Duration::from_secs(5);
         Self { dir, this, way: None }
     }
@@ -164,6 +182,22 @@ impl MadeUp {
         }));
     }
 
+    /// Whether the sign-in starts gasho-daemon.
+    fn starts(&self) -> bool {
+        CURRENT_USER
+            .open(&self.this.sign_in)
+            .is_ok_and(|run| run.get_string("GashoDaemon").is_ok())
+    }
+
+    /// Has the sign-in not start it, as the person may.
+    fn start_no_more(&self) {
+        CURRENT_USER.remove_tree(&self.this.sign_in).unwrap();
+    }
+
+    fn is_put(&self) -> bool {
+        self.dir.join(DONE).exists()
+    }
+
     fn log(&self, name: &str) -> Vec<String> {
         let log = fs::read_to_string(self.dir.join(name)).unwrap_or_default();
         log.lines().map(str::to_owned).collect()
@@ -173,6 +207,12 @@ impl MadeUp {
         for log in ["said.log", "curl.log"] {
             assert_eq!(self.log(log), Vec::<String>::new(), "{log}");
         }
+    }
+}
+
+impl Drop for MadeUp {
+    fn drop(&mut self) {
+        CURRENT_USER.remove_tree(&self.this.sign_in).ok();
     }
 }
 
@@ -328,7 +368,6 @@ fn with_msi(name: &str, version: &str) -> MadeUp {
     made
 }
 
-/// What was asked of gasho-daemon beside its version, once it was installed `times`: that may go on by itself.
 /// What the next MSI, with the gasho-daemon `version`, changes beside the app.
 fn next_msi(made: &mut MadeUp, version: &str) {
     let dir = made.dir.join(version);
@@ -337,6 +376,7 @@ fn next_msi(made: &mut MadeUp, version: &str) {
     fs::remove_file(made.dir.join(DONE)).unwrap();
 }
 
+/// What was asked of gasho-daemon beside its version, once it was installed `times`: that may go on by itself.
 fn asked(made: &MadeUp, times: usize) -> Vec<String> {
     for _ in 0..1000 {
         if made.log("installed.log").len() >= times {
@@ -354,7 +394,7 @@ fn the_msi_puts_gasho_daemon_on_a_machine_without_one_and_takes_that_one_away() 
     let made = with_msi("msi-nothing", "1.190.0");
     made.this.put().unwrap();
     assert_eq!(asked(&made, 1), ["1.190.0 install", "1.190.0 service install"]);
-    assert!(made.this.service_file().exists(), "it starts as the person signs in");
+    assert!(made.starts(), "it starts as the person signs in");
     assert_eq!(made.log("curl.log"), Vec::<String>::new());
 
     // While a session's terminal runs, it stays, and so does what says whose it is.
@@ -363,7 +403,7 @@ fn the_msi_puts_gasho_daemon_on_a_machine_without_one_and_takes_that_one_away() 
     assert!(why.contains("1 terminal(s) still run"), "{why}");
     fs::remove_file(made.dir.join("terminals")).unwrap();
     made.this.take_away().unwrap();
-    assert!(!made.this.service_file().exists());
+    assert!(!made.starts());
     assert!(!made.dir.join("brought").exists());
 }
 
@@ -401,6 +441,7 @@ fn a_gasho_daemon_from_before_the_msi_is_not_taken_back_and_not_taken_away() {
         let made = with_msi("msi-own", bundled);
         made.install(there, true);
         made.this.put().unwrap();
+        assert!(!made.starts(), "{there}: how it starts is the person's to say");
         let want = if installs { vec!["1.190.0 install"] } else { Vec::new() };
         assert_eq!(asked(&made, want.len()), want, "{there}");
         made.this.take_away().unwrap();
@@ -434,4 +475,128 @@ fn what_the_setup_of_an_app_of_the_msi_installs_is_taken_away_with_it() {
     assert!(!made.this.service_file().exists());
     // Taken away already, by the person's own hand.
     made.this.take_away().unwrap();
+}
+
+// 4rtofl/Gasho.GPUI#1275, 3
+#[test]
+fn a_sign_in_that_could_not_be_set_up_is_set_up_the_next_time() {
+    let mut made = with_msi("msi-no-service", "1.190.0");
+    made.write("no-service", "");
+    let why = made.this.put().unwrap_err();
+    assert!(why.contains("could not have the sign-in start it"), "{why}");
+    assert!(!made.starts() && !made.is_put());
+
+    fs::remove_file(made.dir.join("no-service")).unwrap();
+    made.this.put().unwrap();
+    assert!(made.starts() && made.is_put());
+    let twice = ["1.190.0 install", "1.190.0 service install", "1.190.0 service install"];
+    assert_eq!(asked(&made, 1), twice);
+
+    // So it is where the next one's was put there, and could not be started.
+    next_msi(&mut made, "1.191.0");
+    made.write("no-service", "");
+    made.this.put().unwrap_err();
+    assert!(!made.is_put());
+    fs::remove_file(made.dir.join("no-service")).unwrap();
+    made.this.put().unwrap();
+    assert!(made.is_put());
+    let twice = ["1.191.0 install", "1.191.0 service install", "1.191.0 service install"];
+    assert_eq!(asked(&made, 2)[3..], twice);
+}
+
+// 4rtofl/Gasho.GPUI#1275, 3: what is not done for the person's own doing is not done the next time either.
+#[test]
+fn a_gasho_daemon_taken_away_before_it_was_set_up_is_not_put_there_again() {
+    let made = with_msi("msi-no-service-gone", "1.190.0");
+    made.write("no-service", "");
+    made.this.put().unwrap_err();
+    fs::remove_dir_all(made.this.root.join("current")).unwrap();
+    made.this.put().unwrap();
+    assert_eq!(asked(&made, 1), ["1.190.0 install", "1.190.0 service install"]);
+}
+
+// 4rtofl/Gasho.GPUI#1275, 3, 4 and 6
+#[test]
+fn an_install_that_failed_or_was_cut_off_is_done_the_next_time() {
+    let mut made = with_msi("msi-no-install", "1.190.0");
+    made.write("no-install", "");
+    let why = made.this.put().unwrap_err();
+    assert!(why.contains("no space is left"), "{why}");
+    assert!(!made.is_put());
+    assert!(
+        !made.dir.join("brought").exists(),
+        "what the person installs now is theirs"
+    );
+    fs::remove_file(made.dir.join("no-install")).unwrap();
+    made.this.put().unwrap();
+    assert!(made.starts() && made.is_put());
+
+    // One that is used is updated by its install alone.
+    made.write("direct.json", r#"{"enabled": true}"#);
+    next_msi(&mut made, "1.191.0");
+    made.write("no-install", "");
+    made.this.put().unwrap_err();
+    assert!(!made.is_put());
+    fs::remove_file(made.dir.join("no-install")).unwrap();
+    made.this.put().unwrap();
+    assert!(made.is_put());
+    assert_eq!(asked(&made, 2)[3..], ["1.191.0 install", "1.191.0 install"]);
+
+    // The person signed out as it was installed: it was there already, or was not yet.
+    for (is_there, want) in [
+        (true, vec!["1.190.0 service install"]),
+        (false, vec!["1.190.0 install", "1.190.0 service install"]),
+    ] {
+        let made = with_msi("msi-cut-off", "1.190.0");
+        made.write("brought", TO_INSTALL);
+        if is_there {
+            made.install("1.190.0", true);
+        }
+        made.this.put().unwrap();
+        assert_eq!(asked(&made, want.len() - 1), want);
+        assert!(made.starts() && made.is_put());
+        made.this.take_away().unwrap();
+        assert!(!made.starts());
+    }
+}
+
+// 4rtofl/Gasho.GPUI#1275, 5 and 6
+#[test]
+fn nothing_is_changed_where_it_could_not_be_told_whose_or_how_new_it_is() {
+    let mut made = with_msi("msi-no-mark", "1.190.0");
+    made.this.brought = Some(made.dir.join("none").join("brought"));
+    made.this.put().unwrap_err();
+    assert_eq!(asked(&made, 0), Vec::<String>::new());
+
+    for (there, bundled) in [("?", "1.190.0"), ("1.189.0", "?")] {
+        let made = with_msi("msi-no-version", bundled);
+        made.install(there, true);
+        made.this.put().unwrap_err();
+        assert!(!made.is_put(), "{there}");
+        assert_eq!(asked(&made, 0), Vec::<String>::new(), "{there}");
+    }
+}
+
+// 4rtofl/Gasho.GPUI#1275, 4: that it does not start as the person signs in is theirs to say.
+#[test]
+fn the_next_msi_does_not_have_the_sign_in_start_it_again() {
+    let mut made = with_msi("msi-start-no-more", "1.190.0");
+    made.this.put().unwrap();
+    made.start_no_more();
+    made.this.put().unwrap();
+    next_msi(&mut made, "1.190.0");
+    made.this.put().unwrap();
+    assert!(!made.starts() && made.is_put());
+    next_msi(&mut made, "1.191.0");
+    made.this.put().unwrap();
+    assert!(!made.starts() && made.is_put());
+    let want = ["1.190.0 install", "1.190.0 service install", "1.191.0 install"];
+    assert_eq!(asked(&made, 2), want);
+
+    // The install of one that is used would have it started.
+    made.write("direct.json", r#"{"enabled": true}"#);
+    next_msi(&mut made, "1.192.0");
+    made.this.put().unwrap();
+    assert!(!made.starts() && made.is_put());
+    assert_eq!(asked(&made, 2), want);
 }
