@@ -19,6 +19,8 @@ use crate::ui::sidebar::items;
 use crate::ui::tests::{hub_event, root_for_test};
 use crate::ui::{App, Route};
 
+mod gassho;
+
 const MARK: &str = "0123456789abcdef0123456789abcdef";
 const OTHER: &str = "fedcba9876543210fedcba9876543210";
 const NEW: &str = "1.134.0";

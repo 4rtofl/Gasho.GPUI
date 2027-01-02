@@ -23,6 +23,7 @@ mod emoji;
 mod file_editor;
 mod file_router;
 mod folders;
+mod gassho_mode;
 mod github_refs;
 mod graph_layout;
 mod home_ui_state;
