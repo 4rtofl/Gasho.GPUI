@@ -4,7 +4,8 @@
 
 //! Where this app is on the machine, and whether it can be replaced there: a program unpacked from a release's archive,
 //! or the whole `.app` on macOS, in a folder this user can write, or the file of an AppImage. What a package manager put
-//! there is its own to replace (4rtofl/Gasho.Epic#2168).
+//! there is its own to replace (4rtofl/Gasho.Epic#2168), and so is what Windows Installer did, which the app asks to
+//! (4rtofl/Gasho.Epic#2169).
 
 use std::ffi::{OsStr, OsString};
 use std::fs;
@@ -27,13 +28,13 @@ pub struct Place {
 }
 
 /// The file beside the program in which a package says what it is (scripts/packages.ts): `apt`, `dnf`, `pacman` or
-/// `brew`, or `appimage` with the id of the AppImage in hex.
+/// `brew`, `msi` (scripts/msi.ts), or `appimage` with the id of the AppImage in hex.
 pub const INSTALLED_BY: &str = "installed-by";
 
 /// How much of an AppImage's start its id is looked for in: its runtime, which has it, is smaller.
 const RUNTIME: u64 = 2 << 20;
 
-/// What the app was installed as on Linux.
+/// What the app was installed as on Linux, or on Windows by Windows Installer.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 pub enum Package {
     /// It runs from the AppImage that is the [`Place::target`].
@@ -42,6 +43,8 @@ pub enum Package {
     Dnf,
     Pacman,
     Brew,
+    /// Windows Installer put it there, and is given the next MSI ([`super::msi`]).
+    Msi,
     /// An AppImage's files run from elsewhere than its file, or a package this version does not know.
     Unknown,
 }
@@ -55,6 +58,7 @@ impl Package {
             "dnf" => Self::Dnf,
             "pacman" => Self::Pacman,
             "brew" => Self::Brew,
+            "msi" => Self::Msi,
             // Of an AppImage, more has to be known ([`Place::started`]).
             _ => Self::Unknown,
         })
@@ -69,7 +73,7 @@ impl Package {
             // Arch Linux has no upgrade of one package alone.
             Self::Pacman => "sudo pacman -Syu".into(),
             Self::Brew => format!("brew update && brew upgrade --cask {name}"),
-            Self::AppImage | Self::Unknown => return None,
+            Self::AppImage | Self::Msi | Self::Unknown => return None,
         })
     }
 }
@@ -155,9 +159,13 @@ impl Place {
     }
 
     /// Where an update is made ready and the version before is kept: beside the app, so that each is only renamed into
-    /// the other's place.
+    /// the other's place. Of an MSI's, beside the folder, which Windows Installer takes away only when it is empty.
     pub fn work(&self) -> PathBuf {
-        self.folder().join(format!(".{}-update", edition::APP_ID))
+        let folder = match self.package {
+            Some(Package::Msi) => self.folder().parent().unwrap_or(self.folder()),
+            _ => self.folder(),
+        };
+        folder.join(format!(".{}-update", edition::APP_ID))
     }
 
     /// What the app's archive is called in `manifest.json`: `None` on a machine no release is for.
@@ -171,6 +179,7 @@ impl Place {
         let kind = match (&self.inner, self.package) {
             (Some(_), _) => "-app",
             (None, Some(Package::AppImage)) => "-appimage",
+            (None, Some(Package::Msi)) => "-msi",
             (None, _) => "",
         };
         Some(format!("{machine}{kind}"))
@@ -185,6 +194,7 @@ impl Place {
     pub fn by_hand(&self) -> Option<ByHand> {
         match self.package {
             None | Some(Package::AppImage) => {}
+            Some(Package::Msi) => return None,
             Some(Package::Unknown) => return Some(ByHand::Elsewhere),
             Some(package) => return Some(ByHand::Package(package)),
         }

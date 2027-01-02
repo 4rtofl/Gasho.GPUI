@@ -21,8 +21,13 @@ import path from "node:path";
 export const DAEMON_RELEASES = "https://github.com/4rtofl/Gasho.Daemon/releases";
 /** The folder it is in, beside the program (crates/core/src/server_setup/this_machine.rs looks for it there). */
 export const DAEMON_FOLDER = "gasho-daemon";
-/** The programs of its release. */
+/** The programs of its release, on macOS and Linux. */
 export const DAEMON_PROGRAMS = ["gasho-daemon", "gasho-terminal-host"];
+
+/** The files of the programs of its release for `platform`: on Windows one more, which starts with the sign-in. */
+export function daemonPrograms(platform: string): string[] {
+  return platform.startsWith("windows-") ? [...DAEMON_PROGRAMS, "gasho-daemon-service"].map((p) => `${p}.exe`) : DAEMON_PROGRAMS;
+}
 
 export interface DaemonRelease {
   version: string;
@@ -66,24 +71,26 @@ export async function download(url: string): Promise<Buffer> {
   }
 }
 
-/** Unpacks the latest gasho-daemon for `platform` into `dir`, which is made anew, and says its version. */
-export async function fetchDaemon(platform: string, dir: string, releases = process.env.GASHO_DAEMON_RELEASES || DAEMON_RELEASES): Promise<string> {
-  const release = daemonRelease((await download(`${releases}/latest/download/manifest.json`)).toString("utf8"), platform);
+/** Unpacks the latest gasho-daemon for `platform`, or the one of `version`, into `dir`, which is made anew, and says its
+ * version. */
+export async function fetchDaemon(platform: string, dir: string, releases = process.env.GASHO_DAEMON_RELEASES || DAEMON_RELEASES, version?: string): Promise<string> {
+  const from = version ? `download/daemon-v${version}` : "latest/download";
+  const release = daemonRelease((await download(`${releases}/${from}/manifest.json`)).toString("utf8"), platform);
   // By its version: another may have become the latest meanwhile.
   const bytes = await download(`${releases}/download/daemon-v${release.version}/${release.file}`);
   const problem = daemonProblem(bytes, release);
   if (problem) throw new Error(problem);
   const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "gasho-daemon-"));
   try {
-    const file = path.join(tmp, release.file);
-    fs.writeFileSync(file, bytes);
+    fs.writeFileSync(path.join(tmp, release.file), bytes);
     fs.rmSync(dir, { recursive: true, force: true });
     fs.mkdirSync(dir, { recursive: true });
-    execFileSync("tar", ["-xzf", file, "-C", dir], { stdio: "inherit" });
+    // By its name alone: the tar of Git for Windows takes what is before a colon for another machine.
+    execFileSync("tar", ["-xzf", release.file, "-C", dir], { stdio: "inherit", cwd: tmp });
   } finally {
     fs.rmSync(tmp, { recursive: true, force: true });
   }
-  for (const name of DAEMON_PROGRAMS) if (!fs.existsSync(path.join(dir, name))) throw new Error(`${release.file} has no ${name}`);
+  for (const name of daemonPrograms(platform)) if (!fs.existsSync(path.join(dir, name))) throw new Error(`${release.file} has no ${name}`);
   console.log(`gasho-daemon ${release.version} for ${platform} in ${path.relative(process.cwd(), dir) || "."}`);
   return release.version;
 }

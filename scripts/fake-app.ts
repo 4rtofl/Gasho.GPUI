@@ -9,7 +9,7 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { GASHO_CANARY, type MacApp, makeApp } from "./app.ts";
-import { DAEMON_PROGRAMS } from "./daemon.ts";
+import { daemonPrograms } from "./daemon.ts";
 import { ROOT } from "./native.ts";
 
 export interface FakeEntry {
@@ -28,10 +28,10 @@ function entriesOf(dir: string, rel = ""): FakeEntry[] {
   });
 }
 
-/** Puts a stand-in for what gasho-daemon's release has (daemon.ts) in the folder `dir`. */
-export function fakeDaemon(dir: string): string {
+/** Puts a stand-in for what gasho-daemon's release for `platform` has (daemon.ts) in the folder `dir`. */
+export function fakeDaemon(dir: string, platform = "darwin-arm64"): string {
   fs.mkdirSync(path.join(dir, "claude-plugin"), { recursive: true });
-  for (const name of DAEMON_PROGRAMS) fs.writeFileSync(path.join(dir, name), `${name}\n`, { mode: 0o755 });
+  for (const name of daemonPrograms(platform)) fs.writeFileSync(path.join(dir, name), `${name}\n`, { mode: 0o755 });
   fs.writeFileSync(path.join(dir, "claude-plugin/plugin.json"), "{}\n");
   return dir;
 }

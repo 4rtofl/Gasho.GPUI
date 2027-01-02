@@ -34,6 +34,8 @@ linux-x64 は、リリースと同じ ubuntu:22.04 のコンテナで組みま�
 
 Linux のパッケージ（AppImage・deb・rpm・pacman・Homebrew 用の tar.gz）を変える PR では、`packages.yml` も流れます。リリースと同じように組み、Ubuntu 22.04・24.04・Fedora・Arch Linux のコンテナで、入れる・開く・取り除くを確かめます（`scripts/check-install.ts`、[docs/release.md](docs/release.md)）。必須のチェックに入っていません。ほかのブランチでは `gh workflow run packages.yml -R 4rtofl/Gasho.GPUI --ref <ブランチ>` で流します。
 
+Windows の MSI を変える PR では、`msi.yml` も流れます。dev ビルドと最新の gasho-daemon で MSI を組み、管理者でない使い捨ての利用者で、入れる・使う・更新する・取り除くを確かめます（`scripts/check-msi.ts`、[docs/release.md](docs/release.md)）。必須のチェックに入っていません。
+
 AEL の `ael`（`ael.yml`）は、必須のチェックに入っていません（下の「AEL」）。
 
 必須のチェックや、下の「手元で確かめる」のコマンドを変えたときは、このファイルを同じ PR で直します。[Gasho.Epic の CONTRIBUTING.md](https://github.com/4rtofl/Gasho.Epic/blob/main/CONTRIBUTING.md) の必須のチェックの表も、同じ親の Issue の中で直します（[この決まりを変えるとき](https://github.com/4rtofl/Gasho.Epic/blob/main/CONTRIBUTING.md#この決まりを変えるとき)）。

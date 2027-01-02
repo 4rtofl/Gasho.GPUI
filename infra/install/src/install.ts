@@ -11,8 +11,8 @@
 //   /gpui/stable/latest.json                  manifest.json of the release stable.json names (Gasho)
 //   /gpui/<version>/manifest.json             manifest.json of the release of the version (pre-releases too)
 //   /gpui/<version>/gasho-gpui-<platform>.*   302 to the file on GitHub (the archives do not pass through here)
-//   /gpui/<version>/gasho-canary-*            302 to a package of Gasho Canary (Gasho.Epic#2168): its .dmg, its AppImage
-//                                             and the archive Homebrew unpacks on Linux
+//   /gpui/<version>/gasho-canary-*            302 to a package of Gasho Canary (Gasho.Epic#2168): its .dmg, its AppImage,
+//                                             the archive Homebrew unpacks on Linux, and its MSI
 //   /gpui/latest/gasho-canary-*               302 to the same of the latest release
 //   /gpui/apt/, rpm/, arch/, gasho.asc, …     the repositories of apt, dnf and pacman (repository.ts)
 //
@@ -49,7 +49,7 @@ export const MISSING_TTL = 60;
 const TIMEOUT_MS = 5_000;
 
 /** The packages of a release whose name is the same in every version (scripts/app.ts, packageFiles). */
-export const PACKAGES = ["gasho-canary-darwin-arm64.dmg", "gasho-canary-linux-x64.AppImage", "gasho-canary-linux-x64.tar.gz"];
+export const PACKAGES = ["gasho-canary-darwin-arm64.dmg", "gasho-canary-linux-x64.AppImage", "gasho-canary-linux-x64.tar.gz", "gasho-canary-windows-x64.msi"];
 
 export const TEXT = "text/plain; charset=utf-8";
 export const JSON_TYPE = "application/json";

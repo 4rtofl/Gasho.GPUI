@@ -2,9 +2,10 @@
 //
 // SPDX-License-Identifier: MPL-2.0
 
-//! The quick setup on Windows against a real gasho-daemon (4rtofl/Gasho.GPUI#1274), with no agent but its own mock. It
-//! installs gasho-daemon for the user who runs it, so that it runs in `.github/workflows/windows-setup.yml` alone, which
-//! gives it a release unpacked (GASHO_TEST_DAEMON): `cargo test --features canary --test windows_daemon -- --ignored`.
+//! The quick setup on Windows against a real gasho-daemon (4rtofl/Gasho.GPUI#1274), with no agent but its own mock. Both
+//! tests use the gasho-daemon of the user who runs them, so that they run in workflows alone: one installs it from a
+//! release unpacked (GASHO_TEST_DAEMON, `.github/workflows/windows-setup.yml`), the other has it from the MSI of the app
+//! at GASHO_TEST_APP (`.github/workflows/msi.yml`, scripts/check-msi.ts).
 
 #![cfg(all(feature = "canary", windows))]
 
@@ -17,7 +18,7 @@ use gasho_gpui_core::connection_controller::{HubEndpoint, check};
 use gasho_gpui_core::direct;
 use gasho_gpui_core::http::block_on;
 use gasho_gpui_core::hub;
-use gasho_gpui_core::server_setup::this_machine::{Ready, ThisMachine};
+use gasho_gpui_core::server_setup::this_machine::{self, Ready, ThisMachine};
 use gasho_gpui_core::state::{ClientToHub, CommandResult, HubToClient, TranscriptRole};
 use gasho_gpui_core::ws::{Client, Event, Options};
 
@@ -88,8 +89,26 @@ fn a_windows_with_nothing_gets_gasho_daemon_and_is_used() {
     // 3: as it is opened again.
     assert_eq!(this.ready(), Ok(Ready::Open));
     assert!(!this.is_stopped());
+    is_used(&config);
+}
 
-    let app = App::open(&config);
+// 4rtofl/Gasho.GPUI#1275, 2
+#[test]
+#[ignore = "it uses the gasho-daemon of the user who runs it"]
+fn the_gasho_daemon_an_msi_put_there_is_used() {
+    let config = config::path().unwrap();
+    let app = PathBuf::from(std::env::var_os("GASHO_TEST_APP").expect("the app's program"));
+    let mut this = ThisMachine::of(&config);
+    this.bundled = this_machine::came_with(&app);
+    assert!(this.bundled.is_some(), "no gasho-daemon is beside {}", app.display());
+    assert!(this.service_file().exists(), "it was not installed");
+    assert_eq!(this.ready(), Ok(Ready::Open));
+    is_used(&config);
+}
+
+/// A session is launched and replies, and its terminal is used: as the app does once the setup is done.
+fn is_used(config: &Path) {
+    let app = App::open(config);
     let machine = app.until("the machine", |message| match message {
         HubToClient::Snapshot { machines, .. } => machines.first().map(|machine| machine.id.clone()),
         _ => None,

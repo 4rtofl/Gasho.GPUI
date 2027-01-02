@@ -56,7 +56,7 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
       - name: quick setup
-        run: cargo test -p gasho-gpui-core --locked --features canary --test windows_daemon -- --ignored --nocapture
+        run: cargo test -p gasho-gpui-core --locked --features canary --test windows_daemon -- --ignored --nocapture a_windows_with_nothing
         env:
           GASHO_MOCK_AGENTS: "1"
           GASHO_TEST_DAEMON: ${{ runner.temp }}\gasho-daemon

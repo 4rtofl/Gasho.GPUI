@@ -9,7 +9,8 @@
 //! 2. Once a person says to, [`prepare`] downloads its archive into a folder beside the app, checks it ([`check`]) and
 //!    unpacks it ([`unpack`]). The app goes on as it is.
 //! 3. [`Ready::hand_over`] starts this same program as the process that replaces it ([`replace`]), and the app ends.
-//!    That process puts the new version in, and the one before back again when the new one does not open.
+//!    That process puts the new version in, and the one before back again when the new one does not open. An app that
+//!    Windows Installer keeps is replaced by the release's MSI instead ([`msi`]).
 //!
 //! Two locks on files in [`Place::work`] let one update run at a time, whatever windows and processes ask for one:
 //! [`HELD`] is the app's, from the download to its end, and [`APPLYING`] the process', from before the app ends.
@@ -18,6 +19,7 @@
 
 pub mod check;
 pub mod feed;
+pub mod msi;
 pub mod place;
 pub mod replace;
 pub mod run;
@@ -373,28 +375,39 @@ pub fn prepare(
         .try_for_each(|check| check(&got))
         .map_err(Error::Refused)?;
     let new = run.join("new");
-    if place.package == Some(Package::AppImage) {
+    let not_unpacked = |e: io::Error| {
+        Error::Refused(i18n::text_with(
+            "app-update-not-unpacked",
+            [("file", archive.file.as_str().into()), ("error", e.to_string().into())],
+        ))
+    };
+    let program = match place.package {
         // The app itself, with nothing to unpack.
-        ready.plan.new = new.join(name(&place.target));
-        fs::rename(&file, &ready.plan.new)
-            .and_then(|()| runnable(&ready.plan.new))
-            .map_err(here("app-update-not-written"))?;
-    } else {
-        unpack::unpack(&file, &new).map_err(|e| {
-            Error::Refused(i18n::text_with(
-                "app-update-not-unpacked",
-                [("file", archive.file.as_str().into()), ("error", e.to_string().into())],
-            ))
-        })?;
-        fs::remove_file(&file).ok();
-        ready.plan.new = unpacked(place, &new).ok_or_else(|| {
-            Error::Refused(i18n::text_with(
-                "app-update-without-app",
-                [("file", archive.file.as_str().into())],
-            ))
-        })?;
-    }
-    let program = place.program_in(&ready.plan.new);
+        Some(Package::AppImage) => {
+            ready.plan.new = new.join(name(&place.target));
+            fs::rename(&file, &ready.plan.new)
+                .and_then(|()| runnable(&ready.plan.new))
+                .map_err(here("app-update-not-written"))?;
+            ready.plan.new.clone()
+        }
+        // Windows Installer unpacks it once more as it installs it: this is to see what it has.
+        Some(Package::Msi) => {
+            let program = msi::take_out(&file, &new).map_err(not_unpacked)?;
+            ready.plan.new = file;
+            program
+        }
+        _ => {
+            unpack::unpack(&file, &new).map_err(not_unpacked)?;
+            fs::remove_file(&file).ok();
+            ready.plan.new = unpacked(place, &new).ok_or_else(|| {
+                Error::Refused(i18n::text_with(
+                    "app-update-without-app",
+                    [("file", archive.file.as_str().into())],
+                ))
+            })?;
+            place.program_in(&ready.plan.new)
+        }
+    };
     let app = check::Unpacked {
         program: &program,
         told: &ready.plan.to,
@@ -405,6 +418,9 @@ pub fn prepare(
         .iter()
         .try_for_each(|check| check(&app))
         .map_err(Error::Refused)?;
+    if place.package == Some(Package::Msi) {
+        fs::remove_dir_all(&new).ok();
+    }
     Ok(ready)
 }
 
@@ -475,7 +491,14 @@ impl Ready {
             .and_then(|json| fs::write(&plan, json))
             .map_err(here(WHAT))?;
         let out = File::create(&log).map_err(here(WHAT))?;
-        let mut child = run::on_its_own(&self.place.program(), replace::args(&plan))
+        let mut program = self.place.program();
+        if self.place.package == Some(Package::Msi) {
+            // Windows Installer cannot replace a program that runs.
+            let copy = self.run.join("gasho-gpui.exe");
+            fs::copy(&program, &copy).map_err(here(WHAT))?;
+            program = copy;
+        }
+        let mut child = run::on_its_own(&program, replace::args(&plan))
             .stdout(out)
             .spawn()
             .map_err(here(WHAT))?;

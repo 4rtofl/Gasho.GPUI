@@ -10,6 +10,7 @@
 //! It runs programs of this machine and waits for them, so it is called on a thread of its own ([`super::ssh::aside`]).
 
 use std::ffi::OsString;
+use std::fs::File;
 use std::io;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
@@ -19,7 +20,8 @@ use serde::Deserialize;
 use serde::de::DeserializeOwned;
 
 use super::ssh::command;
-use crate::{config, daemon_socket};
+use crate::self_update::place::{Package, Place};
+use crate::{config, daemon_socket, edition};
 
 /// What is of the system's own: where things are, and what installs and starts a program.
 #[cfg_attr(unix, path = "this_machine/unix.rs")]
@@ -30,6 +32,17 @@ pub use system::is_laptop;
 
 /// The folder beside the app that its release of gasho-daemon is in.
 const BUNDLED: &str = "gasho-daemon";
+/// The file beside an app of an MSI that says it brought this machine its gasho-daemon, and takes that one away with it
+/// ([`super::msi`]). Where it is not, gasho-daemon is the person's own. In it is what is still to be done of that, which
+/// was cut off or failed: [`TO_INSTALL`], [`TO_START`], or nothing.
+const BROUGHT: &str = "brought-gasho-daemon";
+/// It is written before gasho-daemon is installed: one that was cut off is not taken for the person's own.
+pub const TO_INSTALL: &str = "install";
+/// It is there, and is to be started, now and as the person signs in.
+const TO_START: &str = "service install";
+/// The file beside it that says the gasho-daemon in this MSI has been seen to ([`ThisMachine::put`]). The MSI takes it
+/// away, and the next one's is seen to again.
+pub const DONE: &str = "put-gasho-daemon";
 /// How long the direct way may take to open once gasho-daemon is started.
 const OPENS_WITHIN: Duration = Duration::from_secs(30);
 const LOOK_EVERY: Duration = Duration::from_millis(50);
@@ -55,6 +68,11 @@ pub struct ThisMachine {
     pub units: PathBuf,
     /// The folder of the release that came with the app.
     pub bundled: Option<PathBuf>,
+    /// [`BROUGHT`], for an app of an MSI.
+    pub brought: Option<PathBuf>,
+    /// The key of this user's registry that has what the sign-in starts.
+    #[cfg(windows)]
+    pub sign_in: String,
     /// The PATH programs are run with: where it is None, that of the person's shell, and on Windows the app's own.
     pub path: Option<String>,
     pub shell: Option<PathBuf>,
@@ -72,6 +90,7 @@ impl ThisMachine {
         let var = |name: &str| std::env::var_os(name).filter(|value| !value.is_empty());
         let folder = |name: &str| var(name).map(PathBuf::from);
         let home = folder(daemon_socket::HOME_VAR).unwrap_or_default();
+        let app = std::env::current_exe().ok();
         Self {
             registration: folder("GASHO_DAEMON_CONFIG")
                 .unwrap_or_else(|| home.join(".config").join("gasho").join("daemon.json")),
@@ -80,7 +99,12 @@ impl ThisMachine {
                 data.join("gasho").join("daemon")
             }),
             units: folder("XDG_CONFIG_HOME").unwrap_or_else(|| home.join(".config")),
-            bundled: std::env::current_exe().ok().and_then(|app| came_with(&app)),
+            bundled: app.as_deref().and_then(came_with),
+            brought: app
+                .filter(|app| Place::of(app).package == Some(Package::Msi))
+                .map(|app| app.with_file_name(BROUGHT)),
+            #[cfg(windows)]
+            sign_in: system::SIGN_IN.into(),
             path: None,
             shell: folder("SHELL"),
             env: Vec::new(),
@@ -97,6 +121,9 @@ impl ThisMachine {
             root: home.join("gasho-daemon"),
             units: home.join(".config"),
             bundled: None,
+            brought: None,
+            #[cfg(windows)]
+            sign_in: system::SIGN_IN.into(),
             path: None,
             shell: None,
             env: Vec::new(),
@@ -108,6 +135,11 @@ impl ThisMachine {
     /// What the system starts gasho-daemon by, as `gasho-daemon install` writes it.
     pub fn service_file(&self) -> PathBuf {
         system::service_file(self)
+    }
+
+    /// The PATH its programs are run with.
+    fn path(&self) -> String {
+        self.path.clone().unwrap_or_else(|| system::path(self))
     }
 
     fn program(&self) -> PathBuf {
@@ -146,6 +178,7 @@ impl ThisMachine {
     /// Sees to it that the direct way is open, in the order 4rtofl/Gasho.GPUI#1268 has. Err: why it is not, to be tried
     /// again from the start.
     pub fn ready(&self) -> Result<Ready, String> {
+        let _alone = self.alone();
         if self.is_open() {
             return Ok(Ready::Open);
         }
@@ -155,7 +188,7 @@ impl ThisMachine {
         {
             return Ok(Ready::Registered(server));
         }
-        let path = self.path.clone().unwrap_or_else(|| system::path(self));
+        let path = self.path();
         if self.daemon(&path, &["direct", "status"]).is_err() {
             self.install(&path)?;
         }
@@ -185,21 +218,50 @@ impl ThisMachine {
     /// Installs gasho-daemon, registered nowhere: the release that came with the app, unless it is no newer than the one
     /// there, or else the one its installer downloads.
     fn install(&self, path: &str) -> Result<(), String> {
-        let there = self.version_of(path, &self.program());
-        let bundled = (self.bundled.as_ref())
-            .map(|folder| folder.join(system::PROGRAM))
-            .filter(|program| self.version_of(path, program) > there);
-        match bundled {
+        let was_there = self.program().exists();
+        if !was_there {
+            self.mark(TO_INSTALL)?;
+        }
+        let done = match self.newer(path) {
             Some(program) => self.run(path, &program, &["install"]),
             None => system::install(self, path),
+        };
+        if !was_there && self.program().exists() {
+            self.mark(TO_START)?;
+        } else if !was_there && let Some(brought) = &self.brought {
+            // What the person may install now is theirs.
+            std::fs::remove_file(brought).ok();
         }
-        .map(|_| ())
+        done.map(|_| ())
     }
 
-    /// None where it does not run.
-    fn version_of(&self, path: &str, program: &Path) -> Option<Vec<u64>> {
-        let said = self.run(path, program, &["version"]).ok()?;
-        said.split('.').map(|part| part.parse().ok()).collect()
+    /// Writes [`BROUGHT`], with what is still `to_do`, for an app of an MSI.
+    fn mark(&self, to_do: &str) -> Result<(), String> {
+        let Some(brought) = &self.brought else { return Ok(()) };
+        std::fs::write(brought, to_do).map_err(|e| format!("{}: {e}", brought.display()))
+    }
+
+    /// Keeps another process of an app of an MSI from installing gasho-daemon at the same time: one is at the sign-in, and
+    /// one as the app opens. None where there is no other, or it cannot be known.
+    fn alone(&self) -> Option<File> {
+        self.brought.as_ref()?;
+        let file = File::create(std::env::temp_dir().join(format!("{}-msi.lock", edition::PACKAGE))).ok()?;
+        file.lock().ok()?;
+        Some(file)
+    }
+
+    /// The gasho-daemon that came with the app, where it is newer than the one there.
+    fn newer(&self, path: &str) -> Option<PathBuf> {
+        let there = self.version_of(path, &self.program()).ok();
+        let program = self.bundled.as_ref()?.join(system::PROGRAM);
+        (self.version_of(path, &program).ok() > there).then_some(program)
+    }
+
+    /// Err where it does not run.
+    fn version_of(&self, path: &str, program: &Path) -> Result<Vec<u64>, String> {
+        let said = self.run(path, program, &["version"])?;
+        let parts = said.split('.').map(|part| part.parse().ok()).collect::<Option<_>>();
+        parts.ok_or_else(|| format!("{}: {said}", program.display()))
     }
 
     fn daemon(&self, path: &str, args: &[&str]) -> Result<String, String> {
@@ -211,9 +273,9 @@ impl ThisMachine {
         self.said(path, command(program).args(args))
     }
 
-    /// As [`Self::run`], of a command that may have more set.
-    fn said(&self, path: &str, command: &mut Command) -> Result<String, String> {
-        let output = command
+    /// Has `command` be about this machine's gasho-daemon.
+    fn about_this<'a>(&self, path: &str, command: &'a mut Command) -> &'a mut Command {
+        command
             .env("PATH", path)
             .env(daemon_socket::HOME_VAR, &self.home)
             .env("GASHO_DAEMON_CONFIG", &self.registration)
@@ -222,7 +284,11 @@ impl ThisMachine {
             .env_remove("GASHO_CODE")
             .envs(self.env.iter().map(|(name, value)| (name, value)))
             .stdin(Stdio::null())
-            .output()
+    }
+
+    /// As [`Self::run`], of a command that may have more set.
+    fn said(&self, path: &str, command: &mut Command) -> Result<String, String> {
+        let output = (self.about_this(path, command).output())
             .map_err(|e| format!("{}: {e}", Path::new(command.get_program()).display()))?;
         let text = |bytes: &[u8]| String::from_utf8_lossy(bytes).trim().to_owned();
         let said = text(&output.stdout);

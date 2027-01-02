@@ -129,6 +129,13 @@ jobs:
         env:
           DEBIAN_FRONTEND: noninteractive
           GASHO_NATIVE_FEATURES: ${{ inputs.features }}
+      # Gasho Canary's installer for Windows, in native/windows-x64/packages/, made with the WiX the runner has
+      # (scripts/msi.ts). Gasho's release has none, and nor has one of a commit from before it.
+      - name: MSI
+        if: matrix.platform == 'windows-x64' && inputs.features == 'canary' && hashFiles('scripts/msi.ts') != ''
+        run: node scripts/msi.ts
+        env:
+          GASHO_NATIVE_FEATURES: ${{ inputs.features }}
       # Signed with Developer ID: the archive of it, as the release job packs it, is checked here, on a Mac (the release
       # job runs on Linux, which has no codesign): Developer ID of APPLE_TEAM_ID, the identifier, the hardened runtime and
       # Apple's timestamp, and of the app's zip the ticket stapled to it and Gatekeeper's assessment too
@@ -199,6 +206,7 @@ jobs:
             dist/release/*.deb
             dist/release/*.rpm
             dist/release/*.pkg.tar.zst
+            dist/release/*.msi
       - if: steps.tag.outputs.tag != ''
         run: node scripts/release.ts publish
         env:

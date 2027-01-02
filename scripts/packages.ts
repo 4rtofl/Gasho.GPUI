@@ -226,9 +226,9 @@ function put(from: string, to: string, mode: number): void {
   fs.chmodSync(to, mode);
 }
 
-/** Lays the app's folder out in `dir`: the program, its gasho-daemon, the licenses and what it is installed by. */
-export function layOut(dir: string, { program, daemon, by, root = ROOT }: { program: string; daemon: string; by: string; root?: string }): void {
-  put(program, path.join(dir, "gasho-gpui"), 0o755);
+/** Lays the app's folder out in `dir`: the program, as `name`, its gasho-daemon, the licenses and what it is installed by. */
+export function layOut(dir: string, { program, daemon, by, name = "gasho-gpui", root = ROOT }: { program: string; daemon: string; by: string; name?: string; root?: string }): void {
+  put(program, path.join(dir, name), 0o755);
   fs.cpSync(daemon, path.join(dir, DAEMON_FOLDER), { recursive: true });
   for (const l of LICENSES) put(path.join(root, "assets", l), path.join(dir, l), 0o644);
   put(path.join(root, "LICENSE"), path.join(dir, "licenses/gasho-gpui-MPL.txt"), 0o644);
@@ -326,7 +326,7 @@ function listed(app: MacApp, file: string): string[] {
 
 /** What is wrong with the packages of `app` in `dir`: one that is missing, or is without the app or its gasho-daemon. */
 export function packageProblems(app: MacApp, dir: string, version: string): string[] {
-  const { dmg: _, ...files } = packageFiles(app, version);
+  const { dmg: _, msi: _msi, ...files } = packageFiles(app, version);
   return Object.values(files).flatMap((file) => {
     if (!fs.existsSync(path.join(dir, file))) return [`${file} is not there`];
     const has = listed(app, path.join(dir, file));
