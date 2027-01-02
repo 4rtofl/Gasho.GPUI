@@ -13,7 +13,7 @@ import { test } from "node:test";
 import { GASHO, GASHO_CANARY, packageFiles } from "./app.ts";
 import { daemonPrograms } from "./daemon.ts";
 import { fakeDaemon } from "./fake-app.ts";
-import { layOutMsi, MSI_ARGS, MSI_INSTALLED_BY, msiVersion, wxs } from "./msi.ts";
+import { layOutMsi, MSI_ARGS, MSI_DONE, MSI_INSTALLED_BY, msiVersion, wxs } from "./msi.ts";
 import { ROOT } from "./native.ts";
 import { LICENSES } from "./pack.ts";
 
@@ -66,18 +66,30 @@ test("the MSI asks for no administrator, and puts files and keys in the user's o
   assert.match(elements(text, "Shortcut")[0].of.Directory, /^ProgramMenuFolder$/);
 });
 
-// 3, 4 and 5: what is done of gasho-daemon is the app's to do (crates/core/src/server_setup/msi.rs).
-test("the app installed puts gasho-daemon in, and takes it away only when the app itself is taken away", () => {
+// 3, 4 and 5. Windows Installer keeps what it starts, and all that starts in turn, from following the links a user made,
+// which gasho-daemon's `current` and many a folder of a session are: no gasho-daemon may come from it.
+test("the sign-in has the app put gasho-daemon in, and Windows Installer runs the app only to take it away", () => {
   const { text } = source();
   const core = read("crates/core/src/server_setup/msi.rs");
   for (const arg of Object.values(MSI_ARGS)) assert.ok(core.includes(`"${arg}"`), arg);
-  const actions = Object.fromEntries(elements(text, "CustomAction").map(({ of }) => [of.ExeCommand.split(" ")[0], of]));
-  // What goes wrong with gasho-daemon is for the quick setup to do again: the app is installed all the same.
-  assert.equal(actions[MSI_ARGS.put].Return, "ignore");
-  assert.equal(actions[MSI_ARGS.remove].Return, "check");
-  const when = Object.fromEntries(elements(text, "Custom").map(({ of, inner }) => [of.Action, { after: of.After, inner }]));
-  assert.deepEqual(when[actions[MSI_ARGS.put].Id], { after: "InstallFinalize", inner: 'NOT (REMOVE="ALL")' });
-  assert.deepEqual(when[actions[MSI_ARGS.remove].Id], { after: "InstallValidate", inner: 'REMOVE="ALL" AND NOT UPGRADINGPRODUCTCODE' });
+  const run = elements(text, "RegistryValue").map((r) => r.of).filter((r) => r.Key === "Software\\Microsoft\\Windows\\CurrentVersion\\Run");
+  assert.deepEqual(run.map((r) => [r.Root, r.Name, r.Value]), [["HKCU", "Gasho Canary", `&quot;[#Program]&quot; ${MSI_ARGS.put}`]]);
+  const actions = elements(text, "CustomAction").map((a) => a.of);
+  assert.deepEqual(actions.map((a) => [a.ExeCommand, a.Return]), [[MSI_ARGS.remove, "check"]]);
+  const when = elements(text, "Custom").map(({ of, inner }) => [of.Action, of.After, inner]);
+  assert.deepEqual(when, [[actions[0].Id, "InstallValidate", 'REMOVE="ALL" AND NOT UPGRADINGPRODUCTCODE']]);
+});
+
+// 1, 4 and 6: Windows Installer's own entry has another version (msiVersion), and may be where a user cannot write.
+test("Windows shows the app among what is installed once, in the app's own version", () => {
+  const { text } = source("1.190.2");
+  assert.ok(elements(text, "Property").some((p) => p.of.Id === "ARPSYSTEMCOMPONENT" && p.of.Value === "1"));
+  const key = `Software\\Microsoft\\Windows\\CurrentVersion\\Uninstall\\${GASHO_CANARY.identifier}`;
+  const shown = Object.fromEntries(elements(text, "RegistryValue").filter((r) => r.of.Key === key).map((r) => [r.of.Name, r.of.Value]));
+  assert.equal(shown.DisplayName, "Gasho Canary");
+  assert.equal(shown.DisplayVersion, "1.190.2");
+  assert.equal(shown.UninstallString, "MsiExec.exe /X[ProductCode]");
+  assert.ok(Number(shown.EstimatedSize) > 0);
 });
 
 // 4: one installer replaces the other, whole or not at all.
@@ -115,7 +127,11 @@ test("the MSI names every folder it makes to be taken away, and no folder whole"
   const removed = elements(text, "RemoveFolder");
   assert.deepEqual(removed.map((r) => r.of.Directory).sort(), made.sort());
   assert.ok(removed.every((r) => r.of.On === "uninstall"));
-  assert.doesNotMatch(text, /RemoveFolderEx|RemoveFile /);
+  assert.doesNotMatch(text, /RemoveFolderEx/);
+  // What the app wrote beside itself (this_machine.rs), for the next version's to do its own.
+  const files = elements(text, "RemoveFile").map((r) => r.of);
+  assert.deepEqual(files.map((f) => [f.Name, f.On]), [[MSI_DONE, "uninstall"]]);
+  assert.ok(read("crates/core/src/server_setup/this_machine.rs").includes(`"${MSI_DONE}"`));
 });
 
 // 1 and 7

@@ -12,7 +12,7 @@ use std::process::Command;
 use std::sync::OnceLock;
 use std::time::Duration;
 
-use gasho_gpui_core::server_setup::this_machine::{Ready, ThisMachine};
+use gasho_gpui_core::server_setup::this_machine::{DONE, Ready, ThisMachine};
 use gasho_gpui_test_support::{DirectWay, closed_url, pipe_name, temp_dir};
 
 /// gasho-daemon and curl, by the name it has, for only a program of Windows' own kind is found by its name. As
@@ -329,6 +329,14 @@ fn with_msi(name: &str, version: &str) -> MadeUp {
 }
 
 /// What was asked of gasho-daemon beside its version, once it was installed `times`: that may go on by itself.
+/// What the next MSI, with the gasho-daemon `version`, changes beside the app.
+fn next_msi(made: &mut MadeUp, version: &str) {
+    let dir = made.dir.join(version);
+    release(&dir, version, true);
+    made.this.bundled = Some(dir);
+    fs::remove_file(made.dir.join(DONE)).unwrap();
+}
+
 fn asked(made: &MadeUp, times: usize) -> Vec<String> {
     for _ in 0..1000 {
         if made.log("installed.log").len() >= times {
@@ -364,8 +372,7 @@ fn the_msi_puts_gasho_daemon_on_a_machine_without_one_and_takes_that_one_away() 
 fn the_next_msi_brings_a_newer_gasho_daemon_and_has_it_run() {
     let mut made = with_msi("msi-newer", "1.190.0");
     made.this.put().unwrap();
-    release(&made.dir.join("next"), "1.191.0", true);
-    made.this.bundled = Some(made.dir.join("next"));
+    next_msi(&mut made, "1.191.0");
     made.this.put().unwrap();
     assert_eq!(
         asked(&made, 2)[2..],
@@ -374,8 +381,7 @@ fn the_next_msi_brings_a_newer_gasho_daemon_and_has_it_run() {
     );
 
     // One that is used starts itself again, and is waited for by nothing.
-    release(&made.dir.join("last"), "1.192.0", true);
-    made.this.bundled = Some(made.dir.join("last"));
+    next_msi(&mut made, "1.192.0");
     made.write("direct.json", r#"{"enabled": true}"#);
     made.this.put().unwrap();
     assert_eq!(asked(&made, 3)[4..], ["1.192.0 install"]);
@@ -401,6 +407,21 @@ fn a_gasho_daemon_from_before_the_msi_is_not_taken_back_and_not_taken_away() {
         assert!(made.this.service_file().exists(), "{there}");
         assert_eq!(asked(&made, want.len()), want, "{there}");
     }
+}
+
+// 4rtofl/Gasho.GPUI#1275, 3: it is asked at every sign-in, and each time the app opens.
+#[test]
+fn a_gasho_daemon_the_person_took_away_is_not_put_there_again() {
+    let mut made = with_msi("msi-again", "1.190.0");
+    made.this.put().unwrap();
+    made.this.put().unwrap();
+    let once = ["1.190.0 install", "1.190.0 service install"];
+    assert_eq!(asked(&made, 2), once);
+    fs::remove_dir_all(made.this.root.join("current")).unwrap();
+    made.this.put().unwrap();
+    next_msi(&mut made, "1.191.0");
+    made.this.put().unwrap();
+    assert_eq!(asked(&made, 2), once);
 }
 
 // 4rtofl/Gasho.GPUI#1275, 6: what the quick setup installs where the MSI could not is the MSI's too.
