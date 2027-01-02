@@ -9,7 +9,7 @@
 
 use std::slice::from_ref;
 
-use gasho_gpui_core::state::{CLAUDE, CODEX, ClientToHub, MachineInfo, Machines, ServerInfo};
+use gasho_gpui_core::state::{ANTIGRAVITY, CLAUDE, CODEX, ClientToHub, MachineInfo, Machines, ServerInfo};
 use gasho_gpui_core::trial::orchestration::settings::{
     Candidate, Defaults, LimitOf, ModelRef, Settings, Standing, defaults, known, name, others, split_tags, standing,
 };
@@ -229,6 +229,32 @@ fn a_limit_s_share_is_sent_only_while_it_is_not_the_one_built_in() {
     assert!(settings.is_empty());
 }
 
+// 4rtofl/Gasho.GPUI#1282: as with the rest, a newer gasho-daemon's is used once it is the one built in.
+#[test]
+fn the_orchestrator_is_sent_only_while_it_is_not_the_one_built_in() {
+    let mut defaults = built_in_defaults();
+    let commander = |model: &str| serde_json::from_value(json!({"agent": "codex", "model": model})).unwrap();
+    let kept = |s: &Settings| serde_json::to_value(s).unwrap();
+    let mut settings = Settings::default();
+    // None is built in.
+    settings.set_commander(&defaults, Some(commander("gpt-6.3-astra")));
+    assert_eq!(
+        kept(&settings),
+        json!({"commander": {"agent": "codex", "model": "gpt-6.3-astra"}})
+    );
+    settings.set_commander(&defaults, None);
+    assert!(settings.is_empty());
+
+    defaults.commander = Some(commander("gpt-6.3-astra"));
+    settings.set_commander(&defaults, Some(commander("gpt-6.2-sol")));
+    assert_eq!(
+        kept(&settings),
+        json!({"commander": {"agent": "codex", "model": "gpt-6.2-sol"}})
+    );
+    settings.set_commander(&defaults, Some(commander("gpt-6.3-astra")));
+    assert!(settings.is_empty());
+}
+
 // The whole is replaced as one part of it is changed: what a newer gasho-hub keeps beside it goes back with it.
 #[test]
 fn what_this_app_does_not_know_of_goes_back_as_it_came() {
@@ -300,6 +326,15 @@ fn the_models_offered_are_those_the_working_servers_can_use_by_their_names() {
     assert_eq!(name(&known, &of(CODEX, "gpt-5")), "gpt-5");
 }
 
+/// The models in 「その他のモデル」, in the order they are offered.
+fn of_others(machines: &[MachineInfo]) -> Vec<String> {
+    let others = others(machines);
+    (known(machines).into_iter().map(|k| k.of))
+        .filter(|of| others.contains(of))
+        .map(|of| of.key())
+        .collect()
+}
+
 // 完了の条件 1, 4 and 6 of 4rtofl/Gasho.GPUI#1219: as the lists of Claude Code's models have them, and so only where no
 // working server has one over 「その他のモデル」.
 #[test]
@@ -308,13 +343,6 @@ fn the_other_models_are_those_that_no_working_server_has_over_them() {
     let opus = json!({"value": "opus", "displayName": "Opus 5.5"});
     let old = json!({"value": "claude-opus-4-8", "displayName": "Opus 4.8"});
     let listing = |models: Value| machine(json!({"modelCatalog": models}));
-    let of_others = |machines: &[MachineInfo]| -> Vec<String> {
-        let others = others(machines);
-        (known(machines).into_iter().map(|k| k.of))
-            .filter(|of| others.contains(of))
-            .map(|of| of.key())
-            .collect()
-    };
 
     let folds = listing(json!([
         opus,
@@ -322,7 +350,7 @@ fn the_other_models_are_those_that_no_working_server_has_over_them() {
         other("claude-mythos-5-1", "Mythos 5.1"),
         other("claude-mythos-5-2", "Mythos 5.2"),
     ]));
-    // Not the newest of a family that has none over them, nor what has no such mark: an API connection, Codex.
+    // Not the newest of a family that has none over them, nor what has no such mark: an API connection.
     let both = ["claude//claude-opus-4-8", "claude//claude-mythos-5-1"];
     assert_eq!(of_others(from_ref(&folds)), both);
     assert!(others(&[machine(json!({}))]).is_empty());
@@ -343,6 +371,79 @@ fn the_other_models_are_those_that_no_working_server_has_over_them() {
         assert_eq!(of_others(&[folds.clone(), says_nothing.clone()]), both);
         assert_eq!(of_others(&[says_nothing, folds.clone()]), both);
     }
+}
+
+/// A working server whose `agent` lists the models `ids`.
+fn lists(agent: &str, ids: &[&str]) -> MachineInfo {
+    let models: Vec<Value> = (ids.iter())
+        .map(|id| json!({"id": id, "name": id, "efforts": []}))
+        .collect();
+    machine(json!({"agents": {agent: {"canLaunch": true, "status": "available", "models": models}}}))
+}
+
+// 完了の条件 4 of 4rtofl/Gasho.GPUI#1282: those a newer one of their family is listed beside.
+#[test]
+fn the_models_of_codex_that_a_newer_one_follows_are_among_the_others() {
+    let now = lists(
+        CODEX,
+        &[
+            "gpt-6.3-astra",
+            "gpt-6.2-astra",
+            "gpt-6.2-sol",
+            "gpt-6.1-terra",
+            "gpt-6.1-sol",
+            "gpt-6-astra",
+            "gpt-6-sol",
+            "gpt-6-luna",
+            "gpt-5.6-luna",
+        ],
+    );
+    let old = [
+        "codex//gpt-6.2-astra",
+        "codex//gpt-6.1-sol",
+        "codex//gpt-6-astra",
+        "codex//gpt-6-sol",
+        "codex//gpt-5.6-luna",
+    ];
+    assert_eq!(of_others(from_ref(&now)), old);
+
+    // Not where a working server has none newer, whichever is first.
+    let behind = lists(CODEX, &["gpt-6.2-astra", "gpt-6-astra"]);
+    assert_eq!(of_others(&[now.clone(), behind.clone()]), &old[1..]);
+    assert_eq!(of_others(&[behind, now]).len(), old.len() - 1);
+
+    // By their numbers, and in any order; one with no version is not told to be older.
+    let told = lists(CODEX, &["gpt-6.9-sol", "gpt-6.10-sol", "gpt-sol", "gpt-7"]);
+    assert_eq!(of_others(&[told]), ["codex//gpt-6.9-sol"]);
+}
+
+// 完了の条件 5 of 4rtofl/Gasho.GPUI#1282.
+#[test]
+fn the_orchestrators_and_claude_s_models_of_antigravity_are_among_the_others() {
+    let now = lists(
+        ANTIGRAVITY,
+        &[
+            "gemini-4-neon",
+            "gemini-4-carbon",
+            "gemini-helium",
+            "gemini-4-hydrogen",
+            "gemini-pro-orchestrator-neon",
+            "gemini-pro-orchestrator",
+            "claude-opus-5-5",
+            "claude-sonnet-5-5",
+        ],
+    );
+    assert_eq!(
+        of_others(&[now]),
+        [
+            "antigravity//gemini-pro-orchestrator-neon",
+            "antigravity//gemini-pro-orchestrator",
+            "antigravity//claude-opus-5-5",
+            "antigravity//claude-sonnet-5-5",
+        ]
+    );
+    let older = lists(ANTIGRAVITY, &["gemini-3.5-neon", "gemini-4-neon"]);
+    assert_eq!(of_others(&[older]), ["antigravity//gemini-3.5-neon"]);
 }
 
 /// Codex on a working server, how it is and the models it lists.
@@ -469,6 +570,40 @@ fn switched_on_the_form_picks_the_orchestrator_set_and_switched_off_what_it_had(
     assert_eq!(commander(&set(json!({"agent": "qwen"})), &with_qwen), None);
     assert_eq!(commander(&Machines::default(), &m1), None);
     assert_eq!(picks.switch(before.clone(), None), before);
+}
+
+// 完了の条件 1 and 2 of 4rtofl/Gasho.GPUI#1282.
+#[test]
+fn with_none_set_the_form_picks_the_orchestrator_built_in() {
+    let mut with = built_in();
+    with["commander"] = json!({"agent": "codex", "model": "gpt-6.3-astra"});
+    let m1 = machine(json!({"orchestrationDefaults": with}));
+    let older = machine(json!({"id": "m2", "daemonVersion": "1.299.0"}));
+    let hub = |orchestration: Value, list: &[&MachineInfo]| {
+        let mut machines = Machines::default();
+        machines.server = Some(serde_json::from_value(json!({"orchestration": orchestration})).unwrap());
+        machines.list = (list.iter().map(|m| (*m).clone()).collect::<Vec<_>>()).into();
+        machines
+    };
+    let none_set = hub(json!({}), &[&older, &m1]);
+    let built_in_one = Some(((Some(CODEX), None), Some("gpt-6.3-astra".to_owned())));
+    assert_eq!(commander(&none_set, &m1), built_in_one);
+    // As the settings say it, also on a working server whose gasho-daemon has none built in.
+    assert_eq!(commander(&none_set, &older), built_in_one);
+    assert_eq!(commander(&hub(json!({}), &[&older]), &older), None);
+    // It cannot start there.
+    assert_eq!(commander(&none_set, &machine(json!({"agents": {}}))), None);
+
+    let opus = hub(json!({"commander": {"agent": "claude", "model": "opus"}}), &[&m1]);
+    let opus_set = Some(((Some(CLAUDE), None), Some("opus".to_owned())));
+    assert_eq!(commander(&opus, &m1), opus_set);
+    // One set that cannot start there is not replaced by it.
+    let neon = json!({"commander": {"agent": "antigravity", "model": "gemini-4-neon"}});
+    assert_eq!(commander(&hub(neon, &[&m1]), &m1), None);
+    // What is set is not known yet.
+    let mut untold = none_set;
+    untold.server = None;
+    assert_eq!(commander(&untold, &m1), None);
 }
 
 // gasho-daemon looks the model up in the agent's list as it starts, and says why where it has none such: the one set is

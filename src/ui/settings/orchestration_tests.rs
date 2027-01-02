@@ -107,7 +107,7 @@ fn gasho_s_settings_have_no_orchestration() {
 #[cfg(feature = "canary")]
 mod canary {
     use gasho_gpui::state::MachineInfo;
-    use gasho_gpui::trial::orchestration::settings::Settings;
+    use gasho_gpui::trial::orchestration::settings::{Defaults, Settings, known};
     use gpui::{Bounds, EntityInputHandler as _, Focusable as _, Modifiers, MouseButton, Pixels, Point, point};
 
     use super::super::super::parts::painted_boxes;
@@ -116,7 +116,7 @@ mod canary {
     use super::super::super::test_hub::ws_hub;
     use super::super::super::tests::{connect_for_test, hub_event};
     use super::super::super::touch::set_for_test;
-    use super::super::orchestration::role_effort;
+    use super::super::orchestration::{no_commander, role_effort};
     use super::*;
 
     const ROLE: &str = "orchestration-role-設計";
@@ -383,6 +383,73 @@ mod canary {
             cx,
             json!({"commander": {"agent": "claude", "model": "opus"}, "models": [opus_is]}),
         );
+    }
+
+    // 完了の条件 3 of 4rtofl/Gasho.GPUI#1282.
+    #[test]
+    fn with_no_orchestrator_set_it_says_the_one_built_in() {
+        let mut app = TestAppContext::single();
+        let (root, cx) = window(&mut app, json!({"orchestration": {}}), true);
+        root.read_with(cx, |root, _| {
+            let Screen::Connected(live) = &root.screen else {
+                unreachable!("the tests' window is connected")
+            };
+            let known = known(&live.machines.list);
+            let says = |commander: Value| {
+                let defaults: Defaults = serde_json::from_value(json!({"commander": commander})).unwrap();
+                no_commander(&defaults, &known)
+            };
+            let one = |agent: &str, model: &str| json!({"agent": agent, "model": model});
+            assert_eq!(says(one("codex", "gpt-6.3-astra")), "既定（GPT-6.3 Astra）");
+            assert_eq!(
+                says(one("antigravity", "gemini-4-neon")),
+                "既定（gemini-4-neon）",
+                "listed nowhere"
+            );
+            assert_eq!(says(Value::Null), "決めない（開始画面で選ぶ）");
+        });
+    }
+
+    fn with_commander(root: &Entity<Root>, cx: &mut VisualTestContext, agent: &str, model: &str) {
+        let commander = serde_json::from_value(json!({"agent": agent, "model": model})).unwrap();
+        change_machine(root, cx, |machine| {
+            machine.orchestration_defaults.as_mut().unwrap().commander = Some(commander);
+        });
+    }
+
+    // 4rtofl/Gasho.GPUI#1282: as with the roles, what is picked as it is built in is not kept.
+    #[test]
+    fn the_orchestrator_built_in_is_not_kept_as_it_is_picked() {
+        let mut app = TestAppContext::single();
+        let (root, cx, next) = connected(&mut app, json!({}));
+        with_commander(&root, cx, "claude", "opus");
+        // The one built in, Claude Code's default, Opus, Haiku.
+        pick(&root, cx, "orchestration-commander", 3);
+        let sent = next();
+        let haiku = json!({"agent": "claude", "model": "haiku"});
+        assert_eq!(sent["settings"], json!({"commander": haiku}));
+        keep(&root, cx, &sent);
+        pick(&root, cx, "orchestration-commander", 2);
+        let sent = next();
+        assert_eq!(sent["settings"], json!({}));
+        keep(&root, cx, &sent);
+        pick(&root, cx, "orchestration-commander", 3);
+        keep(&root, cx, &next());
+        pick(&root, cx, "orchestration-commander", 0);
+        assert_eq!(next()["settings"], json!({}));
+    }
+
+    // The form does not pick one that cannot be used: it says why, as one that is set does.
+    #[test]
+    fn the_orchestrator_built_in_says_why_it_cannot_be_used() {
+        const WHY: &str = "orchestration-commander-why";
+        let mut app = TestAppContext::single();
+        let (root, cx) = window(&mut app, json!({"orchestration": {}}), true);
+        assert!(!drawn(cx, WHY), "none is built in");
+        with_commander(&root, cx, "codex", "gpt-6.3-astra");
+        assert!(!drawn(cx, WHY));
+        with_commander(&root, cx, "antigravity", "gemini-4-neon");
+        assert!(drawn(cx, WHY));
     }
 
     // gasho-daemon starts no orchestrator of Qwen Code, and gives it work.
@@ -701,6 +768,76 @@ mod canary {
         assert!(listed(cx, "claude-opus-4-7"), "built in to take 設計");
         assert!(!listed(cx, "claude-opus-4-6"), "no longer to take 実装");
         assert_eq!(others(cx), Some(2), "with Fable");
+    }
+
+    // 完了の条件 6 of 4rtofl/Gasho.GPUI#1282, with 4 and 5 as they show.
+    #[test]
+    fn the_older_models_of_codex_and_antigravity_are_folded_unless_written_of_or_taking_a_role() {
+        let one = |agent: &str, model: &str| json!({"agent": agent, "model": model});
+        let written = |agent: &str, model: &str| json!({"agent": agent, "model": model, "tags": ["高速"], "note": ""});
+        let set = json!({
+            "models": [written("codex", "gpt-6-sol"), written("antigravity", "claude-opus-5-5")],
+            "roles": [{"name": "実装", "candidates": [
+                one("codex", "gpt-5.6-luna"), one("antigravity", "gemini-pro-orchestrator")
+            ]}]
+        });
+        let mut app = TestAppContext::single();
+        let (root, cx) = window(&mut app, json!({"orchestration": set}), true);
+        let agent = |ids: &[&str]| {
+            let models: Vec<Value> = (ids.iter())
+                .map(|id| json!({"id": id, "name": id, "efforts": []}))
+                .collect();
+            serde_json::from_value(json!({"canLaunch": true, "status": "available", "models": models})).unwrap()
+        };
+        let codex = agent(&[
+            "gpt-6.3-astra",
+            "gpt-6.2-astra",
+            "gpt-6.2-sol",
+            "gpt-6-sol",
+            "gpt-6-luna",
+            "gpt-5.6-luna",
+        ]);
+        let antigravity = agent(&[
+            "gemini-4-neon",
+            "gemini-helium",
+            "gemini-pro-orchestrator-neon",
+            "gemini-pro-orchestrator",
+            "claude-opus-5-5",
+            "claude-sonnet-5-5",
+        ]);
+        change_machine(&root, cx, |machine| {
+            machine.agents.insert("codex".to_owned(), codex);
+            machine.agents.insert("antigravity".to_owned(), antigravity);
+        });
+        let shown = |cx: &mut VisualTestContext, of: &str| drawn(cx, format!("orchestration-model-{of}").leak());
+        let always = [
+            "codex//gpt-6.3-astra",
+            "codex//gpt-6.2-sol",
+            "codex//gpt-6-luna",
+            "antigravity//gemini-4-neon",
+            "antigravity//gemini-helium",
+            // Written of, then taking a role.
+            "codex//gpt-6-sol",
+            "antigravity//claude-opus-5-5",
+            "codex//gpt-5.6-luna",
+            "antigravity//gemini-pro-orchestrator",
+        ];
+        let folded = [
+            "codex//gpt-6.2-astra",
+            "antigravity//gemini-pro-orchestrator-neon",
+            "antigravity//claude-sonnet-5-5",
+        ];
+        assert_eq!(others(cx), Some(folded.len() + 1), "with Fable");
+        for of in always {
+            assert!(shown(cx, of), "{of}");
+        }
+        for of in folded {
+            assert!(!shown(cx, of), "{of}");
+        }
+        press(&root, cx, OTHERS);
+        for of in always.into_iter().chain(folded) {
+            assert!(shown(cx, of), "{of}, unfolded");
+        }
     }
 
     // 完了の条件 4 of 4rtofl/Gasho.GPUI#1219.
