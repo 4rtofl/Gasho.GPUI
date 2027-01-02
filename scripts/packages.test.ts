@@ -132,6 +132,8 @@ test("the desktop entry starts the command, with the app's id, and says what the
   assert.equal(lines.filter((l) => l.startsWith("Comment")).length, languages);
   assert.ok(lines.some((l) => l.startsWith("Comment[zh_CN]=")) && lines.some((l) => l.startsWith("Comment[pt_BR]=")));
   assert.doesNotMatch(entry, /\{|\$/, "nothing is left to be filled in");
+  const homebrews = desktopEntry(GASHO_CANARY, "/usr/bin/gasho-canary", ROOT, "another-icon");
+  assert.equal(homebrews, entry.replace("Icon=gasho-gpui-canary\n", "Icon=another-icon\n"), "its windows are the same app's");
 });
 
 // 5: the app tells the AppImage it runs from by the id in it.

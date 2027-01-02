@@ -44,7 +44,7 @@ zip から展開したアプリは、これまでどおり `windows-x64` の zip
 
 ## 手で更新するとき
 
-Linux で apt・dnf・pacman・Homebrew のパッケージから入れたアプリ（4rtofl/Gasho.Epic#2168）は、自分のファイルを置き換えず、カードに更新のコマンドを出します。何で入れたかは、プログラムの隣の `installed-by` で見ます（`crates/core/src/self_update/place.rs` の `Package`）。
+Linux で apt・dnf・pacman・Homebrew のパッケージから入れたアプリ（4rtofl/Gasho.Epic#2168）は、自分のファイルを置き換えず、カードに更新のコマンドを出します。何で入れたかは、プログラムの隣の `installed-by` で見ます（`crates/core/src/self_update/place.rs` の `Package`）。新しい版は、リリースでなく、リポジトリに出ている版（`https://gasho.4rtofl.org/gpui/packages/gasho-canary.json`）で調べます。リポジトリへの反映は 1 日 1 回なので、リリースで調べると、コマンドを流しても新しくならないことがあるためです。
 
 | `installed-by` | 出すコマンド（Gasho Canary） |
 | --- | --- |

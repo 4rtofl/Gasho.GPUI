@@ -85,6 +85,10 @@ export function packageFiles({ package: name }: MacApp, version: string): Packag
   };
 }
 
+/** The name of the desktop entry and the icon that Homebrew puts on Linux, in the folders where the app puts its own by
+ * `app.id` (crates/core/src/app_icon.rs, which knows this name too). */
+export const homebrewId = (app: MacApp) => `${app.id}-homebrew`;
+
 const EXECUTABLE = "gasho-gpui";
 const ICON = "gasho.icns";
 

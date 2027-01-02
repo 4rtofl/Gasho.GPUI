@@ -151,6 +151,12 @@ impl Feed {
         format!("{}/{}", self.base, edition::LATEST)
     }
 
+    /// The version the repositories of the package managers have, in the form of a `manifest.json` (scripts/repository.ts):
+    /// a release is in them up to a day later.
+    pub fn packaged(&self) -> String {
+        format!("{}/packages/{}.json", self.base, edition::PACKAGE)
+    }
+
     pub fn archive(&self, version: Version, archive: &Archive) -> String {
         format!("{}/{version}/{}", self.base, archive.file)
     }

@@ -199,12 +199,17 @@ pub enum How {
     ByHand(ByHand),
 }
 
-/// The newer release than the version `current`, if there is one. A release that is not newer, or has not its form, or
+/// The newer release than the version `current`, if there is one: for an app a package manager keeps, the one its command
+/// gets. A release that is not newer, or has not its form, or
 /// whose archive for this app has not, is none; one that cannot be read (there is none yet, the machine is offline) is
 /// an error, to look again later.
 pub fn look(feed: &Feed, place: Option<&Place>, current: &str) -> Result<Option<Offer>, Error> {
+    let told = match place.and_then(Place::by_hand) {
+        Some(ByHand::Package(_)) => feed.packaged(),
+        _ => feed.latest(),
+    };
     let text = Releases::new(feed.https_only())
-        .text(&feed.latest())
+        .text(&told)
         .map_err(|e| Error::Download(e.to_string()))?;
     let newer = Version::parse(current)
         .zip(Release::read(&text))

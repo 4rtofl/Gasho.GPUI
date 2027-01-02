@@ -9,7 +9,8 @@ import { type CacheLike, type Env, handle, route, stableVersion } from "../src/i
 
 const RELEASES = "https://github.com/4rtofl/Gasho.GPUI/releases";
 const STABLE = "https://raw.githubusercontent.com/4rtofl/Gasho.Epic/main/stable.json";
-const env: Env = { RELEASES, STABLE };
+const PACKAGES = "https://raw.githubusercontent.com/4rtofl/Gasho.GPUI/packages/repository.json";
+const env: Env = { RELEASES, STABLE, PACKAGES };
 const BASE = "https://gasho.4rtofl.org";
 const ARCHIVES = ["gasho-gpui-darwin-arm64.tar.gz", "gasho-gpui-darwin-arm64.zip", "gasho-gpui-linux-x64.tar.gz", "gasho-gpui-windows-x64.zip"];
 
@@ -425,7 +426,7 @@ test("cloudflare.config.ts keeps the name, route, zone, variables, workersDev, o
 		"workersDev: false",
 		"observability: { enabled: true, }",
 		'triggers: [ triggers.fetch({ pattern: "gasho.4rtofl.org/gpui/*", zone: "4rtofl.org", }), ]',
-		`env: { RELEASES: bindings.text("${RELEASES}"), STABLE: bindings.text("${STABLE}"), }`,
+		`env: { RELEASES: bindings.text("${RELEASES}"), STABLE: bindings.text("${STABLE}"), PACKAGES: bindings.text("${PACKAGES}"), }`,
 	]) {
 		assert.ok(config.includes(setting), setting);
 	}
