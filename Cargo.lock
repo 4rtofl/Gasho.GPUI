@@ -2843,7 +2843,7 @@ dependencies = [
 [[package]]
 name = "gasho-log"
 version = "0.1.0"
-source = "git+https://github.com/4rtofl/Gasho.Daemon?rev=f11b300722dc3b7552291938ba945c363803e176#f11b300722dc3b7552291938ba945c363803e176"
+source = "git+https://github.com/4rtofl/Gasho.Daemon?rev=a6ae3615f82b0a4a9d7679a2b2783e6ba266d5b8#a6ae3615f82b0a4a9d7679a2b2783e6ba266d5b8"
 dependencies = [
  "flate2",
  "gasho-os",
@@ -2853,7 +2853,7 @@ dependencies = [
 [[package]]
 name = "gasho-os"
 version = "0.1.0"
-source = "git+https://github.com/4rtofl/Gasho.Daemon?rev=f11b300722dc3b7552291938ba945c363803e176#f11b300722dc3b7552291938ba945c363803e176"
+source = "git+https://github.com/4rtofl/Gasho.Daemon?rev=a6ae3615f82b0a4a9d7679a2b2783e6ba266d5b8#a6ae3615f82b0a4a9d7679a2b2783e6ba266d5b8"
 dependencies = [
  "libc",
  "windows-sys 0.61.2",
