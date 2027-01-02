@@ -83,6 +83,8 @@ settings-notify-idle = พร้อมรับคำสั่ง
 settings-notify-idle-note = เมื่อไม่มีข้อความใหม่สักพัก หลังเอเจนต์ตอบ
 settings-notify-error = ข้อผิดพลาด
 settings-notify-error-note = เมื่อเซสชันหยุดเพราะข้อผิดพลาด
+settings-notify-workers = เซสชันย่อย
+settings-notify-workers-note = เมื่อปิด จะไม่แจ้งเตือน “เสร็จแล้ว” และ “พร้อมรับคำสั่ง” จากเซสชันที่เซสชันอื่นเริ่ม แต่จะยังแจ้งเตือน “รอคุณตอบ” และ “ข้อผิดพลาด” แม้ปิดอยู่
 
 ## The agents' defaults
 

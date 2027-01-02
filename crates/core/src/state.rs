@@ -958,7 +958,7 @@ impl Machines {
 
     /// The session `notification` tells of, with its working server. One told before /clear has the id the session had
     /// then.
-    fn session_told_of(&self, notification: &GashoNotification) -> Option<(&MachineInfo, &SessionInfo)> {
+    pub(crate) fn session_told_of(&self, notification: &GashoNotification) -> Option<(&MachineInfo, &SessionInfo)> {
         let machine = self.list.iter().find(|m| m.id == notification.machine)?;
         let id = &notification.session_id;
         let session = (machine.sessions.iter().find(|s| s.session_id == *id))

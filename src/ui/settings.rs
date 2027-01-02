@@ -78,6 +78,8 @@ pub(super) mod themes;
 mod view;
 #[cfg(all(test, target_os = "linux"))]
 mod view_tests;
+#[cfg(feature = "canary")]
+pub(super) mod worker_notices;
 
 pub(super) use nav::Category;
 pub(super) use view::{SettingsField, SettingsFields, SettingsView};
@@ -2290,7 +2292,7 @@ fn notify_choices(notify: &config::Notify, settings: &Settings, cx: &Context<Roo
             .text_color(MUTED_FG())
             .child(i18n::text("settings-notify-choose"));
     }
-    kind_list(notify::KINDS.iter().enumerate().map(|(index, (kind, label, note))| {
+    let kinds = notify::KINDS.iter().enumerate().map(|(index, (kind, label, note))| {
         let on = notify.kinds.iter().any(|k| k == kind);
         kind_row(
             index,
@@ -2314,7 +2316,8 @@ fn notify_choices(notify: &config::Notify, settings: &Settings, cx: &Context<Roo
             })),
             cx,
         )
-    }))
+    });
+    kind_list(kinds.chain(trial::worker_notices(notify, settings, cx)))
 }
 
 /// The kinds of notification the home shows, each to turn on and off while this app is connected, as gasho-web's

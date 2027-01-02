@@ -86,6 +86,8 @@ settings-notify-idle = Klaar voor invoer
 settings-notify-idle-note = Als er na een antwoord een tijdje geen invoer komt
 settings-notify-error = Fout
 settings-notify-error-note = Als een sessie stopt met een fout
+settings-notify-workers = Onderliggende sessies
+settings-notify-workers-note = Als dit uitstaat, krijg je geen meldingen “Voltooid” en “Klaar voor invoer” van sessies die een andere sessie heeft gestart. “Wacht op jou” en “Fout” krijg je nog steeds.
 
 ## The agents' defaults
 

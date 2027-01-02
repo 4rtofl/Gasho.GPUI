@@ -87,6 +87,8 @@ settings-notify-idle = Připraveno na prompt
 settings-notify-idle-note = Když po odpovědi chvíli nepřijde žádný vstup
 settings-notify-error = Chyba
 settings-notify-error-note = Když se relace zastaví kvůli chybě
+settings-notify-workers = Podřízené relace
+settings-notify-workers-note = Když je to vypnuté, nedostáváte od relací spuštěných jinou relací oznámení „Hotovo“ a „Připraveno na prompt“. Oznámení „Čeká na vás“ a „Chyba“ dostáváte i tak.
 
 ## The agents' defaults
 

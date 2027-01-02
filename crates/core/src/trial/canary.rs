@@ -6,7 +6,7 @@
 
 use crate::i18n::{self, Language};
 use crate::model::supports;
-use crate::state::{ANTIGRAVITY, CODEX, MachineInfo, QWEN};
+use crate::state::{ANTIGRAVITY, CODEX, GashoNotification, MachineInfo, Machines, QWEN, SessionInfo, living_parent_id};
 
 /// orchestration (4rtofl/Gasho.Epic#1941): the tabs of a worktree leave out the subtasks beside their orchestrator, whose
 /// conversation shows them. The tabs of those at work (4rtofl/Gasho.Epic#2083) and of one open over the whole window
@@ -43,6 +43,19 @@ pub fn gassho_mode(machine: Option<&MachineInfo>, agent: &str, on: bool) -> Opti
     let machine = machine?;
     let operations = machine.agents.get(agent)?.operations.as_ref()?;
     (supports(&machine.features, TAKES) && operations.iter().any(|o| o == TAKES)).then_some(on)
+}
+
+/// worker-notices (4rtofl/Gasho.Epic#2278): whether `notification` is one the desktop leaves out while the workers are
+/// muted ([`crate::config::Notify::workers_muted`]): that a session another one started ended its turn or waits for
+/// input. One that started a session in the list itself is an orchestrator, and no worker.
+pub fn can_be_muted(machines: &Machines, notification: &GashoNotification) -> bool {
+    matches!(notification.kind.as_str(), "done" | "idle")
+        && machines
+            .session_told_of(notification)
+            .is_some_and(|(machine, session)| {
+                let started = |s: &SessionInfo| living_parent_id(machine, s) == Some(session.session_id.as_str());
+                session.launched_by.is_some() && !machine.sessions.iter().any(started)
+            })
 }
 
 /// …and a reply's `data-table` block is a figure ([`crate::reply_visual::read_block`]).

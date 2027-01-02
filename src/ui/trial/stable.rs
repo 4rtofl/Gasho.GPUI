@@ -9,7 +9,7 @@ use std::collections::BTreeMap;
 use std::sync::Arc;
 
 use egpui::SidebarLook;
-use gasho_gpui::config::{Config, Device};
+use gasho_gpui::config::{Config, Device, Notify};
 use gasho_gpui::file_router::FileKey;
 use gasho_gpui::http::Agent;
 use gasho_gpui::hub;
@@ -451,6 +451,15 @@ pub(in crate::ui) fn island_card(_: &Page, _: &Context<Root>) -> Option<Div> {
 }
 
 pub(in crate::ui) fn island_words() -> String {
+    String::new()
+}
+
+/// …nor whether this device is told of the sessions another one started (no worker-notices): it is.
+pub(in crate::ui) fn worker_notices(_: &Notify, _: &Settings, _: &Context<Root>) -> Option<AnyElement> {
+    None
+}
+
+pub(in crate::ui) fn worker_notices_words() -> String {
     String::new()
 }
 

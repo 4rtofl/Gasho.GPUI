@@ -83,6 +83,8 @@ settings-notify-idle = Yeni istem için hazır
 settings-notify-idle-note = Yanıttan sonra bir süre yeni istem gelmediğinde
 settings-notify-error = Hata
 settings-notify-error-note = Bir oturum hatayla durduğunda
+settings-notify-workers = Alt oturumlar
+settings-notify-workers-note = Bu kapalıyken, başka bir oturumun başlattığı oturumlardan “Tamamlandı” ve “Yeni istem için hazır” bildirimleri gelmez. “Sizi bekliyor” ve “Hata” bildirimleri yine de gelir.
 
 ## The agents' defaults
 

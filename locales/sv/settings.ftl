@@ -86,6 +86,8 @@ settings-notify-idle = Redo för ny prompt
 settings-notify-idle-note = När inget har skrivits på ett tag efter ett svar
 settings-notify-error = Fel
 settings-notify-error-note = När en session stoppas av ett fel
+settings-notify-workers = Underordnade sessioner
+settings-notify-workers-note = När det här är av får du inte notiserna ”Klar” och ”Redo för ny prompt” från sessioner som en annan session har startat. Du får fortfarande ”Väntar på dig” och ”Fel”.
 
 ## The agents' defaults
 

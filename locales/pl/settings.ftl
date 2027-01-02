@@ -88,6 +88,8 @@ settings-notify-idle = Gotowość na prompt
 settings-notify-idle-note = Gdy przez jakiś czas po odpowiedzi nie ma nowego promptu
 settings-notify-error = Błąd
 settings-notify-error-note = Gdy sesja zatrzyma się z powodu błędu
+settings-notify-workers = Sesje podrzędne
+settings-notify-workers-note = Gdy ta opcja jest wyłączona, nie dostajesz powiadomień „Ukończono” i „Gotowość na prompt” od sesji uruchomionych przez inną sesję. Powiadomienia „Czeka na Ciebie” i „Błąd” nadal przychodzą.
 
 ## The agents' defaults
 

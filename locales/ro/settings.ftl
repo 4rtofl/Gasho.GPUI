@@ -87,6 +87,8 @@ settings-notify-idle = Gata de un nou prompt
 settings-notify-idle-note = Când nu se scrie nimic o vreme după un răspuns
 settings-notify-error = Eroare
 settings-notify-error-note = Când o sesiune se oprește din cauza unei erori
+settings-notify-workers = Sesiuni secundare
+settings-notify-workers-note = Când opțiunea este dezactivată, nu primiți notificările „Finalizat” și „Gata de un nou prompt” de la sesiunile pornite de altă sesiune. Notificările „Vă așteaptă” și „Eroare” sosesc în continuare.
 
 ## The agents' defaults
 

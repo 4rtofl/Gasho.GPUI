@@ -298,6 +298,7 @@ impl Root {
                     && live.machines.notification_is_listed(notification)
                     && notify::should_show(
                         &self.notify,
+                        &live.machines,
                         notification,
                         desktop_notices::in_front(desktop_notices::ONE_WINDOW, self.window_active, cx),
                     )

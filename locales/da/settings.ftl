@@ -86,6 +86,8 @@ settings-notify-idle = Klar til input
 settings-notify-idle-note = Når der ikke har været input et stykke tid efter et svar
 settings-notify-error = Fejl
 settings-notify-error-note = Når en session stopper med en fejl
+settings-notify-workers = Underordnede sessioner
+settings-notify-workers-note = Når dette er slået fra, får du ikke notifikationerne “Færdig” og “Klar til input” fra sessioner, som en anden session har startet. Du får stadig “Venter på dig” og “Fejl”.
 
 ## The agents' defaults
 

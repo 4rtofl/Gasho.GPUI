@@ -83,6 +83,8 @@ settings-notify-idle = Siap menerima prompt
 settings-notify-idle-note = Saat tidak ada input selama beberapa waktu setelah balasan
 settings-notify-error = Error
 settings-notify-error-note = Saat sesi berhenti karena error
+settings-notify-workers = Sesi turunan
+settings-notify-workers-note = Jika dinonaktifkan, Anda tidak menerima notifikasi “Selesai” dan “Siap menerima prompt” dari sesi yang dimulai oleh sesi lain. Notifikasi “Menunggu Anda” dan “Error” tetap Anda terima.
 
 ## The agents' defaults
 

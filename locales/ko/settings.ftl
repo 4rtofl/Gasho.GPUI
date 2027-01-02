@@ -83,6 +83,8 @@ settings-notify-idle = 입력 대기
 settings-notify-idle-note = 응답한 뒤 한동안 입력이 없을 때
 settings-notify-error = 오류
 settings-notify-error-note = 오류로 세션이 중지되었을 때
+settings-notify-workers = 하위 세션 알림
+settings-notify-workers-note = 끄면 다른 세션이 시작한 세션의 ‘완료’와 ‘입력 대기’를 알리지 않습니다. ‘확인 대기’와 ‘오류’는 꺼져 있어도 알립니다.
 
 ## The agents' defaults
 

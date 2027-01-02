@@ -9,7 +9,7 @@ use std::collections::BTreeMap;
 use std::sync::Arc;
 
 use egpui::SidebarLook;
-use gasho_gpui::config::{Config, Device};
+use gasho_gpui::config::{Config, Device, Notify};
 use gasho_gpui::file_router::FileKey;
 use gasho_gpui::http::Agent;
 use gasho_gpui::hub;
@@ -38,7 +38,9 @@ use super::super::markdown_view::{Md, Paragraph, Reply};
 use super::super::pickers::Tools;
 use super::super::plus_menu::PlusItem;
 use super::super::reply_card::NotSent;
-use super::super::settings::{self, Page, Settings, island, item_look, language, machines, modal, themes};
+use super::super::settings::{
+    self, Page, Settings, island, item_look, language, machines, modal, themes, worker_notices,
+};
 use super::super::sidebar::view::SidebarView;
 use super::super::sidebar::{add_repo, tiles};
 use super::super::{
@@ -489,6 +491,16 @@ pub(in crate::ui) fn island_card(page: &Page, cx: &Context<Root>) -> Option<Div>
 
 pub(in crate::ui) fn island_words() -> String {
     island::words()
+}
+
+/// Whether this device is told of the sessions another one started, under the kinds it is told of in 設定 › 通知
+/// (worker-notices, 4rtofl/Gasho.Epic#2278), which is found by these words too.
+pub(in crate::ui) fn worker_notices(notify: &Notify, settings: &Settings, cx: &Context<Root>) -> Option<AnyElement> {
+    Some(worker_notices::row(notify, settings, cx))
+}
+
+pub(in crate::ui) fn worker_notices_words() -> String {
+    worker_notices::words()
 }
 
 pub(in crate::ui) fn language_field<'a>(root: &'a Root, cx: &App) -> Option<&'a Entity<TextInput>> {

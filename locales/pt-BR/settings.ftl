@@ -86,6 +86,8 @@ settings-notify-idle = Pronta para o próximo prompt
 settings-notify-idle-note = Quando nada é enviado por algum tempo depois de uma resposta
 settings-notify-error = Erro
 settings-notify-error-note = Quando uma sessão para com um erro
+settings-notify-workers = Sessões secundárias
+settings-notify-workers-note = Quando está desativado, você não recebe as notificações “Concluída” e “Pronta para o próximo prompt” das sessões iniciadas por outra sessão. As de “Aguardando você” e “Erro” continuam chegando.
 
 ## The agents' defaults
 

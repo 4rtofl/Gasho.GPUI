@@ -107,6 +107,8 @@ settings-notify-idle = جاهز للإدخال
 settings-notify-idle-note = عندما لا يكون هناك إدخال لفترة بعد الرد
 settings-notify-error = خطأ
 settings-notify-error-note = عندما تتوقف جلسة بسبب خطأ
+settings-notify-workers = الجلسات التي بدأتها جلسات أخرى
+settings-notify-workers-note = عند تعطيل هذا الخيار، لا تصلك إشعارات «تم» و«جاهز للإدخال» من الجلسات التي بدأتها جلسة أخرى. أما إشعارات «بانتظارك» و«خطأ» فتصلك حتى عند تعطيله.
 
 ## The agents' defaults
 

@@ -88,6 +88,8 @@ settings-notify-idle = Готовий до промпту
 settings-notify-idle-note = Коли після відповіді певний час немає нового промпту
 settings-notify-error = Помилка
 settings-notify-error-note = Коли сеанс зупиняється через помилку
+settings-notify-workers = Дочірні сеанси
+settings-notify-workers-note = Якщо вимкнено, сповіщення «Готово» та «Готовий до промпту» від сеансів, запущених іншим сеансом, не надходять. Сповіщення «Чекає на вас» і «Помилка» надходять і тоді.
 
 ## The agents' defaults
 
