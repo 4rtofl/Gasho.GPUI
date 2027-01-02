@@ -10,8 +10,8 @@
 #
 #   gh workflow run msi.yml -R 4rtofl/Gasho.GPUI --ref <branch>
 #
-# Not a required check: it depends on another repository's release. The installer stays a few days in the Artifact msi. It is
-# not signed. No Swatinem/rust-cache, as in build.yml.
+# Not a required check: it depends on another repository's release. The installer, and what the checks are of, stay a few days
+# in the Artifact msi. It is not signed. No Swatinem/rust-cache, as in build.yml.
 name: MSI
 
 on:
@@ -57,10 +57,18 @@ jobs:
       - uses: actions/upload-artifact@v4
         with:
           name: msi
-          path: ${{ runner.temp }}\msi\app.msi
+          path: ${{ runner.temp }}\msi
           if-no-files-found: error
           retention-days: 3
           # It is compressed already.
           compression-level: 0
+      # The runner is a Windows Server, which refuses every installer of a user who is no administrator unless it is told
+      # otherwise ("DisableMsi is 1" in the log). Windows for a person's computer does not:
+      # https://learn.microsoft.com/en-us/windows/win32/msi/disablemsi
+      - name: let Windows Installer be as on a person's Windows
+        run: |
+          $policies = 'HKLM:\Software\Policies\Microsoft\Windows\Installer'
+          New-Item -Force $policies | Out-Null
+          Set-ItemProperty $policies DisableMSI 0 -Type DWord
       - name: install, use, update and take away
         run: .\scripts\check-msi-as.ps1 -From "$env:RUNNER_TEMP\msi"

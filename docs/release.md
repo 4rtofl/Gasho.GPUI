@@ -36,6 +36,7 @@ SPDX-License-Identifier: MPL-2.0
   - 入れたあと、アプリ（`--msi-put`）が、同梱の gasho-daemon を `gasho-daemon install` で利用者のフォルダーに入れ、サインインで始まるようにします。入っている gasho-daemon が同じか新しいときは、何もしません。MSI が初めて入れたときだけ、アプリの隣に印のファイル `brought-gasho-daemon` を置きます
   - 取り除く前に、アプリ（`--msi-remove`）が、印があるときだけ `gasho-daemon uninstall` を動かします。セッションのターミナルが動いていると断られ、MSI は何も取り除かずに止まります。MSI は自分が置いたファイルと、空になったフォルダーだけを消します。どちらの処理も `crates/core/src/server_setup/msi.rs` にあります
   - Windows Installer の版は `x.y.z` の `y` が 255 までなので、MSI の中の版は `1.190.0` なら `1.0.19000` のように書き換えます（`msiVersion`）。Windows の「インストールされているアプリ」には、アプリが本当の版を書き直します
+  - Windows Server は、既定では、管理者でない利用者の MSI をすべて断ります（[DisableMSI](https://learn.microsoft.com/en-us/windows/win32/msi/disablemsi)）。GitHub のランナーも Windows Server なので、`msi.yml` は、そのマシンだけこの設定を 0 にして確かめます
   - `.github/workflows/msi.yml` が、管理者でない使い捨ての利用者で、入れる・サインインの設定から動かす・セッションを使う・更新する・取り除くを確かめます（`scripts/check-msi.ts`）。MSI に関わる PR で流れ、必須のチェックではありません
 - Mac では、`gasho-gpui-darwin-arm64.zip` を展開し、`Gasho Canary.app` をアプリケーションフォルダに入れて開きます。`gasho-gpui-darwin-arm64.tar.gz` の裸の `gasho-gpui` を Finder から開くと、アプリのウィンドウと一緒に Terminal のウィンドウが開きます（4rtofl/Gasho.Epic#1441）。tar.gz は、すでに配った Gasho.Installer のために残しています。その Installer は、展開した先の一番上に `gasho-gpui` があることを当てにしているので、中身の形を変えません
 - `Gasho Canary.app` の実行ファイルは `Contents/MacOS/gasho-gpui`、`CFBundleIdentifier` は `crates/core/src/edition.rs` の `BUNDLE_ID`（`org.4rtofl.gasho-gpui-canary`）、版はリリースの版です。アイコンと、同じ 11 の使用許諾は `Contents/Resources/` に入ります。`scripts/check-release.ts` は、`Info.plist` の値、実行ファイルとその実行の権限、アイコン、使用許諾、署名のどれかが欠けたか違う `.app` を通しません

@@ -68,7 +68,8 @@ async function until(what: string, seconds: number, done: () => boolean): Promis
   return true;
 }
 
-const powershell = (script: string) => execFileSync("powershell.exe", ["-NoProfile", "-NonInteractive", "-Command", script], { encoding: "utf8" }).trim();
+// A cmdlet that finds nothing would end it with 1.
+const powershell = (script: string) => execFileSync("powershell.exe", ["-NoProfile", "-NonInteractive", "-Command", `${script}; exit 0`], { encoding: "utf8" }).trim();
 
 /** What Windows says is installed by the app's name: the versions of it. */
 function installed(): string[] {
@@ -279,9 +280,10 @@ if (import.meta.main) {
   const latest = versionOf(path.join(dir, "gasho-daemon", "gasho-daemon.exe"));
   const older = text(path.join(dir, "older.txt")).trim();
   if (!latest || !older || latest === older) throw new Error(`two versions of gasho-daemon are needed: ${older} and ${latest}`);
-  await updates(dir, older, latest);
-  await leavesTheirs(dir, latest);
-  await isUsed(dir);
+  // Each is done whatever the one before came to: a run tells all it can.
+  for (const check of [() => updates(dir, older, latest), () => leavesTheirs(dir, latest), () => isUsed(dir)]) {
+    await check().catch((e) => say(false, `stopped: ${e instanceof Error ? e.stack : e}`));
+  }
   if (problems.length > 0) console.error(`\n${problems.length} wrong:\n${problems.map((p) => `✗ ${p}`).join("\n")}`);
   process.exit(problems.length > 0 ? 1 : 0);
 }
